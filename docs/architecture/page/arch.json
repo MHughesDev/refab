@@ -87,7 +87,7 @@
    "text": "Later, not in v1: Photos → CAD (ADR-0028). Guides a scan round the object with the scale card and sends the photos to the PC over the paired connection.",
    "specs": [
     "roadmap.md#Later",
-    "specs/configuration.md#Photo → CAD pipeline"
+    "specs/mcp-tools.md#Later: design tools (not in v1)"
    ]
   },
   "app-review": {
@@ -220,7 +220,7 @@
    "state": "t",
    "text": "While the app is open: approvals, bed-clear, faults (\"Paused, filament runout at layer 63\"), done and failed; each opens the chat at the right card. On the PC the same arrive as Windows notifications. No push (ADR-0028).",
    "specs": [
-    "specs/configuration.md#Account"
+    "specs/configuration.md#Install"
    ],
    "package": "M1-11"
   },
@@ -559,7 +559,7 @@
    "text": "Finds the calling agent's grant, refuses tools outside its scopes or suspended by the kill switch, and runs the tool with the agent as actor.",
    "specs": [
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
     "The same check for the Assistant and outside agents (0021)."
@@ -853,7 +853,7 @@
    "text": "Checks the grant token the agent presents against the hashed tokens created in the tray, and finds the agent grant behind it. An unknown or revoked token gets nothing.",
    "specs": [
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
     "A grant token created in the tray by a person, shown once (0028). Not: OAuth 2.1 from an identity provider (0008, superseded)."
@@ -1134,7 +1134,7 @@
    "text": "Models, G-code and photos in the files folder on the PC, each stored by version and hash, and deleted by the user's retention settings. The app sends files over the paired connection; the bridge fetches G-code over 127.0.0.1 with its sha256.",
    "specs": [
     "architecture.md#Responsibilities",
-    "specs/configuration.md#Account"
+    "specs/configuration.md#Install"
    ],
    "never": [
     "Never serves a file to an unpaired client."
@@ -1148,7 +1148,7 @@
    "state": "t",
    "text": "Notifications for approvals, bed-clear requests, done, failed and needs attention, by the user's channel settings: in the app while it is open, and as Windows notifications on the PC. No push (ADR-0028).",
    "specs": [
-    "specs/configuration.md#Account"
+    "specs/configuration.md#Install"
    ],
    "package": "M1-10"
   },
@@ -2589,12 +2589,12 @@
    "state": "b",
    "text": "A person (at the tray on the PC, or on a paired phone) or a live agent grant. Anything else stops here.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
-   "package": "M1-09",
    "decided": [
     "\"A signed-in user\" becomes a person at the PC or a paired phone, or a grant (0028)."
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-scopes": {
    "name": "Grant Scopes",
@@ -2603,7 +2603,7 @@
    "state": "b",
    "text": "The grant holds the scope this action needs: view, design, prepare, print, control or raw_gcode.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
     "The kill switch suspends every grant except view (0023)."
@@ -2617,7 +2617,7 @@
    "state": "b",
    "text": "The printer is in the grant's allow-list.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "package": "M1-09"
   },
@@ -2628,7 +2628,7 @@
    "state": "b",
    "text": "The printer is enabled and its schedule and the location's quiet hours allow a start now.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "package": "M1-09"
   },
@@ -2639,7 +2639,7 @@
    "state": "b",
    "text": "Bed size, nozzle and loaded material match the job; temperatures are within the user's caps.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "package": "M1-09"
   },
@@ -2650,7 +2650,7 @@
    "state": "b",
    "text": "always_ask (default): a start goes to the user. auto_approve: a start goes ahead if this agent is allowed and the material, temperatures, duration and hour are inside the limits; otherwise needs_human, naming the limit. A resume after a fault is never auto-approved.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Server policy (layer 1)",
     "specs/safety-policy.md#Approval modes"
    ],
    "decided": [
@@ -2676,7 +2676,7 @@
    "state": "b",
    "text": "The first safety layer. Decides, in order, whether this actor may do this to this printer now, and whether a start needs the user or may go ahead under auto-approve. Every physical request passes here, whichever way it came in. Each check has its own unit test.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Server policy (layer 1)",
     "specs/safety-policy.md#Action classes"
    ],
    "decided": [
@@ -3174,7 +3174,7 @@
    "state": "t",
    "text": "One request per job that needs the user, with printer, preview, duration, material, cost and, under auto-approve, the limit that failed. Shown in the app, and as a Windows notification on the PC. Cancelled by the kill switch if an agent asked.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Server policy (layer 1)",
     "specs/safety-policy.md#Approval modes"
    ],
    "package": "M1-10"
@@ -3204,7 +3204,7 @@
    "state": "t",
    "text": "Approve or Deny, from a person's tap on a human-only card, sent straight to the API.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "never": [
     "Never accepts a decision from an agent, the Assistant included."
@@ -3218,7 +3218,7 @@
    "state": "t",
    "text": "Under always_ask, when the job is delivered and the printer is idle, the user is asked whether the bed is clear, if the printer requires it.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Server policy (layer 1)",
     "specs/job-lifecycle.md#Print job states"
    ],
    "decided": [
@@ -3233,7 +3233,7 @@
    "state": "t",
    "text": "Signs the approval token at start time, human or standing, and hands it to the job. Also signs the human token a resume after a fault needs.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
     "Ed25519, claims bound to device, printer, job and file hash, life at most 10 minutes (0015).",
@@ -3262,7 +3262,7 @@
    "state": "t",
    "text": "Joins layer 1 to layer 2. Collects the user's approval and bed-clear confirmation, or applies the standing approval under auto-approve, then signs the token the bridge checks before it starts a print.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Server policy (layer 1)",
     "specs/job-lifecycle.md#Print job states"
    ],
    "decided": [
@@ -3451,7 +3451,7 @@
    "text": "Later, not in v1 (ADR-0028): an LLM writes build123d code in a sandbox from the mesh, the intake answers and the printer's calibration; outputs STEP, STL and key dimensions.",
    "specs": [
     "roadmap.md#Later",
-    "specs/configuration.md#Photo → CAD pipeline"
+    "specs/mcp-tools.md#Later: design tools (not in v1)"
    ],
    "decided": [
     "Python only where its libraries are needed (0014)."
@@ -3774,7 +3774,7 @@
    "state": "b",
    "text": "The token's claims and the canonical bytes that are signed (0015).",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
     "Defined once, used by both signer and verifier (0015)."
@@ -3932,7 +3932,7 @@
     "Never a network service: a file the server opens.",
     "Never holds a secret in the clear; secrets are held with DPAPI."
    ],
-   "package": "M0-05"
+   "package": "M1-07"
   },
   "object-store": {
    "name": "Files Folder",
@@ -3944,7 +3944,7 @@
     "architecture.md#5. Deployment (v1)",
     "specs/job-lifecycle.md#Rules"
    ],
-   "package": "M0-05"
+   "package": "M1-07"
   },
   "dpapi": {
    "name": "Secret Store (DPAPI)",
@@ -7464,6 +7464,7 @@
    "state": "t",
    "text": "How a phone or an agent gets in, with no accounts. The tray shows a QR code: the PC's local-network address, a one-time code valid 10 minutes, and the fingerprint of the server's own certificate. The phone scans it on the same network, pins the certificate and gets a device credential it presents on every call. The tray lists the paired phones and removes any one of them. Agent grant tokens are created in the tray too, stored hashed and shown once. An unpaired client gets nothing.",
    "specs": [
+    "specs/safety-policy.md#Phone pairing and agent credentials",
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)",
     "specs/safety-policy.md#Human-only actions"
    ],
@@ -7475,7 +7476,8 @@
     "Never listens on a public interface: only 127.0.0.1 and the private local network.",
     "Never a password or an account.",
     "Never pairs a phone or creates a grant at an agent's request."
-   ]
+   ],
+   "package": "M1-16"
   }
  }
 }
