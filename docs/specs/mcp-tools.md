@@ -695,6 +695,222 @@ Calls the job service's `cancel` (Control class; stopping is the safe direction)
 }
 ```
 
+#### `pause_job`
+Calls the job service's `pause` (Control class; pausing is the stop direction). The job must be `printing` on a printer that reports printing (`job_not_printing`, `printer_not_printing`). It sends `job.pause` once; asking again while that command is still open sends nothing more. The job shows `paused` (`pause_reason: command`) once the printer reports it: poll `get_job`.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      }
+    },
+    "required": [
+      "job_id"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "$ref": "#/$defs/Job"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `resume_job`
+Calls the job service's `resume`. After a plain pause (`pause_reason: command`) it sends `job.resume`. After a fault pause (`fault:…`, including a pause on the printer itself) it answers `needs_human`, in every approval mode: only a person resumes it, in the Refab app or the tray (ADR-0023). The job must be `paused` and the printer must report a pause (`job_not_paused`, `printer_not_paused`).
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      }
+    },
+    "required": [
+      "job_id"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "$ref": "#/$defs/Job"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `set_temperature`
+Calls the fleet service's `set_temperature` (Heat / move class). The policy decides: the printer is enabled and `idle` or `paused` (`printer_not_idle`), `heat` is in its `safety.allowed_remote_actions` (`action_not_allowed`), and a target above 0 is within the heater's cap (`over_cap`; an unknown cap is `cap_unknown`). Allowed, `printer.set_temperature` goes to the bridge once, whose gate checks it again.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "heater": {
+        "enum": [
+          "nozzle",
+          "bed"
+        ],
+        "description": "The heater; there is no chamber control in v1."
+      },
+      "index": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7,
+        "description": "Which nozzle on a printer with several (default 0)."
+      },
+      "target_c": {
+        "type": "number",
+        "minimum": 0,
+        "description": "Target in °C; 0 turns the heater off. A target above 0 must be within the printer's cap."
+      }
+    },
+    "required": [
+      "printer_id",
+      "heater",
+      "target_c"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "sent": {
+        "type": "object",
+        "description": "The command sent to the printer's bridge, once.",
+        "properties": {
+          "type": {
+            "const": "printer.set_temperature"
+          },
+          "heater": {
+            "enum": [
+              "nozzle",
+              "bed"
+            ]
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target_c": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "heater",
+          "index",
+          "target_c"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "sent"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `home`
+Calls the fleet service's `home` (Heat / move class). The printer is enabled and `idle` or `paused` (`printer_not_idle`), and `move` is in its `safety.allowed_remote_actions` (`action_not_allowed`). Allowed, `printer.home` goes to the bridge once, whose gate checks it again.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "axes": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        "minItems": 1,
+        "maxItems": 3,
+        "description": "Axes to home, each at most once, e.g. [\"x\", \"y\", \"z\"] for all."
+      }
+    },
+    "required": [
+      "printer_id",
+      "axes"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "sent": {
+        "type": "object",
+        "description": "The command sent to the printer's bridge, once.",
+        "properties": {
+          "type": {
+            "const": "printer.home"
+          },
+          "axes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "type",
+          "axes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "sent"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
 #### `get_settings`
 The printer's layer and its resolved view, including `approval_mode`, the `auto_approve.*` limits, the caps, and `local.allow_auto_approve` (read-only; set only in the tray).
 

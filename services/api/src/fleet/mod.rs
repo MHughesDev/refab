@@ -9,8 +9,9 @@
 
 pub mod relay;
 
-use refab_protocol::commands::{Connection, Empty, PrinterAdd};
-use refab_protocol::events::{PrinterStateChanged, StateSnapshot};
+use refab_policy::Action;
+use refab_protocol::commands::{Axis, Connection, Empty, Home, PrinterAdd, SetTemperature};
+use refab_protocol::events::{Heater, PrinterStateChanged, StateSnapshot};
 use refab_protocol::{CommandBody, DeviceId, DriverName, PrinterId, Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,7 +21,8 @@ use crate::config::{self, Target};
 use crate::db::Tx;
 use crate::error::ServiceError;
 use crate::ids;
-use crate::principal::Person;
+use crate::jobs;
+use crate::principal::{Person, Principal};
 use crate::state::AppState;
 
 fn json_text<T: Serialize>(v: &T) -> Result<String, ServiceError> {
@@ -386,6 +388,195 @@ pub async fn stop_printer(
     .await?;
     tx.commit().await?;
     sent.map_err(|e| ServiceError::Unavailable(format!("{e}; use the printer's power switch")))
+}
+
+// --- Manual controls (jobs-api spec, "Printer controls") ---------------------
+
+/// A heater a person or an agent may set by hand. There is no chamber
+/// control in v1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualHeater {
+    /// A hot end; `index` picks which one.
+    Nozzle,
+    /// The heated bed.
+    Bed,
+}
+
+impl From<ManualHeater> for Heater {
+    fn from(h: ManualHeater) -> Heater {
+        match h {
+            ManualHeater::Nozzle => Heater::Nozzle,
+            ManualHeater::Bed => Heater::Bed,
+        }
+    }
+}
+
+/// The highest heater index a request may name.
+pub const MAX_HEATER_INDEX: u8 = 7;
+
+/// `POST /v1/printers/{id}/temperature` and `set_temperature`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetTemperatureRequest {
+    /// Which heater.
+    pub heater: ManualHeater,
+    /// Which nozzle on a printer with several (default 0).
+    #[serde(default)]
+    pub index: u8,
+    /// Target, °C; 0 turns the heater off.
+    pub target_c: f64,
+}
+
+/// `POST /v1/printers/{id}/home` and `home`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeRequest {
+    /// Axes to home: at least one, each at most once.
+    pub axes: Vec<Axis>,
+}
+
+/// The command a manual control sent to the printer's bridge, once.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type")]
+pub enum SentCommand {
+    /// `printer.set_temperature`.
+    #[serde(rename = "printer.set_temperature")]
+    SetTemperature {
+        /// The heater.
+        heater: ManualHeater,
+        /// Its index.
+        index: u8,
+        /// Target, °C.
+        target_c: f64,
+    },
+    /// `printer.home`.
+    #[serde(rename = "printer.home")]
+    Home {
+        /// The axes.
+        axes: Vec<Axis>,
+    },
+}
+
+/// Set a heater's target (Heat / move class). The policy decides first:
+/// the printer enabled and idle or paused, `heat` in its allowed remote
+/// actions, the target within the heater's cap (an unknown cap refuses any
+/// target above 0), and for an agent `control`, its allow-list and the kill
+/// switch. Refused: nothing is sent. Allowed: `printer.set_temperature`
+/// goes to the bridge once, whose gate checks it again.
+pub async fn set_temperature(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+    req: SetTemperatureRequest,
+) -> Result<SentCommand, ServiceError> {
+    if req.index > MAX_HEATER_INDEX {
+        return Err(ServiceError::BadRequest(format!(
+            "index must be 0 to {MAX_HEATER_INDEX}"
+        )));
+    }
+    if !req.target_c.is_finite() || req.target_c < 0.0 {
+        return Err(ServiceError::BadRequest(
+            "target_c must be a temperature in °C from 0 (off)".into(),
+        ));
+    }
+    let action = Action::SetTemperature {
+        heater: req.heater.into(),
+        target_c: req.target_c,
+    };
+    let body = CommandBody::PrinterSetTemperature(SetTemperature {
+        heater: req.heater.into(),
+        index: req.index,
+        target_c: req.target_c,
+    });
+    let sent = SentCommand::SetTemperature {
+        heater: req.heater,
+        index: req.index,
+        target_c: req.target_c,
+    };
+    manual_control(
+        app,
+        who,
+        printer,
+        &action,
+        body,
+        sent,
+        "printer.set_temperature",
+    )
+    .await
+}
+
+/// Home axes (Heat / move class). The policy decides first: the printer
+/// enabled and idle or paused, `move` in its allowed remote actions, and
+/// for an agent `control`, its allow-list and the kill switch. Refused:
+/// nothing is sent. Allowed: `printer.home` goes to the bridge once, whose
+/// gate checks it again.
+pub async fn home(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+    req: HomeRequest,
+) -> Result<SentCommand, ServiceError> {
+    if req.axes.is_empty() {
+        return Err(ServiceError::BadRequest(
+            "axes must name at least one axis".into(),
+        ));
+    }
+    for (i, a) in req.axes.iter().enumerate() {
+        if req.axes[..i].contains(a) {
+            return Err(ServiceError::BadRequest(
+                "axes must name each axis at most once".into(),
+            ));
+        }
+    }
+    let body = CommandBody::PrinterHome(Home {
+        axes: req.axes.clone(),
+    });
+    let sent = SentCommand::Home { axes: req.axes };
+    manual_control(app, who, printer, &Action::Home, body, sent, "printer.home").await
+}
+
+/// The policy for `action` on `printer`, then `body` to its bridge once,
+/// logged as `log_action`.
+async fn manual_control(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+    action: &Action,
+    body: CommandBody,
+    sent: SentCommand,
+    log_action: &'static str,
+) -> Result<SentCommand, ServiceError> {
+    let actor = jobs::facts::actor(app, who).await?;
+    let ctx = jobs::ctx_of(app, printer).await?;
+    let decision = jobs::decide(app, &actor, Some(printer), ctx.as_ref(), action).await?;
+    if !decision.is_allow() {
+        return Err(jobs::refusal(&decision));
+    }
+    let ctx = ctx.ok_or(ServiceError::NotFound("printer"))?;
+    let result = app.relay.send(&ctx.device_id, Some(printer), body).await;
+    let (outcome, detail) = match &result {
+        Ok(()) => (Outcome::Ok, json!({ "sent": sent })),
+        Err(e) => (
+            Outcome::Error,
+            json!({ "sent": sent, "reason": e.to_string() }),
+        ),
+    };
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(who), log_action, outcome)
+            .printer(printer)
+            .detail(detail),
+    )
+    .await?;
+    result.map_err(|e| match e {
+        relay::RelayError::NotConnected => ServiceError::Conflict {
+            code: "bridge_offline",
+            message: "the bridge is not connected; nothing was sent".into(),
+        },
+        relay::RelayError::Failed(why) => ServiceError::Unavailable(why),
+    })?;
+    Ok(sent)
 }
 
 /// Replace the shadow of a bridge's printers from a `state.snapshot`

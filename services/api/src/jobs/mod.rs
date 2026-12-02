@@ -638,6 +638,49 @@ pub(crate) async fn after_cancel(
     wake(app, &row.printer_id);
 }
 
+/// Pause a printing job (Control class, the stop direction: `control` for
+/// an agent; any person). Sends `job.pause` once (jobs-api spec, "Pause");
+/// a repeat while that command is still open sends nothing more. The job
+/// moves to `paused` when the bridge reports the printer paused.
+pub async fn pause(app: &AppState, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+    let row = load(app, job).await?;
+    let actor = facts::actor(app, who).await?;
+    let ctx = ctx_of(app, &row.printer_id).await?;
+    let decision = decide(
+        app,
+        &actor,
+        Some(&row.printer_id),
+        ctx.as_ref(),
+        &Action::Pause,
+    )
+    .await?;
+    if !decision.is_allow() {
+        return Err(refusal(&decision));
+    }
+    if row.state != JobState::Printing {
+        return Err(ServiceError::Conflict {
+            code: "job_not_printing",
+            message: format!(
+                "the job is {}, not printing",
+                machine::state_name(row.state)
+            ),
+        });
+    }
+    let (Some(ctx), Some(rt)) = (ctx, runtime(app)) else {
+        return Err(ServiceError::Unavailable(
+            "the printer is not reachable".into(),
+        ));
+    };
+    if ctx.state != PrinterState::Printing {
+        return Err(ServiceError::Conflict {
+            code: "printer_not_printing",
+            message: "the printer does not report printing".into(),
+        });
+    }
+    rt.send_pause(&ctx, &row, ActorRef::from(who)).await?;
+    view_of(app, job).await
+}
+
 /// Resume a paused job. After a fault pause only a person may (in every
 /// approval mode), and the server sends a `human` approval token with
 /// `job.resume` (gate rule 8); an agent is answered `needs_human`. After a

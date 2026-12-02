@@ -4,6 +4,7 @@
 //! bridge's own crate is not a server dependency, ADR-0018). Device keys are
 //! generated per test; nothing secret is committed.
 
+mod controls;
 mod flow;
 mod kill;
 mod people;

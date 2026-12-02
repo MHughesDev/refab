@@ -22,7 +22,7 @@ use crate::clock::{Clock, FixedClock};
 use crate::config::{ChangeRequest, SettingsDoc};
 use crate::files::{NewFile, UploadUrl};
 use crate::fleet::relay::{CommandRelay, RelayError};
-use crate::fleet::{AddPrinter, PrinterRecord};
+use crate::fleet::{AddPrinter, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
 use crate::grants::NewGrant;
 use crate::ids;
 use crate::jobs::ApprovalNeed;
@@ -349,6 +349,44 @@ impl Backend for Fake {
         self.job("cancel_job", job, JobState::Cancelled)
     }
 
+    async fn pause_job(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        self.job("pause_job", job, JobState::Printing)
+    }
+
+    async fn resume_job(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        self.job("resume_job", job, JobState::Paused)
+    }
+
+    async fn set_temperature(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: SetTemperatureRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        self.record(
+            "set_temperature",
+            json!({"who": agent_of(who), "printer_id": printer, "heater": req.heater, "index": req.index, "target_c": req.target_c}),
+        )?;
+        Ok(SentCommand::SetTemperature {
+            heater: req.heater,
+            index: req.index,
+            target_c: req.target_c,
+        })
+    }
+
+    async fn home(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: HomeRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        self.record(
+            "home",
+            json!({"who": agent_of(who), "printer_id": printer, "axes": req.axes}),
+        )?;
+        Ok(SentCommand::Home { axes: req.axes })
+    }
+
     async fn get_settings(
         &self,
         who: &Principal,
@@ -443,6 +481,10 @@ fn tool_registry_is_stable() {
         ("get_job", json!("view")),
         ("list_jobs", json!("view")),
         ("cancel_job", json!("control")),
+        ("pause_job", json!("control")),
+        ("resume_job", json!("control")),
+        ("set_temperature", json!("control")),
+        ("home", json!("control")),
         ("get_settings", json!("view")),
         ("request_settings_change", json!("view")),
         ("get_activity_log", json!("view")),
@@ -466,6 +508,9 @@ fn tool_registry_is_stable() {
 /// policy, "Human-only actions"). Checked by name, and by scope: every tool
 /// is one the spec's table lists with that scope, and the two settings
 /// tools hold `view` only, so no grant scope lets an agent write settings.
+/// `resume_job` (Control) is the one name with "resume" in it: it resumes
+/// after a plain pause only, and a fault resume through it is `needs_human`
+/// (`agent_fault_resume_needs_human`, in the job tests).
 #[test]
 fn registry_has_no_human_only_tool() {
     let forbidden = [
@@ -473,7 +518,6 @@ fn registry_has_no_human_only_tool() {
         "deny",
         "bed",
         "clear",
-        "resume",
         "fault",
         "stop",
         "kill",
@@ -544,9 +588,17 @@ fn registry_has_no_human_only_tool() {
     // The settings tools are read-only by scope.
     assert_eq!(def("get_settings").scope, GrantScope::View);
     assert_eq!(def("request_settings_change").scope, GrantScope::View);
-    // `resume_job` (Control) is not in the slice; a fault resume is never
-    // an agent's (ADR-0023).
-    assert!(registry().iter().all(|d| d.name != "resume_job"));
+    // The only tool that resumes is `resume_job` (Control), never a fault
+    // resume (ADR-0023): no other name says "resume".
+    for d in registry() {
+        assert!(
+            d.name == "resume_job" || !d.name.contains("resume"),
+            "{} looks like a resume tool",
+            d.name
+        );
+    }
+    assert_eq!(def("resume_job").scope, GrantScope::Control);
+    assert!(def("resume_job").description.contains("only a person"));
 }
 
 /// No schema has a field named like a secret, and an input carrying one is
@@ -769,6 +821,34 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             args: json!({"job_id": job}),
         },
         Case {
+            tool: "pause_job",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "pause_job",
+            args: json!({"job_id": job}),
+        },
+        Case {
+            tool: "resume_job",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "resume_job",
+            args: json!({"job_id": job}),
+        },
+        Case {
+            tool: "set_temperature",
+            input: json!({"printer_id": p, "heater": "nozzle", "index": 0, "target_c": 200}),
+            required: &["printer_id", "heater", "target_c"],
+            method: "set_temperature",
+            args: json!({"who": agent, "printer_id": p, "heater": "nozzle", "index": 0, "target_c": 200.0}),
+        },
+        Case {
+            tool: "home",
+            input: json!({"printer_id": p, "axes": ["x", "y", "z"]}),
+            required: &["printer_id", "axes"],
+            method: "home",
+            args: json!({"who": agent, "printer_id": p, "axes": ["x", "y", "z"]}),
+        },
+        Case {
             tool: "get_settings",
             input: json!({"printer_id": p}),
             required: &[],
@@ -918,6 +998,10 @@ per_tool!(
     get_job,
     list_jobs,
     cancel_job,
+    pause_job,
+    resume_job,
+    set_temperature,
+    home,
     get_settings,
     request_settings_change,
     get_activity_log,
@@ -997,7 +1081,16 @@ async fn tool_without_scope_refused() {
         }
     }
     let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
-    for m in ["create_upload", "queue_job", "request_print", "cancel_job"] {
+    for m in [
+        "create_upload",
+        "queue_job",
+        "request_print",
+        "cancel_job",
+        "pause_job",
+        "resume_job",
+        "set_temperature",
+        "home",
+    ] {
         assert!(
             !calls.contains(&m.to_owned()),
             "{m} was called without its scope"
@@ -1010,7 +1103,87 @@ async fn tool_without_scope_refused() {
         .into_iter()
         .filter(|e| e.result == "refused" && e.detail["code"] == "scope_missing")
         .count();
-    assert_eq!(refused, 4);
+    let not_view = registry()
+        .iter()
+        .filter(|d| d.scope != GrantScope::View)
+        .count();
+    assert_eq!(refused, not_view);
+    assert_eq!(not_view, 8);
+}
+
+/// The four control tools need `control` (mcp-tools spec, Tools): without
+/// it each is `scope_missing` and reaches no service; with it, each makes
+/// its one service call as the agent.
+#[tokio::test]
+async fn agent_control_tools_need_control_scope() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let job = new_job_id();
+    let file = new_file_id();
+    let control = ["pause_job", "resume_job", "set_temperature", "home"];
+    for tool in control {
+        assert_eq!(def(tool).scope, GrantScope::Control, "{tool}");
+    }
+    let without = w
+        .grant(
+            &[
+                GrantScope::View,
+                GrantScope::Design,
+                GrantScope::Prepare,
+                GrantScope::Print,
+            ],
+            None,
+        )
+        .await;
+    let with = w.grant(&all_scopes(), None).await;
+    for (agent, allowed) in [(&without, false), (&with, true)] {
+        let fake = Fake::new(&p, agent);
+        for case in cases(&p, &job, &file, agent)
+            .into_iter()
+            .filter(|c| control.contains(&c.tool))
+        {
+            let res = w.fake(&fake, agent, case.tool, case.input.clone()).await;
+            if allowed {
+                res.unwrap_or_else(|e| panic!("{}: {e:?}", case.tool));
+                let (method, args) = fake.calls().last().cloned().unwrap();
+                assert_eq!(method, case.method);
+                assert_args(case.tool, &args, &case.args);
+            } else {
+                let err = res.unwrap_err();
+                assert_eq!(err.code, "scope_missing", "{}", case.tool);
+                assert!(err.message.contains("control"), "{}", err.message);
+            }
+        }
+        if !allowed {
+            assert!(fake.calls().is_empty(), "no service without control");
+        }
+    }
+    // The services check the scope too, whatever calls them.
+    let mut tx = w.app.db.read().await.unwrap();
+    let grant = crate::grants::get(&mut tx, &without)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let who = Principal::Agent(grant.principal());
+    let e = crate::fleet::home(
+        &w.app,
+        &who,
+        &p,
+        HomeRequest {
+            axes: vec![refab_protocol::commands::Axis::X],
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code(), "missing_scope");
+    let log = w.tool_log().await;
+    assert_eq!(
+        log.iter()
+            .filter(|e| e.detail["code"] == "scope_missing")
+            .count(),
+        4
+    );
 }
 
 #[tokio::test]
@@ -1038,6 +1211,10 @@ async fn printer_outside_allow_list_refused() {
         "queue_job",
         "request_print",
         "cancel_job",
+        "pause_job",
+        "resume_job",
+        "set_temperature",
+        "home",
         "get_settings",
         "decide_settings_request",
     ] {
@@ -1097,7 +1274,16 @@ async fn suspended_by_kill_switch_refused_except_view() {
             }
         }
         let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
-        for m in ["create_upload", "queue_job", "request_print", "cancel_job"] {
+        for m in [
+            "create_upload",
+            "queue_job",
+            "request_print",
+            "cancel_job",
+            "pause_job",
+            "resume_job",
+            "set_temperature",
+            "home",
+        ] {
             assert!(!calls.contains(&m.to_owned()), "{m} ran while suspended");
         }
         // Re-enabled by a person: works again on the next call.
@@ -1153,6 +1339,8 @@ async fn job_tool_maps_unavailable() {
             "get_job",
             "list_jobs",
             "cancel_job",
+            "pause_job",
+            "resume_job",
         ]
         .contains(&case.tool)
         {

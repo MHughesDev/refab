@@ -84,6 +84,8 @@ export interface JobRecord {
   printer_name: string | null;
   /** A print job state (job-lifecycle.md). */
   state: string;
+  /** For `paused`: `command`, or `fault:<reason>`. */
+  pause_reason?: string | null;
 }
 
 export interface JobResponse {

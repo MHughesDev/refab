@@ -8,7 +8,7 @@
 //!
 //! The validator covers exactly the keywords the schemas use: `type`,
 //! `enum`, `const`, `properties`, `required`, `additionalProperties: false`,
-//! `items`, `minLength`/`maxLength`, `minimum`/`maximum`,
+//! `items`, `minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`,
 //! `minProperties`/`maxProperties`, `$ref` to `#/$defs/…`, `not` and
 //! `pattern` for entity IDs (`^xxx_` and a ULID). Any other keyword or
 //! pattern is a bug, caught by `every_schema_keyword_is_supported`.
@@ -36,6 +36,8 @@ pub(crate) const SUPPORTED: &[&str] = &[
     "required",
     "additionalProperties",
     "items",
+    "minItems",
+    "maxItems",
     "minLength",
     "maxLength",
     "minimum",
@@ -218,6 +220,21 @@ fn check(schema: &Value, value: &Value, defs: &Map<String, Value>, at: &str) -> 
             .is_some_and(|m| n > m)
         {
             return Err(format!("{at}: must be at most {}", s["maximum"]));
+        }
+    }
+    if let Value::Array(items) = value {
+        let n = items.len() as u64;
+        if s.get("minItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|m| n < m)
+        {
+            return Err(format!("{at}: needs at least {} items", s["minItems"]));
+        }
+        if s.get("maxItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|m| n > m)
+        {
+            return Err(format!("{at}: allows at most {} items", s["maxItems"]));
         }
     }
     if let Value::Array(items) = value

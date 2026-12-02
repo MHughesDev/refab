@@ -4,6 +4,8 @@ The routes the app and the tray use for print jobs, approval requests, the kill 
 
 Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone pairing and agent credentials") and is served on both listeners. Errors are `{"error": {"code", "message", …}}`. **Human-only** routes answer an agent credential `403 human_only` before reading the body, and log the attempt; a removed phone's credential is refused (`401`), and the service checks the person again with the policy, so a phone removed while its request is in flight gets `403 phone_removed`.
 
+**Person** routes (pause, set a temperature, home; M1-18) are the person's own buttons in the app and the tray. They are not human-only actions (an agent with `control` does the same through `pause_job`, `set_temperature` and `home`, `mcp-tools.md`), but the HTTP route takes a person only, like the human-only ones: an agent credential gets `403 human_only` and the attempt is logged, so every agent action goes through the tool layer and its `tool.called` log (ADR-0021).
+
 ## Objects
 
 **Job** (`{job}`): the job service's view (`jobs::JobView`) and two fields for the app:
@@ -54,6 +56,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `POST /v1/jobs/{job_id}/bed-clear` | human-only | `{confirmed: true}` | `200 {job}`; `409 not_awaiting_bed_clear` unless the job is `awaiting_bed_clear` |
 | `POST /v1/jobs/{job_id}/cancel` | human-only | `{}` or none | `200 {job}` (`cancelled`); `409 job_final` for a final job. Agents cancel with `cancel_job` (`control`) |
 | `POST /v1/jobs/{job_id}/resume` | human-only | `{}` or none | `202 {job}`: `job.resume` sent; after a fault pause it carries a `human` approval token (gate rule 8) |
+| `POST /v1/jobs/{job_id}/pause` | person | `{}` or none | `202 {job}`: `job.pause` sent (see "Pause"); `409 job_not_printing` unless the job is `printing`, `409 printer_not_printing` unless the printer reports printing, `409 bridge_offline`. Agents pause with `pause_job` (`control`) |
 
 `queue_job` and `request_print` (agent tools) and these routes call the same services. Who approves and when is recorded with the person's activity ID (`tray` or `phone:<id>`) and, in the token, the person's `usr_…` ID (the tray's fixed one, or the phone's own).
 
@@ -83,6 +86,28 @@ Releasing it is one separate, human-only action (`POST /v1/kill-switch/release`)
 
 ## Fault resume
 `POST /v1/jobs/{job_id}/resume` needs the job `paused` and the printer reported paused. After a fault pause (`runout`, `thermal`, `error`, `failed_print`, `interrupted`, `panel`) the server mints a `human` token for the person (`by_user`, now; no bed-clear) bound to the device, printer, job and G-code hash, life at most 10 minutes, and sends it in `job.resume`. After a plain pause (`command`) no token is sent. Agents resume with `resume_job` (`control`): after a fault it answers `403 needs_human`, in every approval mode.
+
+## Pause
+`POST /v1/jobs/{job_id}/pause` is Control class, the stop direction (`safety-policy.md`, "Action classes"): the policy allows it to any person, and to an agent with `control` on its printer (`pause_job`). The job must be `printing` and the printer must report `printing`. The server sends `job.pause` through the job runtime, a new command with its own ID and an expiry of the printer's command lifetime (ADR-0016), once, and logs `job.pause_sent` with the command's ID. While that command is still open (not expired, and not acked `expired`, `duplicate` or `rejected`), another pause of the same job sends nothing more and answers `202 {job}` as it stands: a double tap or a retried request never sends a second `job.pause`. Once it has closed without the printer pausing, a new pause sends a new command. The job moves to `paused` (`pause_reason: command`) when the bridge reports the printer paused for a command; until then the answer shows it `printing`. Resuming after it is a plain resume (`control`, no token).
+
+## Printer controls
+The manual controls the hardware checklist needs (M1-18). Heat / move class (`safety-policy.md`, "Action classes"): not human-only, so a person (tray or paired phone) uses these routes and an agent with `control` uses `set_temperature` and `home`. Both call the same fleet services, which go through the policy before anything is sent.
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `POST /v1/printers/{printer_id}/temperature` | person | `{heater: "nozzle" \| "bed", index?: 0, target_c}` | `202 {sent: {type: "printer.set_temperature", heater, index, target_c}}` |
+| `POST /v1/printers/{printer_id}/home` | person | `{axes: ["x", "y", "z"]}`, at least one, each at most once | `202 {sent: {type: "printer.home", axes}}` |
+
+`target_c` is °C, a number from 0; `0` turns the heater off. `index` (0–7, default 0) picks the nozzle on a printer with several. A body that does not fit (another heater, a negative or missing target, no axes, an axis named twice, an unknown field) is `400 bad_request`.
+
+The policy decides (`safety-policy.md`, "Server policy (layer 1)"), and its refusal is `403` with its code and message; nothing is sent:
+- the printer must exist on this install (`printer_not_on_install`) and be enabled (`printer_disabled`);
+- it must be `idle` or `paused` (`printer_not_idle`), for a target of 0 too;
+- `heat` (temperature) or `move` (home) must be in `safety.allowed_remote_actions` (`action_not_allowed`);
+- a target above 0 must be within the heater's effective cap (`over_cap`); an unknown cap refuses it (`cap_unknown`). A target of 0 is always within the cap;
+- for an agent: the `control` scope, the printer in its allow-list, and not suspended by the kill switch (`suspended_by_kill_switch`).
+
+Once allowed, the command goes to the printer's bridge once, as a new command with its own ID and expiry from the Device Hub, never re-sent (ADR-0003, ADR-0016); `409 bridge_offline` when the bridge is not connected. The bridge's gate checks it again (gate rules 1–5, 8 and 9: expiry, dedupe, clock, synced settings, allowed command set, printer state, caps). Each send, or failure to send, is in the activity log as `printer.set_temperature` or `printer.home`, with the actor, the printer and the command's fields.
 
 ## Notifications
 | Route | Who | Answer |

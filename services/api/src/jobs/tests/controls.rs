@@ -1,0 +1,694 @@
+//! Manual controls (M1-18; jobs-api spec, "Pause" and "Printer controls";
+//! safety policy, "Action classes"): a person pauses, heats and homes; an
+//! agent does the same with `control` through the tools; the policy decides
+//! before anything is sent, and each command goes to the bridge once with
+//! its own ID and expiry.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::connect_info::MockConnectInfo;
+use axum::http::{Method, StatusCode};
+use refab_protocol::commands::Axis;
+use refab_protocol::events::{Heater, PauseReason, PrinterState};
+use refab_protocol::{AckStatus, AgentId, CommandBody};
+use serde_json::json;
+
+use super::*;
+use crate::fleet::{self, HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
+use crate::jobs;
+
+fn heat(heater: ManualHeater, target_c: f64) -> SetTemperatureRequest {
+    SetTemperatureRequest {
+        heater,
+        index: 0,
+        target_c,
+    }
+}
+
+fn home_all() -> HomeRequest {
+    HomeRequest {
+        axes: vec![Axis::X, Axis::Y, Axis::Z],
+    }
+}
+
+/// Wait until the server's shadow of `printer` reports `want`.
+async fn shadow(t: &T, printer: &PrinterId, want: impl Fn(&PrinterState) -> bool) {
+    until(async || {
+        jobs::ctx_of(&t.app, printer)
+            .await
+            .unwrap()
+            .is_some_and(|c| want(&c.state))
+    })
+    .await;
+}
+
+/// One bridge, one printer, a job on it printing, and the printer reporting
+/// it.
+async fn printing(t: &T, settings: Value) -> (PrinterId, Client, JobId) {
+    let (_b, printer, mut client) = t.setup(settings).await;
+    let job = t.queued(&printer, PLA).await;
+    t.to_printing(&mut client, &job).await;
+    client
+        .state(&printer, PrinterState::Printing, Some(&job))
+        .await;
+    shadow(t, &printer, |s| *s == PrinterState::Printing).await;
+    (printer, client, job)
+}
+
+/// Report the printer paused for `reason` and wait for the job to follow.
+async fn paused(t: &T, client: &mut Client, printer: &PrinterId, job: &JobId, reason: PauseReason) {
+    client
+        .state(printer, PrinterState::Paused { reason }, Some(job))
+        .await;
+    t.wait(job, JobState::Paused).await;
+    shadow(t, printer, |s| matches!(s, PrinterState::Paused { .. })).await;
+}
+
+/// The `printer.set_temperature` a command carries.
+fn temperature_of(c: &Command) -> (Heater, u8, f64) {
+    match c.body() {
+        CommandBody::PrinterSetTemperature(s) => (s.heater, s.index, s.target_c),
+        other => panic!("not printer.set_temperature: {}", other.type_name()),
+    }
+}
+
+/// The agent grant ID of an agent principal.
+fn agent_id(who: &Principal) -> AgentId {
+    match who {
+        Principal::Agent(a) => a.agent_id().clone(),
+        Principal::Person(_) => panic!("not an agent"),
+    }
+}
+
+// --- Pause ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn person_pauses_print() {
+    let t = T::new().await;
+    let (printer, mut client, job) = printing(&t, ender3()).await;
+    for (who, phone) in [(t.tray(), false), (t.phone().await.0, true)] {
+        let view = jobs::pause(&t.app, &who, &job).await.unwrap();
+        // Sent; the job stays printing until the printer reports the pause.
+        assert_eq!(view.state, JobState::Printing);
+        let pause = client.command_of("job.pause").await;
+        assert_eq!(job_of_pause(&pause), job);
+        assert_eq!(pause.printer_id(), Some(&printer));
+        client.ack(&pause, AckStatus::Accepted).await;
+        paused(&t, &mut client, &printer, &job, PauseReason::Command).await;
+        let view = t.view(&job).await;
+        assert_eq!(view.pause_reason.as_deref(), Some("command"));
+
+        // A plain pause: the person resumes it (no token).
+        jobs::resume(&t.app, &who, &job).await.unwrap();
+        let resume = client.command_of("job.resume").await;
+        assert!(token_of(&resume).is_none());
+        client.ack(&resume, AckStatus::Accepted).await;
+        client
+            .state(&printer, PrinterState::Printing, Some(&job))
+            .await;
+        t.wait(&job, JobState::Printing).await;
+        shadow(&t, &printer, |s| *s == PrinterState::Printing).await;
+
+        let sent = t.activity("job.pause_sent").await;
+        let (kind, id, subject, detail) = sent.last().unwrap();
+        assert_eq!(kind, "person");
+        assert_eq!(id.as_deref().unwrap().starts_with("phone:"), phone);
+        assert_eq!(subject.as_deref(), Some(job.as_str()));
+        assert!(detail.contains(pause.id().as_str()), "{detail}");
+    }
+    assert_eq!(t.activity("job.pause_sent").await.len(), 2);
+}
+
+fn job_of_pause(c: &Command) -> JobId {
+    match c.body() {
+        CommandBody::JobPause(r) => r.job_id.clone(),
+        other => panic!("not job.pause: {}", other.type_name()),
+    }
+}
+
+#[tokio::test]
+async fn pause_needs_printing_job() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+
+    // Ready: nothing to pause.
+    let ready = t.queue(&t.tray(), &printer, PLA).await.job_id;
+    let e = jobs::pause(&t.app, &t.tray(), &ready).await.unwrap_err();
+    assert_eq!(code(&e), "job_not_printing");
+
+    // Printing, but the printer has not said so yet.
+    let job = t.queued(&printer, PLA).await;
+    t.to_printing(&mut client, &job).await;
+    let e = jobs::pause(&t.app, &t.tray(), &job).await.unwrap_err();
+    assert_eq!(code(&e), "printer_not_printing");
+
+    // Already paused (here after a fault): nothing more to pause.
+    client
+        .state(&printer, PrinterState::Printing, Some(&job))
+        .await;
+    shadow(&t, &printer, |s| *s == PrinterState::Printing).await;
+    paused(&t, &mut client, &printer, &job, PauseReason::Runout).await;
+    let e = jobs::pause(&t.app, &t.tray(), &job).await.unwrap_err();
+    assert_eq!(code(&e), "job_not_printing");
+
+    // Final.
+    jobs::cancel(&t.app, &t.tray(), &job).await.unwrap();
+    let _cancel = client.command_of("job.cancel").await;
+    let e = jobs::pause(&t.app, &t.tray(), &job).await.unwrap_err();
+    assert_eq!(code(&e), "job_not_printing");
+    assert!(client.quiet(200).await, "no job.pause was sent");
+    assert!(t.activity("job.pause_sent").await.is_empty());
+}
+
+#[tokio::test]
+async fn pause_reaches_bridge_once_with_expiry() {
+    let t = T::new().await;
+    let (_printer, mut client, job) = printing(&t, ender3()).await;
+    let agent = t.assistant().await;
+    jobs::pause(&t.app, &t.tray(), &job).await.unwrap();
+    let pause = client.command_of("job.pause").await;
+    assert!(pause.id().as_str().starts_with("cmd_"));
+    assert!(pause.expires_at() > pause.ts());
+    assert!(pause.lifetime_secs() <= 600);
+
+    // A double tap, a retried request, an agent at the same time: the first
+    // command is still open, so nothing more is sent.
+    jobs::pause(&t.app, &t.tray(), &job).await.unwrap();
+    jobs::pause(&t.app, &agent, &job).await.unwrap();
+    client.ack(&pause, AckStatus::Accepted).await;
+    jobs::pause(&t.app, &t.tray(), &job).await.unwrap();
+    assert!(client.quiet(200).await, "one job.pause only");
+    assert_eq!(t.activity("job.pause_sent").await.len(), 1);
+
+    // It expired without the printer pausing: a new pause is a new command.
+    t.clock.advance(pause.lifetime_secs());
+    jobs::pause(&t.app, &t.tray(), &job).await.unwrap();
+    let again = client.command_of("job.pause").await;
+    assert_ne!(again.id(), pause.id());
+    assert!(again.ts() >= pause.expires_at());
+    assert_eq!(t.activity("job.pause_sent").await.len(), 2);
+}
+
+// --- Set a temperature ------------------------------------------------------------
+
+#[tokio::test]
+async fn set_temperature_within_cap_only() {
+    let t = T::new().await;
+    // Caps: the printer's 260/110 °C, and a user cap of 100 °C on the bed.
+    let (_b, printer, mut client) = t.setup(ender3_with("safety.max_bed_c", json!(100))).await;
+    let phone = t.phone().await.0;
+
+    let sent = fleet::set_temperature(&t.app, &phone, &printer, heat(ManualHeater::Nozzle, 260.0))
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        SentCommand::SetTemperature {
+            heater: ManualHeater::Nozzle,
+            index: 0,
+            target_c: 260.0
+        }
+    );
+    let c = client.command_of("printer.set_temperature").await;
+    assert_eq!(temperature_of(&c), (Heater::Nozzle, 0, 260.0));
+    assert!(c.expires_at() > c.ts() && c.lifetime_secs() <= 600);
+
+    fleet::set_temperature(&t.app, &t.tray(), &printer, heat(ManualHeater::Bed, 100.0))
+        .await
+        .unwrap();
+    assert_eq!(
+        temperature_of(&client.command_of("printer.set_temperature").await),
+        (Heater::Bed, 0, 100.0)
+    );
+
+    // Over a cap: refused, with the limit named, and nothing sent.
+    for (who, req) in [
+        (phone.clone(), heat(ManualHeater::Nozzle, 261.0)),
+        (t.tray(), heat(ManualHeater::Bed, 100.5)),
+    ] {
+        let e = fleet::set_temperature(&t.app, &who, &printer, req)
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "over_cap");
+        assert!(e.to_string().contains("°C"), "{e}");
+    }
+    // 0 (off) is always within the cap.
+    fleet::set_temperature(&t.app, &phone, &printer, heat(ManualHeater::Bed, 0.0))
+        .await
+        .unwrap();
+    assert_eq!(
+        temperature_of(&client.command_of("printer.set_temperature").await),
+        (Heater::Bed, 0, 0.0)
+    );
+    // Not a temperature, or a heater index out of range: a bad request.
+    for req in [
+        heat(ManualHeater::Nozzle, -1.0),
+        SetTemperatureRequest {
+            heater: ManualHeater::Nozzle,
+            index: 8,
+            target_c: 200.0,
+        },
+    ] {
+        let e = fleet::set_temperature(&t.app, &phone, &printer, req)
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "bad_request");
+    }
+    // The same through the agent's tool.
+    let agent = agent_id(&t.assistant().await);
+    let out = crate::tools::call(
+        &t.app,
+        &agent,
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "nozzle", "target_c": 200}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out.result,
+        json!({"sent": {"type": "printer.set_temperature", "heater": "nozzle", "index": 0, "target_c": 200.0}})
+    );
+    assert_eq!(
+        temperature_of(&client.command_of("printer.set_temperature").await),
+        (Heater::Nozzle, 0, 200.0)
+    );
+    let e = crate::tools::call(
+        &t.app,
+        &agent,
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "nozzle", "target_c": 300}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "over_cap");
+    assert!(client.quiet(200).await, "nothing over the cap was sent");
+
+    // Every send is logged with who and what.
+    let log = t.activity("printer.set_temperature").await;
+    assert_eq!(log.len(), 4);
+    assert!(log.iter().any(|(kind, _, _, _)| kind == "agent"));
+}
+
+#[tokio::test]
+async fn set_temperature_unknown_cap_refused() {
+    let t = T::new().await;
+    // No user cap and no known printer maximum: the cap is unknown.
+    let mut settings = ender3();
+    let m = settings.as_object_mut().unwrap();
+    m.remove("machine.max_nozzle_c");
+    m.remove("machine.max_bed_c");
+    let (_b, printer, mut client) = t.setup(settings).await;
+    for heater in [ManualHeater::Nozzle, ManualHeater::Bed] {
+        let e = fleet::set_temperature(&t.app, &t.tray(), &printer, heat(heater, 50.0))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "cap_unknown", "{heater:?}");
+    }
+    assert!(client.quiet(200).await, "fail closed: nothing sent");
+    // Turning a heater off is always within the cap.
+    fleet::set_temperature(&t.app, &t.tray(), &printer, heat(ManualHeater::Nozzle, 0.0))
+        .await
+        .unwrap();
+    assert_eq!(
+        temperature_of(&client.command_of("printer.set_temperature").await),
+        (Heater::Nozzle, 0, 0.0)
+    );
+}
+
+#[tokio::test]
+async fn set_temperature_refused_while_printing() {
+    let t = T::new().await;
+    let (printer, mut client, job) = printing(&t, ender3()).await;
+    let agent = t.assistant().await;
+    for who in [t.tray(), t.phone().await.0, agent.clone()] {
+        let e = fleet::set_temperature(&t.app, &who, &printer, heat(ManualHeater::Nozzle, 200.0))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "printer_not_idle");
+    }
+    let e = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "bed", "target_c": 60}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "printer_not_idle");
+    assert!(client.quiet(200).await, "nothing sent while printing");
+
+    // Paused: allowed again (Heat / move needs idle or paused).
+    paused(&t, &mut client, &printer, &job, PauseReason::Command).await;
+    fleet::set_temperature(
+        &t.app,
+        &t.tray(),
+        &printer,
+        heat(ManualHeater::Nozzle, 200.0),
+    )
+    .await
+    .unwrap();
+    client.command_of("printer.set_temperature").await;
+}
+
+// --- Home ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn home_needs_idle_or_paused() {
+    let t = T::new().await;
+    let (printer, mut client, job) = printing(&t, ender3()).await;
+    let phone = t.phone().await.0;
+
+    // Printing: refused, nothing sent.
+    let e = fleet::home(&t.app, &phone, &printer, home_all())
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "printer_not_idle");
+    assert!(client.quiet(200).await);
+
+    // Paused: allowed.
+    paused(&t, &mut client, &printer, &job, PauseReason::Command).await;
+    let sent = fleet::home(&t.app, &phone, &printer, home_all())
+        .await
+        .unwrap();
+    assert_eq!(
+        sent,
+        SentCommand::Home {
+            axes: vec![Axis::X, Axis::Y, Axis::Z]
+        }
+    );
+    let c = client.command_of("printer.home").await;
+    assert!(
+        matches!(c.body(), CommandBody::PrinterHome(h) if h.axes == [Axis::X, Axis::Y, Axis::Z])
+    );
+    assert!(c.expires_at() > c.ts() && c.lifetime_secs() <= 600);
+
+    // Idle: allowed; one axis is enough.
+    jobs::cancel(&t.app, &t.tray(), &job).await.unwrap();
+    client.command_of("job.cancel").await;
+    client.state(&printer, PrinterState::Idle, None).await;
+    shadow(&t, &printer, |s| *s == PrinterState::Idle).await;
+    fleet::home(
+        &t.app,
+        &t.tray(),
+        &printer,
+        HomeRequest {
+            axes: vec![Axis::Z],
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(client.command_of("printer.home").await.body(), CommandBody::PrinterHome(h) if h.axes == [Axis::Z])
+    );
+
+    // Busy, offline or in error: refused.
+    for state in [
+        PrinterState::Busy,
+        PrinterState::Offline,
+        PrinterState::Error {
+            code: "E1".into(),
+            message: "thermal runaway".into(),
+        },
+    ] {
+        client.state(&printer, state.clone(), None).await;
+        shadow(&t, &printer, |s| *s == state).await;
+        let e = fleet::home(&t.app, &t.tray(), &printer, home_all())
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "printer_not_idle", "{state:?}");
+    }
+    // No axes, or an axis twice: a bad request.
+    for axes in [vec![], vec![Axis::X, Axis::X]] {
+        let e = fleet::home(&t.app, &t.tray(), &printer, HomeRequest { axes })
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "bad_request");
+    }
+    assert!(client.quiet(200).await);
+    assert_eq!(t.activity("printer.home").await.len(), 2);
+}
+
+#[tokio::test]
+async fn heat_and_move_off_in_allowed_remote_actions_refused() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t
+        .setup(ender3_with(
+            "safety.allowed_remote_actions",
+            json!(["start", "resume", "camera"]),
+        ))
+        .await;
+    let agent = t.assistant().await;
+    for who in [t.tray(), t.phone().await.0, agent.clone()] {
+        let e = fleet::set_temperature(&t.app, &who, &printer, heat(ManualHeater::Bed, 60.0))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "action_not_allowed");
+        assert!(e.to_string().contains("heat"), "{e}");
+        let e = fleet::home(&t.app, &who, &printer, home_all())
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "action_not_allowed");
+        assert!(e.to_string().contains("move"), "{e}");
+    }
+    for (tool, input) in [
+        (
+            "set_temperature",
+            json!({"printer_id": printer, "heater": "bed", "target_c": 60}),
+        ),
+        ("home", json!({"printer_id": printer, "axes": ["x", "y"]})),
+    ] {
+        let e = crate::tools::call(&t.app, &agent_id(&agent), tool, input)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "action_not_allowed", "{tool}");
+    }
+    assert!(client.quiet(200).await, "nothing sent");
+
+    // Heat allowed again, move still off.
+    t.set_printer_layer(
+        &printer,
+        ender3_with("safety.allowed_remote_actions", json!(["start", "heat"])),
+    )
+    .await;
+    fleet::set_temperature(&t.app, &t.tray(), &printer, heat(ManualHeater::Bed, 60.0))
+        .await
+        .unwrap();
+    client.command_of("printer.set_temperature").await;
+    let e = fleet::home(&t.app, &t.tray(), &printer, home_all())
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "action_not_allowed");
+}
+
+// --- Agents ------------------------------------------------------------------------
+
+#[tokio::test]
+async fn agent_fault_resume_needs_human() {
+    let t = T::new().await;
+    let (printer, mut client, job) = printing(&t, ender3()).await;
+    let agent = agent_id(&t.assistant().await);
+    let other = t.mcp_agent("Claude Desktop").await.agent_id;
+    for reason in [PauseReason::Runout, PauseReason::Panel] {
+        paused(&t, &mut client, &printer, &job, reason).await;
+        for a in [&agent, &other] {
+            let e = crate::tools::call(&t.app, a, "resume_job", json!({"job_id": job}))
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "needs_human", "{reason:?}");
+            assert!(client.quiet(100).await, "nothing sent for the agent");
+        }
+        // A person resumes it, with a human token.
+        jobs::resume(&t.app, &t.tray(), &job).await.unwrap();
+        let resume = client.command_of("job.resume").await;
+        assert!(token_of(&resume).is_some());
+        client.ack(&resume, AckStatus::Accepted).await;
+        client
+            .state(&printer, PrinterState::Printing, Some(&job))
+            .await;
+        t.wait(&job, JobState::Printing).await;
+        shadow(&t, &printer, |s| *s == PrinterState::Printing).await;
+    }
+
+    // After its own plain pause, the agent may resume, with no token.
+    let out = crate::tools::call(&t.app, &agent, "pause_job", json!({"job_id": job}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["job"]["job_id"], json!(job));
+    let pause = client.command_of("job.pause").await;
+    client.ack(&pause, AckStatus::Accepted).await;
+    paused(&t, &mut client, &printer, &job, PauseReason::Command).await;
+    let out = crate::tools::call(&t.app, &agent, "resume_job", json!({"job_id": job}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["job"]["state"], "paused");
+    assert!(token_of(&client.command_of("job.resume").await).is_none());
+    let pauses = t.activity("job.pause_sent").await;
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].0, "agent");
+}
+
+#[tokio::test]
+async fn kill_switch_refuses_agent_heat_and_home() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let assistant = t.assistant().await;
+    let other = t.mcp_agent("Claude Desktop").await.agent_id;
+    crate::kill_switch::engage(&t.app, &t.tray()).await.unwrap();
+
+    for a in [agent_id(&assistant), other.clone()] {
+        for (tool, input) in [
+            (
+                "set_temperature",
+                json!({"printer_id": printer, "heater": "nozzle", "target_c": 200}),
+            ),
+            (
+                "home",
+                json!({"printer_id": printer, "axes": ["x", "y", "z"]}),
+            ),
+        ] {
+            let e = crate::tools::call(&t.app, &a, tool, input)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code, "suspended_by_kill_switch", "{tool}");
+        }
+    }
+    // The services refuse an agent too, whatever calls them.
+    let assistant = t.assistant().await;
+    let e = fleet::set_temperature(
+        &t.app,
+        &assistant,
+        &printer,
+        heat(ManualHeater::Nozzle, 200.0),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&e), "suspended_by_kill_switch");
+    let e = fleet::home(&t.app, &assistant, &printer, home_all())
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "suspended_by_kill_switch");
+    assert!(client.quiet(200).await, "nothing sent for an agent");
+
+    // A person still can: the kill switch stops agents, not the person's
+    // own controls.
+    fleet::home(&t.app, &t.tray(), &printer, home_all())
+        .await
+        .unwrap();
+    client.command_of("printer.home").await;
+}
+
+// --- The routes ---------------------------------------------------------------------
+
+/// The HTTP routes take a person; an agent's token gets `403 human_only`
+/// and uses the tools instead.
+#[tokio::test]
+async fn control_routes_for_a_person_only() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let mut app = t.app.clone();
+    let phones = Arc::new(crate::pairing::Phones::new(
+        t.app.secrets.clone(),
+        t.app.clock.clone(),
+        Arc::new(crate::listen::conns::Connections::default()),
+    ));
+    let (creds, tray) = crate::auth::Credentials::with_tray(phones, t.app.secrets.clone());
+    app.verifier = Arc::new(crate::auth::ListenerVerifier::new(
+        crate::listen::Side::Loopback,
+        Arc::new(creds),
+    ));
+    let router: Router =
+        crate::http::router(app).layer(MockConnectInfo(LOOPBACK.parse::<SocketAddr>().unwrap()));
+    let call = |path: &str, token: &str, body: Option<Value>| {
+        let router = router.clone();
+        let path = path.to_owned();
+        let token = token.to_owned();
+        async move {
+            // Through the real Device Hub: no transaction is held while the
+            // hub writes the command, so the answer never waits on the
+            // database's busy timeout.
+            let started = std::time::Instant::now();
+            let out =
+                crate::listen::testing::call(&router, Method::POST, &path, Some(&token), body)
+                    .await;
+            assert!(
+                started.elapsed() < std::time::Duration::from_millis(500),
+                "{path} took {:?}",
+                started.elapsed()
+            );
+            out
+        }
+    };
+
+    let temp = format!("/v1/printers/{printer}/temperature");
+    let home = format!("/v1/printers/{printer}/home");
+    let (status, res) = call(
+        &temp,
+        tray.expose(),
+        Some(json!({"heater": "bed", "target_c": 60})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{res}");
+    assert_eq!(
+        res,
+        json!({"sent": {"type": "printer.set_temperature", "heater": "bed", "index": 0, "target_c": 60.0}})
+    );
+    client.command_of("printer.set_temperature").await;
+    let (status, res) = call(&home, tray.expose(), Some(json!({"axes": ["x", "y"]}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{res}");
+    assert_eq!(
+        res,
+        json!({"sent": {"type": "printer.home", "axes": ["x", "y"]}})
+    );
+    client.command_of("printer.home").await;
+
+    // A refusal is the policy's code and message.
+    let (status, res) = call(
+        &temp,
+        tray.expose(),
+        Some(json!({"heater": "nozzle", "target_c": 999})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+    assert_eq!(res["error"]["code"], "over_cap");
+    // A body that does not fit.
+    for body in [
+        json!({"heater": "chamber", "target_c": 40}),
+        json!({"heater": "bed"}),
+        json!({"heater": "bed", "target_c": 60, "access_code": "x"}),
+    ] {
+        let (status, res) = call(&temp, tray.expose(), Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{res}");
+    }
+    let (status, _) = call(&home, tray.expose(), Some(json!({"axes": []}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Pause: a job not printing is a conflict.
+    let job = t.queue(&t.tray(), &printer, PLA).await.job_id;
+    let (status, res) = call(&format!("/v1/jobs/{job}/pause"), tray.expose(), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{res}");
+    assert_eq!(res["error"]["code"], "job_not_printing");
+
+    // An agent's token: human_only on every control route, nothing sent.
+    let (status, res) = crate::listen::testing::call(
+        &router,
+        Method::POST,
+        "/v1/grants",
+        Some(tray.expose()),
+        Some(json!({"name": "Claude Desktop", "scopes": ["view", "control"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    let agent = res["token"].as_str().unwrap().to_owned();
+    for (path, body) in [
+        (temp.clone(), Some(json!({"heater": "bed", "target_c": 60}))),
+        (home.clone(), Some(json!({"axes": ["z"]}))),
+        (format!("/v1/jobs/{job}/pause"), None),
+    ] {
+        let (status, res) = call(&path, &agent, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {res}");
+        assert_eq!(res["error"]["code"], "human_only");
+    }
+    assert!(client.quiet(200).await);
+}
