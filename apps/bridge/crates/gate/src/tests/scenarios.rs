@@ -85,6 +85,39 @@ fn standing_token_file_temps_over_token_limits_rejected() {
     }
 }
 
+/// Rule 10: the bridge's own auto-approve limits from the last config.sync
+/// (here 220/80) apply too, so a token minted with looser limits (230/90) is
+/// still caught.
+#[test]
+fn standing_token_file_temps_over_synced_auto_approve_limits_rejected() {
+    for (file, ok) in [
+        ("M104 S220\nM140 S80\nG28\n", true),
+        ("M104 S225\nG28\n", false),
+        ("M140 S85\nG28\n", false),
+        ("M109 R221\n", false),
+        ("M190 S81\n", false),
+    ] {
+        let mut w = World::new();
+        let mut gate = World::gate();
+        w.enable_auto_approve();
+        w.set_printer(|p| {
+            p.auto_approve.max_nozzle_c = Some(220);
+            p.auto_approve.max_bed_c = Some(80);
+        });
+        w.set_file(file);
+        let cmd = w.standing_start();
+        let v = w.check(&mut gate, &cmd);
+        if ok {
+            assert_accepted(&v);
+        } else {
+            assert_rejected(&v, Rule::GcodeScan, RejectReason::GcodeScan);
+            // A human token is held to the caps only.
+            let cmd = w.start();
+            assert_accepted(&w.check(&mut gate, &cmd));
+        }
+    }
+}
+
 /// S8: after a runout pause, `job.resume` with a standing token, or none, is
 /// rejected; with a human token it passes.
 #[test]

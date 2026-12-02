@@ -1354,6 +1354,21 @@ mod rule10_scan {
     }
 
     #[test]
+    fn synced_auto_approve_limits_resolve_through_the_caps() {
+        use crate::gate::synced_auto_approve_limits;
+        let mut p = World::new().printer;
+        // `null` stands for the cap (250/100).
+        assert_eq!(synced_auto_approve_limits(&p), Some((250, 100)));
+        p.auto_approve.max_nozzle_c = Some(220);
+        p.auto_approve.max_bed_c = Some(120);
+        assert_eq!(synced_auto_approve_limits(&p), Some((220, 100)));
+        // A cap unknown: the limits are unknown, and the start is refused.
+        p.safety.max_bed_c = None;
+        p.machine.max_bed_c = None;
+        assert_eq!(synced_auto_approve_limits(&p), None);
+    }
+
+    #[test]
     fn standing_token_file_temps_within_token_limits_pass() {
         let mut w = World::new();
         let mut gate = World::gate();

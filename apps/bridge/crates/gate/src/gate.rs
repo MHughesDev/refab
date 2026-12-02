@@ -507,6 +507,19 @@ fn rule9_caps(cmd: &Command, settings: Option<PrinterSettings<'_>>) -> RuleResul
     }
 }
 
+/// The printer's synced auto-approve temperature limits (nozzle, bed): each
+/// `null` limit stands for its cap, and each limit is clamped to its cap.
+/// `None` when a cap is unknown.
+pub(crate) fn synced_auto_approve_limits(printer: &ResolvedPrinter) -> Option<(u16, u16)> {
+    let nozzle_cap = printer.nozzle_cap_c()?;
+    let bed_cap = printer.bed_cap_c()?;
+    let a = &printer.auto_approve;
+    Some((
+        a.max_nozzle_c.map_or(nozzle_cap, |v| v.min(nozzle_cap)),
+        a.max_bed_c.map_or(bed_cap, |v| v.min(bed_cap)),
+    ))
+}
+
 /// Rule 10 (`job.start`): scan the cached job file.
 fn rule10_scan(
     cmd: &Command,
@@ -529,8 +542,13 @@ fn rule10_scan(
         ..
     }) = token
     {
-        limits.nozzle_c = limits.nozzle_c.map(|c| c.min(token_limits.max_nozzle_c));
-        limits.bed_c = limits.bed_c.map(|c| c.min(token_limits.max_bed_c));
+        // The bridge's own auto-approve limits, from the last config.sync, so
+        // a token minted with looser limits is still caught.
+        let (nozzle, bed) = synced_auto_approve_limits(printer).ok_or_else(|| {
+            scan_fail("the printer's auto-approve temperature limits are unknown".into())
+        })?;
+        limits.nozzle_c = Some(nozzle.min(token_limits.max_nozzle_c));
+        limits.bed_c = Some(bed.min(token_limits.max_bed_c));
     }
     let policy = ScanPolicy {
         limits,
