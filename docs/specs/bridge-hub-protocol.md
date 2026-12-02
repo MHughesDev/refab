@@ -7,6 +7,39 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 2. User enters the code in the bridge. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the cloud's **approval-token public key set** (ADR-0015), which it pins. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
 3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`.
 4. Revoking the device in the app closes the session and invalidates the credential.
+5. In local server mode (ADR-0027) the hub is the server the bridge supervises on the same PC. Pairing and every message are the same, over a loopback address (`127.0.0.1`), and the bridge pins that server's token keys. Plain `ws://` and `http://` are allowed only to a loopback address.
+
+### Requests
+Every request is made by the bridge (outbound only), to the API base URL `https://<api>`, with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address (tests and local development).
+
+| Step | Request | Answer (`200`) |
+|---|---|---|
+| Pair | `POST /devices/pair` `{code, public_key, name?}` | `{device_id, token_keys}` |
+| Challenge | `POST /devices/challenge` `{device_id}` | `{challenge}` |
+| Session | `POST /devices/session` `{device_id, challenge, signature}` | `{session_token}` |
+| Connect | `GET /hub`, WebSocket upgrade with header `Authorization: Bearer <session_token>` | `101`, then the messages below |
+
+| Field | Type | Rule |
+|---|---|---|
+| `code` | secret string | The pairing code: 8 Crockford base-32 characters (`0`–`9`, `A`–`Z` without `I`, `L`, `O`, `U`), upper case. Valid 10 minutes, single use. The bridge upper-cases what the user typed and drops spaces and hyphens before sending. Redacted in every log. |
+| `public_key` | string | The device's Ed25519 public key, 64 lower-case hex characters. |
+| `name` | string, optional | The PC's name as shown in the app, 1–64 characters. |
+| `device_id` | entity ID `dev_…` | The paired device. |
+| `token_keys` | key set | The approval-token key set ("Approval token", "Key set"). The bridge pins it with its device key and device ID. It refuses an empty set, a duplicate `kid` or an invalid key, and then stores nothing. |
+| `challenge` | string | 32 random bytes as 64 lower-case hex characters. Single use, valid 60 s, bound to the `device_id` that asked for it. |
+| `signature` | string | Ed25519 signature, 128 lower-case hex characters, over `str("refab.device_auth.v0") ‖ str(device_id) ‖ str(challenge)` (`str` as in "Canonical encoding"). The hub verifies it strictly against the paired public key. |
+| `session_token` | secret string | Single use, valid 60 s, good for one WebSocket upgrade. The hub binds that connection to the device's `account_id` and `device_id`. Redacted in every log. |
+
+A refused request is answered `4xx` with `{error, message?}`. An upgrade with a missing, used or expired session token is refused `401`. `error` is one of:
+
+| `error` | When | The bridge |
+|---|---|---|
+| `malformed` | The body did not parse | Pairing fails; a connect is retried with backoff |
+| `invalid_code` | The pairing code is unknown, expired or used (not told apart) | Asks the user for a new code |
+| `rate_limited` | Too many attempts | Pairing fails; a connect is retried with backoff |
+| `revoked` | The device is unknown or was revoked | Stops reconnecting and asks the user to pair again |
+| `challenge_invalid` | The challenge is unknown, expired, used or for another device | Retries with backoff and a new challenge |
+| `bad_signature` | The signature does not verify | Retries with backoff and a new challenge |
 
 ## Envelope
 ```json
@@ -36,17 +69,19 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 ## Delivery rules (ADR-0003)
 - **Commands** (cloud → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
   1. rejects if expired → `ack {status: "expired"}`, or if its lifetime exceeds the bound → `ack {status: "rejected", reason: "lifetime_too_long"}`;
-  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge rejects every command with `ts` before its own start time;
+  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge acks `duplicate` for every command with `ts` before its own start time, and for any command it cannot record, except stop-direction commands that have not expired (safety policy, gate rule 2). The cloud treats a `duplicate` ack as "not run": the command is never re-sent, and a job that still needs it gets a fresh command after the policy is re-checked;
   3. runs the local safety gate (`docs/specs/safety-policy.md`) → `ack {status: "rejected", reason}` on failure;
   4. otherwise executes → `ack {status: "accepted"}`, then `result {status: "ok" | "error"}`.
 - The cloud **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
 - **Events** (bridge → cloud) are at-least-once with IDs; the cloud deduplicates.
 
 ## Connection lifecycle
-- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state). The cloud replaces its shadow copy (ADR-0004).
-- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
-- Reconnect with exponential backoff (1 s → 60 s, jittered).
-- Telemetry while disconnected is buffered (bounded) and flushed on reconnect; only the latest state per printer is kept if the buffer fills.
+- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The cloud replaces its shadow copy (ADR-0004).
+- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
+- Clock offset = `server_time` − the midpoint of the `ping`'s send and the `pong`'s arrival on the bridge's clock, in whole seconds. The bridge anchors it to its monotonic clock, so a change of the PC clock after the measurement shows at once. It stays known across reconnects; it is unknown until the first `pong`.
+- Reconnect with exponential backoff (1 s → 60 s, jittered): retry `n` (from 0) waits a random time between `d/2` and `d`, where `d = min(60 s, 2ⁿ s)`, and never less than 1 s. The count resets once a connection has received a `pong`.
+- Commands are never queued: each is handed to the local gate as it arrives, and its ack is sent back. A command not yet read when a connection drops is lost; the cloud never re-sends it.
+- Events, telemetry and acks the bridge cannot send at once (while disconnected) are buffered (bounded) and flushed on reconnect, after the snapshot, oldest first, each with its original `ts`. They are history: one older than the snapshot does not replace the snapshot's state. If the buffer fills, only the latest state per printer is kept: `printer.state`, `printer.telemetry`, `printer.local_settings` and `job.progress` collapse to the newest per printer and type; if it is still full, the oldest `log`, then the oldest message, is dropped.
 
 ## Message types (v0)
 | Direction | Type | Purpose |

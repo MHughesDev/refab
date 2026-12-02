@@ -23,6 +23,37 @@ class AgentId(RootModel[str]):
     """
 
 
+class AuthErrorCode(StrEnum):
+    """
+    Why a pairing or auth request was refused.
+    """
+
+    malformed = 'malformed'
+    """
+    The body did not parse.
+    """
+    invalid_code = 'invalid_code'
+    """
+    The pairing code is unknown, expired or used (not told apart).
+    """
+    rate_limited = 'rate_limited'
+    """
+    Too many attempts.
+    """
+    revoked = 'revoked'
+    """
+    The device is unknown or was revoked: pair again.
+    """
+    challenge_invalid = 'challenge_invalid'
+    """
+    The challenge is unknown, expired, used or for another device.
+    """
+    bad_signature = 'bad_signature'
+    """
+    The signature does not verify.
+    """
+
+
 class AutoApproveLimits(BaseModel):
     """
     The auto-approve limits that applied to a `standing` approval.
@@ -69,6 +100,24 @@ class Axis(StrEnum):
     """
 
 
+class Challenge(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    """
+    A hub challenge: 32 random bytes as 64 lower-case hex characters.
+    """
+
+
+class ChallengeResponse(BaseModel):
+    """
+    `POST /devices/challenge` answer.
+    """
+
+    challenge: Challenge
+    """
+    Single use, valid 60 s.
+    """
+
+
 class ConnectionUsb(BaseModel):
     """
     USB serial.
@@ -112,6 +161,20 @@ class DeviceId(RootModel[str]):
     root: Annotated[str, Field(pattern='^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$')]
     """
     ID of a paired bridge device: "dev_" followed by a ULID.
+    """
+
+
+class DevicePublicKey(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
+    """
+    The device's Ed25519 public key, 64 lower-case hex characters.
+    """
+
+
+class DeviceSignature(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[0-9a-f]{128}$')]
+    """
+    Ed25519 signature over the device-auth bytes, 128 lower-case hex characters.
     """
 
 
@@ -305,6 +368,13 @@ class Move(BaseModel):
     z_mm: float | None = None
     """
     Z distance, mm.
+    """
+
+
+class PairingCode(RootModel[SecretStr]):
+    root: SecretStr
+    """
+    Pairing code: 8 upper-case Crockford base-32 characters. A secret; never log it.
     """
 
 
@@ -561,6 +631,36 @@ class Secret(RootModel[SecretStr]):
     root: SecretStr
     """
     A secret (printer access code or presigned URL). Never log it.
+    """
+
+
+class SessionRequest(BaseModel):
+    """
+    `POST /devices/session` request.
+    """
+
+    challenge: Challenge
+    """
+    The challenge it was given.
+    """
+    device_id: DeviceId
+    """
+    The device.
+    """
+    signature: DeviceSignature
+    """
+    Its signature over [`device_auth_message`].
+    """
+
+
+class SessionResponse(BaseModel):
+    """
+    `POST /devices/session` answer.
+    """
+
+    session_token: Secret
+    """
+    Single use, valid 60 s, for one `/hub` upgrade. A secret.
     """
 
 
@@ -831,6 +931,21 @@ class Approval(RootModel[ApprovalHuman | ApprovalStanding]):
     """
 
 
+class AuthErrorBody(BaseModel):
+    """
+    The body of a `4xx` answer to a pairing or auth request.
+    """
+
+    error: AuthErrorCode
+    """
+    What went wrong.
+    """
+    message: str | None = None
+    """
+    Human-readable detail. Never holds a secret.
+    """
+
+
 class BedClearConfirmed(BaseModel):
     """
     A person confirmed, for this print, that the bed is clear.
@@ -1066,6 +1181,17 @@ class CameraStreamStart(BaseModel):
     max_duration_s: Annotated[int, Field(ge=0)]
     """
     The bridge stops the stream after this many seconds.
+    """
+
+
+class ChallengeRequest(BaseModel):
+    """
+    `POST /devices/challenge` request.
+    """
+
+    device_id: DeviceId
+    """
+    The device asking.
     """
 
 
@@ -1525,6 +1651,40 @@ class Log(BaseModel):
     target: str | None = None
     """
     Component that logged it.
+    """
+
+
+class PairRequest(BaseModel):
+    """
+    `POST /devices/pair` request.
+    """
+
+    code: PairingCode
+    """
+    The pairing code the user typed.
+    """
+    name: Annotated[str | None, Field(max_length=64, min_length=1)] = None
+    """
+    The PC's name as shown in the app, 1 to 64 characters.
+    """
+    public_key: DevicePublicKey
+    """
+    The device's new public key.
+    """
+
+
+class PairResponse(BaseModel):
+    """
+    `POST /devices/pair` answer.
+    """
+
+    device_id: DeviceId
+    """
+    The paired device.
+    """
+    token_keys: TokenKeySet
+    """
+    The approval-token key set to pin.
     """
 
 
@@ -2307,10 +2467,32 @@ class HubMessage(RootModel[PongMessage | Command]):
 
 
 class RefabProtocol(
-    RootModel[BridgeMessage | HubMessage | ApprovalToken | TokenKeySet]
+    RootModel[
+        BridgeMessage
+        | HubMessage
+        | ApprovalToken
+        | TokenKeySet
+        | PairRequest
+        | PairResponse
+        | ChallengeRequest
+        | ChallengeResponse
+        | SessionRequest
+        | SessionResponse
+        | AuthErrorBody
+    ]
 ):
     root: Annotated[
-        BridgeMessage | HubMessage | ApprovalToken | TokenKeySet,
+        BridgeMessage
+        | HubMessage
+        | ApprovalToken
+        | TokenKeySet
+        | PairRequest
+        | PairResponse
+        | ChallengeRequest
+        | ChallengeResponse
+        | SessionRequest
+        | SessionResponse
+        | AuthErrorBody,
         Field(title='RefabProtocol'),
     ]
     """

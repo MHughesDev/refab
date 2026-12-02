@@ -1,7 +1,7 @@
 # Shared database with per-account isolation
 
 ## Status
-Accepted (2026-12-02)
+Superseded by ADR-0028 (2026-12-02: local only, no cloud, no accounts). Was: Accepted (2026-12-02)
 
 ## Context and Problem Statement
 Customer data must be separated.

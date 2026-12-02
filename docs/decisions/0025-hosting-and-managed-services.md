@@ -1,7 +1,7 @@
 # Hosting and managed services for v1
 
 ## Status
-Proposed (2026-12-02). Becomes Accepted when the owner has created the accounts (docs/plan/owner-setup.md).
+Superseded by ADR-0028 (2026-12-02: local only, no cloud, no accounts). Was: Proposed (2026-12-02). Becomes Accepted when the owner has created the accounts (docs/plan/owner-setup.md).
 
 ## Context and Problem Statement
 ADR-0008 and the deployment table name candidates but no choice. M0 needs a host for one Rust service with long-lived bridge WebSockets, managed Postgres with row-level security, S3-compatible object storage with presigned URLs, a secrets manager, and an identity provider that supports OAuth 2.1 for MCP connectors and a React Native app.

@@ -78,7 +78,7 @@
    "id": "M1-01",
    "title": "Bridge local safety gate (layer 2)",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-01-bridge-local-safety-gate-layer-2.md",
    "depends": [
     "M0-03",
@@ -152,7 +152,7 @@
    "id": "M1-04",
    "title": "Bridge cloud link",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-04-bridge-cloud-link.md",
    "depends": [
     "M0-03"
@@ -247,7 +247,7 @@
    "id": "M1-09",
    "title": "Cloud policy engine (layer 1)",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-09-cloud-policy-engine-layer-1.md",
    "depends": [
     "M0-03",
@@ -385,6 +385,79 @@
     "app-a2ui",
     "app-cards"
    ]
+  },
+  {
+   "id": "ML-01",
+   "title": "Local server host in the bridge",
+   "milestone": "ML",
+   "status": "planned",
+   "file": "ml-01-local-server-host-in-the-bridge.md",
+   "depends": [
+    "M1-05",
+    "M1-06",
+    "M1-07"
+   ],
+   "parts": [
+    "local-mode",
+    "lm-host",
+    "lm-postgres",
+    "lm-secrets"
+   ]
+  },
+  {
+   "id": "ML-02",
+   "title": "Local identity, LAN listener and QR join",
+   "milestone": "ML",
+   "status": "planned",
+   "file": "ml-02-local-identity-lan-listener-and-qr.md",
+   "depends": [
+    "M1-07",
+    "M1-13"
+   ],
+   "parts": [
+    "lm-identity",
+    "lm-lan"
+   ]
+  },
+  {
+   "id": "ML-03",
+   "title": "App: connect to the cloud or a local server",
+   "milestone": "ML",
+   "status": "planned",
+   "file": "ml-03-app-connect-to-the-cloud-or.md",
+   "depends": [
+    "M1-11",
+    "ML-02"
+   ],
+   "parts": []
+  },
+  {
+   "id": "ML-04",
+   "title": "Slicing with the slicer the user installed",
+   "milestone": "ML",
+   "status": "planned",
+   "file": "ml-04-slicing-with-the-slicer-the-user.md",
+   "depends": [
+    "M1-10"
+   ],
+   "parts": [
+    "lm-slicer"
+   ]
+  },
+  {
+   "id": "ML-05",
+   "title": "Local mode end to end and exit",
+   "milestone": "ML",
+   "status": "planned",
+   "file": "ml-05-local-mode-end-to-end-and.md",
+   "depends": [
+    "ML-01",
+    "ML-02",
+    "ML-03",
+    "ML-04",
+    "M1-12"
+   ],
+   "parts": []
   }
  ]
 }

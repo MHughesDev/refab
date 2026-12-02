@@ -7,6 +7,10 @@ use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Value, json};
 
 use crate::envelope::{BridgeMessage, HubMessage};
+use crate::pairing::{
+    AuthErrorBody, ChallengeRequest, ChallengeResponse, PairRequest, PairResponse, SessionRequest,
+    SessionResponse,
+};
 use crate::token::{ApprovalToken, TokenKeySet};
 
 /// The draft-07 generator every export uses.
@@ -29,8 +33,10 @@ pub fn schema_files() -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// One schema holding every definition; its root is any of the four
-/// top-level types. The code generators read this file.
+/// One schema holding every definition; its root is any of the top-level
+/// types: the four socket and token types, then the pairing and
+/// device-auth request and answer bodies (HTTP). The code generators read
+/// this file.
 pub fn bundle() -> Value {
     let mut generator = generator();
     let roots = [
@@ -38,6 +44,13 @@ pub fn bundle() -> Value {
         generator.subschema_for::<HubMessage>().to_value(),
         generator.subschema_for::<ApprovalToken>().to_value(),
         generator.subschema_for::<TokenKeySet>().to_value(),
+        generator.subschema_for::<PairRequest>().to_value(),
+        generator.subschema_for::<PairResponse>().to_value(),
+        generator.subschema_for::<ChallengeRequest>().to_value(),
+        generator.subschema_for::<ChallengeResponse>().to_value(),
+        generator.subschema_for::<SessionRequest>().to_value(),
+        generator.subschema_for::<SessionResponse>().to_value(),
+        generator.subschema_for::<AuthErrorBody>().to_value(),
     ];
     let definitions = generator.take_definitions(true);
     json!({

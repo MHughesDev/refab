@@ -43,7 +43,8 @@ The product is sold as a **subscription**. This doc records which licenses are s
 | fast-simplification | Decimation | MIT (verify) | Cloud | OK |
 | COLMAP | Photogrammetry (later) | BSD, but some bundled parts are GPL/AGPL depending on build options | Cloud only | Build without the copyleft parts, or treat as AGPL-tool rules |
 | OpenMVS | Dense mesh (later) | **AGPL** | Cloud only | AGPL rules: unmodified CLI, separate process, source link |
-| OrcaSlicer | Slicing | **AGPL-3.0** (same family as PrusaSlicer, which is AGPL-3.0) | Cloud only | AGPL rules. Profiles are data; check their license before redistributing. |
+| OrcaSlicer | Slicing | **AGPL-3.0** (same family as PrusaSlicer, which is AGPL-3.0) | Cloud; in local mode only the user's own install | AGPL rules. Profiles are data; check their license before redistributing. In local server mode (ADR-0027) Refab calls a slicer the user installed themselves, unmodified, through its command line, and never bundles or downloads it for them. |
+| PostgreSQL | Local server mode database (ADR-0027) | PostgreSQL License (permissive) | Bundled in the Windows installer | Allowed. Check every library bundled with the Windows binaries against this policy before shipping. |
 | OctoPrint, Moonraker, PrusaLink, Bambu firmware | Printers we talk to | Various | Not bundled | We only call their network APIs: no license obligation. Don't bundle their code. |
 | Kiln, Obico | Reference only | AGPL | — | **Do not copy code.** Study behavior and docs only. |
 | cadrille, CADReasoner (scan-to-CAD models) | Possible helpers | Unknown | Cloud | **Check code and model-weight licenses before use**; research weights are often non-commercial. |

@@ -1,6 +1,6 @@
 # M1-09 · Cloud policy engine (layer 1)
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
 
 ## Goal
 The pure policy crate: given an actor, an action, a printer and the resolved settings at `now`, decide allow, needs_human(reason) or refuse(reason), running the checks in the spec order, including the approval mode. Used by every tool call and every human action.

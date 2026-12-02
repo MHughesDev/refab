@@ -15,6 +15,7 @@ pub mod commands;
 pub mod envelope;
 pub mod events;
 pub mod ids;
+pub mod pairing;
 pub mod schema;
 pub mod secret;
 pub mod time;
@@ -34,6 +35,11 @@ pub use envelope::{
 pub use ids::{
     AccountId, AgentId, DeviceId, DriverName, FormatError, GcodeLine, JobId, KeyId, MessageId,
     PrinterId, Sha256Hex, TokenId, UserId,
+};
+pub use pairing::{
+    AuthErrorBody, AuthErrorCode, Challenge, ChallengeRequest, ChallengeResponse, DeviceAuthError,
+    DevicePublicKey, DeviceSignature, PairRequest, PairResponse, PairingCode, SessionRequest,
+    SessionResponse, device_auth_message,
 };
 pub use secret::Secret;
 pub use time::Timestamp;

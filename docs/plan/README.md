@@ -16,9 +16,10 @@ A package starts when every package it depends on is merged. Packages in the sam
 | 4 | [M1-01](m1-01-bridge-local-safety-gate-layer-2.md) Bridge local safety gate (layer 2), [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md) API foundation: accounts, fleet, settings, files, tenancy, [M1-09](m1-09-cloud-policy-engine-layer-1.md) Cloud policy engine (layer 1) |
 | 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake, [M1-08](m1-08-device-hub.md) Device Hub, [M1-11](m1-11-android-app-assistant-chat-human-only.md) Android app: Assistant chat, human-only cards, status strip |
 | 6 | [M1-06](m1-06-bridge-tray-ui-tauri.md) Bridge tray UI (Tauri), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications |
-| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools |
-| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) |
-| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria |
+| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools, [ML-01](ml-01-local-server-host-in-the-bridge.md) Local server host in the bridge, [ML-04](ml-04-slicing-with-the-slicer-the-user.md) Slicing with the slicer the user installed |
+| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API), [ML-02](ml-02-local-identity-lan-listener-and-qr.md) Local identity, LAN listener and QR join |
+| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria, [ML-03](ml-03-app-connect-to-the-cloud-or.md) App: connect to the cloud or a local server |
+| 10 | [ML-05](ml-05-local-mode-end-to-end-and.md) Local mode end to end and exit (ADR-0027) |
 
 Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, cloud link → bridge core → tray. In the cloud: protocol → config schema → API foundation, policy → Device Hub → jobs and approvals → tool layer → Assistant. The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
 
@@ -52,6 +53,9 @@ Clarifications the orchestrator made while reviewing packages. They read accepte
 - **Licences, npm** (M0-02 review): the npm check covers dev dependencies too. Packages that end up in a shipped app (the Android bundle, the tray UI) must be on the permissive allow-list. A dev-only tool that is never shipped may also be 0BSD, BlueOak-1.0.0, Python-2.0 or CC-BY-4.0 (data, such as caniuse-lite); never GPL, LGPL or AGPL. The package that first needs this adds a dev-only allow-list to the checker and shows which packages use it.
 - **The architecture page in CI** (M0-02): `just page-check` fails when `RefabArchitecture.html` is not the build of its sources, so every change to `arch.json` is committed with the rebuilt page.
 - **M1-06** may add its `apps/bridge/src-tauri` member line to the root `Cargo.toml`.
+- **Secrets and library logging** (M1-04 review): tungstenite logs whole frames and the upgrade request (with the session token) at TRACE, and `printer.add` frames carry access codes. The `log` crate is built with `max_level_debug`, which removes TRACE records at compile time for every binary in the workspace; keep it. Any log filter added later (tray app, cloud) must also keep network libraries (tungstenite, hyper, reqwest, rustls) at DEBUG or below, and every crate that handles a secret keeps a test that captures TRACE output and searches it for the secret.
+- **Panel pauses** (M0-03, M1-03 reviews): a pause the printer starts itself is `PauseReason::Panel`, a fault. Only a pause the bridge core commanded is `command`; the core maps every other driver pause to a fault reason (M1-05).
+- **Cancel and Stop are human-only for the person, not forbidden to agents** (M1-15 review): see safety-policy.md "Human-only actions".
 
 ## Owner actions
 What only the owner can do (accounts, money, hardware) is in [owner-setup.md](owner-setup.md).
