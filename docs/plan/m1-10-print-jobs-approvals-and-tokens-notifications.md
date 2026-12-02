@@ -1,6 +1,6 @@
 # M1-10 · Print jobs, approvals and tokens, notifications
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-08](m1-08-device-hub.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-08](m1-08-device-hub.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
 
 ## Goal
 The print-job state machine for an uploaded G-code file, approval requests and decisions, the bed-clear request at start time, human token minting (and the human token for a fault resume), retry with a fresh command after a retryable rejection, the kill switch, notifications (in the app while it is open, and Windows notifications on the PC; no push), and the wiring to the hub dispatcher.

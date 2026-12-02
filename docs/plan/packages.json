@@ -267,7 +267,7 @@
    "id": "M1-10",
    "title": "Print jobs, approvals and tokens, notifications",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-10-print-jobs-approvals-and-tokens-notifications.md",
    "depends": [
     "M1-07",

@@ -115,7 +115,7 @@
    "name": "Approval Card",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "p",
+   "state": "b",
    "text": "Approve or Deny a start, with printer, preview, duration, material and temperatures read from the API. Under always_ask, it asks \"Is the bed clear?\" when the printer is free.",
    "specs": [
     "specs/safety-policy.md#Human-only actions",
@@ -166,7 +166,7 @@
    "name": "Cancel, Stop and Kill Switch",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "p",
+   "state": "b",
    "text": "Cancel a job, Stop Printer (emergency stop) and the kill switch. Always available, with or without the model.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections",
@@ -217,7 +217,7 @@
    "name": "Notifications in the App",
    "group": "App plumbing",
    "where": "apps/mobile",
-   "state": "p",
+   "state": "b",
    "text": "While the app is open: approvals, bed-clear, faults (\"Paused, filament runout at layer 63\"), done and failed; each opens the chat at the right card. On the PC the same arrive as Windows notifications. No push (ADR-0028).",
    "specs": [
     "specs/configuration.md#Install"
@@ -504,7 +504,7 @@
    "name": "Print Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "p",
+   "state": "b",
    "text": "request_print: returns awaiting_approval with the reason, queued or started, as the policy decides. Needs the print scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -976,7 +976,7 @@
    "name": "Print Job State Machine",
    "group": "Jobs",
    "where": "services/api › jobs",
-   "state": "t",
+   "state": "b",
    "text": "draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear → starting → printing ⇄ paused → completed, failed, cancelled or not_delivered. Every transition is logged with its actor.",
    "specs": [
     "specs/job-lifecycle.md#Print job states",
@@ -995,7 +995,7 @@
    "name": "SQLite Queue",
    "group": "Jobs",
    "where": "services/api › jobs",
-   "state": "t",
+   "state": "b",
    "text": "Print jobs waiting for a printer, and slicing steps, kept in the SQLite database on the PC.",
    "specs": [
     "specs/job-lifecycle.md#Rules"
@@ -1019,7 +1019,7 @@
    "name": "Retries and Timeouts",
    "group": "Jobs",
    "where": "services/api › jobs",
-   "state": "t",
+   "state": "p",
    "text": "Each step (a slice, a delivery) is idempotent and retried with backoff; after N failures it moves to failed with a reason the user can read.",
    "specs": [
     "specs/job-lifecycle.md#Rules"
@@ -1030,7 +1030,7 @@
    "name": "Designs, Jobs and Queue",
    "group": "Application service",
    "where": "services/api › jobs",
-   "state": "t",
+   "state": "p",
    "text": "The design and print-job state machines, the queue and routing. It moves a job forward only when the policy engine, the approvals service and the bridge say so.",
    "specs": [
     "specs/job-lifecycle.md#Job lifecycle (draft v0)",
@@ -1145,7 +1145,7 @@
    "name": "Notifications",
    "group": "Application service",
    "where": "services/api › notifications",
-   "state": "t",
+   "state": "b",
    "text": "Notifications for approvals, bed-clear requests, done, failed and needs attention, by the user's channel settings: in the app while it is open, and as Windows notifications on the PC. No push (ADR-0028).",
    "specs": [
     "specs/configuration.md#Install"
@@ -3171,7 +3171,7 @@
    "name": "Approval Requests",
    "group": "Approvals",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "One request per job that needs the user, with printer, preview, duration, material, cost and, under auto-approve, the limit that failed. Shown in the app, and as a Windows notification on the PC. Cancelled by the kill switch if an agent asked.",
    "specs": [
     "specs/safety-policy.md#Server policy (layer 1)",
@@ -3201,7 +3201,7 @@
    "name": "User Decision",
    "group": "Approvals",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "Approve or Deny, from a person's tap on a human-only card, sent straight to the API.",
    "specs": [
     "specs/safety-policy.md#Server policy (layer 1)"
@@ -3215,7 +3215,7 @@
    "name": "Bed-Clear Confirmation",
    "group": "Approvals",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "Under always_ask, when the job is delivered and the printer is idle, the user is asked whether the bed is clear, if the printer requires it.",
    "specs": [
     "specs/safety-policy.md#Server policy (layer 1)",
@@ -3230,7 +3230,7 @@
    "name": "Token Minting",
    "group": "Approvals",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "Signs the approval token at start time, human or standing, and hands it to the job. Also signs the human token a resume after a fault needs.",
    "specs": [
     "specs/safety-policy.md#Server policy (layer 1)"
@@ -3245,7 +3245,7 @@
    "name": "Signing Keys",
    "group": "Approvals",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "The private key, held with DPAPI on the PC, and the public key set handed to the bridge at pairing and on rotation.",
    "specs": [
     "specs/bridge-hub-protocol.md#Authentication and pairing"
@@ -3259,7 +3259,7 @@
    "name": "Approvals and Approval Tokens",
    "group": "Safety link",
    "where": "services/api › approvals",
-   "state": "t",
+   "state": "b",
    "text": "Joins layer 1 to layer 2. Collects the user's approval and bed-clear confirmation, or applies the standing approval under auto-approve, then signs the token the bridge checks before it starts a print.",
    "specs": [
     "specs/safety-policy.md#Server policy (layer 1)",
@@ -3383,7 +3383,7 @@
    "name": "Kill Switch",
    "group": "Safety stop",
    "where": "services/api › accounts",
-   "state": "t",
+   "state": "b",
    "text": "One switch in the app. Cancels every running job, holds the queue, turns auto-approve off on every printer and clears the acknowledgments, suspends every agent grant except view (the Assistant's too), and writes it to the activity log.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections",
