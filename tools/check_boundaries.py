@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""Check the crate boundaries of ADR-0018 against `cargo metadata`.
+
+    python3 tools/check_boundaries.py              # check the workspace (`just deps`)
+    python3 tools/check_boundaries.py --self-test  # unit tests for every rule
+    python3 tools/check_boundaries.py --metadata FILE  # check a saved `cargo metadata` output
+
+The table below is docs/decisions/0018-crate-layout-and-module-boundaries.md
+("Decision Outcome"), read with the orchestrator's rulings in docs/plan/README.md
+("Rulings during the build"):
+  - refab-bridge-core "may depend on all bridge crates", which includes
+    refab-protocol and refab-config; it is the only crate that names driver crates;
+  - a driver crate depends on refab-driver and nothing else of ours;
+  - refab-gate and refab-policy are pure: no I/O crate anywhere under them.
+The ADR is the contract: change it (by a superseding ADR) before changing this table.
+
+Rules, each reported with its id:
+  B1 unknown-crate     every workspace crate is in the table
+  B2 wrong-path        every crate lives at the path the table gives it
+  B3 edge-not-allowed  every edge between our crates (normal, build or dev) is allowed
+  B4 driver-isolation  driver crates use only refab-driver; only refab-bridge-core uses driver crates
+  B5 apps-services     nothing under apps/ uses a crate under services/, and the reverse
+  B6 pure-crate-io     refab-gate and refab-policy have no I/O crate in their normal or
+                       build dependencies, directly or through any other crate
+
+Standard library only, so it runs with plain `python3` (3.11+).
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+ADR = "docs/decisions/0018-crate-layout-and-module-boundaries.md"
+
+PACKAGES_DIR = "packages"
+BRIDGE_CRATES_DIR = "apps/bridge/crates"
+DRIVERS_DIR = "apps/bridge/crates/drivers"
+DRIVER_TRAIT = "refab-driver"
+DRIVER_PREFIX = "refab-driver-"
+BRIDGE_CORE = "refab-bridge-core"
+
+# Groups the table refers to, resolved against the crates that exist.
+PACKAGES = "<every crate under packages/>"
+BRIDGE = "<every crate under apps/bridge/crates/>"
+
+
+@dataclass(frozen=True)
+class Rule:
+    path: str
+    may_use: frozenset[str] = field(default_factory=frozenset)
+
+
+# ADR-0018 table: crate -> (path, the crates of ours it may depend on).
+TABLE: dict[str, Rule] = {
+    "refab-protocol": Rule("packages/protocol"),
+    "refab-config": Rule("packages/config-schema", frozenset({"refab-protocol"})),
+    "refab-policy": Rule("services/api/crates/policy", frozenset({"refab-protocol", "refab-config"})),
+    "refab-api": Rule("services/api", frozenset({PACKAGES, "refab-policy"})),
+    "refab-gate": Rule("apps/bridge/crates/gate", frozenset({"refab-protocol", "refab-config"})),
+    "refab-driver": Rule("apps/bridge/crates/driver"),
+    # refab-driver-<name> at apps/bridge/crates/drivers/<name>: see driver_rule().
+    "refab-link": Rule("apps/bridge/crates/link", frozenset({"refab-protocol"})),
+    BRIDGE_CORE: Rule("apps/bridge/crates/core", frozenset({BRIDGE, "refab-protocol", "refab-config"})),
+    "refab-bridge": Rule("apps/bridge/src-tauri", frozenset({BRIDGE_CORE})),
+}
+
+PURE_CRATES = ("refab-gate", "refab-policy")
+
+# Crates that do I/O (async runtimes, network, serial, databases, file helpers).
+# A pure crate may not have any of them below it.
+IO_CRATES = frozenset({
+    # async runtimes and event loops
+    "tokio", "tokio-util", "tokio-stream", "async-std", "smol", "async-io", "async-net",
+    "async-fs", "async-process", "mio", "polling", "actix-rt",
+    # network: HTTP, WebSocket, sockets, TLS streams
+    "reqwest", "hyper", "hyper-util", "h2", "h3", "quinn", "ureq", "isahc", "surf", "curl",
+    "attohttpc", "axum", "tower-http", "actix-web", "tungstenite", "tokio-tungstenite",
+    "async-tungstenite", "socket2", "native-tls", "tokio-rustls", "tokio-native-tls",
+    # serial ports
+    "serialport", "tokio-serial", "mio-serial",
+    # databases and stores
+    "sqlx", "rusqlite", "libsqlite3-sys", "diesel", "sea-orm", "redis", "postgres",
+    "tokio-postgres", "mongodb", "sled", "redb",
+    # file system helpers
+    "tempfile", "notify", "walkdir", "fs-err", "memmap2",
+})
+
+
+def driver_rule(name: str) -> Rule | None:
+    """refab-driver-<name> lives at apps/bridge/crates/drivers/<name> (dashes as underscores)."""
+    if not name.startswith(DRIVER_PREFIX):
+        return None
+    folder = name[len(DRIVER_PREFIX):].replace("-", "_")
+    return Rule(f"{DRIVERS_DIR}/{folder}", frozenset({DRIVER_TRAIT}))
+
+
+def rule_for(name: str) -> Rule | None:
+    return TABLE.get(name) or driver_rule(name)
+
+
+def is_driver(name: str) -> bool:
+    return name.startswith(DRIVER_PREFIX)
+
+
+def under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder + "/")
+
+
+@dataclass
+class Crate:
+    name: str
+    path: str  # crate folder, relative to the workspace root, with forward slashes
+
+
+@dataclass
+class Graph:
+    ours: dict[str, Crate]           # package id -> our crate
+    names: dict[str, str]            # package id -> crate name (every package)
+    edges: dict[str, list[tuple[str, set[str]]]]  # id -> [(dep id, kinds)]; kind "normal" | "build" | "dev"
+
+
+def load_graph(meta: dict) -> Graph:
+    root = PurePosixPath(meta["workspace_root"].replace("\\", "/"))
+    members = set(meta["workspace_members"])
+    names, ours = {}, {}
+    for p in meta["packages"]:
+        names[p["id"]] = p["name"]
+        if p["id"] in members:
+            folder = PurePosixPath(p["manifest_path"].replace("\\", "/")).parent
+            ours[p["id"]] = Crate(p["name"], str(folder.relative_to(root)) if folder != root else ".")
+    edges: dict[str, list[tuple[str, set[str]]]] = {}
+    for node in (meta.get("resolve") or {}).get("nodes", []):
+        out = []
+        for d in node.get("deps", []):
+            kinds = {k.get("kind") or "normal" for k in d.get("dep_kinds", [])} or {"normal"}
+            out.append((d["pkg"], kinds))
+        edges[node["id"]] = out
+    return Graph(ours, names, edges)
+
+
+def allowed_targets(rule: Rule, ours: dict[str, Crate], me: str) -> set[str]:
+    allowed = set()
+    for entry in rule.may_use:
+        if entry == PACKAGES:
+            allowed |= {c.name for c in ours.values() if under(c.path, PACKAGES_DIR)}
+        elif entry == BRIDGE:
+            allowed |= {c.name for c in ours.values() if under(c.path, BRIDGE_CRATES_DIR)}
+        else:
+            allowed.add(entry)
+    allowed.discard(me)
+    return allowed
+
+
+def io_path(graph: Graph, start: str) -> list[str] | None:
+    """The first chain of normal/build dependencies from `start` to an I/O crate, if any."""
+    seen = {start}
+    queue = [(start, [graph.names[start]])]
+    while queue:
+        pid, chain = queue.pop(0)
+        for dep, kinds in graph.edges.get(pid, []):
+            if not kinds & {"normal", "build"} or dep in seen:
+                continue
+            seen.add(dep)
+            name = graph.names.get(dep, dep)
+            if name in IO_CRATES:
+                return chain + [name]
+            queue.append((dep, chain + [name]))
+    return None
+
+
+def check(meta: dict) -> list[str]:
+    graph = load_graph(meta)
+    problems = []
+    for pid, crate in sorted(graph.ours.items(), key=lambda kv: kv[1].name):
+        rule = rule_for(crate.name)
+        if rule is None:
+            problems.append(f"B1 unknown-crate: {crate.name} ({crate.path}) is not in the ADR-0018 table; "
+                            f"a new crate needs a decision record first ({ADR})")
+            continue
+        if crate.path != rule.path:
+            problems.append(f"B2 wrong-path: {crate.name} is at {crate.path}, ADR-0018 puts it at {rule.path}")
+        allowed = allowed_targets(rule, graph.ours, crate.name)
+        for dep, kinds in graph.edges.get(pid, []):
+            if dep not in graph.ours:
+                continue
+            target = graph.ours[dep]
+            how = "/".join(sorted(kinds))
+            if is_driver(crate.name) and target.name != DRIVER_TRAIT:
+                problems.append(f"B4 driver-isolation: driver crate {crate.name} depends on {target.name} ({how}); "
+                                f"a driver crate may use {DRIVER_TRAIT} only")
+            elif is_driver(target.name) and crate.name != BRIDGE_CORE:
+                problems.append(f"B4 driver-isolation: {crate.name} depends on driver crate {target.name} ({how}); "
+                                f"only {BRIDGE_CORE} names driver crates")
+            elif target.name not in allowed:
+                may = ", ".join(sorted(allowed)) or "nothing of ours"
+                problems.append(f"B3 edge-not-allowed: {crate.name} -> {target.name} ({how}); "
+                                f"ADR-0018 lets {crate.name} use: {may}")
+            if (under(crate.path, "apps") and under(target.path, "services")) or \
+               (under(crate.path, "services") and under(target.path, "apps")):
+                problems.append(f"B5 apps-services: {crate.name} ({crate.path}) -> {target.name} ({target.path}); "
+                                f"apps/ and services/ never depend on each other")
+        if crate.name in PURE_CRATES:
+            chain = io_path(graph, pid)
+            if chain:
+                problems.append(f"B6 pure-crate-io: {crate.name} must do no I/O but depends on "
+                                f"{chain[-1]}: {' -> '.join(chain)}")
+    return problems
+
+
+def cargo_metadata() -> dict:
+    out = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(out.stdout)
+
+
+def main(argv: list[str]) -> int:
+    if argv[1:] == ["--self-test"]:
+        result = unittest.main(module=__name__, argv=[argv[0]], exit=False).result
+        return 0 if result.wasSuccessful() else 1
+    if len(argv) == 3 and argv[1] == "--metadata":
+        with open(argv[2], encoding="utf-8") as f:
+            meta = json.load(f)
+    elif len(argv) == 1:
+        meta = cargo_metadata()
+    else:
+        print(__doc__)
+        return 2
+    problems = check(meta)
+    crates = len(load_graph(meta).ours)
+    if problems:
+        print(f"crate boundaries: {len(problems)} problem(s) in {crates} crates (table: {ADR})")
+        for p in problems:
+            print("  " + p)
+        return 1
+    print(f"crate boundaries ok: {crates} crates match the ADR-0018 table")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: one or more for every rule. Run with --self-test (`just deps` does).
+
+
+ROOT = "/ws"
+
+
+def fake_meta(crates: dict[str, str], edges: dict[str, list] | None = None, external: tuple[str, ...] = ()) -> dict:
+    """crates: name -> path; edges: name -> [dep name | (dep name, kind)]; external: registry crate names."""
+    def pid(name):
+        return f"id:{name}"
+    packages = [{"id": pid(n), "name": n, "manifest_path": f"{ROOT}/{p}/Cargo.toml"} for n, p in crates.items()]
+    packages += [{"id": pid(n), "name": n, "manifest_path": f"/registry/{n}/Cargo.toml"} for n in external]
+    nodes = []
+    for name in list(crates) + list(external):
+        deps = []
+        for d in (edges or {}).get(name, []):
+            dname, kind = d if isinstance(d, tuple) else (d, None)
+            deps.append({"name": dname, "pkg": pid(dname), "dep_kinds": [{"kind": kind, "target": None}]})
+        nodes.append({"id": pid(name), "deps": deps})
+    return {"workspace_root": ROOT, "workspace_members": [pid(n) for n in crates],
+            "packages": packages, "resolve": {"nodes": nodes}}
+
+
+TODAY = {
+    "refab-protocol": "packages/protocol",
+    "refab-config": "packages/config-schema",
+    "refab-api": "services/api",
+    "refab-policy": "services/api/crates/policy",
+    "refab-gate": "apps/bridge/crates/gate",
+    "refab-driver": "apps/bridge/crates/driver",
+    "refab-driver-marlin-usb": "apps/bridge/crates/drivers/marlin_usb",
+    "refab-link": "apps/bridge/crates/link",
+    "refab-bridge-core": "apps/bridge/crates/core",
+}
+TODAY_EDGES = {
+    "refab-config": ["refab-protocol"],
+    "refab-api": ["refab-protocol", "refab-config", "refab-policy"],
+    "refab-policy": ["refab-protocol", "refab-config"],
+    "refab-gate": ["refab-protocol", "refab-config"],
+    "refab-driver-marlin-usb": ["refab-driver"],
+    "refab-link": ["refab-protocol"],
+    "refab-bridge-core": ["refab-gate", "refab-driver", "refab-driver-marlin-usb", "refab-link",
+                          "refab-protocol", "refab-config"],
+}
+
+
+def with_edge(src: str, dst, base=None) -> dict:
+    edges = {k: list(v) for k, v in (base or TODAY_EDGES).items()}
+    edges.setdefault(src, []).append(dst)
+    return edges
+
+
+class BoundaryRules(unittest.TestCase):
+    def rules(self, meta):
+        return [p.split(" ", 1)[0] for p in check(meta)]
+
+    def test_todays_workspace_passes(self):
+        self.assertEqual(check(fake_meta(TODAY, TODAY_EDGES)), [])
+
+    def test_tauri_app_on_bridge_core_passes(self):
+        crates = dict(TODAY, **{"refab-bridge": "apps/bridge/src-tauri"})
+        self.assertEqual(check(fake_meta(crates, with_edge("refab-bridge", "refab-bridge-core"))), [])
+
+    def test_b1_unknown_crate_fails(self):
+        crates = dict(TODAY, **{"refab-extra": "packages/extra"})
+        self.assertEqual(self.rules(fake_meta(crates, TODAY_EDGES)), ["B1"])
+
+    def test_b2_crate_at_wrong_path_fails(self):
+        crates = dict(TODAY, **{"refab-gate": "apps/bridge/crates/gatekeeper"})
+        self.assertEqual(self.rules(fake_meta(crates, TODAY_EDGES)), ["B2"])
+
+    def test_b2_driver_outside_drivers_folder_fails(self):
+        crates = dict(TODAY, **{"refab-driver-moonraker": "apps/bridge/crates/moonraker"})
+        self.assertEqual(self.rules(fake_meta(crates, TODAY_EDGES)), ["B2"])
+
+    def test_b3_gate_to_link_fails(self):
+        self.assertEqual(self.rules(fake_meta(TODAY, with_edge("refab-gate", "refab-link"))), ["B3"])
+
+    def test_b3_dev_dependency_edge_is_checked_too(self):
+        meta = fake_meta(TODAY, with_edge("refab-gate", ("refab-link", "dev")))
+        self.assertEqual(self.rules(meta), ["B3"])
+
+    def test_b3_protocol_depends_on_nothing_of_ours(self):
+        self.assertEqual(self.rules(fake_meta(TODAY, with_edge("refab-protocol", "refab-config"))), ["B3"])
+
+    def test_b3_link_to_config_fails(self):
+        self.assertEqual(self.rules(fake_meta(TODAY, with_edge("refab-link", "refab-config"))), ["B3"])
+
+    def test_b3_tauri_app_may_use_only_bridge_core(self):
+        crates = dict(TODAY, **{"refab-bridge": "apps/bridge/src-tauri"})
+        edges = with_edge("refab-bridge", "refab-bridge-core", with_edge("refab-bridge", "refab-gate"))
+        self.assertEqual(self.rules(fake_meta(crates, edges)), ["B3"])
+
+    def test_b4_driver_using_protocol_fails(self):
+        self.assertEqual(self.rules(fake_meta(TODAY, with_edge("refab-driver-marlin-usb", "refab-protocol"))), ["B4"])
+
+    def test_b4_driver_using_another_driver_fails(self):
+        crates = dict(TODAY, **{"refab-driver-moonraker": "apps/bridge/crates/drivers/moonraker"})
+        edges = with_edge("refab-driver-moonraker", "refab-driver",
+                          with_edge("refab-driver-moonraker", "refab-driver-marlin-usb"))
+        self.assertEqual(self.rules(fake_meta(crates, edges)), ["B4"])
+
+    def test_b4_only_bridge_core_names_driver_crates(self):
+        self.assertEqual(self.rules(fake_meta(TODAY, with_edge("refab-link", "refab-driver-marlin-usb"))), ["B4"])
+
+    def test_b5_apps_to_services_fails(self):
+        rules = self.rules(fake_meta(TODAY, with_edge("refab-gate", "refab-policy")))
+        self.assertIn("B5", rules)
+
+    def test_b5_services_to_apps_fails(self):
+        rules = self.rules(fake_meta(TODAY, with_edge("refab-api", "refab-gate")))
+        self.assertIn("B5", rules)
+
+    def test_b6_gate_with_tokio_fails(self):
+        meta = fake_meta(TODAY, with_edge("refab-gate", "tokio"), external=("tokio",))
+        self.assertEqual(self.rules(meta), ["B6"])
+
+    def test_b6_policy_with_reqwest_through_another_crate_fails(self):
+        edges = with_edge("refab-policy", "some-client", with_edge("some-client", "reqwest"))
+        meta = fake_meta(TODAY, edges, external=("some-client", "reqwest"))
+        problems = check(meta)
+        self.assertEqual([p.split(" ", 1)[0] for p in problems], ["B6"])
+        self.assertIn("refab-policy -> some-client -> reqwest", problems[0])
+
+    def test_b6_io_crate_under_protocol_reaches_gate_and_policy(self):
+        meta = fake_meta(TODAY, with_edge("refab-protocol", "tokio"), external=("tokio",))
+        self.assertEqual(sorted(self.rules(meta)), ["B6", "B6"])
+
+    def test_b6_dev_dependency_io_is_allowed(self):
+        meta = fake_meta(TODAY, with_edge("refab-gate", ("tempfile", "dev")), external=("tempfile",))
+        self.assertEqual(check(meta), [])
+
+    def test_b6_io_crate_in_other_crates_is_allowed(self):
+        meta = fake_meta(TODAY, with_edge("refab-link", "tokio"), external=("tokio",))
+        self.assertEqual(check(meta), [])
+
+    def test_every_io_crate_in_the_list_is_caught(self):
+        for io in sorted(IO_CRATES):
+            with self.subTest(io=io):
+                meta = fake_meta(TODAY, with_edge("refab-gate", io), external=(io,))
+                self.assertEqual(self.rules(meta), ["B6"])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -39,8 +39,13 @@ test-py:
 # Run every test
 test: test-rust test-ts test-py
 
-# Format check, lint and all tests: what CI runs
-check: fmt-check lint test
+# Check the crate boundaries of ADR-0018 against `cargo metadata`
+deps:
+    python3 tools/check_boundaries.py --self-test
+    python3 tools/check_boundaries.py
+
+# Format check, lint, all tests and the crate boundaries: what CI runs
+check: fmt-check lint test deps
 
 # Regenerate the protocol exports (JSON Schema, TypeScript, Python)
 schema:
