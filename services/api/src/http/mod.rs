@@ -8,7 +8,8 @@
 //! tokens (`crate::auth::tokens`) and pairing or removing phones are tray
 //! only.
 //! The bridge's file downloads carry a signed URL instead and are served only
-//! over loopback.
+//! over loopback, and so do an agent's one-time upload URLs (`upload_file`):
+//! the token in the path is the credential.
 //!
 //! Human-only endpoints take a [`Person`]: approve, deny, bed-clear, cancel,
 //! Stop Printer, the kill switch, settings changes, grants, adding a printer
@@ -50,6 +51,7 @@ type JsonBody<T> = Result<Json<T>, axum::extract::rejection::JsonRejection>;
 pub fn router(state: AppState) -> Router {
     let uploads = Router::new()
         .route("/v1/files", post(store_file))
+        .route("/v1/uploads/{token}", put(receive_upload))
         .layer(DefaultBodyLimit::max(MAX_BYTES));
     Router::new()
         .route("/healthz", get(health))
@@ -512,6 +514,25 @@ async fn file_content(
 ) -> ApiResult<Response> {
     let (record, bytes) = files::content(&app, &principal, &file_id).await?;
     Ok(bytes_response(&record, bytes))
+}
+
+/// The `PUT` to a one-time upload URL (`upload_file`): loopback only,
+/// once, before it expires; the token in the path is the credential. The
+/// request log line names the route template only, never the token.
+async fn receive_upload(
+    State(app): State<AppState>,
+    extensions: Extensions,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let record =
+        files::receive_upload(&app, extract::peer(&extensions), &token, content_type, body).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "file": record }))))
 }
 
 #[derive(Deserialize)]
