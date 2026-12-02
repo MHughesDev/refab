@@ -16,6 +16,7 @@
     "start": "expo start --dev-client",
     "expo:prebuild": "expo prebuild --platform android --no-install",
     "android": "expo run:android",
+    "bundle-modules": "node scripts/bundle-modules.mjs",
     "notices": "node scripts/notices.mjs"
   },
   "dependencies": {
