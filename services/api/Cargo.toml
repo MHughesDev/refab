@@ -32,6 +32,11 @@ path = "src/main.rs"
 # - Device Hub (M1-08): futures-util, zeroize: MIT OR Apache-2.0; hyper,
 #   hyper-util, tokio-tungstenite: MIT. The `/hub` upgrade is done with
 #   hyper's upgrade and tokio-tungstenite 0.30, the version the bridge uses.
+# - Refab Assistant (M1-14): reqwest (MIT OR Apache-2.0) with rustls and
+#   the `ring` provider only (`rustls-no-provider`), and the OS trust store
+#   through rustls-platform-verifier (MIT OR Apache-2.0), as in the bridge,
+#   at the versions the bridge already uses: the Claude Messages API with
+#   the user's own key.
 # `log` turns sqlx's statement logging off. `max_level_debug` compiles out
 # every TRACE record of the `log` facade, as in the bridge (docs/plan
 # "Rulings": tungstenite logs whole frames at TRACE, and `printer.add`
@@ -49,8 +54,10 @@ hmac = "0.13.0"
 hyper = { version = "1.13.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 log = { version = "0.4.35", features = ["max_level_debug"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"

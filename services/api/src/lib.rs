@@ -17,6 +17,7 @@
 
 pub mod activity;
 pub mod app_config;
+pub mod assistant;
 pub mod auth;
 pub mod clock;
 pub mod config;

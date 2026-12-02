@@ -1,0 +1,267 @@
+//! The card builder (ADR-0022; app-socket.md, "Cards"): A2UI v1.0
+//! `createSurface` messages from the Refab catalog, made from tool results.
+//! The model never writes A2UI.
+//!
+//! **Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`,
+//! `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) are placed by ID
+//! only: the component carries `id`, `component` and its ID properties as
+//! plain strings, nothing else, and the surface has no data model. The app
+//! fills them from the API by those IDs. A card whose ID is missing or
+//! malformed is not placed. No card refers to a human-only function.
+
+use serde_json::{Map, Value, json};
+
+use crate::tools::{ToolError, ToolOutput};
+
+/// The Refab catalog (`apps/mobile/src/a2ui/catalogs/refab-catalog.ts`).
+pub const REFAB_CATALOG_ID: &str = "https://refab.ai/a2ui/catalogs/refab/v1/catalog.json";
+/// The A2UI protocol version.
+pub const A2UI_VERSION: &str = "1.0";
+/// The action a `PrinterPicker` sends back.
+pub const PRINTER_PICKED: &str = "printer_picked";
+
+/// Human-only components and the ID properties each takes (the catalog's
+/// `HUMAN_ONLY_COMPONENTS`).
+pub const HUMAN_ONLY_COMPONENTS: &[(&str, &[&str])] = &[
+    ("ApprovalCard", &["approvalRequestId"]),
+    ("CancelJobButton", &["jobId"]),
+    ("StopPrinterButton", &["printerId"]),
+    ("KillSwitch", &[]),
+    ("SecureInput", &["printerId", "secret"]),
+    ("SettingsCard", &["printerId", "section"]),
+];
+
+/// Functions only a person's tap may run (the catalog's
+/// `HUMAN_ONLY_FUNCTIONS`).
+pub const HUMAN_ONLY_FUNCTIONS: &[&str] = &[
+    "approveJob",
+    "denyJob",
+    "cancelJob",
+    "stopPrinter",
+    "engageKillSwitch",
+    "submitSecret",
+    "saveSettings",
+];
+
+/// One placed card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    /// Its surface.
+    pub surface_id: String,
+    /// The agent actions it may send back.
+    pub actions: Vec<&'static str>,
+    /// The A2UI `createSurface` message.
+    pub message: Value,
+}
+
+/// The catalog's ID pattern: `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`.
+pub fn is_entity_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=128).contains(&b.len())
+        && b[0].is_ascii_alphanumeric()
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'-'))
+}
+
+fn entity(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| is_entity_id(s)).map(str::to_owned)
+}
+
+fn short(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(200).collect())
+}
+
+fn surface(root: Value, actions: Vec<&'static str>) -> Card {
+    let surface_id = crate::ids::new_id("srf");
+    let message = json!({
+        "version": A2UI_VERSION,
+        "createSurface": {
+            "surfaceId": surface_id,
+            "catalogId": REFAB_CATALOG_ID,
+            "components": [root],
+        }
+    });
+    Card {
+        surface_id,
+        actions,
+        message,
+    }
+}
+
+/// A human-only card: only `id`, `component` and its ID properties, each a
+/// plain string ID. None if the component is not human-only, a property is
+/// missing or extra, or an ID is malformed.
+pub fn human_only(component: &str, ids: &[(&str, &str)]) -> Option<Card> {
+    let (_, wanted) = HUMAN_ONLY_COMPONENTS
+        .iter()
+        .find(|(name, _)| *name == component)?;
+    if ids.len() != wanted.len() || !ids.iter().all(|(k, _)| wanted.contains(k)) {
+        return None;
+    }
+    let mut root = Map::new();
+    root.insert("id".into(), json!("root"));
+    root.insert("component".into(), json!(component));
+    for (key, value) in ids {
+        if !is_entity_id(value) {
+            return None;
+        }
+        root.insert((*key).to_owned(), json!(value));
+    }
+    Some(surface(Value::Object(root), Vec::new()))
+}
+
+/// Look `key` up in `v`, or in `v.job`.
+fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+    match v.get(key) {
+        Some(found) if !found.is_null() => found,
+        _ => v
+            .get("job")
+            .and_then(|j| j.get(key))
+            .unwrap_or(&Value::Null),
+    }
+}
+
+fn progress_cards(result: &Value) -> Vec<Card> {
+    let Some(job_id) = entity(field(result, "job_id")) else {
+        return Vec::new();
+    };
+    let title = short(field(result, "name"))
+        .or_else(|| short(field(result, "job_name")))
+        .unwrap_or_else(|| "Print job".into());
+    let mut progress = field(result, "progress").as_f64().unwrap_or(0.0);
+    if progress > 1.0 {
+        progress /= 100.0;
+    }
+    let mut root = json!({
+        "id": "root",
+        "component": "PrintProgress",
+        "jobId": job_id,
+        "title": title,
+        "progress": progress.clamp(0.0, 1.0),
+    });
+    if let Some(state) = short(field(result, "state")) {
+        root["status"] = json!(state);
+    }
+    if let Some(s) = field(result, "remaining_s").as_f64() {
+        root["remainingSeconds"] = json!(s);
+    }
+    let mut cards = vec![surface(root, Vec::new())];
+    if let Some(printer) = entity(field(result, "printer_id")) {
+        cards.extend(human_only("StopPrinterButton", &[("printerId", &printer)]));
+    }
+    cards
+}
+
+fn slice_card(result: &Value) -> Option<Card> {
+    let time = result.get("print_time_s")?.as_f64()?;
+    let grams = result.get("filament_g")?.as_f64()?;
+    let mut root = json!({
+        "id": "root",
+        "component": "SliceSummary",
+        "title": short(&result["name"]).unwrap_or_else(|| "Sliced".into()),
+        "printTimeSeconds": time,
+        "filamentGrams": grams,
+    });
+    for (from, to) in [
+        ("printer_name", "printerName"),
+        ("material", "material"),
+        ("cost", "cost"),
+    ] {
+        if let Some(s) = short(&result[from]) {
+            root[to] = json!(s);
+        }
+    }
+    Some(surface(root, Vec::new()))
+}
+
+fn picker_card(result: &Value) -> Option<Card> {
+    let printers: Vec<Value> = result
+        .get("candidates")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| {
+            let mut p = json!({
+                "printerId": entity(&c["printer_id"])?,
+                "name": short(&c["name"])?,
+            });
+            for key in ["status", "detail"] {
+                if let Some(s) = short(&c[key]) {
+                    p[key] = json!(s);
+                }
+            }
+            Some(p)
+        })
+        .take(50)
+        .collect();
+    if printers.is_empty() {
+        return None;
+    }
+    let root = json!({
+        "id": "root",
+        "component": "PrinterPicker",
+        "label": "Pick a printer",
+        "printers": printers,
+        "value": {"@path": "/printerId"},
+        "action": {"event": {"name": PRINTER_PICKED, "context": {"printerId": {"@path": "/printerId"}}}},
+    });
+    Some(surface(root, vec![PRINTER_PICKED]))
+}
+
+/// The cards for one tool result (app-socket.md, "Cards").
+pub fn for_tool(tool: &str, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
+    match (tool, result) {
+        ("request_print", Ok(out)) => match out.result["status"].as_str() {
+            Some("awaiting_approval") => entity(&out.result["approval_request_id"])
+                .and_then(|id| human_only("ApprovalCard", &[("approvalRequestId", &id)]))
+                .into_iter()
+                .collect(),
+            Some("started") => progress_cards(&out.result),
+            _ => Vec::new(),
+        },
+        ("get_job", Ok(out)) => {
+            let state = field(&out.result, "state").as_str().unwrap_or("");
+            if matches!(state, "printing" | "started" | "running") {
+                progress_cards(&out.result)
+            } else {
+                Vec::new()
+            }
+        }
+        ("slice", Ok(out)) => slice_card(&out.result).into_iter().collect(),
+        ("pick_best_printer", Ok(out)) => picker_card(&out.result).into_iter().collect(),
+        ("add_printer", Ok(out)) => match entity(&out.result["printer_id"]) {
+            Some(p) => [
+                human_only(
+                    "SecureInput",
+                    &[("printerId", &p), ("secret", "access_code")],
+                ),
+                human_only(
+                    "SettingsCard",
+                    &[("printerId", &p), ("section", "safety_limits")],
+                ),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            None => Vec::new(),
+        },
+        ("request_settings_change", Err(e)) if e.code == "settings_change_refused" => {
+            let detail = e.detail.clone().unwrap_or(Value::Null);
+            let Some(p) = entity(&detail["printer_id"]) else {
+                return Vec::new();
+            };
+            let key = detail["key"].as_str().unwrap_or("");
+            let section = if key.starts_with("approval_mode") || key.starts_with("auto_approve") {
+                "approval_mode"
+            } else {
+                "safety_limits"
+            };
+            human_only("SettingsCard", &[("printerId", &p), ("section", section)])
+                .into_iter()
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
