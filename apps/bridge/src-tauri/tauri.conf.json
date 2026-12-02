@@ -6,7 +6,7 @@
   "identifier": "ai.refab.tray",
   "build": {
     "frontendDist": "../ui/dist",
-    "devUrl": "http://localhost:5173",
+    "devUrl": "http://127.0.0.1:5173",
     "beforeDevCommand": "pnpm --filter @refab/bridge-ui dev",
     "beforeBuildCommand": "pnpm --filter @refab/bridge-ui build"
   },

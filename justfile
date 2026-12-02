@@ -43,6 +43,20 @@ test: test-rust test-ts test-py
 test-bridge:
     cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
 
+# The tray app's unsigned Windows installer (NSIS) with the refab-api server
+# as its sidecar: target/release/bundle/nsis/*-setup.exe (apps/bridge/README.md)
+[windows]
+tray-installer:
+    cargo build --locked --release -p refab-api
+    Copy-Item target/release/refab-api.exe apps/bridge/src-tauri/binaries/refab-api-x86_64-pc-windows-msvc.exe
+    pnpm install --frozen-lockfile
+    cd apps/bridge/src-tauri; node ../ui/node_modules/@tauri-apps/cli/tauri.js build --bundles nsis --config tauri.installer.conf.json -- --locked; exit $LASTEXITCODE
+
+# The tray installer is built on Windows only (apps/bridge/README.md)
+[unix]
+tray-installer:
+    @echo "The tray installer is built on Windows only: see apps/bridge/README.md." >&2; exit 1
+
 # Check the crate boundaries of ADR-0018 against `cargo metadata`
 deps:
     python3 tools/check_boundaries.py --self-test
