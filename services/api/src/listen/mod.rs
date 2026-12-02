@@ -282,6 +282,30 @@ where
     serve_bound(bound, opts, input, output, stop).await
 }
 
+/// [`run`], but the local-network listener is bound on `opts.lan_addr`
+/// without the private-address check, so the end-to-end tests (M1-12) can
+/// bind it on loopback: a CI machine has no known private address, as in
+/// this module's own tests. Only with the `test-support` feature, never in
+/// a normal build; everything else is exactly [`run`].
+#[cfg(feature = "test-support")]
+pub async fn run_with_unchecked_lan<I, O>(
+    config: &AppConfig,
+    state: AppState,
+    hub: Arc<crate::hub::Hub>,
+    opts: ServerOptions,
+    input: I,
+    output: O,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String>
+where
+    I: AsyncBufRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin + Send + 'static,
+{
+    let mut bound = bind_all(config, state, opts.lan_addr, false).await?;
+    bound.hub = Some(hub);
+    serve_bound(bound, opts, input, output, stop).await
+}
+
 pub(crate) async fn serve_bound<I, O>(
     bound: Bound,
     opts: ServerOptions,
