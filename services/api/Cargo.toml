@@ -1,6 +1,6 @@
 [package]
 name = "refab-api"
-description = "The Refab cloud binary: API, MCP server, Device Hub"
+description = "The Refab server on the control PC: API, MCP server, Device Hub (ADR-0028)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,11 +10,45 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "refab_api"
+path = "src/lib.rs"
+
 [[bin]]
 name = "refab-api"
 path = "src/main.rs"
 
+# Exact versions are pinned in Cargo.lock. Everything here ships to the
+# user's PC, so all of it is distributed (ADR-0028); licences are checked by
+# `just licenses`:
+# - axum, bytes, tokio, tracing, tracing-subscriber, tower, http-body-util: MIT
+# - async-trait, getrandom, hmac, log, serde, serde_json, sha2, sqlx,
+#   windows-sys: MIT OR Apache-2.0
+# - SQLite through sqlx's bundled libsqlite3-sys (MIT; SQLite itself is
+#   public domain). No extension loading.
+# `log` only turns sqlx's statement logging off.
 [dependencies]
 refab-protocol.workspace = true
 refab-config.workspace = true
 refab-policy.workspace = true
+async-trait = "0.1.89"
+axum = "0.8.9"
+bytes = "1.11.1"
+getrandom = "0.4.3"
+hmac = "0.13.0"
+log = "0.4.35"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "json"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter"] }
+
+# Windows DPAPI for the secret store (`secrets::dpapi`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+http-body-util = "0.1.3"
+tower = { version = "0.5.3", features = ["util"] }

@@ -1,0 +1,472 @@
+//! Files in a local folder next to the database (ADR-0028): models, G-code,
+//! photos. A person or an agent (with `design`) uploads bytes to the server
+//! itself; the server records each file's size and SHA-256.
+//!
+//! The bridge fetches a file over loopback (127.0.0.1) with a URL from
+//! [`bridge_download`]: signed with HMAC-SHA256 under a key made at start,
+//! with the method, file and expiry bound into the signature, and served
+//! only to a loopback peer. The bridge checks the bytes against the SHA-256
+//! it was given (`job.prepare`); the server checks them too before serving,
+//! so a file changed on disk is never handed out. A signed URL grants access
+//! on its own: it is a [`Secret`] and never logged.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bytes::Bytes;
+use hmac::{Hmac, KeyInit, Mac};
+use refab_config::GrantScope;
+use refab_protocol::{Secret, Sha256Hex, Timestamp};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::db::Tx;
+use crate::error::ServiceError;
+use crate::ids;
+use crate::principal::Principal;
+use crate::state::AppState;
+
+/// How long a bridge download URL is valid.
+pub const URL_LIFETIME: Duration = Duration::from_secs(15 * 60);
+
+/// The largest file the server accepts.
+pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// The files folder and the key that signs bridge download URLs.
+pub struct FileStore {
+    dir: PathBuf,
+    loopback_url: String,
+    key: [u8; 32],
+}
+
+impl std::fmt::Debug for FileStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileStore")
+            .field("dir", &self.dir)
+            .field("loopback_url", &self.loopback_url)
+            .finish_non_exhaustive()
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// The SHA-256 of `bytes`, as lower-case hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn signed_message(method: &str, file_id: &str, exp: i64) -> String {
+    format!("refab-bridge-file\n{method}\n{file_id}\n{exp}")
+}
+
+impl FileStore {
+    /// The files folder `dir` (created if missing). `loopback_url` is the
+    /// server's base URL on 127.0.0.1, which download URLs start with.
+    pub fn new(dir: &Path, loopback_url: &str) -> Result<Self, String> {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+        Ok(FileStore {
+            dir: dir.to_owned(),
+            loopback_url: loopback_url.trim_end_matches('/').to_owned(),
+            key,
+        })
+    }
+
+    fn path(&self, file_id: &str) -> Result<PathBuf, ServiceError> {
+        if !ids::is_id(file_id, "fil") {
+            return Err(ServiceError::NotFound("file"));
+        }
+        Ok(self.dir.join(file_id))
+    }
+
+    fn signature(&self, method: &str, file_id: &str, exp: i64) -> String {
+        let mut mac = HmacSha256::new_from_slice(&self.key).expect("any key length works");
+        mac.update(signed_message(method, file_id, exp).as_bytes());
+        hex(&mac.finalize().into_bytes())
+    }
+
+    /// A loopback URL for GET of `file_id`, valid until the returned time.
+    pub fn signed_url(
+        &self,
+        file_id: &str,
+        now: Timestamp,
+    ) -> Result<(Secret, Timestamp), ServiceError> {
+        let expires = now
+            .checked_add_seconds(URL_LIFETIME.as_secs() as i64)
+            .ok_or_else(|| ServiceError::internal("time out of range"))?;
+        let exp = expires.unix_seconds();
+        let sig = self.signature("GET", file_id, exp);
+        let url = format!(
+            "{}/v1/bridge-files/{file_id}?exp={exp}&sig={sig}",
+            self.loopback_url
+        );
+        Ok((Secret::new(url), expires))
+    }
+
+    /// Check a signed URL's signature (constant time) and expiry.
+    pub fn verify(&self, method: &str, file_id: &str, exp: i64, sig: &str, now: Timestamp) -> bool {
+        if now.unix_seconds() >= exp {
+            return false;
+        }
+        let Some(sig) = from_hex(sig) else {
+            return false;
+        };
+        let mut mac = HmacSha256::new_from_slice(&self.key).expect("any key length works");
+        mac.update(signed_message(method, file_id, exp).as_bytes());
+        mac.verify_slice(&sig).is_ok()
+    }
+
+    /// Write a file's bytes (to a temporary name, then renamed into place).
+    pub async fn write(&self, file_id: &str, bytes: &[u8]) -> Result<(), ServiceError> {
+        let path = self.path(file_id)?;
+        let part = path.with_extension("part");
+        let unavailable =
+            |e: std::io::Error| ServiceError::Unavailable(format!("files folder: {e}"));
+        tokio::fs::write(&part, bytes).await.map_err(unavailable)?;
+        tokio::fs::rename(&part, &path).await.map_err(unavailable)
+    }
+
+    /// Read a file's bytes.
+    pub async fn read(&self, file_id: &str) -> Result<Bytes, ServiceError> {
+        let path = self.path(file_id)?;
+        match tokio::fs::read(&path).await {
+            Ok(b) => Ok(Bytes::from(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(ServiceError::NotFound("file"))
+            }
+            Err(e) => Err(ServiceError::Unavailable(format!("files folder: {e}"))),
+        }
+    }
+
+    /// Remove a file's bytes (best effort).
+    pub async fn remove(&self, file_id: &str) {
+        if let Ok(path) = self.path(file_id) {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+    }
+}
+
+/// What a file holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileKind {
+    /// A photo.
+    Photo,
+    /// A scan result.
+    Scan,
+    /// A mesh (STL, 3MF).
+    Mesh,
+    /// CAD (STEP).
+    Cad,
+    /// G-code.
+    Gcode,
+    /// A preview render.
+    Render,
+    /// Anything else.
+    Other,
+}
+
+impl FileKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            FileKind::Photo => "photo",
+            FileKind::Scan => "scan",
+            FileKind::Mesh => "mesh",
+            FileKind::Cad => "cad",
+            FileKind::Gcode => "gcode",
+            FileKind::Render => "render",
+            FileKind::Other => "other",
+        }
+    }
+}
+
+/// A new file's metadata (the bytes come in the request body).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFile {
+    /// What it holds.
+    pub kind: FileKind,
+    /// The file name.
+    pub name: String,
+    /// Its media type.
+    #[serde(default)]
+    pub content_type: Option<String>,
+}
+
+/// A file's metadata.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FileRecord {
+    /// `fil_…`.
+    pub file_id: String,
+    /// What it holds.
+    pub kind: String,
+    /// Its name.
+    pub name: String,
+    /// Its media type.
+    pub content_type: Option<String>,
+    /// Its size.
+    pub size_bytes: i64,
+    /// SHA-256 of its bytes, lower-case hex.
+    pub sha256: String,
+}
+
+fn require(principal: &Principal, scope: GrantScope) -> Result<(), ServiceError> {
+    if principal.may(scope) {
+        Ok(())
+    } else {
+        Err(ServiceError::Forbidden {
+            code: "scope_missing",
+            message: format!("the agent grant lacks the {scope:?} scope"),
+        })
+    }
+}
+
+/// Store a new file.
+pub async fn store(
+    app: &AppState,
+    principal: &Principal,
+    req: &NewFile,
+    bytes: Bytes,
+) -> Result<FileRecord, ServiceError> {
+    require(principal, GrantScope::Design)?;
+    let name = req.name.trim();
+    if !(1..=255).contains(&name.chars().count()) {
+        return Err(ServiceError::BadRequest(
+            "name must be 1 to 255 characters".into(),
+        ));
+    }
+    let file_id = ids::new_id("fil");
+    let sha256 = sha256_hex(&bytes);
+    let size = bytes.len() as i64;
+    app.files.write(&file_id, &bytes).await?;
+    let actor = ActorRef::from(principal);
+    let stored = async {
+        let mut tx = app.db.write().await?;
+        sqlx::query(
+            "INSERT INTO files (file_id, kind, name, content_type, size_bytes, sha256,
+                                created_by_kind, created_by_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())",
+        )
+        .bind(&file_id)
+        .bind(req.kind.as_str())
+        .bind(name)
+        .bind(req.content_type.as_deref())
+        .bind(size)
+        .bind(&sha256)
+        .bind(actor.kind)
+        .bind(actor.id.as_deref())
+        .execute(&mut *tx)
+        .await?;
+        activity::record(
+            &mut tx,
+            Entry::new(actor, "file.stored", Outcome::Ok)
+                .subject(&file_id)
+                .detail(json!({"kind": req.kind, "size_bytes": size, "sha256": sha256})),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok::<(), ServiceError>(())
+    }
+    .await;
+    if let Err(e) = stored {
+        app.files.remove(&file_id).await;
+        return Err(e);
+    }
+    Ok(FileRecord {
+        file_id,
+        kind: req.kind.as_str().into(),
+        name: name.into(),
+        content_type: req.content_type.clone(),
+        size_bytes: size,
+        sha256,
+    })
+}
+
+type FileRow = (String, String, String, Option<String>, i64, String);
+
+async fn load(tx: &mut Tx, file_id: &str) -> Result<FileRecord, ServiceError> {
+    let row: Option<FileRow> = sqlx::query_as(
+        "SELECT file_id, kind, name, content_type, size_bytes, sha256 FROM files WHERE file_id = ?",
+    )
+    .bind(file_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let (file_id, kind, name, content_type, size_bytes, sha256) =
+        row.ok_or(ServiceError::NotFound("file"))?;
+    Ok(FileRecord {
+        file_id,
+        kind,
+        name,
+        content_type,
+        size_bytes,
+        sha256,
+    })
+}
+
+async fn load_alone(app: &AppState, file_id: &str) -> Result<FileRecord, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let record = load(&mut tx, file_id).await?;
+    tx.rollback().await?;
+    Ok(record)
+}
+
+/// Read the bytes and check them against the recorded hash.
+async fn checked_bytes(app: &AppState, record: &FileRecord) -> Result<Bytes, ServiceError> {
+    let bytes = app.files.read(&record.file_id).await?;
+    if sha256_hex(&bytes) != record.sha256 {
+        tracing::error!(file = %record.file_id, "file changed on disk; refusing to serve it");
+        return Err(ServiceError::Conflict {
+            code: "file_corrupt",
+            message: "the file on disk no longer matches its recorded hash".into(),
+        });
+    }
+    Ok(bytes)
+}
+
+/// A file's metadata.
+pub async fn get_file(
+    app: &AppState,
+    principal: &Principal,
+    file_id: &str,
+) -> Result<FileRecord, ServiceError> {
+    require(principal, GrantScope::View)?;
+    load_alone(app, file_id).await
+}
+
+/// A file's bytes, for a person or an agent with `view`.
+pub async fn content(
+    app: &AppState,
+    principal: &Principal,
+    file_id: &str,
+) -> Result<(FileRecord, Bytes), ServiceError> {
+    require(principal, GrantScope::View)?;
+    let record = load_alone(app, file_id).await?;
+    let bytes = checked_bytes(app, &record).await?;
+    Ok((record, bytes))
+}
+
+/// What the bridge needs to fetch a file (`job.prepare`'s `gcode_url`,
+/// `gcode_sha256` and `size_bytes`). `Debug` never shows the URL.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BridgeDownload {
+    /// The file.
+    pub file_id: String,
+    /// Signed loopback URL.
+    pub url: Secret,
+    /// Expected SHA-256.
+    pub sha256: Sha256Hex,
+    /// Expected size.
+    pub size_bytes: u64,
+    /// When the URL stops working.
+    pub expires_at: Timestamp,
+}
+
+/// A signed loopback URL for the bridge to fetch `file_id` (used by the job
+/// flow when it prepares a print).
+pub async fn bridge_download(
+    app: &AppState,
+    file_id: &str,
+) -> Result<BridgeDownload, ServiceError> {
+    let record = load_alone(app, file_id).await?;
+    let (url, expires_at) = app.files.signed_url(file_id, app.clock.now())?;
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::system(), "file.bridge_url_issued", Outcome::Ok).subject(file_id),
+    )
+    .await?;
+    Ok(BridgeDownload {
+        file_id: record.file_id,
+        url,
+        sha256: Sha256Hex::parse(&record.sha256).map_err(ServiceError::internal)?,
+        size_bytes: record.size_bytes.max(0) as u64,
+        expires_at,
+    })
+}
+
+/// Serve a signed bridge download: only to a loopback peer, only with a
+/// valid, unexpired signature, and only bytes that still match the hash.
+pub async fn serve_bridge(
+    app: &AppState,
+    peer: Option<SocketAddr>,
+    file_id: &str,
+    exp: i64,
+    sig: &str,
+) -> Result<(FileRecord, Bytes), ServiceError> {
+    let forbidden = || ServiceError::Forbidden {
+        code: "invalid_signature",
+        message: "the URL is invalid, has expired, or was not used over loopback".into(),
+    };
+    if !peer.is_some_and(|p| p.ip().is_loopback()) {
+        return Err(forbidden());
+    }
+    if !ids::is_id(file_id, "fil") || !app.files.verify("GET", file_id, exp, sig, app.clock.now()) {
+        return Err(forbidden());
+    }
+    let record = load_alone(app, file_id).await?;
+    let bytes = checked_bytes(app, &record).await?;
+    Ok((record, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> Timestamp {
+        Timestamp::from_unix_seconds(1_800_000_000).unwrap()
+    }
+
+    #[test]
+    fn signature_binds_method_file_and_expiry() {
+        let dir = std::env::temp_dir().join(format!("refab-files-test-{}", ids::ulid()));
+        let store = FileStore::new(&dir, "http://127.0.0.1:1/").unwrap();
+        let f = ids::new_id("fil");
+        let (url, expires) = store.signed_url(&f, now()).unwrap();
+        let url = url.expose().to_owned();
+        assert!(url.starts_with(&format!("http://127.0.0.1:1/v1/bridge-files/{f}?exp=")));
+        let exp = expires.unix_seconds();
+        let sig = url.rsplit("sig=").next().unwrap();
+        assert!(store.verify("GET", &f, exp, sig, now()));
+        assert!(!store.verify("PUT", &f, exp, sig, now()), "method is bound");
+        assert!(
+            !store.verify("GET", &f, exp + 1, sig, now()),
+            "expiry is bound"
+        );
+        assert!(
+            !store.verify("GET", &ids::new_id("fil"), exp, sig, now()),
+            "file is bound"
+        );
+        let late = Timestamp::from_unix_seconds(exp).unwrap();
+        assert!(!store.verify("GET", &f, exp, sig, late), "expired");
+        assert!(!store.verify("GET", &f, exp, "zz", now()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn paths_are_file_ids_only() {
+        let dir = std::env::temp_dir().join("refab-files-paths");
+        let store = FileStore::new(&dir, "http://127.0.0.1:1").unwrap();
+        assert!(store.path(&ids::new_id("fil")).is_ok());
+        assert!(store.path("../etc/passwd").is_err());
+        assert!(store.path("fil_..").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

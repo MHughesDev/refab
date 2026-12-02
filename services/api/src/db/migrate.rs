@@ -1,0 +1,106 @@
+//! Schema migrations, applied when the server opens its database.
+//!
+//! Plain SQL files under `services/api/migrations`, embedded at build time
+//! and applied in order, each in its own `BEGIN IMMEDIATE` transaction (so
+//! two processes never apply the same one). Applied versions are recorded in
+//! `schema_migrations` with a checksum; a file that changed after it was
+//! applied stops the server, and an existing database is never re-created.
+
+use sha2::{Digest, Sha256};
+
+use super::{Db, DbError};
+
+/// One migration.
+#[derive(Clone, Copy, Debug)]
+pub struct Migration {
+    /// Its version (the file's number).
+    pub version: i64,
+    /// Its name (the rest of the file name).
+    pub name: &'static str,
+    /// The SQL.
+    pub sql: &'static str,
+}
+
+/// Every migration, in order. A package that adds tables adds its file here.
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "local",
+    sql: include_str!("../../migrations/0001_local.sql"),
+}];
+
+fn checksum(sql: &str) -> String {
+    Sha256::digest(sql.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Apply every pending migration in [`MIGRATIONS`]. Returns the versions
+/// applied now (empty when the database is up to date).
+pub async fn run(db: &Db) -> Result<Vec<i64>, DbError> {
+    run_list(db, MIGRATIONS).await
+}
+
+/// Apply every pending migration of `list` (tests pass their own).
+pub async fn run_list(db: &Db, list: &[Migration]) -> Result<Vec<i64>, DbError> {
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+             version     INTEGER PRIMARY KEY,
+             name        TEXT NOT NULL,
+             checksum    TEXT NOT NULL,
+             applied_at  INTEGER NOT NULL DEFAULT (unixepoch())
+         ) STRICT;",
+    )
+    .execute(db.pool())
+    .await?;
+
+    let mut done = Vec::new();
+    for m in list {
+        let sum = checksum(m.sql);
+        let mut tx = db.write().await?;
+        let applied: Option<(String,)> =
+            sqlx::query_as("SELECT checksum FROM schema_migrations WHERE version = ?")
+                .bind(m.version)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match applied {
+            Some((old,)) if old == sum => {
+                tx.rollback().await?;
+                continue;
+            }
+            Some(_) => {
+                tx.rollback().await?;
+                return Err(DbError::Migration(format!(
+                    "migration {} ({}) changed after it was applied",
+                    m.version, m.name
+                )));
+            }
+            None => {}
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| DbError::Migration(format!("{} ({}): {e}", m.version, m.name)))?;
+        sqlx::query("INSERT INTO schema_migrations (version, name, checksum) VALUES (?, ?, ?)")
+            .bind(m.version)
+            .bind(m.name)
+            .bind(&sum)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        tracing::info!(version = m.version, name = m.name, "migration applied");
+        done.push(m.version);
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_are_in_order_and_unique() {
+        assert!(MIGRATIONS.windows(2).all(|w| w[0].version < w[1].version));
+        assert!(MIGRATIONS.iter().all(|m| !m.sql.trim().is_empty()));
+    }
+}
