@@ -1,15 +1,12 @@
-//! Bridge cloud link for Refab (ADR-0002, ADR-0018).
+//! Bridge cloud link for Refab (ADR-0002, ADR-0004, ADR-0015, ADR-0016,
+//! ADR-0018).
 //!
-//! Bridge identity, the outbound socket to the Device Hub, reconnect backoff,
-//! clock offset and the outbound buffer. The bridge only makes outbound
-//! connections; this crate never listens.
+//! The bridge side of the Device Hub connection
+//! (`docs/specs/bridge-hub-protocol.md`). Being built by M1-04:
+//! - [`clock`]: the offset to the hub's time, for the gate's clock rule.
 //!
-//! Skeleton only (M0-01). The link is added by M1-04.
+//! The bridge only makes outbound connections; this crate never listens.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "refab-link");
-    }
-}
+pub mod clock;
+
+pub use clock::{Clock, ClockStatus, MAX_CLOCK_SKEW, SystemWallClock, WallClock};
