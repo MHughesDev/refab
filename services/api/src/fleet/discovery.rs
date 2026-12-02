@@ -309,11 +309,12 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use futures_util::{SinkExt, StreamExt};
     use refab_config::GrantScope;
+    use refab_protocol::commands::Connection;
     use refab_protocol::events::{Hello, PrinterDiscovered, StateSnapshot, TransportKind};
     use refab_protocol::pairing::{Challenge, DevicePublicKey, device_auth_message};
     use refab_protocol::{
-        Ack, AckStatus, BridgeBody, BridgeMessage, Command, CommandResult, DeviceId, DriverName,
-        HubMessage, MessageId, Outcome, PrinterId,
+        Ack, AckStatus, BridgeBody, BridgeMessage, Command, CommandBody, CommandResult, DeviceId,
+        DriverName, HubMessage, MessageId, Outcome, PrinterId,
     };
     use serde_json::{Value, json};
     use tokio::io::DuplexStream;
@@ -515,42 +516,23 @@ mod tests {
             panic!("the bridge never came online");
         }
 
-        /// A USB printer on `port`, stored as `POST /v1/printers` stores
-        /// one: the printer row and an empty printer settings layer.
+        /// Add a USB printer on `port` from the phone.
         async fn add(&self, bridge: &Bridge, port: &str, key: Option<&str>) -> PrinterId {
-            let printer = crate::ids::printer();
-            let connection = json!({"kind": "usb", "port": port, "baud": 115200});
-            let mut tx = self.w.app.db.write().await.unwrap();
-            sqlx::query(
-                "INSERT INTO printers (printer_id, device_id, name, driver, connection, discovery_key, created_at)
-                 VALUES (?, ?, 'Ender 3', 'marlin_usb', ?, ?, unixepoch())",
-            )
-            .bind(printer.as_str())
-            .bind(bridge.device_id.as_str())
-            .bind(connection.to_string())
-            .bind(key)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-            sqlx::query(
-                "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
-                 VALUES ('printer', ?, '{}', 0, unixepoch())",
-            )
-            .bind(printer.as_str())
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-            tx.commit().await.unwrap();
-            printer
-        }
-
-        /// Mark a printer removed, as `DELETE /v1/printers/{id}` does.
-        async fn remove(&self, printer: &PrinterId) {
-            sqlx::query("UPDATE printers SET removed_at = unixepoch() WHERE printer_id = ?")
-                .bind(printer.as_str())
-                .execute(self.w.app.db.pool())
-                .await
-                .unwrap();
+            let (status, res) = self
+                .phone(
+                    Method::POST,
+                    "/v1/printers",
+                    Some(json!({
+                        "device_id": bridge.device_id,
+                        "name": "Ender 3",
+                        "driver": "marlin_usb",
+                        "connection": {"kind": "usb", "port": port, "baud": 115200},
+                        "discovery_key": key,
+                    })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{res}");
+            PrinterId::parse(res["printer"]["printer_id"].as_str().unwrap()).unwrap()
         }
 
         /// Activity entries with this action: (who: `tray`, `phone` or
@@ -770,7 +752,10 @@ mod tests {
         let by_port = s.add(&workshop, "com5", None).await;
         // Removed printers do not count.
         let removed = s.add(&workshop, "COM6", Some("usb:COM6")).await;
-        s.remove(&removed).await;
+        let (status, _) = s
+            .phone(Method::DELETE, &format!("/v1/printers/{removed}"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK);
 
         let pending = s.scan_from_phone();
         workshop
@@ -873,17 +858,37 @@ mod tests {
         let (_, res) = pending.await.unwrap();
         let found = &res["found"][0];
 
-        // Stored as adding the chosen port stores it (the route itself,
-        // through the real hub, is tested with the fleet fix).
-        let device = DeviceId::parse(found["device_id"].as_str().unwrap()).unwrap();
-        assert_eq!(device, bridge.device_id);
-        let printer = s
-            .add(
-                &bridge,
-                found["address"].as_str().unwrap(),
-                found["discovery_key"].as_str(),
+        // What the app sends for the chosen port.
+        let (status, res) = s
+            .phone(
+                Method::POST,
+                "/v1/printers",
+                Some(json!({
+                    "device_id": found["device_id"],
+                    "name": "Ender 3",
+                    "driver": found["driver"],
+                    "connection": {"kind": "usb", "port": found["address"], "baud": 115200},
+                    "discovery_key": found["discovery_key"],
+                })),
             )
             .await;
+        assert_eq!(status, StatusCode::CREATED, "{res}");
+        assert_eq!(res["access_code_relayed"], false);
+        let printer = res["printer"]["printer_id"].as_str().unwrap().to_owned();
+
+        let add = bridge.command_of("printer.add").await;
+        assert_eq!(add.printer_id().map(|p| p.as_str()), Some(printer.as_str()));
+        let CommandBody::PrinterAdd(body) = add.body() else {
+            panic!("not printer.add")
+        };
+        assert_eq!(
+            body.connection,
+            Connection::Usb {
+                port: "COM3".into(),
+                baud: Some(115200)
+            }
+        );
+        assert_eq!(body.discovery_key.as_deref(), Some("usb:COM3"));
 
         let (status, doc) = s
             .phone(
@@ -969,5 +974,158 @@ mod tests {
         let v = &versions["versions"][0];
         assert_eq!(v["actor_kind"], "person");
         assert!(v["actor_id"].as_str().unwrap().starts_with("phone:"), "{v}");
+    }
+
+    // --- Adding, removing and stopping through the real hub -----------------
+    // The hub records every command in its own write transaction, so the
+    // fleet service must not hold one while it sends. These ran into SQLite's
+    // 10 s busy timeout before (`database is locked`): adding answered
+    // `bridge_offline`, Stop Printer `503` after 10 s.
+
+    /// The access code a test types; it must reach the bridge and nothing else.
+    const CODE: &str = "AC-31c9-TEST-ONLY-CODE";
+
+    #[tokio::test]
+    async fn add_printer_through_the_hub_relays_the_code_once() {
+        let s = S::new().await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        let started = Instant::now();
+        let (status, res) = s
+            .phone(
+                Method::POST,
+                "/v1/printers",
+                Some(json!({
+                    "device_id": bridge.device_id,
+                    "name": "Ender 3",
+                    "driver": "marlin_usb",
+                    "connection": {"kind": "usb", "port": "COM3", "baud": 115200},
+                    "access_code": CODE,
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{res}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(res["access_code_relayed"], true);
+        assert!(!res.to_string().contains(CODE));
+        let add = bridge.command_of("printer.add").await;
+        let CommandBody::PrinterAdd(body) = add.body() else {
+            panic!("not printer.add")
+        };
+        assert_eq!(body.access_code.as_ref().map(|c| c.expose()), Some(CODE));
+        // A config.sync with the new printer follows.
+        bridge.command_of("config.sync").await;
+
+        let added = s.activity("printer.added").await;
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].2["access_code_relayed"], true);
+        let all: Vec<(String,)> = sqlx::query_as("SELECT COALESCE(detail, '') FROM activity")
+            .fetch_all(s.w.app.db.pool())
+            .await
+            .unwrap();
+        assert!(all.iter().all(|(d,)| !d.contains(CODE)));
+        assert!(!s.w.on_disk(CODE), "the code is stored nowhere");
+    }
+
+    #[tokio::test]
+    async fn add_printer_bridge_offline_stores_nothing() {
+        let s = S::new().await;
+        let bridge = s.bridge("Workshop PC").await;
+        let device = bridge.device_id.clone();
+        drop(bridge);
+        for _ in 0..300 {
+            if !s.hub.is_online(&device) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!s.hub.is_online(&device));
+
+        let started = Instant::now();
+        let (status, res) = s
+            .phone(
+                Method::POST,
+                "/v1/printers",
+                Some(json!({
+                    "device_id": device,
+                    "name": "Ender 3",
+                    "driver": "marlin_usb",
+                    "connection": {"kind": "usb", "port": "COM3"},
+                    "access_code": CODE,
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{res}");
+        assert_eq!(res["error"]["code"], "bridge_offline");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let (_, listed) = s.phone(Method::GET, "/v1/printers", None).await;
+        assert_eq!(listed["printers"], json!([]));
+        let (layers,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM settings_layers WHERE scope = 'printer'")
+                .fetch_one(s.w.app.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(layers, 0);
+        let failed = s.activity("printer.add_failed").await;
+        assert_eq!(failed.len(), 1);
+        assert!(!failed[0].2.to_string().contains(CODE));
+        assert!(!s.w.on_disk(CODE));
+    }
+
+    #[tokio::test]
+    async fn stop_and_remove_through_the_hub_answer_promptly() {
+        let s = S::new().await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        let printer = s.add(&bridge, "COM3", Some("usb:COM3")).await;
+        bridge.command_of("printer.add").await;
+
+        let started = Instant::now();
+        let (status, res) = s
+            .phone(Method::POST, &format!("/v1/printers/{printer}/stop"), None)
+            .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{res}");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "Stop Printer took {:?}",
+            started.elapsed()
+        );
+        let stop = bridge.command_of("printer.emergency_stop").await;
+        assert_eq!(stop.printer_id(), Some(&printer));
+        let log = s.activity("printer.stop").await;
+        assert_eq!(log.len(), 1);
+        assert_eq!((log[0].0.as_str(), log[0].1.as_str()), ("phone", "ok"));
+
+        let started = Instant::now();
+        let (status, res) = s
+            .phone(Method::DELETE, &format!("/v1/printers/{printer}"), None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert_eq!(res, json!({"removed": true, "relayed": true}));
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let remove = bridge.command_of("printer.remove").await;
+        assert_eq!(remove.printer_id(), Some(&printer));
+        assert_eq!(s.activity("printer.removed").await.len(), 1);
+
+        // With the bridge gone, Stop says so at once.
+        let other = s.add(&bridge, "COM4", None).await;
+        let device = bridge.device_id.clone();
+        drop(bridge);
+        for _ in 0..300 {
+            if !s.hub.is_online(&device) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let started = Instant::now();
+        let (status, res) = s
+            .phone(Method::POST, &format!("/v1/printers/{other}/stop"), None)
+            .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{res}");
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(
+            res["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("power switch")
+        );
     }
 }

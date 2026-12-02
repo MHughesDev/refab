@@ -252,6 +252,10 @@ pub async fn add_printer(
             "name must be 1 to 64 characters".into(),
         ));
     }
+    // No write transaction is open while a command is sent: the hub records
+    // each command in its own write transaction, and SQLite has one writer.
+    // The printer is stored first, so a bridge report about it is never
+    // dropped as unknown, and removed again if `printer.add` cannot be sent.
     let mut tx = app.db.write().await?;
     let device: Option<(String,)> =
         sqlx::query_as("SELECT device_id FROM devices WHERE device_id = ? AND revoked_at IS NULL")
@@ -280,6 +284,7 @@ pub async fn add_printer(
     .bind(printer.as_str())
     .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let has_code = req.access_code.is_some();
     let body = CommandBody::PrinterAdd(PrinterAdd {
@@ -292,19 +297,29 @@ pub async fn add_printer(
     // The relay consumes `body`, the only copy of the code; it is never bound
     // into a query or a log line, and dropping it zeroes it.
     if let Err(e) = app.relay.send(&req.device_id, Some(&printer), body).await {
-        tx.rollback().await?;
-        activity::record_alone(
-            &app.db,
+        let mut tx = app.db.write().await?;
+        sqlx::query("DELETE FROM settings_layers WHERE scope = 'printer' AND scope_id = ?")
+            .bind(printer.as_str())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM printers WHERE printer_id = ?")
+            .bind(printer.as_str())
+            .execute(&mut *tx)
+            .await?;
+        activity::record(
+            &mut tx,
             Entry::new(ActorRef::from(person), "printer.add_failed", Outcome::Error)
                 .detail(json!({"device_id": req.device_id, "reason": e.to_string()})),
         )
         .await?;
+        tx.commit().await?;
         return Err(ServiceError::Conflict {
             code: "bridge_offline",
             message: "the bridge is not connected; nothing was stored, try again when it is online"
                 .into(),
         });
     }
+    let mut tx = app.db.write().await?;
     activity::record(
         &mut tx,
         Entry::new(ActorRef::from(person), "printer.added", Outcome::Ok)
@@ -334,17 +349,21 @@ pub async fn remove_printer(
     person: &Person,
     printer: &PrinterId,
 ) -> Result<bool, ServiceError> {
+    // No write transaction is open while the command is sent (see
+    // `add_printer`).
     let mut tx = app.db.write().await?;
     let device = config::printer_device(&mut tx, printer).await?;
     sqlx::query("UPDATE printers SET removed_at = unixepoch() WHERE printer_id = ?")
         .bind(printer.as_str())
         .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     let relayed = app
         .relay
         .send(&device, Some(printer), CommandBody::PrinterRemove(Empty {}))
         .await
         .is_ok();
+    let mut tx = app.db.write().await?;
     activity::record(
         &mut tx,
         Entry::new(ActorRef::from(person), "printer.removed", Outcome::Ok)
@@ -365,8 +384,11 @@ pub async fn stop_printer(
     person: &Person,
     printer: &PrinterId,
 ) -> Result<(), ServiceError> {
-    let mut tx = app.db.write().await?;
+    // Sent at once, with no transaction open (the hub records the command
+    // in its own write transaction); the activity entry follows.
+    let mut tx = app.db.read().await?;
     let device = config::printer_device(&mut tx, printer).await?;
+    tx.rollback().await?;
     let sent = app
         .relay
         .send(
@@ -380,12 +402,11 @@ pub async fn stop_printer(
     } else {
         Outcome::Error
     };
-    activity::record(
-        &mut tx,
+    activity::record_alone(
+        &app.db,
         Entry::new(ActorRef::from(person), "printer.stop", outcome).printer(printer),
     )
     .await?;
-    tx.commit().await?;
     sent.map_err(|e| ServiceError::Unavailable(format!("{e}; use the printer's power switch")))
 }
 
