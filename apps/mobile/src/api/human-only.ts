@@ -1,0 +1,144 @@
+// The Refab API as the human-only cards see it (the A2UI renderer's
+// `HumanOnlyApi`, ADR-0022). Every value a card shows is fetched here by
+// the ID the agent gave; every action is an HTTP request to the PC with the
+// phone's credential. Nothing here talks to the Assistant.
+
+import type {
+  ApprovalRequestView,
+  HumanOnlyApi,
+  JobView,
+  PrinterSettingsView,
+  PrinterView,
+  SecretKind,
+  SettingsPatch,
+} from '#a2ui';
+import type { RefabClient } from './client.ts';
+import type { ChangeRequest, PrinterSettingsDoc } from './types.ts';
+
+/** The lower of the known maxima, or 0 when none is known (the server then refuses heating). */
+function effectiveCap(cap: number | null | undefined, ...maxima: unknown[]): number {
+  if (typeof cap === 'number') return cap;
+  const known = maxima.filter((m): m is number => typeof m === 'number' && Number.isFinite(m));
+  return known.length > 0 ? Math.min(...known) : 0;
+}
+
+function nested(doc: PrinterSettingsDoc, section: string, key: string): unknown {
+  const s = doc.resolved[section];
+  return s && typeof s === 'object' ? (s as Record<string, unknown>)[key] : undefined;
+}
+
+export function settingsView(doc: PrinterSettingsDoc, printerName: string, pcAllows: boolean): PrinterSettingsView {
+  return {
+    printerId: doc.id,
+    printerName,
+    approvalMode: doc.resolved.approval_mode,
+    localAutoApproveAllowed: pcAllows,
+    maxNozzleTempC: effectiveCap(
+      doc.resolved.safety.max_nozzle_c,
+      nested(doc, 'machine', 'max_nozzle_c'),
+      nested(doc, 'capabilities', 'max_nozzle_c'),
+    ),
+    maxBedTempC: effectiveCap(
+      doc.resolved.safety.max_bed_c,
+      nested(doc, 'machine', 'max_bed_c'),
+      nested(doc, 'capabilities', 'max_bed_c'),
+    ),
+  };
+}
+
+export class RefabHumanOnlyApi implements HumanOnlyApi {
+  private readonly client: RefabClient;
+  private readonly now: () => Date;
+
+  constructor(client: RefabClient, now: () => Date = () => new Date()) {
+    this.client = client;
+    this.now = now;
+  }
+
+  async getApprovalRequest(approvalRequestId: string): Promise<ApprovalRequestView> {
+    const r = await this.client.getApprovalRequest(approvalRequestId);
+    return {
+      id: r.approval_request_id,
+      status: r.status,
+      jobName: r.job_name,
+      printerName: r.printer_name,
+      material: r.material,
+      nozzleTempC: r.nozzle_c,
+      bedTempC: r.bed_c,
+      estimatedSeconds: r.estimated_s,
+      requestedBy: r.requested_by.name,
+      bedClearRequired: r.bed_clear_required,
+    };
+  }
+
+  async approveJob(approvalRequestId: string, options: { bedClearConfirmed: boolean }): Promise<void> {
+    // The job is looked up from the API by the request's ID, never taken from the agent.
+    const r = await this.client.getApprovalRequest(approvalRequestId);
+    await this.client.approveJob(r.job_id, {
+      approval_request_id: r.approval_request_id,
+      bed_clear_confirmed: r.bed_clear_required ? options.bedClearConfirmed : false,
+    });
+  }
+
+  async denyJob(approvalRequestId: string): Promise<void> {
+    const r = await this.client.getApprovalRequest(approvalRequestId);
+    await this.client.denyJob(r.job_id, { approval_request_id: r.approval_request_id });
+  }
+
+  async getJob(jobId: string): Promise<JobView> {
+    const j = await this.client.getJob(jobId);
+    return { id: j.job_id, name: j.name, printerName: j.printer_name ?? '', state: j.state };
+  }
+
+  async cancelJob(jobId: string): Promise<void> {
+    await this.client.cancelJob(jobId);
+  }
+
+  async getPrinter(printerId: string): Promise<PrinterView> {
+    const p = await this.client.getPrinter(printerId);
+    return { id: p.printer_id, name: p.name };
+  }
+
+  async stopPrinter(printerId: string): Promise<void> {
+    await this.client.stopPrinter(printerId);
+  }
+
+  async engageKillSwitch(): Promise<void> {
+    await this.client.engageKillSwitch();
+  }
+
+  async submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void> {
+    if (secret !== 'access_code') throw new Error('Unknown secret.');
+    await this.client.putAccessCode(printerId, value);
+  }
+
+  async getPrinterSettings(printerId: string): Promise<PrinterSettingsView> {
+    const [doc, printer] = await Promise.all([this.client.getPrinterSettings(printerId), this.client.getPrinter(printerId)]);
+    const pcAllows = doc.local?.allow_auto_approve ?? printer.local_settings?.allow_auto_approve ?? false;
+    return settingsView(doc, printer.name, pcAllows);
+  }
+
+  async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
+    const doc = await this.client.getPrinterSettings(printerId);
+    let change: ChangeRequest;
+    if (patch.section === 'approval_mode') {
+      if (patch.approvalMode === 'auto_approve') {
+        if (!patch.standingBedClearAck) throw new Error('Auto-approve needs the standing bed-clear acknowledgment.');
+        const me = await this.client.me();
+        if (!me.user_id) throw new Error('This PC cannot take an acknowledgment from the phone yet.');
+        change = {
+          set: {
+            approval_mode: 'auto_approve',
+            'auto_approve.bed_clear_ack': { user: me.user_id, printer: printerId, at: this.now().toISOString() },
+          },
+        };
+      } else {
+        change = { set: { approval_mode: 'always_ask' } };
+      }
+    } else {
+      change = { set: { 'safety.max_nozzle_c': patch.maxNozzleTempC, 'safety.max_bed_c': patch.maxBedTempC } };
+    }
+    change.base_version = doc.version;
+    await this.client.changePrinterSettings(printerId, change);
+  }
+}
