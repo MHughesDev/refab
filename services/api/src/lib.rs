@@ -20,6 +20,7 @@ pub mod files;
 pub mod fleet;
 pub mod grants;
 pub mod http;
+pub mod hub;
 pub mod ids;
 pub mod install;
 pub mod principal;

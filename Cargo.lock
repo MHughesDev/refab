@@ -1448,9 +1448,13 @@ dependencies = [
  "async-trait",
  "axum",
  "bytes",
+ "ed25519-dalek",
+ "futures-util",
  "getrandom 0.4.3",
  "hmac",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "log",
  "refab-config",
  "refab-policy",
@@ -1460,10 +1464,12 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "tokio",
+ "tokio-tungstenite",
  "tower",
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
