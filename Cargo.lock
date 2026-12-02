@@ -3813,6 +3813,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "refab-e2e"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "refab-api",
+ "refab-bridge-core",
+ "refab-driver",
+ "refab-driver-marlin-usb",
+ "refab-link",
+ "refab-protocol",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "refab-gate"
 version = "0.0.0"
 dependencies = [
