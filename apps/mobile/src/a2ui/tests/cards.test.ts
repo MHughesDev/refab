@@ -1,0 +1,307 @@
+// The rendered surfaces: agent cards answer the agent; human-only cards call
+// the Refab API from a tap and never reach the agent.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { NodeResolver, peekValue } from '@a2ui/web_core';
+import { RefabSurfaceView } from '../index.ts';
+import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '../core/catalogs.ts';
+import { invokeNodeAction } from '../core/actions.ts';
+import { createTestSession } from './support/mocks.ts';
+import type { TestSession } from './support/mocks.ts';
+import { createElement, fire, flush, mount, press, TEST_PRIMITIVES, textOf } from './support/render.ts';
+import type { Mounted } from './support/render.ts';
+import { validateAgainst } from './support/schemas.ts';
+
+const REFAB = { '@catalogId': REFAB_CATALOG_ID };
+
+async function render(components: unknown[], dataModel: Record<string, unknown> = {}): Promise<TestSession & { view: Mounted }> {
+  const t = createTestSession();
+  t.session.receive({
+    version: '1.0',
+    createSurface: { surfaceId: 'chat-1', catalogId: BASIC_CATALOG_ID, dataModel, components },
+  });
+  assert.ok(t.session.getSurface('chat-1'), JSON.stringify(t.agent.messages));
+  const view = await mount(
+    createElement(RefabSurfaceView as never, { session: t.session, surfaceId: 'chat-1', primitives: TEST_PRIMITIVES }),
+  );
+  await flush();
+  return { ...t, view };
+}
+
+function assertOutboundValid(messages: unknown[]): void {
+  for (const m of messages) assert.equal(validateAgainst('renderer_to_agent.json', m), undefined, JSON.stringify(m));
+}
+
+const PICKER = {
+  id: 'root',
+  component: 'PrinterPicker',
+  ...REFAB,
+  label: 'Which printer?',
+  printers: [
+    { printerId: 'prn_mk4', name: 'Workshop Mk4', status: 'idle' },
+    { printerId: 'prn_x1', name: 'Bambu X1', status: 'printing', detail: '42% done' },
+  ],
+  value: { '@path': '/printer' },
+  action: { event: { name: 'printer_selected', context: { printerId: { '@path': '/printer' } } } },
+};
+
+test('agent_card_action_sends_event_to_agent: picking a printer answers the agent', async () => {
+  const { view, agent, api, session } = await render([PICKER]);
+  assert.match(textOf(view.find('a2ui:root')), /Workshop Mk4.*Bambu X1/);
+  agent.clear();
+  await press(view.find('a2ui:root:printer:prn_x1'));
+  const actions = agent.actions();
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].name, 'printer_selected');
+  assert.equal(actions[0].surfaceId, 'chat-1');
+  assert.equal(actions[0].sourceComponentId, 'root');
+  assert.deepEqual(actions[0].context, { printerId: 'prn_x1' });
+  assert.equal('catalogId' in actions[0], false);
+  assert.deepEqual(session.getSurface('chat-1')?.dataModel.get('/printer'), 'prn_x1');
+  assert.equal(view.find('a2ui:root:printer:prn_x1')?.props.accessibilityState.checked, true);
+  assert.deepEqual(api.calls, []);
+  assertOutboundValid(agent.messages);
+  await view.unmount();
+});
+
+test('agent_card_action_sends_event_to_agent: a slice summary button answers the agent', async () => {
+  const { view, agent, api } = await render([
+    {
+      id: 'root',
+      component: 'SliceSummary',
+      ...REFAB,
+      title: 'bracket.stl',
+      printerName: 'Workshop Mk4',
+      material: 'PETG',
+      printTimeSeconds: 5400,
+      filamentGrams: 18.4,
+      cost: '€0.42',
+      actionLabel: 'Print it',
+      action: { event: { name: 'slice_accepted', context: { file: 'bracket.stl' } } },
+    },
+  ]);
+  assert.match(textOf(view.find('a2ui:root')), /bracket\.stl.*1 h 30 min.*18\.4 g filament.*€0\.42.*Print it/);
+  agent.clear();
+  await press(view.find('a2ui:root:action'));
+  assert.deepEqual(agent.actions().map(a => [a.name, a.context]), [['slice_accepted', { file: 'bracket.stl' }]]);
+  assert.deepEqual(api.calls, []);
+  await view.unmount();
+});
+
+test('data_model_updates_rerender: updateDataModel changes the shown text in place', async () => {
+  const { view, session } = await render(
+    [
+      { id: 'root', component: 'Column', children: ['title', 'progress'] },
+      { id: 'title', component: 'Text', text: { '@call': 'formatString', args: { value: 'Printer: ${/name}' } } },
+      { id: 'progress', component: 'PrintProgress', ...REFAB, jobId: 'job_7', title: { '@path': '/name' }, progress: { '@path': '/p' }, status: { '@path': '/status' } },
+    ],
+    { name: 'Workshop Mk4', p: 0.1, status: 'Heating' },
+  );
+  const before = view.hosts();
+  assert.equal(textOf(view.find('a2ui:title')), 'Printer: Workshop Mk4');
+  assert.match(textOf(view.find('a2ui:progress')), /10% · Heating/);
+  session.receive({ version: '1.0', updateDataModel: { surfaceId: 'chat-1', path: '/name', value: 'Bambu X1' } });
+  session.receive({ version: '1.0', updateDataModel: { surfaceId: 'chat-1', path: '/p', value: 0.55 } });
+  session.receive({ version: '1.0', updateDataModel: { surfaceId: 'chat-1', path: '/status', value: 'Printing' } });
+  await flush();
+  assert.equal(textOf(view.find('a2ui:title')), 'Printer: Bambu X1');
+  assert.match(textOf(view.find('a2ui:progress')), /Bambu X1.*55% · Printing/);
+  assert.equal(view.find('a2ui:progress:bar')?.props.accessibilityValue.now, 55);
+  const after = view.hosts();
+  assert.equal(after.get('a2ui:title'), before.get('a2ui:title'), 'the Text view is updated, not remounted');
+  assert.equal(after.get('a2ui:progress'), before.get('a2ui:progress'));
+  await view.unmount();
+});
+
+test('data_model_updates_rerender: typing into a bound field updates every view bound to it', async () => {
+  const { view, session, agent } = await render(
+    [
+      { id: 'root', component: 'Column', children: ['field', 'echo'] },
+      { id: 'field', component: 'TextField', label: 'Name', value: { '@path': '/name' } },
+      { id: 'echo', component: 'Text', text: { '@path': '/name' } },
+    ],
+    { name: 'Ada' },
+  );
+  await fire(view.find('a2ui:field:control'), 'onChangeText', 'Grace');
+  assert.equal(session.getSurface('chat-1')?.dataModel.get('/name'), 'Grace');
+  assert.equal(textOf(view.find('a2ui:echo')), 'Grace');
+  assert.equal(view.find('a2ui:field:control')?.props.value, 'Grace');
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('unknown_component_rejected: nothing is drawn for it and the agent is told', async () => {
+  const { view, agent } = await render([
+    { id: 'root', component: 'Column', children: ['ok', 'bad'] },
+    { id: 'ok', component: 'Text', text: 'fine' },
+    { id: 'bad', component: 'EmbedWebPage', url: 'https://evil.example' },
+  ]);
+  assert.ok(view.find('a2ui:ok'));
+  assert.equal(view.find('a2ui:bad'), undefined);
+  assert.equal(view.findAll(i => /evil/.test(JSON.stringify(i.props))).length, 0);
+  assert.ok(agent.errors().some(e => e.code === 'UNKNOWN_COMPONENT_TYPE'));
+  assertOutboundValid(agent.messages);
+  await view.unmount();
+});
+
+test('human_only_actions_require_user_activation: approval runs from a tap with bed-clear, never via the agent', async () => {
+  const { view, agent, api } = await render([{ id: 'root', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_42' }]);
+  // Everything shown comes from the API, by ID.
+  assert.match(textOf(view.find('a2ui:root')), /Start “Bracket v2”\?.*Workshop Mk4.*PETG.*240 °C/);
+  assert.deepEqual(api.calls, [{ method: 'getApprovalRequest', args: ['apr_42'] }]);
+  agent.clear();
+
+  // Approve stays disabled until the bed-clear box is ticked.
+  assert.equal(view.find('a2ui:root:approve')?.props.disabled, true);
+  // A press handler called without a real press event does nothing.
+  await view.find('a2ui:root:approve')?.props.onPress({});
+  await flush();
+  assert.deepEqual(api.actions, []);
+
+  await press(view.find('a2ui:root:bed-clear'));
+  assert.equal(view.find('a2ui:root:approve')?.props.disabled, false);
+  // A synthetic call without the tap's event is refused.
+  await fire(view.find('a2ui:root:approve'), 'onPress', undefined);
+  assert.deepEqual(api.actions, []);
+
+  await press(view.find('a2ui:root:approve'));
+  assert.deepEqual(api.actions, [{ method: 'approveJob', args: ['apr_42', { bedClearConfirmed: true }] }]);
+  assert.deepEqual(agent.messages, [], 'nothing about the approval goes to the agent');
+  await view.unmount();
+});
+
+test('human_only_actions_require_user_activation: programmatic invocation of a human-only card does nothing', async () => {
+  const { view, session, api, agent } = await render([
+    { id: 'root', component: 'Column', children: ['approve', 'kill'] },
+    { id: 'approve', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_42' },
+    { id: 'kill', component: 'KillSwitch', ...REFAB },
+  ]);
+  const surface = session.getSurface('chat-1');
+  assert.ok(surface);
+  const resolver = new NodeResolver(surface, surface.defaultCatalog);
+  const root = peekValue(resolver.rootNode);
+  assert.ok(root);
+  for (const child of (peekValue(root.props) as { children: never[] }).children) {
+    for (const prop of ['action', 'onPress', 'approve']) {
+      await invokeNodeAction(child, prop, { userActivation: false });
+      await invokeNodeAction(child, prop, { userActivation: true });
+    }
+  }
+  await flush();
+  assert.deepEqual(api.actions, []);
+  assert.deepEqual(agent.actions(), []);
+  resolver.dispose();
+  await view.unmount();
+});
+
+test('human_only_actions_require_user_activation: Cancel, Stop and the kill switch call the API from a tap', async () => {
+  const { view, agent, api } = await render([
+    { id: 'root', component: 'Column', children: ['cancel', 'stop', 'kill'] },
+    { id: 'cancel', component: 'CancelJobButton', ...REFAB, jobId: 'job_7' },
+    { id: 'stop', component: 'StopPrinterButton', ...REFAB, printerId: 'prn_mk4' },
+    { id: 'kill', component: 'KillSwitch', ...REFAB },
+  ]);
+  assert.equal(textOf(view.find('a2ui:cancel:cancel')), 'Cancel “Bracket v2”');
+  assert.equal(textOf(view.find('a2ui:stop:stop')), 'Stop Workshop Mk4');
+  agent.clear();
+  await press(view.find('a2ui:cancel:cancel'));
+  await press(view.find('a2ui:stop:stop'));
+  await press(view.find('a2ui:kill:engage'));
+  assert.deepEqual(api.actions, [
+    { method: 'cancelJob', args: ['job_7'] },
+    { method: 'stopPrinter', args: ['prn_mk4'] },
+    { method: 'engageKillSwitch', args: [] },
+  ]);
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('human_only_actions_require_user_activation: PrintProgress pins a working Cancel the agent cannot relabel', async () => {
+  const { view, agent, api } = await render([
+    { id: 'root', component: 'PrintProgress', ...REFAB, jobId: 'job_7', title: 'Do not cancel', progress: 0.3, status: 'Printing' },
+  ]);
+  assert.equal(textOf(view.find('a2ui:root:cancel')), 'Cancel “Bracket v2”');
+  agent.clear();
+  await press(view.find('a2ui:root:cancel'));
+  assert.deepEqual(api.actions, [{ method: 'cancelJob', args: ['job_7'] }]);
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('secure input: the secret goes to the API only, never to the data model or the agent', async () => {
+  const { view, agent, api, session } = await render([
+    { id: 'root', component: 'SecureInput', ...REFAB, printerId: 'prn_x1', secret: 'access_code' },
+  ]);
+  const input = view.find('a2ui:root:control');
+  assert.equal(input?.props.secureTextEntry, true);
+  await fire(input, 'onChangeText', '31415926');
+  agent.clear();
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(api.actions, [{ method: 'submitSecret', args: ['prn_x1', 'access_code', '31415926'] }]);
+  assert.equal(view.find('a2ui:root:control')?.props.value, '', 'the field is cleared after saving');
+  assert.equal(JSON.stringify(session.getSurface('chat-1')?.dataModel.get('/')).includes('31415926'), false);
+  assert.equal(JSON.stringify(agent.sent).includes('31415926'), false);
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('settings card: auto-approve needs the standing bed-clear acknowledgment and a tap', async () => {
+  const { view, agent, api } = await render([
+    { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'approval_mode' },
+  ]);
+  assert.match(textOf(view.find('a2ui:root')), /Approval · Workshop Mk4/);
+  await press(view.find('a2ui:root:mode:auto_approve'));
+  assert.match(textOf(view.find('a2ui:root')), /Allow auto-approve/);
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, true);
+  await press(view.find('a2ui:root:bed-clear-ack'));
+  agent.clear();
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(api.actions, [
+    { method: 'saveSettings', args: ['prn_mk4', { section: 'approval_mode', approvalMode: 'auto_approve', standingBedClearAck: true }] },
+  ]);
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('settings card: safety limits are saved from a tap', async () => {
+  const { view, api } = await render([
+    { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'safety_limits' },
+  ]);
+  await fire(view.find('a2ui:root:nozzle'), 'onChangeText', '245');
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(api.actions, [
+    { method: 'saveSettings', args: ['prn_mk4', { section: 'safety_limits', maxNozzleTempC: 245, maxBedTempC: 100 }] },
+  ]);
+  await view.unmount();
+});
+
+test('views can be replaced by the app, keyed by catalog and type', async () => {
+  const t = createTestSession();
+  t.session.receive({
+    version: '1.0',
+    createSurface: { surfaceId: 's', catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'KillSwitch', ...REFAB }] },
+  });
+  const Custom = ({ node }: { node: { componentId: string } }) => createElement('Text', { testID: `custom:${node.componentId}` }, 'custom kill switch');
+  const view = await mount(
+    createElement(RefabSurfaceView as never, {
+      session: t.session,
+      surfaceId: 's',
+      primitives: TEST_PRIMITIVES,
+      views: { [REFAB_CATALOG_ID]: { KillSwitch: Custom } },
+    }),
+  );
+  await flush();
+  assert.equal(textOf(view.find('custom:root')), 'custom kill switch');
+  await view.unmount();
+});
+
+test('deleting a surface unmounts its view', async () => {
+  const { view, session } = await render([{ id: 'root', component: 'Text', text: 'bye' }]);
+  assert.ok(view.find('a2ui:root'));
+  session.receive({ version: '1.0', deleteSurface: { surfaceId: 'chat-1' } });
+  await flush();
+  assert.equal(view.find('a2ui:root'), undefined);
+  assert.equal(view.renderer.toJSON(), null);
+  await view.unmount();
+});

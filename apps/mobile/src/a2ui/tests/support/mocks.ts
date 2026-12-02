@@ -1,0 +1,140 @@
+// Test doubles: a recording Refab API client for the human-only cards, and a
+// recording agent channel.
+
+import type {
+  ApprovalRequestView,
+  HumanOnlyApi,
+  JobView,
+  PrinterSettingsView,
+  PrinterView,
+  SecretKind,
+  SettingsPatch,
+} from '../../core/human-only.ts';
+import type { AgentChannel, RendererToAgentMessage, TransportMetadata } from '../../core/session.ts';
+import { RefabA2uiSession } from '../../core/session.ts';
+
+export interface ApiCall {
+  method: string;
+  args: unknown[];
+}
+
+export class RecordingHumanOnlyApi implements HumanOnlyApi {
+  readonly calls: ApiCall[] = [];
+
+  private record(method: string, ...args: unknown[]): void {
+    this.calls.push({ method, args });
+  }
+
+  /** Calls that change something (everything but the get* reads). */
+  get actions(): ApiCall[] {
+    return this.calls.filter(c => !c.method.startsWith('get'));
+  }
+
+  async getApprovalRequest(id: string): Promise<ApprovalRequestView> {
+    this.record('getApprovalRequest', id);
+    return {
+      id,
+      status: 'pending',
+      jobName: 'Bracket v2',
+      printerName: 'Workshop Mk4',
+      material: 'PETG',
+      nozzleTempC: 240,
+      bedTempC: 80,
+      estimatedSeconds: 5400,
+      requestedBy: 'Refab Assistant',
+      bedClearRequired: true,
+    };
+  }
+  async approveJob(id: string, options: { bedClearConfirmed: boolean }): Promise<void> {
+    this.record('approveJob', id, options);
+  }
+  async denyJob(id: string): Promise<void> {
+    this.record('denyJob', id);
+  }
+  async getJob(id: string): Promise<JobView> {
+    this.record('getJob', id);
+    return { id, name: 'Bracket v2', printerName: 'Workshop Mk4', state: 'printing' };
+  }
+  async cancelJob(id: string): Promise<void> {
+    this.record('cancelJob', id);
+  }
+  async getPrinter(id: string): Promise<PrinterView> {
+    this.record('getPrinter', id);
+    return { id, name: 'Workshop Mk4' };
+  }
+  async stopPrinter(id: string): Promise<void> {
+    this.record('stopPrinter', id);
+  }
+  async engageKillSwitch(): Promise<void> {
+    this.record('engageKillSwitch');
+  }
+  async submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void> {
+    this.record('submitSecret', printerId, secret, value);
+  }
+  async getPrinterSettings(printerId: string): Promise<PrinterSettingsView> {
+    this.record('getPrinterSettings', printerId);
+    return {
+      printerId,
+      printerName: 'Workshop Mk4',
+      approvalMode: 'always_ask',
+      localAutoApproveAllowed: false,
+      maxNozzleTempC: 260,
+      maxBedTempC: 100,
+    };
+  }
+  async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
+    this.record('saveSettings', printerId, patch);
+  }
+}
+
+export class RecordingAgent implements AgentChannel {
+  readonly sent: { message: RendererToAgentMessage; metadata?: TransportMetadata }[] = [];
+
+  send(message: RendererToAgentMessage, metadata?: TransportMetadata): void {
+    this.sent.push({ message: structuredClone(message), metadata });
+  }
+
+  get messages(): RendererToAgentMessage[] {
+    return this.sent.map(s => s.message);
+  }
+
+  errors(): Record<string, unknown>[] {
+    return this.messages.filter(m => 'error' in m).map(m => m.error as Record<string, unknown>);
+  }
+
+  actions(): Record<string, unknown>[] {
+    return this.messages.filter(m => 'action' in m).map(m => m.action as Record<string, unknown>);
+  }
+
+  clear(): void {
+    this.sent.length = 0;
+  }
+}
+
+export interface TestSession {
+  session: RefabA2uiSession;
+  agent: RecordingAgent;
+  api: RecordingHumanOnlyApi;
+  openedUrls: string[];
+}
+
+export function createTestSession(now?: () => number): TestSession {
+  const agent = new RecordingAgent();
+  const api = new RecordingHumanOnlyApi();
+  const openedUrls: string[] = [];
+  const session = new RefabA2uiSession({
+    agent,
+    humanOnlyApi: api,
+    openUrl: url => openedUrls.push(url),
+    locale: 'en-US',
+    now,
+  });
+  return { session, agent, api, openedUrls };
+}
+
+/** Lets pending promises and microtasks settle. */
+export async function settle(rounds = 5): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}

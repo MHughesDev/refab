@@ -1,0 +1,208 @@
+// The Refab A2UI v1.0 catalog (ADR-0022): the cards the Refab Assistant may
+// place in the chat beside the A2UI basic catalog.
+//
+// Two kinds of component:
+// - Agent cards (PrinterPicker, SliceSummary, PrintProgress). The agent fills
+//   them; their actions are A2UI `event` actions that go back to the agent as
+//   ordinary answers.
+// - Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
+//   KillSwitch, SecureInput, SettingsCard). The agent may only place them by
+//   referring to an ID. The renderer fetches everything they show from the
+//   Refab API by that ID, and their buttons run the human-only functions
+//   below, which are `rendererOnly` and need user activation. A tap calls the
+//   HTTP API with the user's session and never reaches the agent.
+//
+// The document follows catalog_definition.json (checked by
+// tests/catalogs.test.ts). Component schemas stay open, as A2UI's conventions
+// ask: the agent_to_renderer envelope rejects undeclared properties.
+
+export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog.json';
+
+const ENTITY_ID = {
+  type: 'string',
+  pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$',
+};
+
+function humanOnlyComponent(
+  name: string,
+  description: string,
+  idProps: Record<string, Record<string, unknown>>,
+): Record<string, unknown> {
+  return {
+    type: 'object',
+    description: `${description} Human-only: placed by ID only; the app shows values it fetches from the Refab API and its taps go to the API, never to the agent.`,
+    properties: {
+      component: { const: name },
+      ...idProps,
+    },
+    required: ['component', ...Object.keys(idProps)],
+  };
+}
+
+function humanOnlyFunction(
+  name: string,
+  description: string,
+  args: Record<string, Record<string, unknown>>,
+): Record<string, unknown> {
+  const argNames = Object.keys(args);
+  return {
+    type: 'object',
+    description: `${description} Human-only: runs only from a tap on its own card, never from an agent message.`,
+    returnType: 'void',
+    allowedCallers: 'rendererOnly',
+    requiresUserActivation: true,
+    properties: {
+      '@call': { const: name },
+      args: {
+        type: 'object',
+        properties: args,
+        required: argNames,
+        additionalProperties: false,
+      },
+    },
+    required: ['@call', 'args'],
+  };
+}
+
+const components: Record<string, Record<string, unknown>> = {
+  PrinterPicker: {
+    type: 'object',
+    description:
+      'Agent card: lets the user pick one printer. Selecting a printer writes its printerId to `value` and then dispatches `action`, whose context should read `value`.',
+    properties: {
+      component: { const: 'PrinterPicker' },
+      label: { $ref: 'common_types.json#/$defs/DynamicString', description: 'Heading shown above the list.' },
+      printers: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 50,
+        description: 'The printers to choose from.',
+        items: {
+          type: 'object',
+          properties: {
+            printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
+            name: { $ref: 'common_types.json#/$defs/DynamicString' },
+            status: { $ref: 'common_types.json#/$defs/DynamicString' },
+            detail: { $ref: 'common_types.json#/$defs/DynamicString' },
+          },
+          required: ['printerId', 'name'],
+          additionalProperties: false,
+        },
+      },
+      value: {
+        $ref: 'common_types.json#/$defs/DynamicString',
+        description: 'The selected printerId. Bind it to a data model path to receive the selection.',
+      },
+      action: { $ref: 'common_types.json#/$defs/Action' },
+    },
+    required: ['component', 'printers', 'value', 'action'],
+  },
+  SliceSummary: {
+    type: 'object',
+    description: 'Agent card: the result of slicing a model (time, filament, cost) with an optional button that answers the agent.',
+    properties: {
+      component: { const: 'SliceSummary' },
+      title: { $ref: 'common_types.json#/$defs/DynamicString' },
+      printerName: { $ref: 'common_types.json#/$defs/DynamicString' },
+      material: { $ref: 'common_types.json#/$defs/DynamicString' },
+      printTimeSeconds: { $ref: 'common_types.json#/$defs/DynamicNumber' },
+      filamentGrams: { $ref: 'common_types.json#/$defs/DynamicNumber' },
+      cost: { $ref: 'common_types.json#/$defs/DynamicString', description: 'Already formatted, e.g. "€0.42".' },
+      actionLabel: { $ref: 'common_types.json#/$defs/DynamicString' },
+      action: { $ref: 'common_types.json#/$defs/Action' },
+    },
+    required: ['component', 'title', 'printTimeSeconds', 'filamentGrams'],
+  },
+  PrintProgress: {
+    type: 'object',
+    description:
+      'Agent card: progress of a print job. The app pins a human-only Cancel button for `jobId` to it; the agent cannot remove or relabel that button.',
+    properties: {
+      component: { const: 'PrintProgress' },
+      jobId: { ...ENTITY_ID, description: 'Refab job ID; also the job the pinned Cancel button cancels.' },
+      title: { $ref: 'common_types.json#/$defs/DynamicString' },
+      progress: { $ref: 'common_types.json#/$defs/DynamicNumber', description: 'Fraction done, 0 to 1.' },
+      status: { $ref: 'common_types.json#/$defs/DynamicString' },
+      remainingSeconds: { $ref: 'common_types.json#/$defs/DynamicNumber' },
+    },
+    required: ['component', 'jobId', 'title', 'progress'],
+  },
+  ApprovalCard: humanOnlyComponent('ApprovalCard', 'Approve or deny a print start (with bed-clear confirmation when the printer requires it).', {
+    approvalRequestId: { ...ENTITY_ID, description: 'Refab approval request ID.' },
+  }),
+  CancelJobButton: humanOnlyComponent('CancelJobButton', 'Cancel a print job.', {
+    jobId: { ...ENTITY_ID, description: 'Refab job ID.' },
+  }),
+  StopPrinterButton: humanOnlyComponent('StopPrinterButton', 'Emergency stop of one printer.', {
+    printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
+  }),
+  KillSwitch: humanOnlyComponent('KillSwitch', 'The account kill switch: cancels running jobs, holds the queue, turns auto-approve off and suspends agent grants.', {}),
+  SecureInput: humanOnlyComponent('SecureInput', 'Masked input for a printer secret. The value goes to the API only; it never enters the data model or the chat.', {
+    printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
+    secret: { type: 'string', enum: ['access_code'], description: 'Which secret to enter.' },
+  }),
+  SettingsCard: humanOnlyComponent('SettingsCard', "A printer's safety settings section.", {
+    printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
+    section: { type: 'string', enum: ['approval_mode', 'safety_limits'], description: 'Which settings section to show.' },
+  }),
+};
+
+const functions: Record<string, Record<string, unknown>> = {
+  approveJob: humanOnlyFunction('approveJob', 'Approves a print start.', {
+    approvalRequestId: ENTITY_ID,
+    bedClearConfirmed: { type: 'boolean' },
+  }),
+  denyJob: humanOnlyFunction('denyJob', 'Denies a print start.', { approvalRequestId: ENTITY_ID }),
+  cancelJob: humanOnlyFunction('cancelJob', 'Cancels a print job.', { jobId: ENTITY_ID }),
+  stopPrinter: humanOnlyFunction('stopPrinter', 'Emergency-stops a printer.', { printerId: ENTITY_ID }),
+  engageKillSwitch: humanOnlyFunction('engageKillSwitch', 'Engages the account kill switch.', {}),
+  submitSecret: humanOnlyFunction('submitSecret', 'Stores a printer secret typed into a SecureInput card. The value is never an argument.', {
+    printerId: ENTITY_ID,
+    secret: { type: 'string', enum: ['access_code'] },
+  }),
+  saveSettings: humanOnlyFunction('saveSettings', 'Saves a SettingsCard section.', {
+    printerId: ENTITY_ID,
+    section: { type: 'string', enum: ['approval_mode', 'safety_limits'] },
+  }),
+};
+
+export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: REFAB_CATALOG_ID,
+  protocolVersion: '1.0',
+  title: 'Refab Catalog',
+  description: 'Refab printer cards for the Refab Assistant chat.',
+  catalogId: REFAB_CATALOG_ID,
+  instructions: [
+    'Use the agent cards to show results and ask the user to choose: PrinterPicker to pick a printer, SliceSummary after slicing, PrintProgress while a job prints.',
+    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard) take only the IDs their schema lists. Place them when the user must decide or type a secret; the app fills them from the Refab API and you will learn only the outcome.',
+    'Never reference the human-only functions (approveJob, denyJob, cancelJob, stopPrinter, engageKillSwitch, submitSecret, saveSettings): the renderer rejects any message that does.',
+  ].join('\n\n'),
+  components,
+  functions,
+  $defs: {
+    anyComponent: {
+      oneOf: Object.keys(components).map(name => ({ $ref: `#/components/${name}` })),
+      discriminator: { propertyName: 'component' },
+    },
+    anyFunction: {
+      oneOf: Object.keys(functions).map(name => ({ $ref: `#/functions/${name}` })),
+    },
+  },
+};
+
+/** Components the agent may only place by ID. */
+export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['ApprovalCard', ['approvalRequestId']],
+  ['CancelJobButton', ['jobId']],
+  ['StopPrinterButton', ['printerId']],
+  ['KillSwitch', []],
+  ['SecureInput', ['printerId', 'secret']],
+  ['SettingsCard', ['printerId', 'section']],
+]);
+
+/** Functions that only a person's tap on a human-only card may run. */
+export const HUMAN_ONLY_FUNCTIONS: ReadonlySet<string> = new Set(Object.keys(functions));
+
+/** The Refab agent cards. */
+export const AGENT_CARD_COMPONENTS: ReadonlySet<string> = new Set(['PrinterPicker', 'SliceSummary', 'PrintProgress']);
