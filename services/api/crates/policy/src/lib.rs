@@ -20,12 +20,14 @@
 //! The Refab Assistant and outside MCP agents are the same [`Actor::Agent`]:
 //! nothing here knows which one is asking (ADR-0021). Settings and grant
 //! changes go through [`decide_settings_change`] and [`decide_grant_change`],
-//! which use `refab-config`'s ownership rules.
+//! which use `refab-config`'s ownership rules; [`plan_kill_switch`] works out
+//! what the kill switch changes.
 
 pub mod action;
 pub mod decision;
 pub mod engine;
 pub mod facts;
+pub mod kill_switch;
 pub mod reason;
 pub mod settings;
 
@@ -36,6 +38,7 @@ pub use action::{Action, ActionClass, HumanApproval, HumanOnlyAction, JobFacts, 
 pub use decision::{ActorRef, Check, Decision, DecisionRecord, Grounds, Outcome};
 pub use engine::{decide, effective_scopes};
 pub use facts::{AccountFacts, Actor, PrinterFacts, Request};
+pub use kill_switch::{KillSwitchPlan, KillSwitchRequest, plan_kill_switch};
 pub use reason::{Reason, UnknownFact};
 pub use settings::{
     ChangeDecision, SettingsLink, SettingsRequest, decide_grant_change, decide_settings_change,
