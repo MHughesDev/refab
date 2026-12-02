@@ -7,6 +7,7 @@
 
 pub mod keep_awake;
 pub mod local;
+pub mod pause;
 mod persist;
 pub mod secrets;
 
