@@ -26,7 +26,8 @@ The product is sold as a **subscription**. This doc records which licenses are s
 | React Native, Expo | Mobile app | MIT | App | OK |
 | Tauri | Bridge UI shell | MIT / Apache-2.0 | Bridge | OK |
 | serialport-rs | USB serial | MPL-2.0 (docs.rs) | Bridge | OK. Publish any changes to its files. |
-| MCP SDKs (TypeScript/Python) | MCP server | MIT | Cloud | OK (verify current version) |
+| MCP Rust SDK (`rmcp`) | MCP server | Verify (official SDKs are MIT/Apache) | Cloud | Verify before adopting |
+| axum, tokio, sqlx, serde, schemars | Rust backend | MIT / Apache-2.0 | Cloud + bridge | OK (verify versions) |
 | build123d | CAD generation | Apache-2.0 | Cloud | OK |
 | CadQuery | CAD (alternative) | Apache-2.0 | Cloud | OK |
 | OCP / Open CASCADE (OCCT) | CAD kernel under build123d | LGPL-2.1 + Open CASCADE exception; commercial use allowed without fees | Cloud | OK (dynamically linked via wheels) |

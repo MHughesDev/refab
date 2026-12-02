@@ -19,11 +19,13 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 
 ## 3. Components
 
+**Languages (ADR-0014):** Rust core (API, MCP, Device Hub, bridge, protocol), Python workers where geometry libraries require it, TypeScript + React for UIs.
+
 ```
  Android app      Claude / ChatGPT / any MCP agent      (later: web)
      │ HTTPS / WS        │ MCP (Streamable HTTP) + OAuth 2.1
      ▼                   ▼
-┌──────────────────── services/api (TypeScript) ────────────────────┐
+┌────────────────────── services/api (Rust) ────────────────────────┐
 │ HTTP + WS API │ MCP server (thin layer over the same services)    │
 │ Modules: accounts · fleet · config resolver · jobs/queue/routing  │
 │          approvals & policy · files · notifications · credits     │

@@ -6,9 +6,9 @@ The product has four parts:
 
 | Part | What it does | Platform (v1) |
 |---|---|---|
-| **Mobile app** | Account, onboarding, photo capture, fleet dashboard, approvals, live printer view | Android (Google Play), React Native / Expo |
-| **Bridge** | Runs on the user's PC next to the printers. Controls USB printers and Wi-Fi printers on the home network, and keeps an outbound connection to the cloud | Windows, Rust / Tauri |
-| **Cloud backend** | Accounts, fleets, settings, jobs, queue and routing, approvals, files, notifications, billing, and the photo → CAD → G-code pipeline | TypeScript API + Python workers |
+| **Mobile app** | Account, onboarding, photo capture, fleet dashboard, approvals, live printer view | Android (Google Play), React Native / Expo (TypeScript) |
+| **Bridge** | Runs on the user's PC next to the printers. Controls USB printers and Wi-Fi printers on the home network, and keeps an outbound connection to the cloud | Windows, Rust core + Tauri with a React (TypeScript) tray UI |
+| **Cloud backend** | Accounts, fleets, settings, jobs, queue and routing, approvals, files, notifications, billing, and the photo → CAD → G-code pipeline | Rust API + Python workers |
 | **Hosted MCP server** | Lets Claude, ChatGPT or any MCP agent run a print end to end, inside the user's permission and approval rules | Part of the cloud backend, OAuth 2.1 |
 
 ## What makes it different
@@ -35,10 +35,10 @@ apps/
   mobile/          Android app (React Native / Expo)
   bridge/          Windows bridge (Rust core + Tauri tray UI)
 services/
-  api/             Main backend: REST/WebSocket API, MCP server, Device Hub (TypeScript)
+  api/             Main backend: REST/WebSocket API, MCP server, Device Hub (Rust)
   workers/         Python workers: photogrammetry, mesh cleanup, CAD agent, slicing, renders
 packages/
-  protocol/        Shared message schemas (JSON Schema → TS + Rust types)
+  protocol/        Shared message types (Rust source → JSON Schema → TypeScript)
   config-schema/   Settings schema and resolver rules
 docs/              This documentation
 ```

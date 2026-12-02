@@ -12,7 +12,7 @@ These protect real machines that heat to 250 °C and move on their own.
 6. **Agents cannot change safety settings or permissions.** Only the user can, through the app.
 
 ## Engineering conventions
-- **Monorepo**, layout in `README.md`. Shared message types live in `packages/protocol` (JSON Schema is the source; generate TypeScript and Rust types from it).
+- **Monorepo**, layout in `README.md`. **Languages (ADR-0014):** Rust for the core (cloud API, MCP server, Device Hub, bridge, protocol types); Python only where its libraries are needed (geometry/CAD/photogrammetry workers); TypeScript + React for user interfaces (Android app, bridge tray UI, later web). Shared message types are defined in Rust in `packages/protocol` and exported as JSON Schema + generated TypeScript for the app and workers.
 - **Decisions:** any significant architectural choice gets an ADR in `docs/decisions/` (MADR format, next number, status set). Supersede, don't edit, accepted ADRs.
 - **Printer brands** are added only as a new driver module implementing `docs/specs/printer-driver-interface.md`. No brand-specific code outside driver modules.
 - **The MCP server is a thin layer** over the same application services the app uses. No business logic in MCP handlers.

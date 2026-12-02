@@ -3,10 +3,10 @@
 Build vertical slices: each milestone ends with something that works end to end.
 
 ## M0 — Foundations
-- Monorepo scaffolding (`apps/mobile`, `apps/bridge`, `services/api`, `services/workers`, `packages/protocol`, `packages/config-schema`).
+- Monorepo scaffolding (`apps/mobile`, `apps/bridge`, `services/api`, `services/workers`, `packages/protocol`, `packages/config-schema`): Cargo workspace (Rust), pnpm workspace (TypeScript/React), uv workspace (Python).
 - CI: lint, tests, license checks (`docs/licensing.md`).
 - Pick and set up: identity provider (ADR-0008), Postgres, object storage, hosting.
-- `packages/protocol` v0 schemas from `docs/specs/bridge-hub-protocol.md`, generated TS + Rust types.
+- `packages/protocol` v0 message types in Rust from `docs/specs/bridge-hub-protocol.md`, exported to JSON Schema + TypeScript.
 
 ## M1 — Vertical slice: phone → PC → Ender 3 (USB)
 - Android: sign up/in, "Add a PC" pairing code, printer list, printer detail with live temperatures.

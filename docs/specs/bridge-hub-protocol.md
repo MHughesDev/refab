@@ -1,6 +1,6 @@
 # Bridge ↔ Device Hub protocol (draft v0)
 
-Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` (ADR-0002). JSON messages. Schemas live in `packages/protocol` and are generated into TypeScript and Rust.
+Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` (ADR-0002). JSON messages. Message types are defined in Rust in `packages/protocol` and exported as JSON Schema and TypeScript (ADR-0014).
 
 ## Authentication and pairing
 1. User taps "Add a PC" in the app → API issues a **pairing code** (8 characters, valid 10 minutes).

@@ -17,3 +17,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0011 | [One printer driver interface in the bridge](0011-printer-driver-trait.md) | Accepted |
 | 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
 | 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted |
+| 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted |
