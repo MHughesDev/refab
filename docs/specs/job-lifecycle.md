@@ -20,10 +20,11 @@ Text-only designs and "modify an existing STL/STEP" skip `capturing`/`reconstruc
 draft
   → slicing              (per target printer profile, worker)
   → ready
-  → awaiting_approval    (if policy requires)
+  → awaiting_approval    (if policy requires; a user or an auto-approve rule approves)
   → queued               (waiting for the printer to be free)
-  → delivering           (job.prepare: bridge downloads/uploads the file)
-  → starting             (job.start sent; waiting for ack)
+  → delivering           (job.prepare: bridge downloads/uploads the file and checks its hash)
+  → awaiting_bed_clear   (only if the printer requires bed-clear: the user confirms in the app; never by a rule)
+  → starting             (approval token minted (ADR-0015); job.start sent; waiting for ack)
   → printing ⇄ paused
   → completed | failed | cancelled | not_delivered
   → feedback             (optional: user reports fit; lessons saved to printer calibration)

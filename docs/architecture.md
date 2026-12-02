@@ -68,17 +68,17 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 
 ### Agent starts a print
 1. Agent calls `start_job`. API checks the agent grant's scopes, the printer allow-list and the approval policy.
-2. If approval is required, the job moves to `awaiting_approval`; the app gets a push with printer, part, duration, material and a "bed is clear" check.
-3. On approval, Device Hub sends `job.start` with `command_id` and `expires_at` (default 60 s).
-4. Bridge local gate re-checks: printer idle, temperatures within caps, G-code scan passed, command not expired or duplicated. Then it starts and acks.
+2. If approval is required, the job moves to `awaiting_approval`; the app gets a push with printer, part, duration and material.
+3. When the printer is free the job is delivered (`job.prepare`). If the printer requires it, the user confirms "bed is clear" in the app. The cloud mints a signed approval token (ADR-0015), and Device Hub sends `job.start` with `id`, `expires_at` (default 60 s) and the token.
+4. Bridge local gate re-checks: command not expired or duplicated, token valid for this job and printer, bed-clear present if required, printer idle, temperatures within caps, G-code scan passed. Then it starts and acks.
 5. Telemetry streams back to the app and the agent.
 
 ### Outage mid-print
-- USB print: the bridge keeps streaming from its local job cache. Wi-Fi printers already hold the file.
+- USB print: the bridge keeps streaming from its local job cache (`on_cloud_disconnect: continue`, the default). Wi-Fi printers already hold the file.
 - The bridge buffers telemetry. On reconnect it sends a full state snapshot; the cloud reconciles. Commands that expired while offline are rejected, never replayed.
 
 ### Photos → part
-`photos_uploaded → mesh_ready → mesh_cleaned → intake_answered → cad_draft → user_review → approved_design → sliced → awaiting_approval → queued → printing → completed | failed | cancelled`. See `docs/specs/job-lifecycle.md`.
+A **design** goes `created → capturing → reconstructing → cleaning → intake → modeling → review → approved`; a **print job** then goes `draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear (if required) → starting → printing → completed | failed | cancelled | not_delivered`. The state machines are defined in `docs/specs/job-lifecycle.md`, which is authoritative.
 
 ## 5. Deployment (v1)
 | Component | Where |

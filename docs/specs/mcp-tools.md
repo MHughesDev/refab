@@ -30,5 +30,5 @@ Hosted at `https://<api>/mcp` (Streamable HTTP), OAuth 2.1 (ADR-0008). Every too
 ## Behavior
 - Tools return structured results plus a short human-readable summary.
 - Long operations return immediately with an ID and status; the agent polls `get_design` / `get_job`.
-- When approval is needed, the tool says so plainly ("Waiting for Mason to approve on his phone") instead of failing.
+- When approval is needed, the tool says so plainly ("Waiting for approval on the account owner's phone") instead of failing.
 - Tools never expose secrets (access codes, API keys).

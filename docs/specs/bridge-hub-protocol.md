@@ -4,8 +4,8 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 
 ## Authentication and pairing
 1. User taps "Add a PC" in the app → API issues a **pairing code** (8 characters, valid 10 minutes).
-2. User enters the code in the bridge. The bridge generates a keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and a long-lived **device credential**, stored with Windows DPAPI.
-3. Each WebSocket connection authenticates with the device credential (short-lived token exchange), and the hub binds the session to `account_id` + `device_id`.
+2. User enters the code in the bridge. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the cloud's **approval-token public key set** (ADR-0015), which it pins. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
+3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`.
 4. Revoking the device in the app closes the session and invalidates the credential.
 
 ## Envelope
@@ -22,9 +22,9 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 ```
 
 ## Delivery rules (ADR-0003)
-- **Commands** (cloud → bridge) carry `id` and `expires_at`. The bridge:
-  1. rejects if expired → `ack {status: "expired"}`;
-  2. rejects duplicates (keeps recent IDs for 24 h) → `ack {status: "duplicate"}`;
+- **Commands** (cloud → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
+  1. rejects if expired → `ack {status: "expired"}`, or if its lifetime exceeds the bound → `ack {status: "rejected", reason: "lifetime_too_long"}`;
+  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge rejects every command with `ts` before its own start time;
   3. runs the local safety gate (`docs/specs/safety-policy.md`) → `ack {status: "rejected", reason}` on failure;
   4. otherwise executes → `ack {status: "accepted"}`, then `result {status: "ok" | "error"}`.
 - The cloud **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
@@ -32,7 +32,7 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 
 ## Connection lifecycle
 - On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state). The cloud replaces its shadow copy (ADR-0004).
-- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic.
+- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
 - Reconnect with exponential backoff (1 s → 60 s, jittered).
 - Telemetry while disconnected is buffered (bounded) and flushed on reconnect; only the latest state per printer is kept if the buffer fills.
 
@@ -48,10 +48,11 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 | B → C | `camera.snapshot` | JPEG reference (uploaded to a presigned URL) |
 | B → C | `ack` / `result` | Command responses |
 | B → C | `log` | Diagnostics (opt-in level) |
-| C → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers (secrets sent once, stored locally) |
+| C → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers. A printer access code typed in the app is relayed once inside `printer.add` and stored only on the bridge (DPAPI). The cloud never stores or logs it. Codes can also be typed into the bridge tray UI directly. |
 | C → B | `job.prepare` | Download G-code (presigned URL + sha256) into the local cache |
-| C → B | `job.start` | Start a prepared job (requires approval token, see safety policy) |
+| C → B | `job.start` | Start a prepared job. Payload carries the approval token (ADR-0015, safety policy) |
 | C → B | `job.pause` / `job.resume` / `job.cancel` | Job control |
+| C → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
 | C → B | `printer.set_temperature` / `printer.home` / `printer.move` | Manual control (scope-gated) |
 | C → B | `printer.gcode` | Raw G-code (off by default) |
 | C → B | `camera.request_snapshot` / `camera.stream_start` | Camera |

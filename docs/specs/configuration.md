@@ -33,7 +33,7 @@ name, icon, quiet hours (no starts / no notifications), visibility. Owner: user.
 | discovery (on/off, networks) | user | on, local network |
 | job_cache (path, max size) | user | 5 GB |
 | update_channel (stable/beta), auto-update (never mid-print) | user | stable, auto |
-| on_cloud_disconnect (continue / pause) | user | continue |
+| on_cloud_disconnect (continue / pause) | user | continue (see safety policy) |
 | diagnostics level | user | normal |
 | version, OS, connectivity | detected | — |
 
@@ -54,7 +54,7 @@ name, icon, quiet hours (no starts / no notifications), visibility. Owner: user.
 | Field | Default |
 |---|---|
 | temperature caps | printer max |
-| require bed-clear confirmation for remote start | true |
+| require bed-clear confirmation for remote start (confirmed by a person at start time, never by an auto-approve rule; ADR-0015) | true |
 | allowed remote actions | all except raw G-code |
 | after print | cool down + motors off |
 | on error / disconnect | pause + notify |
