@@ -61,7 +61,12 @@ async fn device_key_never_logged() {
     let code = PairingCode::from_user_input(PAIRING_CODE).unwrap();
     tracing::info!(?code, "pairing with");
     let identity = cloud
-        .pair(code, Some("Workshop PC".into()), store.as_ref())
+        .pair(
+            code,
+            Some("Workshop PC".into()),
+            &test_key_set(),
+            store.as_ref(),
+        )
         .await
         .unwrap();
     let secret = identity.key.to_secret_bytes();

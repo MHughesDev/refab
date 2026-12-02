@@ -21,14 +21,17 @@ async fn pairs_with_code_and_pins_token_keys() {
 
     // A wrong code: refused, nothing stored.
     let wrong = PairingCode::parse("AAAAAAAA").unwrap();
-    let err = cloud.pair(wrong, None, &store).await.unwrap_err();
+    let err = cloud
+        .pair(wrong, None, &test_key_set(), &store)
+        .await
+        .unwrap_err();
     assert!(matches!(err, PairError::InvalidCode), "{err}");
     assert!(store.load().unwrap().is_none());
 
     // The code as typed (lower case, hyphen) pairs.
     let code = PairingCode::from_user_input("7k3m-9qxz").unwrap();
     let identity = cloud
-        .pair(code, Some("Workshop PC".into()), &store)
+        .pair(code, Some("Workshop PC".into()), &test_key_set(), &store)
         .await
         .unwrap();
     assert_eq!(identity.device_id.as_str(), DEVICE_ID);
@@ -79,7 +82,10 @@ async fn pairs_with_code_and_pins_token_keys() {
     ] {
         hub.state().key_set = bad;
         let code = PairingCode::parse(PAIRING_CODE).unwrap();
-        let err = cloud.pair(code, None, &store).await.unwrap_err();
+        let err = cloud
+            .pair(code, None, &test_key_set(), &store)
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, PairError::EmptyKeySet | PairError::BadKeySet(_)),
             "{err}"
@@ -92,11 +98,51 @@ async fn pairs_with_code_and_pins_token_keys() {
     let requests = hub.state().requests.len();
     let code = PairingCode::parse(PAIRING_CODE).unwrap();
     let err = cloud
-        .pair(code, Some("x".repeat(65)), &store)
+        .pair(code, Some("x".repeat(65)), &test_key_set(), &store)
         .await
         .unwrap_err();
     assert!(matches!(err, PairError::BadName), "{err}");
     assert_eq!(hub.state().requests.len(), requests);
+}
+
+/// Spec "Authentication and pairing", step 2: the bridge pins the key set
+/// from `/devices/pair` only if it equals the set the tray read from the
+/// server over the supervision channel; otherwise it stores nothing.
+#[tokio::test]
+async fn pairing_refuses_keys_the_tray_did_not_read() {
+    let hub = FakeHub::start().await;
+    let cloud = Cloud::new(hub.api()).unwrap();
+    let store = MemoryKeyStore::new();
+    let other = TokenSigner::from_secret_bytes(KeyId::parse("test-only-2").unwrap(), &[9; 32]);
+
+    // The tray read another set, a smaller one, a larger one, or none: refused,
+    // nothing stored.
+    for expected in [
+        TokenKeySet {
+            keys: vec![other.public_key()],
+        },
+        TokenKeySet { keys: vec![] },
+        TokenKeySet {
+            keys: vec![test_only_signer().public_key(), other.public_key()],
+        },
+    ] {
+        let code = PairingCode::parse(PAIRING_CODE).unwrap();
+        let err = cloud.pair(code, None, &expected, &store).await.unwrap_err();
+        assert!(matches!(err, PairError::KeysDiffer), "{err}");
+        assert!(store.load().unwrap().is_none());
+    }
+
+    // The hub answers with two keys; the tray read the same two in another
+    // order: the same set, pinned.
+    let both = vec![test_only_signer().public_key(), other.public_key()];
+    hub.state().key_set = TokenKeySet { keys: both.clone() };
+    let reversed = TokenKeySet {
+        keys: both.iter().rev().cloned().collect(),
+    };
+    let code = PairingCode::parse(PAIRING_CODE).unwrap();
+    let identity = cloud.pair(code, None, &reversed, &store).await.unwrap();
+    assert_eq!(identity.token_keys.keys, both);
+    assert_eq!(store.load().unwrap().unwrap().token_keys.keys, both);
 }
 
 #[tokio::test]

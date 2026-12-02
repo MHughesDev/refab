@@ -17,7 +17,7 @@ use refab_protocol::pairing::{
     MAX_DEVICE_NAME_CHARS, PAIR_PATH, PairRequest, PairResponse, PairingCode, SESSION_PATH,
     SessionRequest, SessionResponse,
 };
-use refab_protocol::token::KeySetError;
+use refab_protocol::token::{KeySetError, TokenKeySet};
 use reqwest::Url;
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Serialize;
@@ -185,6 +185,10 @@ pub enum PairError {
     BadKeySet(KeySetError),
     /// The cloud sent an empty key set.
     EmptyKeySet,
+    /// The cloud sent a key set that differs from the one the tray read
+    /// from the server it supervises (spec "Authentication and pairing",
+    /// step 2).
+    KeysDiffer,
     /// The request failed.
     Request(RequestError),
     /// The OS random generator failed.
@@ -200,6 +204,9 @@ impl fmt::Display for PairError {
             PairError::BadName => f.write_str("the PC name must be 1 to 64 characters"),
             PairError::BadKeySet(e) => write!(f, "the cloud sent a bad key set: {e}"),
             PairError::EmptyKeySet => f.write_str("the cloud sent an empty key set"),
+            PairError::KeysDiffer => f.write_str(
+                "the key set from pairing differs from the one the tray read from the server",
+            ),
             PairError::Request(e) => write!(f, "pairing failed: {e}"),
             PairError::Random(e) => write!(f, "pairing failed: {e}"),
             PairError::Store(e) => write!(f, "pairing failed: {e}"),
@@ -301,13 +308,16 @@ impl Cloud {
         }
     }
 
-    /// Pair with the code the user typed: make a new device key, send its
-    /// public key, check and pin the key set the cloud returns, and store the
-    /// identity (replacing any earlier one). Nothing is stored on failure.
+    /// Pair with the code the tray got from the server: make a new device
+    /// key, send its public key, check the key set the server returns, pin it
+    /// only if it equals `expected_keys` (the set the tray read over the
+    /// supervision channel), and store the identity (replacing any earlier
+    /// one). Nothing is stored on failure.
     pub async fn pair(
         &self,
         code: PairingCode,
         name: Option<String>,
+        expected_keys: &TokenKeySet,
         store: &dyn DeviceKeyStore,
     ) -> Result<DeviceIdentity, PairError> {
         if let Some(name) = &name
@@ -332,6 +342,10 @@ impl Cloud {
             return Err(PairError::EmptyKeySet);
         }
         answer.token_keys.verifier().map_err(PairError::BadKeySet)?;
+        if !same_keys(&answer.token_keys, expected_keys) {
+            tracing::warn!("pairing refused: the key set differs from the one the tray read");
+            return Err(PairError::KeysDiffer);
+        }
         let identity = DeviceIdentity {
             device_id: answer.device_id,
             key,
@@ -396,6 +410,16 @@ impl Cloud {
             Ok(Ok((socket, _))) => Ok(socket),
         }
     }
+}
+
+/// Whether two key sets hold the same keys (in any order).
+fn same_keys(a: &TokenKeySet, b: &TokenKeySet) -> bool {
+    let sorted = |set: &TokenKeySet| {
+        let mut keys = set.keys.clone();
+        keys.sort_by(|x, y| x.kid.as_str().cmp(y.kid.as_str()));
+        keys
+    };
+    sorted(a) == sorted(b)
 }
 
 #[cfg(test)]
