@@ -247,7 +247,7 @@
    "id": "M1-09",
    "title": "Cloud policy engine (layer 1)",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-09-cloud-policy-engine-layer-1.md",
    "depends": [
     "M0-03",

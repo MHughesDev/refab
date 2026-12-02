@@ -2593,7 +2593,7 @@
    "name": "Authenticated Actor",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "A signed-in user or a live agent grant. Anything else stops here.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -2604,7 +2604,7 @@
    "name": "Grant Scopes",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "The grant holds the scope this action needs: view, design, prepare, print, control or raw_gcode.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -2618,7 +2618,7 @@
    "name": "Printer Allow-list",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "The printer is in the grant's allow-list.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -2629,7 +2629,7 @@
    "name": "Enabled, Schedule and Quiet Hours",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "The printer is enabled and its schedule and the location's quiet hours allow a start now.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -2640,7 +2640,7 @@
    "name": "Job Fits the Printer",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "Bed size, nozzle and loaded material match the job; temperatures are within the user's caps.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -2651,7 +2651,7 @@
    "name": "Approval Mode",
    "group": "Cloud policy check",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "always_ask (default): a start goes to the user. auto_approve: a start goes ahead if this agent is allowed and the material, temperatures, duration and hour are inside the limits; otherwise needs_human, naming the limit. A resume after a fault is never auto-approved.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
@@ -2666,7 +2666,7 @@
    "name": "Decision Record",
    "group": "Cloud policy",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "Every decision, allowed or refused, with its reason, goes to the activity log.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections"
@@ -2677,7 +2677,7 @@
    "name": "Layer 1 · Cloud Policy Engine",
    "group": "Safety layer",
    "where": "services/api › policy",
-   "state": "t",
+   "state": "b",
    "text": "The first safety layer. Decides, in order, whether this actor may do this to this printer now, and whether a start needs the user or may go ahead under auto-approve. Every physical request passes here, whichever way it came in. Each check has its own unit test.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
