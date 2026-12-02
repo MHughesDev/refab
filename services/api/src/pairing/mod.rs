@@ -1,0 +1,227 @@
+//! Phone pairing (safety policy, "Pairing a phone"; ADR-0028).
+//!
+//! The tray asks for a QR code ([`Pairing::qr`]):
+//! `refab://pair?v=1&a=<host:port>&c=<code>&f=<fingerprint>`, holding the
+//! local-network listener's address, a one-time code and the SHA-256 of the
+//! server's certificate. The code is 16 random bytes as 32 lower-case hex
+//! characters, valid 10 minutes, single use; a new QR code cancels any
+//! unused one, and only the code's hash is kept. The phone sends it over
+//! HTTPS ([`Pairing::claim`]) and receives its device credential
+//! ([`phones`]). A used, expired or unknown code gets the same refusal, and
+//! attempts are rate-limited (10 a minute from one address, 30 in all).
+//! Neither the code nor the credential is ever logged.
+
+pub mod http;
+pub mod phones;
+
+use std::collections::VecDeque;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use refab_protocol::{Secret, Timestamp};
+
+use crate::auth::{ct_eq, is_lower_hex, random_hex, sha256};
+use crate::clock::Clock;
+use crate::db::from_epoch;
+use crate::secrets::SecretError;
+pub use phones::{PhoneInfo, Phones};
+
+/// How long a pairing code is valid (seconds).
+pub const CODE_TTL_S: i64 = 10 * 60;
+/// Random bytes in a pairing code.
+pub const CODE_BYTES: usize = 16;
+/// The QR payload's version.
+pub const PAYLOAD_VERSION: u32 = 1;
+/// Claims allowed from one address in a minute.
+pub const MAX_PER_PEER_PER_MIN: usize = 10;
+/// Claims allowed in all in a minute.
+pub const MAX_PER_MIN: usize = 30;
+
+const WINDOW_S: i64 = 60;
+
+/// What the tray shows as a QR code.
+#[derive(Clone, Debug)]
+pub struct Qr {
+    /// `refab://pair?v=1&a=…&c=…&f=…`; it holds the code, so it is a secret.
+    pub payload: Secret,
+    /// When the code expires.
+    pub expires_at: Timestamp,
+}
+
+/// Why no QR code could be made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QrError {
+    /// There is no local-network listener (`REFAB_LAN_ADDR` is not set).
+    LanOff,
+}
+
+/// Why a claim was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClaimError {
+    /// Too many attempts in the last minute.
+    RateLimited,
+    /// The code is used, expired or unknown (never told apart).
+    InvalidCode,
+    /// The phone's name is not 1 to 64 characters.
+    BadName,
+    /// The phone could not be stored.
+    Unavailable(SecretError),
+}
+
+struct Pending {
+    hash: [u8; 32],
+    expires_at: i64,
+}
+
+#[derive(Default)]
+struct State {
+    pending: Option<Pending>,
+    attempts: VecDeque<(i64, IpAddr)>,
+}
+
+/// Pairing codes and the paired phones.
+pub struct Pairing {
+    clock: Arc<dyn Clock>,
+    phones: Arc<Phones>,
+    lan: Option<SocketAddr>,
+    fingerprint: String,
+    state: Mutex<State>,
+}
+
+/// Parse the QR payload (what the phone does); `None` if it is not exactly
+/// version 1 with the four parameters in order. Returns (address, code,
+/// fingerprint).
+pub fn parse_payload(payload: &str) -> Option<(SocketAddr, String, String)> {
+    let query = payload.strip_prefix("refab://pair?")?;
+    let mut parts = query.split('&');
+    let mut take = |key: &str| parts.next()?.strip_prefix(key)?.strip_prefix('=');
+    let v = take("v")?;
+    let a = take("a")?;
+    let c = take("c")?;
+    let f = take("f")?;
+    if v != PAYLOAD_VERSION.to_string() || parts.next().is_some() {
+        return None;
+    }
+    let ok = |s: &str, len: usize| s.len() == len && is_lower_hex(s);
+    if !ok(c, CODE_BYTES * 2) || !ok(f, 64) {
+        return None;
+    }
+    Some((a.parse().ok()?, c.to_owned(), f.to_owned()))
+}
+
+impl Pairing {
+    /// Pairing for the local-network listener at `lan` (none: phones cannot
+    /// pair), with the server certificate's `fingerprint`.
+    pub fn new(
+        clock: Arc<dyn Clock>,
+        phones: Arc<Phones>,
+        lan: Option<SocketAddr>,
+        fingerprint: String,
+    ) -> Self {
+        Pairing {
+            clock,
+            phones,
+            lan,
+            fingerprint,
+            state: Mutex::new(State::default()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The paired phones.
+    pub fn phones(&self) -> &Arc<Phones> {
+        &self.phones
+    }
+
+    /// The local-network listener's address, if there is one.
+    pub fn lan_addr(&self) -> Option<SocketAddr> {
+        self.lan
+    }
+
+    /// The certificate fingerprint the QR code carries.
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// A new QR code. Any unused code is cancelled.
+    pub fn qr(&self) -> Result<Qr, QrError> {
+        let addr = self.lan.ok_or(QrError::LanOff)?;
+        let code = Secret::new(random_hex(CODE_BYTES));
+        let expires_at = self.clock.now().unix_seconds() + CODE_TTL_S;
+        self.lock().pending = Some(Pending {
+            hash: sha256(code.expose().as_bytes()),
+            expires_at,
+        });
+        let payload = Secret::new(format!(
+            "refab://pair?v={PAYLOAD_VERSION}&a={addr}&c={}&f={}",
+            code.expose(),
+            self.fingerprint
+        ));
+        Ok(Qr {
+            payload,
+            expires_at: from_epoch(expires_at),
+        })
+    }
+
+    /// Count an attempt from `peer`; false if over the limit.
+    fn admit(&self, state: &mut State, now: i64, peer: IpAddr) -> bool {
+        while state
+            .attempts
+            .front()
+            .is_some_and(|(at, _)| now - at >= WINDOW_S)
+        {
+            state.attempts.pop_front();
+        }
+        let from_peer = state.attempts.iter().filter(|(_, ip)| *ip == peer).count();
+        if state.attempts.len() >= MAX_PER_MIN || from_peer >= MAX_PER_PEER_PER_MIN {
+            return false;
+        }
+        state.attempts.push_back((now, peer));
+        true
+    }
+
+    /// A phone at `peer` sends `code` and its `name`: on success it is
+    /// paired and gets its device credential, shown this once.
+    pub async fn claim(
+        &self,
+        peer: Option<SocketAddr>,
+        code: &Secret,
+        name: &str,
+    ) -> Result<(PhoneInfo, Secret), ClaimError> {
+        let now = self.clock.now().unix_seconds();
+        let ip = peer.map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |p| p.ip());
+        {
+            let mut state = self.lock();
+            if !self.admit(&mut state, now, ip) {
+                return Err(ClaimError::RateLimited);
+            }
+        }
+        let name = phones::clean_name(name).ok_or(ClaimError::BadName)?;
+        {
+            let mut state = self.lock();
+            let presented = sha256(code.expose().as_bytes());
+            let valid = state
+                .pending
+                .as_ref()
+                .is_some_and(|p| now < p.expires_at && ct_eq(&p.hash, &presented));
+            if !valid {
+                if state.pending.as_ref().is_some_and(|p| now >= p.expires_at) {
+                    state.pending = None;
+                }
+                return Err(ClaimError::InvalidCode);
+            }
+            // Single use: gone before the phone is stored.
+            state.pending = None;
+        }
+        self.phones
+            .add(&name)
+            .await
+            .map_err(ClaimError::Unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,10 @@
 //! one application service; they hold no business rule.
 //!
 //! Every route needs a credential (a person or an agent); without one the
-//! answer is `401`. The pairing routes M1-16 adds are the only exception.
+//! answer is `401`. The phone's pairing request (`crate::pairing::http`) is
+//! the only exception. Creating, editing and revoking agent grants and their
+//! tokens (`crate::auth::tokens`) and pairing or removing phones are tray
+//! only.
 //! The bridge's file downloads carry a signed URL instead and are served only
 //! over loopback.
 //!
@@ -25,7 +28,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use bytes::Bytes;
 use refab_config::GrantScope;
-use refab_protocol::{AgentId, PrinterId, Secret};
+use refab_protocol::{PrinterId, Secret};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -34,7 +37,7 @@ use crate::config::{self, ChangeRequest, Target};
 use crate::error::ServiceError;
 use crate::files::{self, FileKind, FileRecord, MAX_BYTES, NewFile};
 use crate::fleet::{self, AddPrinter};
-use crate::grants::{self, NewGrant};
+use crate::grants;
 use crate::principal::{Person, PersonVia, Principal};
 use crate::secrets::SecretName;
 use crate::state::AppState;
@@ -51,8 +54,14 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health))
         .route("/v1/me", get(me))
-        .route("/v1/grants", get(list_grants).post(create_grant))
-        .route("/v1/grants/{agent_id}", axum::routing::patch(change_grant))
+        .route(
+            "/v1/grants",
+            get(list_grants).post(crate::auth::tokens::create_grant),
+        )
+        .route(
+            "/v1/grants/{agent_id}",
+            axum::routing::patch(crate::auth::tokens::change_grant),
+        )
         .route("/v1/devices", get(list_devices))
         .route("/v1/printers", get(list_printers).post(add_printer))
         .route(
@@ -90,6 +99,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}/cancel", post(job_cancel))
         .route("/v1/kill-switch", post(kill_switch))
         .merge(uploads)
+        // Phone pairing and agent grant tokens (M1-16).
+        .merge(crate::pairing::http::routes())
+        .merge(crate::auth::tokens::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
@@ -159,28 +171,6 @@ async fn list_grants(State(app): State<AppState>, principal: Principal) -> ApiRe
     let grants = grants::list(&mut tx).await?;
     tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "grants": grants })))
-}
-
-async fn create_grant(
-    State(app): State<AppState>,
-    person: Person,
-    body: JsonBody<NewGrant>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let Json(req) = body?;
-    let record = grants::create(&app.db, &person, req).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "grant": record }))))
-}
-
-async fn change_grant(
-    State(app): State<AppState>,
-    person: Person,
-    Path(agent_id): Path<String>,
-    body: JsonBody<Map<String, Value>>,
-) -> ApiResult<Json<Value>> {
-    let Json(changes) = body?;
-    let agent = AgentId::parse(&agent_id).map_err(|_| ServiceError::NotFound("agent grant"))?;
-    let record = grants::change(&app.db, &person, &agent, &changes).await?;
-    Ok(Json(json!({ "grant": record })))
 }
 
 async fn list_devices(State(app): State<AppState>, principal: Principal) -> ApiResult<Json<Value>> {

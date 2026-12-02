@@ -1,8 +1,12 @@
 //! The Refab server on the control PC (ADR-0001, ADR-0018, ADR-0028): one
 //! process the tray app supervises, holding the modules `http`, `install`,
-//! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), with `hub`,
-//! `jobs`, `approvals`, `notifications`, `mcp`, and `auth`, `pairing` and
-//! `listen` (M1-16) added by later work packages.
+//! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), `auth`,
+//! `pairing`, `listen` and `supervise` (M1-16), with `hub`, `jobs`,
+//! `approvals`, `notifications` and `mcp` added by later work packages.
+//!
+//! [`listen::run`] is the server process: the loopback and local-network
+//! listeners, each with its own credential verifier (`auth`), phone pairing
+//! and the supervision channel to the tray.
 //!
 //! One install, one data set: SQLite and a files folder in the data folder
 //! (`db`, `files`), no accounts. A request comes from a person (the tray or
@@ -12,6 +16,7 @@
 
 pub mod activity;
 pub mod app_config;
+pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod db;
@@ -22,9 +27,12 @@ pub mod grants;
 pub mod http;
 pub mod ids;
 pub mod install;
+pub mod listen;
+pub mod pairing;
 pub mod principal;
 pub mod secrets;
 pub mod state;
+pub mod supervise;
 pub mod telemetry;
 
 use std::net::SocketAddr;
@@ -59,7 +67,8 @@ pub fn platform_secret_store(config: &AppConfig) -> Result<Arc<dyn SecretStore>,
 /// Build the application state: open (and migrate) the database, create the
 /// install on first start, and open the files folder. The credential
 /// verifier and the bridge relay are the safe defaults (nothing is accepted,
-/// every bridge is offline) until M1-16 and M1-08 install theirs.
+/// every bridge is offline): [`listen::run`] installs each listener's own
+/// verifier, and the Device Hub (M1-08) its relay.
 pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
     let db = Db::open(&config.database_path())
         .await
