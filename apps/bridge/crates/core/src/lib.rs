@@ -23,6 +23,13 @@ pub mod secrets;
 pub mod sink;
 pub mod time;
 
+// The tray app (`refab-bridge`) may depend on this crate only (ADR-0018).
+// It reaches the protocol types, the link (pairing, the connection loop) and
+// the driver trait through these re-exports, never through an edge of its own.
+pub use refab_driver as driver;
+pub use refab_link as link;
+pub use refab_protocol as protocol;
+
 pub use crate::core::{BridgeCore, CoreConfig, CoreDeps, PowerEvent, TrayError};
 pub use cache::{Downloader, HttpDownloader, JobCache};
 pub use drivers::{DriverFactory, StandardDrivers};

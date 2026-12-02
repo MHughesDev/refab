@@ -67,7 +67,10 @@ pub async fn paired(hub: &FakeHub) -> (Cloud, Arc<MemoryKeyStore>, DeviceIdentit
     let cloud = Cloud::new(hub.api()).unwrap();
     let store = Arc::new(MemoryKeyStore::new());
     let code = PairingCode::parse(PAIRING_CODE).unwrap();
-    let identity = cloud.pair(code, None, store.as_ref()).await.unwrap();
+    let identity = cloud
+        .pair(code, None, &test_key_set(), store.as_ref())
+        .await
+        .unwrap();
     (cloud, store, identity)
 }
 

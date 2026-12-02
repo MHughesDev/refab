@@ -2,10 +2,29 @@
   "name": "@refab/bridge-ui",
   "version": "0.0.0",
   "private": true,
-  "description": "Refab bridge tray UI (Tauri front end, React). Skeleton; the UI is added by M1-06.",
+  "description": "Refab tray window (Tauri front end, React): status, phones, agent grants, printers, Stop, the kill switch and the model API key. Talks only to the tray's own commands.",
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "tsc --noEmit && vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
   }
 }

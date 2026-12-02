@@ -15,7 +15,7 @@ members = [
     "apps/bridge/crates/drivers/marlin_usb",
     "apps/bridge/crates/link",
     "apps/bridge/crates/core",
-    # "apps/bridge/src-tauri" (refab-bridge, the Tauri tray app) is added by M1-06.
+    "apps/bridge/src-tauri",
 ]
 
 [workspace.package]

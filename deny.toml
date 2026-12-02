@@ -37,7 +37,13 @@ allow = [
 # Entries are the policy, not a record of what is in use today.
 unused-allowed-license = "allow"
 confidence-threshold = 0.93
-exceptions = []
+# Apache-2.0 plus the LLVM exception, which only grants more: the same
+# judgement as our own checker (test_with_exception_is_judged_by_its_licence).
+# Named per crate so the exception does not spread. target-lexicon is a
+# build-time dependency on Tauri's Linux path, never in the Windows binary.
+exceptions = [
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+]
 
 [licenses.private]
 # Our own crates are `publish = false` and LicenseRef-Proprietary.
