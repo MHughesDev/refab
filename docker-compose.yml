@@ -1,0 +1,75 @@
+# Local development stack (M0-05, ADR-0025).
+#
+# It stands in for the managed services behind the same interfaces production
+# uses: a Postgres URL (Neon in production), OIDC discovery + JWKS token
+# verification (Clerk in production). Object storage needs no container: in
+# development the API uses the local filesystem behind `object_store`, and R2
+# through the S3 API in production. Secrets come from environment variables
+# (`.env`, copied from `.env.example`), and Fly secrets in production.
+#
+#   docker compose up -d db      Postgres 16 only
+#   docker compose up -d         Postgres and the dev identity issuer
+#   just db-check                prove DATABASE_URL reaches Postgres 16
+#
+# Every port is bound to 127.0.0.1 so nothing here is reachable from the
+# network. The defaults below are local-only development values, not secrets;
+# override them in `.env`.
+#
+# Images (licences checked 2026-12-02; dev only, never shipped to customers):
+#   postgres                        PostgreSQL License (Docker Official Image)
+#   ghcr.io/navikt/mock-oauth2-server  MIT
+# Do not add MinIO (AGPL); see docs/licensing.md.
+
+name: refab
+
+services:
+  db:
+    image: postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-refab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-refab}
+      POSTGRES_DB: ${POSTGRES_DB:-refab}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # Development OIDC issuer. Tokens are signed with a key generated at start;
+  # the API verifies them through discovery + JWKS exactly as it will verify
+  # Clerk's. Issuer: http://localhost:${DEV_ISSUER_PORT}/refab-dev (the `iss`
+  # claim follows the host used to call it, so the API and the client must
+  # both use localhost). The login page accepts any user name as `sub`.
+  # Production never uses this: OIDC_ISSUER_URL points at Clerk (ADR-0008).
+  auth:
+    image: ghcr.io/navikt/mock-oauth2-server:7.0.2@sha256:95966a61e512c003daa3c884623665c2bbf04f46f85ce97d7ee659384d804202
+    environment:
+      SERVER_PORT: "8080"
+      JSON_CONFIG: >-
+        {
+          "interactiveLogin": true,
+          "tokenCallbacks": [
+            {
+              "issuerId": "refab-dev",
+              "tokenExpiry": 900,
+              "requestMappings": [
+                {
+                  "requestParam": "grant_type",
+                  "match": "*",
+                  "claims": { "aud": ["${OIDC_AUDIENCE:-refab-api}"] }
+                }
+              ]
+            }
+          ]
+        }
+    ports:
+      - "127.0.0.1:${DEV_ISSUER_PORT:-8090}:8080"
+    restart: unless-stopped
+
+volumes:
+  db-data:
