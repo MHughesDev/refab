@@ -440,6 +440,32 @@
    "parts": [
     "discovery"
    ]
+  },
+  {
+   "id": "M1-20",
+   "title": "Chat tools for printers: scan and add",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-20-chat-tools-for-printers-scan-and.md",
+   "depends": [
+    "M1-13",
+    "M1-14",
+    "M1-19"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M1-21",
+   "title": "The app's frame around the chat",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-21-the-app-s-frame-around-the.md",
+   "depends": [
+    "M1-11",
+    "M1-18",
+    "M1-19"
+   ],
+   "parts": []
   }
  ]
 }

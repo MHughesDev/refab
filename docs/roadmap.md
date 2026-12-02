@@ -28,6 +28,8 @@ Refab is local only (ADR-0028): one install on the control PC, no cloud, no acco
 
 **Status (2 December 2026): code-complete.** Every exit criterion above runs as an end-to-end test in CI (`tests/e2e`, M1-12) against the real server, hub, bridge core and Marlin driver on a fake printer, and passes. M1 is done when the owner has run the hardware checklist (`docs/plan/hardware-checklist-ender3.md`) on the real Ender 3 with a paired phone.
 
+**Added (2 December 2026, ADR-0029):** the app becomes the chat inside a minimal frame (`docs/specs/app-ui.md`), and the chat gains the printer tools the frame has (`scan_for_printers`, `add_printer`). Work packages M1-20 and M1-21. The hardware test can start on the current build; the guide is updated when the new screens land.
+
 Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow auto-approve" tick. Until then every printer is `always_ask`.
 
 ## M2 — Wi-Fi printers, multi-printer, auto-approve

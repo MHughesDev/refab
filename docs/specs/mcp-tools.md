@@ -23,8 +23,8 @@ Every tool calls the same application services as the app's human actions (ADR-0
 | `queue_job` | prepare | Create a print job; returns its queue position and the approval it will need on that printer |
 | `request_print` | print | Ask to start a job; returns `awaiting_approval` (with the reason, e.g. which auto-approve limit failed), `queued` or `started`, per policy |
 | `save_calibration` | prepare | Save a printer-specific fit value (e.g. a 0.2 mm hole clearance for PLA) learned from a test print; `agent_bounded`, within the user's range |
-| `scan_for_printers` | prepare | Ask the bridge to run discovery now; returns what it found |
-| `add_printer` | prepare | Propose adding a discovered printer with default safety limits. The access code and the limits are completed by the user in a secure input card and a settings card; the printer starts in `always_ask` |
+| `scan_for_printers` | prepare | Ask every connected bridge to list the printers it sees now (the same service as `POST /v1/printers/scan`); returns `{found, note?}` as that route does. Opens no port; nothing moves or heats |
+| `add_printer` | prepare | Add a printer `scan_for_printers` found, by its `device_id` and `discovery_key`, with a `name`. v1: USB only (`transport: usb` with a `driver`), never an access code. The printer starts in `always_ask` with no machine profile, so its caps are unknown and nothing can heat it or start a print until the person picks a profile or sets the limits in the settings card the Assistant places (`app-socket.md`, "Cards"). The agent never sets a cap, a limit or the approval mode (ADR-0029) |
 | `pause_job` / `resume_job` / `cancel_job` | control | Job control |
 | `set_temperature` / `home` | control | Within caps; printer idle/paused |
 | `send_gcode` | raw_gcode | Only if the user enabled it for that printer |

@@ -71,7 +71,7 @@ The model is never given a secret: the API key travels only in the model API's a
 | `usage_cap_reached` | This month's tokens have reached the monthly cap (below). |
 | `model_unreachable` | The model API could not be reached, timed out, or answered 429, 5xx or 529. The message says to try again later. |
 
-The status strip, the approval cards, Cancel, Stop and the kill switch work without the Assistant (ADR-0021).
+The printer chips, the approvals banner, the approval cards, Cancel, Stop and the kill switch work without the Assistant (ADR-0021, ADR-0029; `app-ui.md`).
 
 ## Usage meter
 - Every model response's usage is counted: input, output, cache-write and cache-read tokens, each as one token, per **calendar month in UTC** (`YYYY-MM`). Summary requests count too.
@@ -90,8 +90,8 @@ The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2
 | `request_print` with `status: "started"`, or `get_job` with a job `starting`, `printing` or `paused`, and its `job_id` (top level or in `job`) | `PrintProgress` (the app pins the human-only Cancel to it); with the `printer_id`, also `StopPrinterButton` |
 | `slice` with `print_time_s` and `filament_g` (no such tool in v0) | `SliceSummary` |
 | `pick_best_printer` with `candidates: [{printer_id, name, status?, detail?}]` (no such tool in v0) | `PrinterPicker` (action `printer_picked`, context `printerId`) |
-| `add_printer` with `printer_id` (no such tool in v0) | `SecureInput` (`access_code`) and `SettingsCard` (`safety_limits`) |
-| `request_settings_change` refused (`settings_change_refused`), for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, else `safety_limits`) |
+| `add_printer` with `printer_id` | `SettingsCard` (`machine_profile`) for that printer |
+| `request_settings_change` refused (`settings_change_refused`), for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, `machine_profile` when it is a `machine.*` or `identity.*` field, else `safety_limits`) |
 
 **Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
 
