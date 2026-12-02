@@ -42,7 +42,7 @@
    "id": "M0-04",
    "title": "packages/config-schema v0: fields, owners, resolver",
    "milestone": "M0",
-   "status": "planned",
+   "status": "done",
    "file": "m0-04-packages-config-schema-v0-fields-owners.md",
    "depends": [
     "M0-01",

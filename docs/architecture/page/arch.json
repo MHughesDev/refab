@@ -3508,7 +3508,7 @@
    "name": "Account Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Units, time zone, default material and quality, the default approval mode for new printers, notifications, retention, security, Assistant settings.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3519,7 +3519,7 @@
    "name": "Location Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Optional: name, quiet hours, visibility.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3530,7 +3530,7 @@
    "name": "Bridge Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Start with Windows, keep-awake, discovery, job cache, updates, on_cloud_disconnect (default continue).",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3541,7 +3541,7 @@
    "name": "Printer Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Identity, connection, capabilities, machine profile, materials, calibration (agent_bounded fit values), safety and the approval mode with its limits (user only), camera, queue.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3552,7 +3552,7 @@
    "name": "Job Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Target, material, quality, quantity, priority. Never overrides a safety field.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3563,7 +3563,7 @@
    "name": "Field Ownership",
    "group": "Settings rule",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Every field has an owner. Safety, permission and approval-mode fields are user-only; agent_bounded fields (a saved fit clearance) move only inside the user's limits; local fields live on the bridge and are only reported.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3580,7 +3580,7 @@
    "name": "Resolver",
    "group": "Settings rule",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Merges account → location → bridge → printer → job; each layer stores only what it overrides.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3744,7 +3744,7 @@
    "name": "packages/config-schema",
    "group": "Shared package",
    "where": "packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "The settings fields, their owners and defaults, and the resolver, in Rust, used by the API and the bridge.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"

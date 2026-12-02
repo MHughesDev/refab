@@ -1,6 +1,6 @@
 # M0-04 · packages/config-schema v0: fields, owners, resolver
 
-**Milestone:** M0 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
+**Milestone:** M0 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
 
 ## Goal
 Encode the configuration model as typed fields with owners and defaults, a resolver that merges account → location → bridge → printer → job, and the ownership rule that agents cannot change user fields.
