@@ -165,6 +165,7 @@ name = "refab-driver-marlin-usb"
 version = "0.0.0"
 dependencies = [
  "refab-driver",
+ "tokio",
 ]
 
 [[package]]

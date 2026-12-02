@@ -10,5 +10,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# ADR-0018: a driver crate depends on refab-driver and nothing else of ours.
+# Licences (docs/licensing.md, the bridge is distributed): tokio is MIT.
 [dependencies]
 refab-driver.workspace = true
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "test-util", "time"] }
