@@ -179,10 +179,17 @@ impl Server {
                 }
             });
         }
-        let ready = tokio::time::timeout(Duration::from_secs(20), ready_rx)
+        let ready = match tokio::time::timeout(Duration::from_secs(20), ready_rx)
             .await
             .expect("the server is ready in time")
-            .expect("the server sends ready");
+        {
+            Ok(ready) => ready,
+            // The server stopped before `ready`: show why.
+            Err(_) => match task.await {
+                Ok(Err(e)) => panic!("the server did not start: {e}"),
+                other => panic!("the server stopped before ready: {other:?}"),
+            },
+        };
         Server {
             config,
             state,
