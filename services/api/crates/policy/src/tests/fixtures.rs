@@ -1,15 +1,15 @@
-//! A small world to decide in: one account, an Ender 3, three agents.
+//! A small world to decide in: one install, an Ender 3, three agents.
 
 use refab_config::{
     AgentGrant, ApprovalMode, BedClearAck, BuildVolume, ClockTime, GrantScope, LoadedMaterial,
     LocalPrinterSettings, ResolvedPrinter, TimeWindow,
 };
 use refab_protocol::events::PrinterState;
-use refab_protocol::{AccountId, AgentId, JobId, PrinterId, Timestamp, UserId};
+use refab_protocol::{AgentId, JobId, PrinterId, Timestamp, UserId};
 
 use crate::{
-    AccountFacts, Action, Actor, Decision, HumanApproval, JobFacts, PrinterFacts, Request,
-    StartRequest,
+    Action, Actor, Decision, HumanApproval, InstallFacts, JobFacts, PrinterFacts, PrinterRef,
+    Request, StartRequest, Via,
 };
 
 /// A valid ULID ending in `n`.
@@ -17,20 +17,19 @@ pub fn ulid(n: u32) -> String {
     format!("01JD7X8K3M5N6P7Q8R9S0T{n:04}")
 }
 
-pub fn account_id() -> AccountId {
-    AccountId::parse(&format!("acc_{}", ulid(1))).unwrap()
-}
-pub fn other_account_id() -> AccountId {
-    AccountId::parse(&format!("acc_{}", ulid(2))).unwrap()
-}
 pub fn printer_id() -> PrinterId {
     PrinterId::parse(&format!("prn_{}", ulid(1))).unwrap()
 }
 pub fn other_printer_id() -> PrinterId {
     PrinterId::parse(&format!("prn_{}", ulid(2))).unwrap()
 }
+/// The tray's fixed person ID.
 pub fn user_id() -> UserId {
     UserId::parse(&format!("usr_{}", ulid(1))).unwrap()
+}
+/// A paired phone's person ID.
+pub fn phone_user_id() -> UserId {
+    UserId::parse(&format!("usr_{}", ulid(2))).unwrap()
 }
 pub fn job_id() -> JobId {
     JobId::parse(&format!("job_{}", ulid(1))).unwrap()
@@ -49,7 +48,7 @@ pub fn at(s: &str) -> Timestamp {
     s.parse().unwrap()
 }
 
-/// 22:30 UTC; the account is on UTC, so 22:30 local.
+/// 22:30 UTC; the install is on UTC, so 22:30 local.
 pub fn night() -> Timestamp {
     at("2026-12-02T22:30:00Z")
 }
@@ -78,7 +77,6 @@ pub fn mcp_grant(agent: AgentId, name: &str) -> AgentGrant {
         name: name.into(),
         scopes: DEFAULT_SCOPES.to_vec(),
         printers: None,
-        monthly_credit_cap: None,
         revoked: false,
         suspended: false,
     }
@@ -97,22 +95,34 @@ pub fn assistant_grant() -> AgentGrant {
 }
 
 pub fn agent(grant: AgentGrant) -> Actor {
-    Actor::Agent {
-        account: account_id(),
-        grant,
-    }
+    Actor::Agent(grant)
 }
 
+/// A person at the PC, in the tray.
 pub fn user() -> Actor {
-    Actor::User {
-        user: user_id(),
-        account: account_id(),
+    Actor::tray(user_id())
+}
+
+/// A person on a paired phone.
+pub fn phone() -> Actor {
+    Actor::phone(phone_user_id())
+}
+
+/// A phone that was removed in the tray.
+pub fn removed_phone() -> Actor {
+    Actor::Person {
+        user: phone_user_id(),
+        via: Via::Phone { removed: true },
     }
 }
 
-pub fn account() -> AccountFacts {
-    AccountFacts {
-        account_id: account_id(),
+/// Every kind of person: the tray and a paired phone.
+pub fn people() -> [Actor; 2] {
+    [user(), phone()]
+}
+
+pub fn install() -> InstallFacts {
+    InstallFacts {
         kill_switch: false,
         utc_offset_s: Some(0),
     }
@@ -141,7 +151,7 @@ pub fn ender3() -> ResolvedPrinter {
 }
 
 /// The Ender 3 in `auto_approve` for `agents`: PLA and PETG, nozzle 250 °C,
-/// bed 70 °C, 8 h, 22:00–06:00. The acknowledgment is the user's.
+/// bed 70 °C, 8 h, 22:00–06:00. The acknowledgment is the tray user's.
 pub fn ender3_auto(agents: &[AgentId]) -> ResolvedPrinter {
     let mut p = ender3();
     p.approval_mode = ApprovalMode::AutoApprove;
@@ -207,11 +217,10 @@ pub fn approved_start(job: JobFacts) -> Action {
     })
 }
 
-/// One account, one printer, decided at `now`.
+/// One install, one printer, decided at `now`.
 #[derive(Clone, Debug)]
 pub struct World {
-    pub account: AccountFacts,
-    pub printer_account: AccountId,
+    pub install: InstallFacts,
     pub printer_id: PrinterId,
     pub settings: ResolvedPrinter,
     pub local: LocalPrinterSettings,
@@ -223,8 +232,7 @@ impl World {
     /// The Ender 3 in `always_ask`, idle, at night.
     pub fn always_ask() -> Self {
         World {
-            account: account(),
-            printer_account: account_id(),
+            install: install(),
             printer_id: printer_id(),
             settings: ender3(),
             local: LocalPrinterSettings::default(),
@@ -247,7 +255,6 @@ impl World {
     pub fn printer(&self) -> PrinterFacts<'_> {
         PrinterFacts {
             printer_id: &self.printer_id,
-            account_id: &self.printer_account,
             settings: &self.settings,
             local: &self.local,
             state: &self.state,
@@ -255,21 +262,20 @@ impl World {
     }
 
     pub fn decide(&self, actor: &Actor, action: &Action) -> Decision {
-        crate::decide(&Request {
-            actor,
-            account: &self.account,
-            printer: Some(self.printer()),
-            action,
-            now: self.now,
-        })
+        self.decide_on(actor, PrinterRef::OnInstall(self.printer()), action)
     }
 
     /// Decide without a printer.
     pub fn decide_no_printer(&self, actor: &Actor, action: &Action) -> Decision {
+        self.decide_on(actor, PrinterRef::NotNamed, action)
+    }
+
+    /// Decide about the printer the API found (or did not find).
+    pub fn decide_on(&self, actor: &Actor, printer: PrinterRef<'_>, action: &Action) -> Decision {
         crate::decide(&Request {
             actor,
-            account: &self.account,
-            printer: None,
+            install: &self.install,
+            printer,
             action,
             now: self.now,
         })

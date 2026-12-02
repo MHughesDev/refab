@@ -7,8 +7,8 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    /// The account.
-    Account,
+    /// The install: settings for the whole install (ADR-0028).
+    Install,
     /// A location (optional).
     Location,
     /// A bridge (control device).
@@ -22,7 +22,7 @@ pub enum Scope {
 impl Scope {
     /// Every scope, in resolver order.
     pub const ALL: [Scope; 5] = [
-        Scope::Account,
+        Scope::Install,
         Scope::Location,
         Scope::Bridge,
         Scope::Printer,
@@ -35,8 +35,8 @@ impl Scope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
-    /// [`crate::ResolvedAccount`].
-    Account,
+    /// [`crate::ResolvedInstall`].
+    Install,
     /// [`crate::ResolvedLocation`].
     Location,
     /// [`crate::ResolvedBridge`]: the `bridge` object of `config.sync`.
@@ -56,7 +56,7 @@ impl View {
             View::Location => "location.",
             View::Bridge => "bridge.",
             View::Job => "job.",
-            View::Account | View::Printer | View::Local => "",
+            View::Install | View::Printer | View::Local => "",
         }
     }
 }
@@ -89,9 +89,10 @@ pub enum Owner {
     },
     /// Reported by the printer or the bridge; read-only to people and agents.
     Detected,
-    /// Managed by the platform.
+    /// Managed by Refab itself (the server or the bridge).
     System,
-    /// Set only in the bridge tray on that PC; never in a cloud layer.
+    /// Set only in the tray on the PC and stored by the bridge core; never
+    /// in a server layer.
     Local,
 }
 
@@ -111,13 +112,15 @@ impl Owner {
 /// Who is making a change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Actor {
-    /// A person, through human-only UI in the app or on refab.ai.
+    /// A person, through human-only UI: the tray on the PC or the app on a
+    /// paired phone. The ID is the person's `usr_…` (the tray's fixed ID, or
+    /// the phone's own).
     User(UserId),
     /// An agent, the Refab Assistant included.
     Agent(AgentId),
     /// A report from the bridge or the printer.
     Detection,
-    /// The platform.
+    /// Refab itself (the server or the bridge).
     System,
     /// The bridge tray UI on the PC (bridge-local fields only).
     LocalTray,

@@ -10,7 +10,7 @@ use refab_protocol::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::fields::view_default;
+use crate::fields::{get_path, view_default};
 use crate::layer::resolve_with;
 use crate::sync::{config_sync, from_settings, to_settings};
 use crate::*;
@@ -68,10 +68,10 @@ fn non_user_actors() -> Vec<Actor> {
     ]
 }
 
-/// A full stack: account, location, bridge, printer, job (all empty).
+/// A full stack: install, location, bridge, printer, job (all empty).
 fn stack() -> LayerStack {
     LayerStack::new(vec![
-        Layer::new(Scope::Account),
+        Layer::new(Scope::Install),
         Layer::new(Scope::Location),
         Layer::new(Scope::Bridge),
         Layer::for_printer(printer_id()),
@@ -161,26 +161,21 @@ fn printer_with_maxima() -> LayerStack {
 #[test]
 fn defaults_match_spec() {
     let spec: &[(&str, Value)] = &[
-        // Account
+        // Install
         ("units", json!("mm")),
-        ("time_zone", json!(null)), // "from phone": set by the app at sign-up
+        ("time_zone", json!(null)), // the server sets the PC's zone at first start
         ("default_material", json!("PLA")),
         ("default_quality", json!("standard")),
         ("default_approval_mode", json!("always_ask")),
         (
-            "notifications.push",
+            "notifications.windows",
             json!(["done", "failed", "needs_attention", "approval"]),
         ),
-        ("notifications.email", json!([])),
         ("retention.photos_days", json!(90)),
-        ("retention.scans_days", json!(90)),
         ("retention.gcode_days", json!(90)),
-        ("retention.cad_days", json!(null)), // forever
-        ("security.prompt_2fa", json!(true)),
         // Location
         ("location.name", json!(null)),
         ("location.icon", json!(null)),
-        ("location.visibility", json!("account")),
         ("quiet_hours", json!(null)),
         // Bridge
         ("bridge.name", json!(null)), // PC name
@@ -192,7 +187,7 @@ fn defaults_match_spec() {
         ("bridge.job_cache.max_size_gb", json!(5)),
         ("bridge.update_channel", json!("stable")),
         ("bridge.auto_update", json!(true)),
-        ("bridge.on_cloud_disconnect", json!("continue")),
+        ("bridge.on_server_disconnect", json!("continue")),
         ("bridge.diagnostics", json!("normal")),
         ("bridge.version", json!(null)),
         ("bridge.os", json!(null)),
@@ -281,7 +276,6 @@ fn defaults_match_spec() {
         ("camera.flip", json!(false)),
         ("camera.snapshot_interval_s", json!(30)),
         ("camera.timelapse", json!(false)),
-        ("camera.visibility", json!("account")),
         ("queue.accept", json!("yes")),
         ("queue.auto_start_next", json!(false)),
         ("queue.schedule", json!(null)),
@@ -329,7 +323,7 @@ fn defaults_match_spec() {
 
     // Resolving no layers gives exactly the defaults, and every view is valid.
     let empty = LayerStack::new(vec![]).unwrap().resolve();
-    assert_eq!(empty.account().unwrap(), ResolvedAccount::default());
+    assert_eq!(empty.install().unwrap(), ResolvedInstall::default());
     assert_eq!(empty.location().unwrap(), ResolvedLocation::default());
     assert_eq!(empty.bridge().unwrap(), ResolvedBridge::default());
     assert_eq!(empty.printer().unwrap(), ResolvedPrinter::default());
@@ -380,7 +374,7 @@ fn registry_covers_every_view_field_once() {
         }
     }
     for view in [
-        View::Account,
+        View::Install,
         View::Location,
         View::Bridge,
         View::Printer,
@@ -463,11 +457,11 @@ fn approval_mode_and_limits_are_user_owned() {
         ),
         "settings_change_refused",
     );
-    // A new printer never starts in auto_approve via the account default.
+    // A new printer never starts in auto_approve via the install default.
     assert_refused(
         apply(
             &stack(),
-            Scope::Account,
+            Scope::Install,
             &as_user(),
             &[Write::set(
                 "default_approval_mode",
@@ -530,7 +524,6 @@ fn agent_cannot_change_user_field() {
             json!(["view", "design", "prepare", "print", "control", "raw_gcode"]),
         ),
         ("printers", json!([printer_id()])),
-        ("monthly_credit_cap", json!(1_000_000)),
         ("revoked", json!(false)),
         ("suspended", json!(false)),
     ];
@@ -618,8 +611,8 @@ fn detected_and_system_fields_refuse_user_and_agent() {
 
 #[test]
 fn local_fields_never_in_config_sync() {
-    // No actor writes it in any cloud layer: not the user, an agent, the
-    // platform, detection, or even the tray (the tray writes the bridge's
+    // No actor writes it in any server layer: not the user, an agent, the
+    // system, detection, or even the tray (the tray writes the bridge's
     // local store, not a layer).
     let s = stack();
     for actor in [
@@ -644,7 +637,7 @@ fn local_fields_never_in_config_sync() {
         let e = Layer::from_map(scope, None, map).unwrap_err();
         assert_eq!(e.reason, RefusalReason::LocalOnly);
     }
-    // The cloud resolver never produces it.
+    // The server's resolver never produces it.
     let s = enable_auto_approve(&printer_with_maxima());
     let resolved = s.resolve();
     assert!(resolved.get("allow_auto_approve").is_none());
@@ -680,14 +673,14 @@ fn local_fields_never_in_config_sync() {
             RefusalReason::LocalOnly
         );
     }
-    assert!(!p.auto_approve_in_effect(&local), "cloud on, PC off");
+    assert!(!p.auto_approve_in_effect(&local), "server on, PC off");
     local
         .set_allow_auto_approve(&Actor::LocalTray, true)
         .unwrap();
     assert!(p.auto_approve_in_effect(&local));
     assert!(
         !ResolvedPrinter::default().auto_approve_in_effect(&local),
-        "cloud off, PC on"
+        "server off, PC on"
     );
 }
 
@@ -1225,13 +1218,13 @@ fn job_layer_cannot_override_safety() {
 
 #[test]
 fn layer_stack_must_be_in_order() {
-    assert!(LayerStack::new(vec![Layer::new(Scope::Printer), Layer::new(Scope::Account)]).is_err());
-    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Account)]).is_err());
-    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Job)]).is_ok());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Printer), Layer::new(Scope::Install)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Install), Layer::new(Scope::Install)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Install), Layer::new(Scope::Job)]).is_ok());
     let mut map = Map::new();
     map.insert("no.such.field".into(), json!(1));
     assert_eq!(
-        Layer::from_map(Scope::Account, None, map)
+        Layer::from_map(Scope::Install, None, map)
             .unwrap_err()
             .reason,
         RefusalReason::UnknownField
@@ -1242,7 +1235,7 @@ fn layer_stack_must_be_in_order() {
 fn unset_fields_inherit() {
     let s = commit(
         &stack(),
-        Scope::Account,
+        Scope::Install,
         &as_user(),
         &[
             Write::set("default_material", "PETG"),
@@ -1278,7 +1271,7 @@ fn unset_fields_inherit() {
     );
     assert_eq!(s3.resolve().job().unwrap().material, "PETG");
 
-    // The printer overrides the account's command expiry.
+    // The printer overrides the install's command expiry.
     let s4 = commit(
         &s,
         Scope::Printer,
@@ -1416,8 +1409,8 @@ fn command_expiry_clamped_to_10_min() {
     ] {
         let mut map = Map::new();
         map.insert("command_expiry_s".into(), json!(stored));
-        let account = Layer::from_map(Scope::Account, None, map).unwrap();
-        let s = LayerStack::new(vec![account]).unwrap();
+        let install = Layer::from_map(Scope::Install, None, map).unwrap();
+        let s = LayerStack::new(vec![install]).unwrap();
         let p = printer(&s);
         assert_eq!(p.command_expiry_s, expected, "{stored}");
         assert!(p.command_lifetime() <= MAX_COMMAND_LIFETIME);
@@ -1430,7 +1423,7 @@ fn command_expiry_clamped_to_10_min() {
     assert_eq!(p.command_lifetime(), MAX_COMMAND_LIFETIME);
 
     // Writes over 600 s are refused; 600 s is accepted.
-    for scope in [Scope::Account, Scope::Printer] {
+    for scope in [Scope::Install, Scope::Printer] {
         assert_refused(
             apply(
                 &stack(),
@@ -1652,4 +1645,247 @@ fn schema_lists_owners_for_the_app() {
             .get("allow_auto_approve")
             .is_none()
     );
+}
+
+// ---------------------------------------------------------------- ADR-0028
+
+/// The account layer became the install layer (ADR-0028): the first layer
+/// of every stack holds the settings for the whole install, under the same
+/// unprefixed keys.
+#[test]
+fn install_layer_replaces_account_layer() {
+    assert_eq!(Scope::ALL[0], Scope::Install);
+    assert_eq!(serde_json::to_value(Scope::Install).unwrap(), "install");
+    assert_eq!(serde_json::to_value(View::Install).unwrap(), "install");
+    assert_eq!(View::Install.prefix(), "");
+
+    // The install layer sets the install fields, unprefixed, and
+    // `command_expiry_s`, which a printer may override.
+    let install = Layer::from_map(
+        Scope::Install,
+        None,
+        json!({"units": "in", "time_zone": "Europe/Berlin", "command_expiry_s": 120})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    let s = LayerStack::new(vec![install, Layer::for_printer(printer_id())]).unwrap();
+    let r = s.resolve();
+    let i = r.install().unwrap();
+    assert_eq!(i.units, Units::In);
+    assert_eq!(i.time_zone.as_deref(), Some("Europe/Berlin"));
+    assert_eq!(r.printer().unwrap().command_expiry_s, 120);
+    for f in FIELDS.iter().filter(|f| f.view == View::Install) {
+        assert_eq!(f.scopes, &[Scope::Install], "{}", f.key);
+    }
+
+    // A printer field is still refused in the install layer.
+    let r = Layer::from_map(
+        Scope::Install,
+        None,
+        json!({"approval_mode": "auto_approve"})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        r.reason,
+        RefusalReason::NotSettableHere {
+            scope: Scope::Install
+        }
+    );
+
+    // The order error and the exported schema say install.
+    assert!(
+        StackError
+            .to_string()
+            .starts_with("layers must be in the order install, ")
+    );
+    let schema = schema::settings_schema();
+    assert!(schema["definitions"]["ResolvedInstall"].is_object());
+    assert!(schema["definitions"].get("ResolvedAccount").is_none());
+    let rows = schema["x-refab-fields"].as_array().unwrap();
+    let units = rows.iter().find(|r| r["key"] == "units").unwrap();
+    assert_eq!(
+        (&units["view"], &units["scopes"]),
+        (&json!("install"), &json!(["install"]))
+    );
+}
+
+/// Fields ADR-0028 removed: push and email notifications, scan and CAD
+/// retention (Photos → CAD is gone), 2FA, location and camera visibility,
+/// and the grant's credit cap.
+const REMOVED_FIELDS: [&str; 7] = [
+    "notifications.push",
+    "notifications.email",
+    "retention.scans_days",
+    "retention.cad_days",
+    "security.prompt_2fa",
+    "location.visibility",
+    "camera.visibility",
+];
+
+#[test]
+fn removed_fields_rejected() {
+    let s = stack();
+    for key in REMOVED_FIELDS {
+        assert!(field(key).is_none(), "{key}");
+        // A stored layer holding it is refused, in every scope.
+        for scope in Scope::ALL {
+            let mut map = Map::new();
+            map.insert(key.into(), json!(null));
+            let e = Layer::from_map(scope, None, map).unwrap_err();
+            assert_eq!(e.reason, RefusalReason::UnknownField, "{key}");
+        }
+        // Nobody writes it, a person included.
+        for actor in [as_user(), as_agent(), Actor::System, Actor::Detection] {
+            for scope in Scope::ALL {
+                let e = apply(&s, scope, &actor, &[Write::set(key, json!(null))]).unwrap_err();
+                assert_eq!(e.reason, RefusalReason::UnknownField, "{key}");
+                assert_eq!(e.code(), "not_settable", "{key}");
+            }
+        }
+    }
+
+    // No resolved view, `config.sync` object or schema carries them.
+    let r = s.resolve();
+    let views = [
+        r.view_json(View::Install),
+        r.view_json(View::Location),
+        r.view_json(View::Printer),
+    ];
+    for key in REMOVED_FIELDS {
+        let path = key.split_once('.').map_or(
+            key,
+            |(head, rest)| {
+                if head == "location" { rest } else { key }
+            },
+        );
+        for v in &views {
+            assert!(get_path(v, path).is_none(), "{key} in {v}");
+        }
+    }
+    let i = &views[0];
+    assert!(i.get("security").is_none());
+    assert_eq!(
+        i["notifications"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["windows"]
+    );
+    let schema = schema::settings_schema();
+    let rows = schema["x-refab-fields"].as_array().unwrap();
+    for key in REMOVED_FIELDS.iter().chain(&["monthly_credit_cap"]) {
+        assert!(rows.iter().all(|r| r["key"] != *key), "{key}");
+    }
+    for name in ["Visibility", "Security"] {
+        assert!(schema["definitions"].get(name).is_none(), "{name}");
+    }
+
+    // The grant has no credit cap: not a grant field, never stored.
+    let grant = AgentGrant::refab_assistant(assistant());
+    let e = grant
+        .change("monthly_credit_cap", json!(10), &as_user())
+        .unwrap_err();
+    assert_eq!(e.reason, RefusalReason::UnknownField);
+    assert!(!GRANT_FIELDS.contains(&"monthly_credit_cap"));
+    let json = serde_json::to_value(&grant).unwrap();
+    assert!(json.get("monthly_credit_cap").is_none(), "{json}");
+}
+
+/// `notifications.windows`: the events shown as Windows notifications on
+/// the PC, user-owned, all four by default (ADR-0028).
+#[test]
+fn notifications_windows_user_owned_default_all_four() {
+    let f = field("notifications.windows").unwrap();
+    assert_eq!(
+        (f.owner, f.view, f.scopes),
+        (Owner::User, View::Install, &[Scope::Install][..])
+    );
+    assert_eq!(
+        f.default_value(),
+        &json!(["done", "failed", "needs_attention", "approval"])
+    );
+    let s = stack();
+    let w = Write::set("notifications.windows", json!(["failed", "approval"]));
+    for actor in non_user_actors() {
+        let e = apply(&s, Scope::Install, &actor, std::slice::from_ref(&w)).unwrap_err();
+        assert_eq!(e.code(), "settings_change_refused");
+    }
+    let s = commit(&s, Scope::Install, &as_user(), &[w]);
+    assert_eq!(
+        s.resolve().install().unwrap().notifications.windows,
+        [NotifyEvent::Failed, NotifyEvent::Approval]
+    );
+    for bad in [json!(["push"]), json!(["done", "done"]), json!("done")] {
+        assert_refused(
+            apply(
+                &s,
+                Scope::Install,
+                &as_user(),
+                &[Write::set("notifications.windows", bad)],
+            ),
+            "invalid_value",
+        );
+    }
+    let s = commit(
+        &s,
+        Scope::Install,
+        &as_user(),
+        &[Write::set("notifications.windows", json!([]))],
+    );
+    assert!(
+        s.resolve()
+            .install()
+            .unwrap()
+            .notifications
+            .windows
+            .is_empty()
+    );
+}
+
+/// `bridge.on_cloud_disconnect` is now `bridge.on_server_disconnect`: the
+/// bridge loses the server on the PC, not a cloud. Same values, same
+/// default (continue), still user-owned.
+#[test]
+fn on_server_disconnect_replaces_on_cloud_disconnect() {
+    let f = field("bridge.on_server_disconnect").unwrap();
+    assert_eq!((f.owner, f.view), (Owner::User, View::Bridge));
+    assert_eq!(f.default_value(), &json!("continue"));
+    assert!(field("bridge.on_cloud_disconnect").is_none());
+
+    let s = stack();
+    let old = Write::set("bridge.on_cloud_disconnect", "pause");
+    let e = apply(&s, Scope::Bridge, &as_user(), &[old]).unwrap_err();
+    assert_eq!(e.reason, RefusalReason::UnknownField);
+    let new = Write::set("bridge.on_server_disconnect", "pause");
+    for actor in non_user_actors() {
+        let e = apply(&s, Scope::Bridge, &actor, std::slice::from_ref(&new)).unwrap_err();
+        assert_eq!(e.code(), "settings_change_refused");
+    }
+    let s = commit(&s, Scope::Bridge, &as_user(), &[new]);
+    let bridge = s.resolve().bridge().unwrap();
+    assert_eq!(bridge.on_server_disconnect, OnServerDisconnect::Pause);
+    assert_refused(
+        apply(
+            &s,
+            Scope::Bridge,
+            &as_user(),
+            &[Write::set("bridge.on_server_disconnect", "stop")],
+        ),
+        "invalid_value",
+    );
+
+    // A `config.sync` bridge object with only the old key is incomplete and
+    // refused, so the bridge never guesses the setting.
+    let mut v = serde_json::to_value(&bridge).unwrap();
+    let map = v.as_object_mut().unwrap();
+    let value = map.remove("on_server_disconnect").unwrap();
+    map.insert("on_cloud_disconnect".into(), value);
+    let e = from_settings::<ResolvedBridge>(&Settings::new(map.clone())).unwrap_err();
+    assert_eq!(e[0].key, "bridge.on_server_disconnect");
 }

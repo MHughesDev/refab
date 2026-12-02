@@ -1,7 +1,7 @@
 //! The resolved views: one typed object per view, with the spec's defaults
 //! (`Default`) and range and cross-field checks (`violations`).
 //!
-//! A view's JSON form is what the cloud stores after resolving and what
+//! A view's JSON form is what the server stores after resolving and what
 //! `config.sync` carries (`bridge` and each printer's `settings`). Every key
 //! is always present; unset optionals are `null`.
 
@@ -171,15 +171,14 @@ fn url_has_credentials(url: &str) -> bool {
     authority.contains('@')
 }
 
-// ---------------------------------------------------------------- account
+// ---------------------------------------------------------------- install
 
-/// Notification channels × events.
+/// Which events are shown on the PC. The app shows every event while it is
+/// open; there is no push and no email (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Notifications {
-    /// Push notifications to the app.
-    pub push: Vec<NotifyEvent>,
-    /// Email.
-    pub email: Vec<NotifyEvent>,
+    /// Events shown as Windows notifications on the PC.
+    pub windows: Vec<NotifyEvent>,
 }
 
 /// Retention in days; `null` keeps forever.
@@ -187,27 +186,18 @@ pub struct Notifications {
 pub struct Retention {
     /// Photos.
     pub photos_days: Option<u32>,
-    /// Scans.
-    pub scans_days: Option<u32>,
     /// G-code.
     pub gcode_days: Option<u32>,
-    /// CAD files.
-    pub cad_days: Option<u32>,
 }
 
-/// Account security settings.
+/// Resolved install settings: the settings for the whole install (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Security {
-    /// Ask the user to set up two-factor authentication.
-    pub prompt_2fa: bool,
-}
-
-/// Resolved account settings.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ResolvedAccount {
+pub struct ResolvedInstall {
     /// Length units.
     pub units: Units,
-    /// IANA time zone; `null` until the phone sets it.
+    /// IANA time zone. The server sets it from the PC's time zone at first
+    /// start and a person can change it; `null` only if the PC's zone cannot
+    /// be read.
     pub time_zone: Option<String>,
     /// Default material for new jobs.
     pub default_material: String,
@@ -215,44 +205,33 @@ pub struct ResolvedAccount {
     pub default_quality: Quality,
     /// Approval mode for new printers; only `always_ask` in v0.
     pub default_approval_mode: ApprovalMode,
-    /// Notification channels × events.
+    /// Events shown on the PC.
     pub notifications: Notifications,
     /// Retention.
     pub retention: Retention,
-    /// Security.
-    pub security: Security,
 }
 
-impl Default for ResolvedAccount {
+impl Default for ResolvedInstall {
     fn default() -> Self {
-        ResolvedAccount {
+        ResolvedInstall {
             units: Units::Mm,
             time_zone: None,
             default_material: "PLA".into(),
             default_quality: Quality::Standard,
             default_approval_mode: ApprovalMode::AlwaysAsk,
             notifications: Notifications {
-                push: vec![
-                    NotifyEvent::Done,
-                    NotifyEvent::Failed,
-                    NotifyEvent::NeedsAttention,
-                    NotifyEvent::Approval,
-                ],
-                email: Vec::new(),
+                windows: NotifyEvent::ALL.to_vec(),
             },
             retention: Retention {
                 photos_days: Some(90),
-                scans_days: Some(90),
                 gcode_days: Some(90),
-                cad_days: None,
             },
-            security: Security { prompt_2fa: true },
         }
     }
 }
 
-impl SettingsView for ResolvedAccount {
-    const VIEW: View = View::Account;
+impl SettingsView for ResolvedInstall {
+    const VIEW: View = View::Install;
 
     fn violations(&self) -> Vec<Violation> {
         let mut c = Checker::new(Self::VIEW);
@@ -277,14 +256,15 @@ impl SettingsView for ResolvedAccount {
                 "a new printer always starts in always_ask".into(),
             );
         }
-        c.list("notifications.push", &self.notifications.push, 4);
-        c.list("notifications.email", &self.notifications.email, 4);
+        c.list(
+            "notifications.windows",
+            &self.notifications.windows,
+            NotifyEvent::ALL.len(),
+        );
         let r = &self.retention;
         for (key, v) in [
             ("retention.photos_days", r.photos_days),
-            ("retention.scans_days", r.scans_days),
             ("retention.gcode_days", r.gcode_days),
-            ("retention.cad_days", r.cad_days),
         ] {
             c.opt_range(key, v, 1, 3650);
         }
@@ -295,24 +275,12 @@ impl SettingsView for ResolvedAccount {
 // ---------------------------------------------------------------- location
 
 /// Resolved location settings (keys `location.*`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ResolvedLocation {
     /// Name.
     pub name: Option<String>,
     /// Icon name.
     pub icon: Option<String>,
-    /// Who sees it.
-    pub visibility: Visibility,
-}
-
-impl Default for ResolvedLocation {
-    fn default() -> Self {
-        ResolvedLocation {
-            name: None,
-            icon: None,
-            visibility: Visibility::Account,
-        }
-    }
 }
 
 impl SettingsView for ResolvedLocation {
@@ -363,8 +331,8 @@ pub struct ResolvedBridge {
     pub update_channel: UpdateChannel,
     /// Auto-update (never mid-print).
     pub auto_update: bool,
-    /// What prints do when the cloud is unreachable.
-    pub on_cloud_disconnect: OnCloudDisconnect,
+    /// What prints do when the bridge loses the server on the PC.
+    pub on_server_disconnect: OnServerDisconnect,
     /// Diagnostics level.
     pub diagnostics: Diagnostics,
     /// Bridge version (detected).
@@ -391,7 +359,7 @@ impl Default for ResolvedBridge {
             },
             update_channel: UpdateChannel::Stable,
             auto_update: true,
-            on_cloud_disconnect: OnCloudDisconnect::Continue,
+            on_server_disconnect: OnServerDisconnect::Continue,
             diagnostics: Diagnostics::Normal,
             version: None,
             os: None,
@@ -599,8 +567,6 @@ pub struct Camera {
     pub snapshot_interval_s: u32,
     /// Record timelapses.
     pub timelapse: bool,
-    /// Who can see it.
-    pub visibility: Visibility,
 }
 
 /// Queue and availability.
@@ -752,7 +718,6 @@ impl Default for ResolvedPrinter {
                 flip: false,
                 snapshot_interval_s: 30,
                 timelapse: false,
-                visibility: Visibility::Account,
             },
             queue: Queue {
                 accept: QueueAccept::Yes,
@@ -807,7 +772,7 @@ impl ResolvedPrinter {
         ))
     }
 
-    /// Auto-approve is in effect only when the cloud mode and the bridge's
+    /// Auto-approve is in effect only when the server's mode and the bridge's
     /// local opt-in are both on (ADR-0023).
     pub fn auto_approve_in_effect(&self, local: &LocalPrinterSettings) -> bool {
         self.approval_mode == ApprovalMode::AutoApprove
@@ -1170,8 +1135,8 @@ impl SettingsView for ResolvedJob {
 // ---------------------------------------------------------------- local
 
 /// Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on
-/// the bridge, set only in its tray UI, reported to the cloud read-only and
-/// never part of a cloud layer or `config.sync`.
+/// the bridge, set only in the tray on the PC, reported to the server
+/// read-only and never part of a server layer or `config.sync`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LocalPrinterSettings {
     /// "Allow auto-approve" ticked on this PC (default off).

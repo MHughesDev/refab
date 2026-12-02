@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "anyOf": [
     {
-      "$ref": "#/definitions/ResolvedAccount"
+      "$ref": "#/definitions/ResolvedInstall"
     },
     {
       "$ref": "#/definitions/ResolvedLocation"
@@ -43,7 +43,7 @@
       "type": "object"
     },
     "AgentGrant": {
-      "description": "One agent's grant on the account.",
+      "description": "One agent's grant on this install. Created, edited and revoked only in\nthe tray on the PC; its token is a secret, never a field.",
       "properties": {
         "agent_id": {
           "allOf": [
@@ -53,21 +53,12 @@
           ],
           "description": "The agent (`agt_…`)."
         },
-        "monthly_credit_cap": {
-          "description": "Monthly credit cap; `null` = the plan's limit.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "name": {
           "description": "Name shown to the user.",
           "type": "string"
         },
         "printers": {
-          "description": "Printer allow-list; `null` = every printer of the account.",
+          "description": "Printer allow-list; `null` = every printer of the install.",
           "items": {
             "$ref": "#/definitions/PrinterId"
           },
@@ -363,14 +354,6 @@
             "string",
             "null"
           ]
-        },
-        "visibility": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Visibility"
-            }
-          ],
-          "description": "Who can see it."
         }
       },
       "required": [
@@ -378,8 +361,7 @@
         "rotation",
         "flip",
         "snapshot_interval_s",
-        "timelapse",
-        "visibility"
+        "timelapse"
       ],
       "type": "object"
     },
@@ -488,7 +470,7 @@
       "type": "object"
     },
     "ClockTime": {
-      "description": "Local time of day, HH:MM (24-hour), in the account's time zone.",
+      "description": "Local time of day, HH:MM (24-hour), in the install's time zone.",
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
       "type": "string"
     },
@@ -885,7 +867,7 @@
       "type": "object"
     },
     "LocalPrinterSettings": {
-      "description": "Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on\nthe bridge, set only in its tray UI, reported to the cloud read-only and\nnever part of a cloud layer or `config.sync`.",
+      "description": "Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on\nthe bridge, set only in the tray on the PC, reported to the server\nread-only and never part of a server layer or `config.sync`.",
       "properties": {
         "allow_auto_approve": {
           "description": "\"Allow auto-approve\" ticked on this PC (default off).",
@@ -1065,17 +1047,10 @@
       "type": "object"
     },
     "Notifications": {
-      "description": "Notification channels × events.",
+      "description": "Which events are shown on the PC. The app shows every event while it is\nopen; there is no push and no email (ADR-0028).",
       "properties": {
-        "email": {
-          "description": "Email.",
-          "items": {
-            "$ref": "#/definitions/NotifyEvent"
-          },
-          "type": "array"
-        },
-        "push": {
-          "description": "Push notifications to the app.",
+        "windows": {
+          "description": "Events shown as Windows notifications on the PC.",
           "items": {
             "$ref": "#/definitions/NotifyEvent"
           },
@@ -1083,13 +1058,12 @@
         }
       },
       "required": [
-        "push",
-        "email"
+        "windows"
       ],
       "type": "object"
     },
     "NotifyEvent": {
-      "description": "An event a notification channel can carry.",
+      "description": "An event that can be shown as a Windows notification on the PC.",
       "oneOf": [
         {
           "const": "done",
@@ -1113,8 +1087,8 @@
         }
       ]
     },
-    "OnCloudDisconnect": {
-      "description": "What a print does when the bridge loses the cloud.",
+    "OnServerDisconnect": {
+      "description": "What a print does when the bridge loses its connection to the server\non the PC (stopped, crashed, restarting or updating).",
       "oneOf": [
         {
           "const": "continue",
@@ -1226,7 +1200,7 @@
         },
         {
           "const": "only_mine",
-          "description": "Only jobs the account owner queued.",
+          "description": "Only jobs a person queued, not an agent's.",
           "type": "string"
         }
       ]
@@ -1297,80 +1271,6 @@
         }
       ]
     },
-    "ResolvedAccount": {
-      "description": "Resolved account settings.",
-      "properties": {
-        "default_approval_mode": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ApprovalMode"
-            }
-          ],
-          "description": "Approval mode for new printers; only `always_ask` in v0."
-        },
-        "default_material": {
-          "description": "Default material for new jobs.",
-          "type": "string"
-        },
-        "default_quality": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Quality"
-            }
-          ],
-          "description": "Default quality for new jobs."
-        },
-        "notifications": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Notifications"
-            }
-          ],
-          "description": "Notification channels × events."
-        },
-        "retention": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Retention"
-            }
-          ],
-          "description": "Retention."
-        },
-        "security": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Security"
-            }
-          ],
-          "description": "Security."
-        },
-        "time_zone": {
-          "description": "IANA time zone; `null` until the phone sets it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "units": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Units"
-            }
-          ],
-          "description": "Length units."
-        }
-      },
-      "required": [
-        "units",
-        "default_material",
-        "default_quality",
-        "default_approval_mode",
-        "notifications",
-        "retention",
-        "security"
-      ],
-      "type": "object"
-    },
     "ResolvedBridge": {
       "description": "Resolved bridge settings (keys `bridge.*`): the `bridge` object of `config.sync`.",
       "properties": {
@@ -1424,13 +1324,13 @@
             "null"
           ]
         },
-        "on_cloud_disconnect": {
+        "on_server_disconnect": {
           "allOf": [
             {
-              "$ref": "#/definitions/OnCloudDisconnect"
+              "$ref": "#/definitions/OnServerDisconnect"
             }
           ],
-          "description": "What prints do when the cloud is unreachable."
+          "description": "What prints do when the bridge loses the server on the PC."
         },
         "os": {
           "description": "Operating system (detected).",
@@ -1466,8 +1366,73 @@
         "job_cache",
         "update_channel",
         "auto_update",
-        "on_cloud_disconnect",
+        "on_server_disconnect",
         "diagnostics"
+      ],
+      "type": "object"
+    },
+    "ResolvedInstall": {
+      "description": "Resolved install settings: the settings for the whole install (ADR-0028).",
+      "properties": {
+        "default_approval_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ApprovalMode"
+            }
+          ],
+          "description": "Approval mode for new printers; only `always_ask` in v0."
+        },
+        "default_material": {
+          "description": "Default material for new jobs.",
+          "type": "string"
+        },
+        "default_quality": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Quality"
+            }
+          ],
+          "description": "Default quality for new jobs."
+        },
+        "notifications": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Notifications"
+            }
+          ],
+          "description": "Events shown on the PC."
+        },
+        "retention": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Retention"
+            }
+          ],
+          "description": "Retention."
+        },
+        "time_zone": {
+          "description": "IANA time zone. The server sets it from the PC's time zone at first\nstart and a person can change it; `null` only if the PC's zone cannot\nbe read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Units"
+            }
+          ],
+          "description": "Length units."
+        }
+      },
+      "required": [
+        "units",
+        "default_material",
+        "default_quality",
+        "default_approval_mode",
+        "notifications",
+        "retention"
       ],
       "type": "object"
     },
@@ -1565,19 +1530,8 @@
             "string",
             "null"
           ]
-        },
-        "visibility": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Visibility"
-            }
-          ],
-          "description": "Who sees it."
         }
       },
-      "required": [
-        "visibility"
-      ],
       "type": "object"
     },
     "ResolvedPrinter": {
@@ -1716,15 +1670,6 @@
     "Retention": {
       "description": "Retention in days; `null` keeps forever.",
       "properties": {
-        "cad_days": {
-          "description": "CAD files.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "gcode_days": {
           "description": "G-code.",
           "format": "uint32",
@@ -1736,15 +1681,6 @@
         },
         "photos_days": {
           "description": "Photos.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "scans_days": {
-          "description": "Scans.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1835,19 +1771,6 @@
       ],
       "type": "object"
     },
-    "Security": {
-      "description": "Account security settings.",
-      "properties": {
-        "prompt_2fa": {
-          "description": "Ask the user to set up two-factor authentication.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "prompt_2fa"
-      ],
-      "type": "object"
-    },
     "SendMode": {
       "description": "How a job reaches the printer.",
       "oneOf": [
@@ -1928,21 +1851,6 @@
       "description": "ID of a user: \"usr_\" followed by a ULID.",
       "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
-    },
-    "Visibility": {
-      "description": "Who can see a location or a camera.",
-      "oneOf": [
-        {
-          "const": "account",
-          "description": "Everyone with access to the account (agents with `view` included).",
-          "type": "string"
-        },
-        {
-          "const": "private",
-          "description": "Only the account owner.",
-          "type": "string"
-        }
-      ]
     }
   },
   "description": "Refab resolved settings v0 (configuration spec). Generated from packages/config-schema (Rust); do not edit.",
@@ -1953,45 +1861,45 @@
       "key": "units",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": null,
       "key": "time_zone",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "PLA",
       "key": "default_material",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "standard",
       "key": "default_quality",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "always_ask",
       "key": "default_approval_mode",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": [
@@ -2000,66 +1908,30 @@
         "needs_attention",
         "approval"
       ],
-      "key": "notifications.push",
+      "key": "notifications.windows",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
-    },
-    {
-      "default": [],
-      "key": "notifications.email",
-      "owner": "user",
-      "scopes": [
-        "account"
-      ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": 90,
       "key": "retention.photos_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
-    },
-    {
-      "default": 90,
-      "key": "retention.scans_days",
-      "owner": "user",
-      "scopes": [
-        "account"
-      ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": 90,
       "key": "retention.gcode_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
-    },
-    {
-      "default": null,
-      "key": "retention.cad_days",
-      "owner": "user",
-      "scopes": [
-        "account"
-      ],
-      "view": "account"
-    },
-    {
-      "default": true,
-      "key": "security.prompt_2fa",
-      "owner": "user",
-      "scopes": [
-        "account"
-      ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": null,
@@ -2073,15 +1945,6 @@
     {
       "default": null,
       "key": "location.icon",
-      "owner": "user",
-      "scopes": [
-        "location"
-      ],
-      "view": "location"
-    },
-    {
-      "default": "account",
-      "key": "location.visibility",
       "owner": "user",
       "scopes": [
         "location"
@@ -2180,7 +2043,7 @@
     },
     {
       "default": "continue",
-      "key": "bridge.on_cloud_disconnect",
+      "key": "bridge.on_server_disconnect",
       "owner": "user",
       "scopes": [
         "bridge"
@@ -2722,7 +2585,7 @@
       "key": "command_expiry_s",
       "owner": "user",
       "scopes": [
-        "account",
+        "install",
         "printer"
       ],
       "view": "printer"
@@ -2854,15 +2717,6 @@
     {
       "default": false,
       "key": "camera.timelapse",
-      "owner": "user",
-      "scopes": [
-        "printer"
-      ],
-      "view": "printer"
-    },
-    {
-      "default": "account",
-      "key": "camera.visibility",
       "owner": "user",
       "scopes": [
         "printer"
@@ -3057,12 +2911,6 @@
     },
     {
       "key": "printers",
-      "owner": "user",
-      "scopes": [],
-      "view": "grant"
-    },
-    {
-      "key": "monthly_credit_cap",
       "owner": "user",
       "scopes": [],
       "view": "grant"

@@ -1,13 +1,13 @@
 //! Why a request needs a person or is refused. Every reason has a
 //! machine-readable code, names the setting or limit involved where there is
 //! one, and reads as a sentence for the agent and the user (safety policy,
-//! "Cloud policy (layer 1)").
+//! "Server policy (layer 1)").
 
 use std::fmt;
 
 use refab_config::{ClockTime, GrantScope, RemoteAction, TimeWindow};
 use refab_protocol::events::{Heater, PauseReason};
-use refab_protocol::{AgentId, PrinterId};
+use refab_protocol::{AgentId, PrinterId, UserId};
 
 use crate::action::HumanOnlyAction;
 use crate::settings::SettingsLink;
@@ -53,10 +53,14 @@ impl UnknownFact {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reason {
     // ------------------------------------------------ 1. authenticated actor
-    /// No signed-in user and no agent grant.
+    /// No valid credential: not the tray, not a paired phone, not an agent
+    /// grant token.
     Unauthenticated,
-    /// The actor belongs to another account.
-    OtherAccount,
+    /// The phone was removed in the tray; its credential no longer counts.
+    PhoneRemoved {
+        /// The phone's person ID.
+        user: UserId,
+    },
     /// The agent's grant is revoked.
     GrantRevoked {
         /// The agent.
@@ -79,8 +83,14 @@ pub enum Reason {
         /// The action.
         action: HumanOnlyAction,
     },
-    /// An agent asked to change a field only the user (or only the bridge)
-    /// may change.
+    /// Only a person at the PC may do this, in the tray; never from a
+    /// paired phone.
+    TrayOnly {
+        /// The action.
+        action: HumanOnlyAction,
+    },
+    /// An agent asked to change a field only a person (or only the tray on
+    /// the PC) may change.
     SettingsChangeRefused {
         /// The field key.
         key: String,
@@ -91,8 +101,8 @@ pub enum Reason {
     // ------------------------------------------------ 3. allow-list
     /// The action needs a printer and none was named.
     PrinterRequired,
-    /// The printer is not on this account.
-    PrinterNotInAccount {
+    /// The printer does not exist on this install.
+    PrinterNotOnInstall {
         /// The printer.
         printer: PrinterId,
     },
@@ -129,7 +139,7 @@ pub enum Reason {
         /// The local time.
         local: ClockTime,
     },
-    /// A time window is set but the account's time zone is not known.
+    /// A time window is set but the install's time zone is not known.
     TimeZoneUnknown {
         /// The key of the window that cannot be checked.
         limit: &'static str,
@@ -201,7 +211,7 @@ pub enum Reason {
         /// The agent.
         agent: AgentId,
     },
-    /// "Allow auto-approve" is not ticked on the bridge PC.
+    /// "Allow auto-approve" is not ticked for the printer in the tray on the PC.
     AutoApproveNotAllowedLocally,
     /// The job's material is not an auto-approved one.
     MaterialNotAutoApproved {
@@ -330,14 +340,15 @@ impl Reason {
     pub fn code(&self) -> &'static str {
         match self {
             Reason::Unauthenticated => "unauthenticated",
-            Reason::OtherAccount => "other_account",
+            Reason::PhoneRemoved { .. } => "phone_removed",
             Reason::GrantRevoked { .. } => "grant_revoked",
             Reason::MissingScope { .. } => "missing_scope",
             Reason::SuspendedByKillSwitch { .. } => "suspended_by_kill_switch",
             Reason::HumanOnly { .. } => "human_only",
+            Reason::TrayOnly { .. } => "tray_only",
             Reason::SettingsChangeRefused { .. } => "settings_change_refused",
             Reason::PrinterRequired => "printer_required",
-            Reason::PrinterNotInAccount { .. } => "printer_not_in_account",
+            Reason::PrinterNotOnInstall { .. } => "printer_not_on_install",
             Reason::PrinterNotAllowed { .. } => "printer_not_allowed",
             Reason::PrinterDisabled => "printer_disabled",
             Reason::PrinterNotIdleOrPaused { .. } => "printer_not_idle",
@@ -404,10 +415,11 @@ impl Reason {
             Reason::OverAutoApproveDuration { .. } => "auto_approve.max_duration_s",
             Reason::OutsideAllowedHours { .. } => "auto_approve.allowed_hours",
             Reason::Unauthenticated
-            | Reason::OtherAccount
+            | Reason::PhoneRemoved { .. }
             | Reason::HumanOnly { .. }
+            | Reason::TrayOnly { .. }
             | Reason::PrinterRequired
-            | Reason::PrinterNotInAccount { .. }
+            | Reason::PrinterNotOnInstall { .. }
             | Reason::PrinterNotIdleOrPaused { .. }
             | Reason::NotPaused { .. }
             | Reason::InvalidTarget { .. }
@@ -432,8 +444,14 @@ impl Reason {
 impl fmt::Display for Reason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Reason::Unauthenticated => write!(f, "the request is not signed in"),
-            Reason::OtherAccount => write!(f, "the actor belongs to another account"),
+            Reason::Unauthenticated => write!(
+                f,
+                "the request carries no valid credential of the tray, a paired phone or an agent grant"
+            ),
+            Reason::PhoneRemoved { user } => write!(
+                f,
+                "the phone {user} was removed in the tray; pair it again to use it"
+            ),
             Reason::GrantRevoked { agent } => write!(f, "the agent grant {agent} is revoked"),
             Reason::MissingScope { scope } => write!(
                 f,
@@ -448,14 +466,19 @@ impl fmt::Display for Reason {
             Reason::HumanOnly { action } => {
                 write!(f, "{} is for a person only, never an agent", action.text())
             }
+            Reason::TrayOnly { action } => write!(
+                f,
+                "{} is done only in the tray on the PC, not from a phone",
+                action.text()
+            ),
             Reason::SettingsChangeRefused { key, link } => write!(
                 f,
-                "{key} can be changed only by the user; they can open {} to change it",
+                "{key} can be changed only by a person; they can open {} in the app or the tray to change it",
                 link.path()
             ),
             Reason::PrinterRequired => write!(f, "this action needs a printer"),
-            Reason::PrinterNotInAccount { printer } => {
-                write!(f, "printer {printer} is not on this account")
+            Reason::PrinterNotOnInstall { printer } => {
+                write!(f, "printer {printer} is not on this install")
             }
             Reason::PrinterNotAllowed { printer } => write!(
                 f,
@@ -479,7 +502,7 @@ impl fmt::Display for Reason {
             ),
             Reason::TimeZoneUnknown { limit } => write!(
                 f,
-                "the account's time zone is not set, so {limit} cannot be checked"
+                "the install's time zone is not known, so {limit} cannot be checked"
             ),
             Reason::ActionNotAllowed { action } => write!(
                 f,

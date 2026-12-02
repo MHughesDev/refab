@@ -1,6 +1,6 @@
 [package]
 name = "refab-policy"
-description = "Layer-1 cloud policy checks; pure, no I/O, no clock reads"
+description = "Layer-1 server policy checks; pure, no I/O, no clock reads"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::owner::{AgentBounds, Owner, Scope, View};
 use crate::views::{
-    LocalPrinterSettings, ResolvedAccount, ResolvedBridge, ResolvedJob, ResolvedLocation,
+    LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
     ResolvedPrinter,
 };
 
@@ -22,7 +22,7 @@ pub struct FieldSpec {
     /// The view it belongs to.
     pub view: View,
     /// Layers that may set it, in resolver order. Empty for `local` fields,
-    /// which are never in a cloud layer.
+    /// which are never in a server layer.
     pub scopes: &'static [Scope],
     /// Who may change it.
     pub owner: Owner,
@@ -48,11 +48,11 @@ impl FieldSpec {
     }
 }
 
-const ACCOUNT: &[Scope] = &[Scope::Account];
+const INSTALL: &[Scope] = &[Scope::Install];
 const LOCATION: &[Scope] = &[Scope::Location];
 const BRIDGE: &[Scope] = &[Scope::Bridge];
 const PRINTER: &[Scope] = &[Scope::Printer];
-const ACCOUNT_PRINTER: &[Scope] = &[Scope::Account, Scope::Printer];
+const INSTALL_PRINTER: &[Scope] = &[Scope::Install, Scope::Printer];
 const JOB: &[Scope] = &[Scope::Job];
 
 const USER: Owner = Owner::User;
@@ -79,8 +79,8 @@ const fn f(key: &'static str, view: View, scopes: &'static [Scope], owner: Owner
     }
 }
 
-const fn account(key: &'static str) -> FieldSpec {
-    f(key, View::Account, ACCOUNT, USER)
+const fn install(key: &'static str) -> FieldSpec {
+    f(key, View::Install, INSTALL, USER)
 }
 
 const fn location(key: &'static str) -> FieldSpec {
@@ -107,23 +107,18 @@ const fn job(key: &'static str, inherits: Option<&'static str>) -> FieldSpec {
 
 /// Every field, grouped as in the configuration spec.
 pub static FIELDS: &[FieldSpec] = &[
-    // Account
-    account("units"),
-    account("time_zone"),
-    account("default_material"),
-    account("default_quality"),
-    account("default_approval_mode"),
-    account("notifications.push"),
-    account("notifications.email"),
-    account("retention.photos_days"),
-    account("retention.scans_days"),
-    account("retention.gcode_days"),
-    account("retention.cad_days"),
-    account("security.prompt_2fa"),
+    // Install
+    install("units"),
+    install("time_zone"),
+    install("default_material"),
+    install("default_quality"),
+    install("default_approval_mode"),
+    install("notifications.windows"),
+    install("retention.photos_days"),
+    install("retention.gcode_days"),
     // Location
     location("location.name"),
     location("location.icon"),
-    location("location.visibility"),
     f("quiet_hours", View::Printer, LOCATION, USER),
     // Bridge
     bridge("bridge.name", USER),
@@ -135,7 +130,7 @@ pub static FIELDS: &[FieldSpec] = &[
     bridge("bridge.job_cache.max_size_gb", USER),
     bridge("bridge.update_channel", USER),
     bridge("bridge.auto_update", USER),
-    bridge("bridge.on_cloud_disconnect", USER),
+    bridge("bridge.on_server_disconnect", USER),
     bridge("bridge.diagnostics", USER),
     bridge("bridge.version", DETECTED),
     bridge("bridge.os", DETECTED),
@@ -200,7 +195,7 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("safety.max_job_duration_s", USER),
     printer("safety.on_filament_runout", USER),
     printer("safety.raw_gcode_allowed", USER),
-    f("command_expiry_s", View::Printer, ACCOUNT_PRINTER, USER),
+    f("command_expiry_s", View::Printer, INSTALL_PRINTER, USER),
     // Printer: approval mode (user only, ADR-0023)
     printer("approval_mode", USER),
     printer("auto_approve.allowed_agents", USER),
@@ -219,7 +214,6 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("camera.flip", USER),
     printer("camera.snapshot_interval_s", USER),
     printer("camera.timelapse", USER),
-    printer("camera.visibility", USER),
     // Printer: queue and availability
     printer("queue.accept", USER),
     printer("queue.auto_start_next", USER),
@@ -246,7 +240,7 @@ pub fn field(key: &str) -> Option<&'static FieldSpec> {
     FIELDS.iter().find(|f| f.key == key)
 }
 
-/// Keys of the `local` fields: never in a cloud layer or `config.sync`.
+/// Keys of the `local` fields: never in a server layer or `config.sync`.
 pub fn local_fields() -> impl Iterator<Item = &'static str> {
     FIELDS
         .iter()
@@ -260,7 +254,7 @@ pub fn view_default(view: View) -> &'static Value {
     let defaults = DEFAULTS.get_or_init(|| {
         let json = |r: Result<Value, serde_json::Error>| r.expect("a default view serializes");
         [
-            json(serde_json::to_value(ResolvedAccount::default())),
+            json(serde_json::to_value(ResolvedInstall::default())),
             json(serde_json::to_value(ResolvedLocation::default())),
             json(serde_json::to_value(ResolvedBridge::default())),
             json(serde_json::to_value(ResolvedPrinter::default())),
@@ -269,7 +263,7 @@ pub fn view_default(view: View) -> &'static Value {
         ]
     });
     &defaults[match view {
-        View::Account => 0,
+        View::Install => 0,
         View::Location => 1,
         View::Bridge => 2,
         View::Printer => 3,

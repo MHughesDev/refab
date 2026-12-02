@@ -22,7 +22,7 @@ pub enum RefusalReason {
         /// The actor that tried.
         actor: &'static str,
     },
-    /// A `local` field: set only in the bridge tray, never in a cloud layer
+    /// A `local` field: set only in the tray on the PC, never in a server layer
     /// and never by `config.sync`.
     LocalOnly,
     /// The value has the wrong type or is out of range.
