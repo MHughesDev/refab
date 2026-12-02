@@ -15,8 +15,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
-use tauri_plugin_notification::NotificationExt as _;
+use tauri_plugin_notification::{ActionPerformed, NotificationExt as _};
 
+use crate::channel::{Notification, NotificationKind};
 use crate::commands::{
     self, GrantWithToken, PhoneAccessChange, PrinterRow, QrView, StopResult, TrayStatus, UiError,
 };
@@ -44,6 +45,43 @@ impl Notifier for TauriNotifier {
         }
         let _ = self.0.emit("refab://notification", (title, body));
     }
+
+    fn server_notification(&self, n: &Notification) {
+        // The text was cleaned when the line was read: nothing secret-shaped.
+        let mut toast = self.0.notification().builder().title(&n.title);
+        if let Some(detail) = &n.detail {
+            toast = toast.body(detail);
+        }
+        if let Err(e) = toast.extra(KIND, n.kind.as_str()).show() {
+            tracing::warn!(error = %e, "cannot show a Windows notification");
+        }
+        let _ = self.0.emit(
+            "refab://notification",
+            (&n.title, n.detail.as_deref().unwrap_or("")),
+        );
+    }
+}
+
+/// The notification's kind, kept with the toast for its click.
+const KIND: &str = "refab_kind";
+
+/// A click on a notification (Windows reports it while the toast is on
+/// screen). `job.awaiting_approval` opens the approval view when there is
+/// one: the tray has none (approvals are made on a paired phone), so it
+/// opens the tray window, as a click on any other notification does.
+fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
+    if action.action_id() != "tap" {
+        return;
+    }
+    let kind = action
+        .notification()
+        .and_then(|n| n.extra().get(KIND))
+        .and_then(|v| v.as_str())
+        .map(NotificationKind::parse);
+    if kind == Some(NotificationKind::JobAwaitingApproval) {
+        tracing::debug!("approval notification clicked; the tray has no approval view");
+    }
+    show_window(app);
 }
 
 fn show_window(app: &AppHandle) {
@@ -88,6 +126,9 @@ pub fn run() {
                 eprintln!("cannot open the log file: {e}");
             }
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "Refab tray starting");
+            let clicks = app.handle().clone();
+            app.notification()
+                .on_action(move |action| on_notification_click(&clicks, action))?;
             let notifier: Arc<dyn Notifier> = Arc::new(TauriNotifier(app.handle().clone()));
             let host = tauri::async_runtime::block_on(Host::start(
                 HostConfig::for_install(&data, server_program()),

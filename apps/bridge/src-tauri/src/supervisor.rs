@@ -28,10 +28,10 @@ use refab_bridge_core::protocol::{PairingCode, Timestamp};
 use serde::Serialize;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
-use crate::channel::{self, ChannelError, MAX_LINE, Ready, ServerLine};
+use crate::channel::{self, ChannelError, MAX_LINE, Notification, Ready, ServerLine};
 use crate::http::TrayClient;
 
 /// Whether any printer is printing (or has a job, or is preparing or
@@ -241,6 +241,7 @@ pub struct Supervisor {
     tx: mpsc::Sender<Control>,
     status: watch::Receiver<ServerStatus>,
     session: watch::Receiver<Option<Arc<ServerSession>>>,
+    notifications: broadcast::Sender<Notification>,
     timing: Timing,
 }
 
@@ -261,6 +262,7 @@ impl Supervisor {
             starts: 0,
         });
         let (session_tx, session) = watch::channel(None);
+        let (notifications, _) = broadcast::channel(64);
         let task = Task {
             config,
             timing: timing.clone(),
@@ -268,6 +270,7 @@ impl Supervisor {
             rx,
             status: status_tx,
             session: session_tx,
+            notifications: notifications.clone(),
             pending: Vec::new(),
             starts: 0,
             generation: 0,
@@ -279,6 +282,7 @@ impl Supervisor {
             tx,
             status,
             session,
+            notifications,
             timing,
         }
     }
@@ -296,6 +300,12 @@ impl Supervisor {
     /// Every run of the server, to watch (`None` while it is down).
     pub fn sessions(&self) -> watch::Receiver<Option<Arc<ServerSession>>> {
         self.session.clone()
+    }
+
+    /// The server's `notification` lines, from now on (M1-10). A receiver
+    /// that falls more than 64 behind loses the oldest.
+    pub fn notifications(&self) -> broadcast::Receiver<Notification> {
+        self.notifications.subscribe()
     }
 
     /// Wait up to `wait` for the server to be up; its run.
@@ -360,6 +370,7 @@ struct Task {
     rx: mpsc::Receiver<Control>,
     status: watch::Sender<ServerStatus>,
     session: watch::Sender<Option<Arc<ServerSession>>>,
+    notifications: broadcast::Sender<Notification>,
     pending: Vec<Change>,
     starts: u64,
     generation: u64,
@@ -678,6 +689,12 @@ impl Task {
                         if let Some(reply) = id.and_then(|id| waiting.remove(&id)) {
                             let _ = reply.send(Err(CodeError::Refused(error)));
                         }
+                    }
+                    Some(Ok(ServerLine::Notification(n))) => {
+                        // The kind and ID only: the text is for the screen.
+                        tracing::info!(event_id = %n.event_id, kind = n.kind.as_str(), "notification from the server");
+                        // No receiver (no window yet) is fine.
+                        let _ = self.notifications.send(n);
                     }
                     Some(Ok(ServerLine::Ready(_))) => tracing::warn!("a second ready; ignored"),
                     Some(Ok(ServerLine::Unknown(kind))) => tracing::debug!(%kind, "unknown message; ignored"),

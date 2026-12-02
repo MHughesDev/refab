@@ -1,8 +1,9 @@
 //! The supervision channel, tray side (`docs/specs/supervision-channel.md`).
 //!
 //! One JSON object per line in both directions, at most 64 KiB. The server
-//! sends `ready` once, then answers `bridge_pairing_code` requests; the tray
-//! sends `bridge_pairing_code` and `shutdown`. `ready` holds the tray's
+//! sends `ready` once, then answers `bridge_pairing_code` requests and sends
+//! `notification` lines (M1-10); the tray sends `bridge_pairing_code` and
+//! `shutdown`. `ready` holds the tray's
 //! credential and `bridge_pairing_code` a pairing code, so no line of this
 //! channel is ever logged: the types here keep both as
 //! [`Secret`]/[`PairingCode`], which print `<redacted>`.
@@ -15,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::lan::is_private;
+use crate::logging::redact;
 
 /// The channel version this tray speaks (`ready.v`).
 pub const VERSION: u32 = 1;
@@ -71,8 +73,115 @@ pub enum ServerLine {
         /// Why; never a secret.
         message: String,
     },
+    /// Something for the person at the PC: a Windows notification.
+    Notification(Notification),
     /// A type this tray does not know: ignored (versioning rule).
     Unknown(String),
+}
+
+/// What a notification is about (M1-10). The tray shows every kind the same
+/// way; only a click on [`NotificationKind::JobAwaitingApproval`] has a
+/// destination of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotificationKind {
+    /// `job.awaiting_approval`.
+    JobAwaitingApproval,
+    /// `job.awaiting_bed_clear`.
+    JobAwaitingBedClear,
+    /// `job.started`.
+    JobStarted,
+    /// `job.completed`.
+    JobCompleted,
+    /// `job.failed`.
+    JobFailed,
+    /// `job.cancelled`.
+    JobCancelled,
+    /// `job.needs_attention`.
+    JobNeedsAttention,
+    /// `printer.changed`.
+    PrinterChanged,
+    /// `settings.changed`.
+    SettingsChanged,
+    /// `kill_switch.engaged`.
+    KillSwitchEngaged,
+    /// A kind added after this tray: still shown, by its title.
+    Other(String),
+}
+
+impl NotificationKind {
+    /// Read a kind.
+    pub fn parse(s: &str) -> NotificationKind {
+        match s {
+            "job.awaiting_approval" => NotificationKind::JobAwaitingApproval,
+            "job.awaiting_bed_clear" => NotificationKind::JobAwaitingBedClear,
+            "job.started" => NotificationKind::JobStarted,
+            "job.completed" => NotificationKind::JobCompleted,
+            "job.failed" => NotificationKind::JobFailed,
+            "job.cancelled" => NotificationKind::JobCancelled,
+            "job.needs_attention" => NotificationKind::JobNeedsAttention,
+            "printer.changed" => NotificationKind::PrinterChanged,
+            "settings.changed" => NotificationKind::SettingsChanged,
+            "kill_switch.engaged" => NotificationKind::KillSwitchEngaged,
+            other => NotificationKind::Other(other.to_owned()),
+        }
+    }
+
+    /// The kind as the server wrote it.
+    pub fn as_str(&self) -> &str {
+        match self {
+            NotificationKind::JobAwaitingApproval => "job.awaiting_approval",
+            NotificationKind::JobAwaitingBedClear => "job.awaiting_bed_clear",
+            NotificationKind::JobStarted => "job.started",
+            NotificationKind::JobCompleted => "job.completed",
+            NotificationKind::JobFailed => "job.failed",
+            NotificationKind::JobCancelled => "job.cancelled",
+            NotificationKind::JobNeedsAttention => "job.needs_attention",
+            NotificationKind::PrinterChanged => "printer.changed",
+            NotificationKind::SettingsChanged => "settings.changed",
+            NotificationKind::KillSwitchEngaged => "kill_switch.engaged",
+            NotificationKind::Other(s) => s,
+        }
+    }
+}
+
+/// The longest title shown, in characters; longer ones are cut.
+pub const MAX_TITLE_CHARS: usize = 120;
+/// The longest detail shown, in characters; longer ones are cut.
+pub const MAX_DETAIL_CHARS: usize = 500;
+
+/// A `notification` line: something to show the person at the PC.
+///
+/// The title and the detail are the server's text for a person. They are
+/// never meant to hold a secret; as a second line of defence anything
+/// shaped like one (a token, a credential, a pairing link, an API key) is
+/// replaced by `<redacted>` when the line is read, and control characters
+/// are dropped, so nothing secret reaches the screen or the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    /// `evt_…`: the same event is shown once.
+    pub event_id: String,
+    /// What it is about.
+    pub kind: NotificationKind,
+    /// The notification's title.
+    pub title: String,
+    /// More detail, when there is any.
+    pub detail: Option<String>,
+}
+
+/// Make server text fit for the screen: no control characters, nothing
+/// secret-shaped, at most `max` characters.
+fn shown_text(text: &str, max: usize) -> String {
+    let clean: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let clean = redact(clean.trim());
+    if clean.chars().count() <= max {
+        return clean;
+    }
+    let mut cut: String = clean.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 /// Why a line could not be read.
@@ -122,6 +231,15 @@ struct CodeWire {
     id: Option<String>,
     code: Secret,
     expires_at: Timestamp,
+}
+
+#[derive(Deserialize)]
+struct NotificationWire {
+    event_id: String,
+    kind: String,
+    title: String,
+    #[serde(default)]
+    detail: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +327,30 @@ pub fn parse_line(line: &[u8]) -> Result<ServerLine, ChannelError> {
                 error: wire.error,
                 message: wire.message,
             })
+        }
+        "notification" => {
+            // A version this tray does not know is ignored, not refused:
+            // a notification is never worth stopping the server for.
+            match map.get("v").and_then(Value::as_u64) {
+                Some(v) if v == u64::from(VERSION) => {}
+                Some(v) => return Ok(ServerLine::Unknown(format!("notification v{v}"))),
+                None => return Err(ChannelError::Malformed("notification has no version")),
+            }
+            let wire: NotificationWire = serde_json::from_value(value)
+                .map_err(|_| ChannelError::Malformed("notification"))?;
+            let title = shown_text(&wire.title, MAX_TITLE_CHARS);
+            if wire.event_id.is_empty() || wire.event_id.len() > 64 || title.is_empty() {
+                return Err(ChannelError::Malformed("notification"));
+            }
+            Ok(ServerLine::Notification(Notification {
+                event_id: wire.event_id,
+                kind: NotificationKind::parse(&wire.kind),
+                title,
+                detail: wire
+                    .detail
+                    .map(|d| shown_text(&d, MAX_DETAIL_CHARS))
+                    .filter(|d| !d.is_empty()),
+            }))
         }
         _ => Ok(ServerLine::Unknown(kind)),
     }
@@ -318,6 +460,94 @@ mod tests {
             parse_line(br#"{"type":"news"}"#).unwrap(),
             ServerLine::Unknown(t) if t == "news"
         ));
+    }
+
+    #[test]
+    fn reads_a_notification_line() {
+        // The sample line agreed with M1-10.
+        let line = br#"{"type":"notification","v":1,"event_id":"evt_01JD7X8K3M5N6P7Q8R9S0T1V2W","kind":"job.completed","title":"Benchy finished","detail":"Prusa MK4 is idle."}"#;
+        let ServerLine::Notification(n) = parse_line(line).unwrap() else {
+            panic!("not a notification")
+        };
+        assert_eq!(n.event_id, "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W");
+        assert_eq!(n.kind, NotificationKind::JobCompleted);
+        assert_eq!(n.title, "Benchy finished");
+        assert_eq!(n.detail.as_deref(), Some("Prusa MK4 is idle."));
+
+        // `detail` is optional; every agreed kind reads as itself.
+        for kind in [
+            "job.awaiting_approval",
+            "job.awaiting_bed_clear",
+            "job.started",
+            "job.completed",
+            "job.failed",
+            "job.cancelled",
+            "job.needs_attention",
+            "printer.changed",
+            "settings.changed",
+            "kill_switch.engaged",
+        ] {
+            let line = serde_json::to_vec(&json!({
+                "type": "notification", "v": 1, "event_id": "evt_1", "kind": kind, "title": "t",
+            }))
+            .unwrap();
+            let ServerLine::Notification(n) = parse_line(&line).unwrap() else {
+                panic!("{kind}")
+            };
+            assert_eq!(n.kind.as_str(), kind);
+            assert!(!matches!(n.kind, NotificationKind::Other(_)), "{kind}");
+            assert_eq!(n.detail, None);
+        }
+        // A later kind is still shown; a later version is ignored.
+        let later = br#"{"type":"notification","v":1,"event_id":"evt_2","kind":"job.queued","title":"Queued"}"#;
+        assert!(matches!(
+            parse_line(later).unwrap(),
+            ServerLine::Notification(Notification { kind: NotificationKind::Other(k), .. }) if k == "job.queued"
+        ));
+        let v2 =
+            br#"{"type":"notification","v":2,"event_id":"evt_3","kind":"job.started","title":"x"}"#;
+        assert!(matches!(parse_line(v2).unwrap(), ServerLine::Unknown(_)));
+        // Without the fields it needs: unreadable, never shown.
+        for bad in [
+            &br#"{"type":"notification","v":1,"kind":"job.started","title":"x"}"#[..],
+            br#"{"type":"notification","v":1,"event_id":"evt_4","kind":"job.started"}"#,
+            br#"{"type":"notification","v":1,"event_id":"evt_4","kind":"job.started","title":" "}"#,
+            br#"{"type":"notification","event_id":"evt_4","kind":"job.started","title":"x"}"#,
+        ] {
+            assert!(matches!(
+                parse_line(bad).unwrap_err(),
+                ChannelError::Malformed(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_notification_never_shows_a_secret() {
+        let line = serde_json::to_vec(&json!({
+            "type": "notification", "v": 1, "event_id": "evt_5", "kind": "settings.changed",
+            "title": format!("Token {CRED}"),
+            "detail": "key sk-ant-api03-abcdef and refab://pair?c=XYZ\u{7} here",
+        }))
+        .unwrap();
+        let ServerLine::Notification(n) = parse_line(&line).unwrap() else {
+            panic!()
+        };
+        assert_eq!(n.title, "Token <redacted>");
+        let detail = n.detail.unwrap();
+        assert!(!detail.contains("sk-ant-api03"), "{detail}");
+        assert!(!detail.contains("XYZ"), "{detail}");
+        assert!(!detail.chars().any(char::is_control), "{detail}");
+        // Long text is cut.
+        let long = serde_json::to_vec(&json!({
+            "type": "notification", "v": 1, "event_id": "evt_6", "kind": "job.failed",
+            "title": "x".repeat(1000), "detail": "y".repeat(5000),
+        }))
+        .unwrap();
+        let ServerLine::Notification(n) = parse_line(&long).unwrap() else {
+            panic!()
+        };
+        assert_eq!(n.title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(n.detail.unwrap().chars().count(), MAX_DETAIL_CHARS);
     }
 
     #[test]

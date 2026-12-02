@@ -31,6 +31,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::channel::Notification;
 use crate::http::TrayClient;
 use crate::lan;
 use crate::pairing::{self, BridgePairError, same_keys};
@@ -41,6 +42,43 @@ use crate::supervisor::{BusyProbe, ServerConfig, ServerSession, ServerStatus, Su
 pub trait Notifier: Send + Sync + 'static {
     /// Show `title` and `body`. Never a secret.
     fn notify(&self, title: &str, body: &str);
+
+    /// Show a notification the server sent (M1-10), once per event. Its
+    /// text was cleaned when the line was read ([`Notification`]). By
+    /// default it is shown like any other.
+    fn server_notification(&self, n: &Notification) {
+        self.notify(&n.title, n.detail.as_deref().unwrap_or(""));
+    }
+}
+
+/// The last event IDs shown, so an event the server sends twice (after a
+/// restart, say) is shown once.
+#[derive(Debug)]
+pub struct SeenEvents {
+    order: std::collections::VecDeque<String>,
+    capacity: usize,
+}
+
+impl SeenEvents {
+    /// Remember the last `capacity` events.
+    pub fn new(capacity: usize) -> Self {
+        SeenEvents {
+            order: std::collections::VecDeque::with_capacity(capacity),
+            capacity: capacity.max(1),
+        }
+    }
+
+    /// `true` the first time `event_id` is seen.
+    pub fn first_time(&mut self, event_id: &str) -> bool {
+        if self.order.iter().any(|e| e == event_id) {
+            return false;
+        }
+        if self.order.len() == self.capacity {
+            self.order.pop_front();
+        }
+        self.order.push_back(event_id.to_owned());
+        true
+    }
 }
 
 /// No notifications.
@@ -285,6 +323,24 @@ impl Host {
             }
         });
         let host = self.clone();
+        let mut events = self.inner.supervisor.notifications();
+        tokio::spawn(async move {
+            let mut seen = SeenEvents::new(256);
+            loop {
+                match events.recv().await {
+                    Ok(n) => {
+                        if seen.first_time(&n.event_id) {
+                            host.inner.notifier.server_notification(&n);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(lost)) => {
+                        tracing::warn!(lost, "notifications from the server were dropped");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        let host = self.clone();
         tokio::spawn(async move {
             let mut last = String::new();
             loop {
@@ -468,5 +524,22 @@ impl Host {
         self.stop_link();
         self.inner.supervisor.shutdown().await;
         self.inner.core.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_is_shown_once() {
+        let mut seen = SeenEvents::new(2);
+        assert!(seen.first_time("evt_1"));
+        assert!(!seen.first_time("evt_1"));
+        assert!(seen.first_time("evt_2"));
+        assert!(seen.first_time("evt_3"));
+        // Only the last two are remembered.
+        assert!(seen.first_time("evt_1"));
+        assert!(!seen.first_time("evt_3"));
     }
 }

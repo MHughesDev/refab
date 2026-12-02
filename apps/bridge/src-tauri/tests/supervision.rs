@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use refab_bridge::channel::NotificationKind;
 use refab_bridge::http::TrayClient;
 use refab_bridge::supervisor::{BusyProbe, Change, ServerState, Supervisor};
 use support::*;
@@ -140,4 +141,31 @@ async fn a_server_that_never_gets_ready_is_restarted() {
     assert!(sup.session().is_none());
     sup.shutdown().await;
     assert_eq!(sup.status().borrow().state, ServerState::Stopped);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_reach_the_tray_and_unknown_lines_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let sup = Supervisor::start(config(dir.path()), fast(), idle());
+    let first = generation(&sup, 1).await;
+    let mut events = sup.notifications();
+
+    poke(first.ready.loopback, "/fake/notify").await;
+    let n = tokio::time::timeout(WAIT, events.recv())
+        .await
+        .expect("a notification")
+        .unwrap();
+    assert_eq!(n.event_id, "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W");
+    assert_eq!(n.kind, NotificationKind::JobCompleted);
+    assert_eq!(n.title, "Benchy finished");
+    assert_eq!(n.detail.as_deref(), Some("Prusa MK4 is idle."));
+
+    // The unknown type and the unreadable notification stopped nothing:
+    // the same run of the server is up and healthy.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let now = sup.session().expect("still running");
+    assert_eq!(now.generation, 1);
+    TrayClient::new(&now.ready).health().await.unwrap();
+    assert_eq!(starts(dir.path()).len(), 1);
+    sup.shutdown().await;
 }

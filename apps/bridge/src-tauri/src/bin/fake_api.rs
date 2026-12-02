@@ -6,7 +6,8 @@
 //! closed standard input stops it. Over HTTP on its loopback listener it
 //! serves `GET /healthz` (with the tray credential), `POST /devices/pair`
 //! (with a code it handed out) and, for the tests, `POST /fake/crash` (exit
-//! at once) and `POST /fake/hang` (stop answering `/healthz`).
+//! at once), `POST /fake/hang` (stop answering `/healthz`) and
+//! `POST /fake/notify` (send notification lines).
 //!
 //! It records each start in `<REFAB_DATA_DIR>/fake-starts.log` (the binary's
 //! file name, as a stand-in for "this binary migrated the database", and
@@ -243,6 +244,20 @@ async fn serve_http(mut socket: TcpStream, state: Arc<State>) {
             }
         }
         ("POST", "/fake/crash") => std::process::exit(70),
+        // A type the tray does not know, an unreadable notification, then
+        // the sample notification agreed with M1-10, sent twice.
+        ("POST", "/fake/notify") => {
+            say(&json!({"type": "news", "v": 1}));
+            say(&json!({"type": "notification", "v": 1, "kind": "job.started"}));
+            for _ in 0..2 {
+                say(&json!({
+                    "type": "notification", "v": 1,
+                    "event_id": "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W", "kind": "job.completed",
+                    "title": "Benchy finished", "detail": "Prusa MK4 is idle.",
+                }));
+            }
+            respond(&mut socket, "200 OK", &json!({})).await;
+        }
         ("POST", "/fake/hang") => {
             state.hang.store(true, Ordering::SeqCst);
             respond(&mut socket, "200 OK", &json!({})).await;
