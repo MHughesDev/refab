@@ -22,6 +22,9 @@ Rules, each reported with its id:
   B5 apps-services     nothing under apps/ uses a crate under services/, and the reverse
   B6 pure-crate-io     refab-gate and refab-policy have no I/O crate in their normal or
                        build dependencies, directly or through any other crate
+The end-to-end test crate refab-e2e (tests/e2e, never shipped; ruling in docs/plan/README.md,
+M1-12) may use every crate of ours, driver crates included, so it can run the server and the
+bridge core against the fake Marlin device. No crate may use it (B3).
 
 Standard library only, so it runs with plain `python3` (3.11+).
 """
@@ -46,6 +49,8 @@ BRIDGE_CORE = "refab-bridge-core"
 
 # Groups the table refers to, resolved against the crates that exist.
 PACKAGES = "<every crate under packages/>"
+EVERYTHING = "<every crate of ours>"
+E2E = "refab-e2e"
 BRIDGE = "<every crate under apps/bridge/crates/>"
 
 
@@ -67,6 +72,7 @@ TABLE: dict[str, Rule] = {
     "refab-link": Rule("apps/bridge/crates/link", frozenset({"refab-protocol"})),
     BRIDGE_CORE: Rule("apps/bridge/crates/core", frozenset({BRIDGE, "refab-protocol", "refab-config"})),
     "refab-bridge": Rule("apps/bridge/src-tauri", frozenset({BRIDGE_CORE})),
+    E2E: Rule("tests/e2e", frozenset({EVERYTHING})),
 }
 
 PURE_CRATES = ("refab-gate", "refab-policy")
@@ -150,6 +156,8 @@ def allowed_targets(rule: Rule, ours: dict[str, Crate], me: str) -> set[str]:
             allowed |= {c.name for c in ours.values() if under(c.path, PACKAGES_DIR)}
         elif entry == BRIDGE:
             allowed |= {c.name for c in ours.values() if under(c.path, BRIDGE_CRATES_DIR)}
+        elif entry == EVERYTHING:
+            allowed |= {c.name for c in ours.values()}
         else:
             allowed.add(entry)
     allowed.discard(me)
@@ -193,7 +201,7 @@ def check(meta: dict) -> list[str]:
             if is_driver(crate.name) and target.name != DRIVER_TRAIT:
                 problems.append(f"B4 driver-isolation: driver crate {crate.name} depends on {target.name} ({how}); "
                                 f"a driver crate may use {DRIVER_TRAIT} only")
-            elif is_driver(target.name) and crate.name != BRIDGE_CORE:
+            elif is_driver(target.name) and crate.name not in (BRIDGE_CORE, E2E):
                 problems.append(f"B4 driver-isolation: {crate.name} depends on driver crate {target.name} ({how}); "
                                 f"only {BRIDGE_CORE} names driver crates")
             elif target.name not in allowed:
@@ -359,6 +367,20 @@ class BoundaryRules(unittest.TestCase):
     def test_b5_services_to_apps_fails(self):
         rules = self.rules(fake_meta(TODAY, with_edge("refab-api", "refab-gate")))
         self.assertIn("B5", rules)
+
+    def test_e2e_may_use_every_crate_including_drivers(self):
+        crates = dict(TODAY, **{E2E: "tests/e2e"})
+        edges = with_edge(E2E, "refab-api", with_edge(E2E, "refab-bridge-core",
+                          with_edge(E2E, "refab-driver-marlin-usb")))
+        self.assertEqual(self.rules(fake_meta(crates, edges)), [])
+
+    def test_e2e_is_used_by_nothing(self):
+        crates = dict(TODAY, **{E2E: "tests/e2e"})
+        self.assertEqual(self.rules(fake_meta(crates, with_edge("refab-api", E2E))), ["B3"])
+
+    def test_e2e_elsewhere_is_wrong_path(self):
+        crates = dict(TODAY, **{E2E: "services/e2e"})
+        self.assertEqual(self.rules(fake_meta(crates)), ["B2"])
 
     def test_b6_gate_with_tokio_fails(self):
         meta = fake_meta(TODAY, with_edge("refab-gate", "tokio"), external=("tokio",))
