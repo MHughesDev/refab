@@ -1,14 +1,15 @@
 {
+ "pinned": "safety",
  "seam": "driver-iface",
  "seamSays": "Bridge above, drivers below",
- "says": "A print travels one line, from the phone or an agent to a printer on the user's desk. Every physical action is checked in the cloud, again on the PC, and finally by the printer's firmware. Open a station to see what is in it.",
+ "says": "Two ways in, the Refab Assistant in the app and any agent through MCP, over one tool layer. A print travels one line to a printer on the user's desk, and every physical action is checked in the cloud, again on the PC, and by the printer's firmware. Approve, Cancel, Stop, the kill switch, settings and secrets are for a person only.",
  "stations": [
   {
    "id": "people",
    "name": "Phone and Agents",
    "short": "Who asks",
-   "text": "The user on their phone, or an AI agent. Both reach the cloud through a front door; neither touches a printer.",
-   "passes": "a tap or a tool call",
+   "text": "The user chats with the Refab Assistant in the Android app, or uses their own agent. Neither touches a printer. Approve, Cancel, Stop, the kill switch, settings and secrets are plain cards that only a person can press.",
+   "passes": "a chat message, a tool call, or a person's tap",
    "groups": [
     {
      "title": "",
@@ -24,14 +25,21 @@
    "id": "cloud",
    "name": "Cloud API",
    "short": "Decides and records",
-   "text": "One Rust service with two front doors, the app's API and the MCP server, over the same application services. Every physical action is checked by the policy engine before it goes further.",
+   "text": "One Rust service with two ways in for agents, the Refab Assistant and the MCP server, over one shared tool layer, and a plain API for what only a person does. Every physical action is checked by the policy engine before it goes further.",
    "passes": "a job ready to start, with a signed approval token",
    "groups": [
     {
-     "title": "Front Doors",
+     "title": "Two Ways In",
      "ids": [
-      "rest-api",
+      "assistant",
       "mcp-server"
+     ]
+    },
+    {
+     "title": "Shared Doors",
+     "ids": [
+      "tools",
+      "rest-api"
      ]
     },
     {
@@ -72,7 +80,7 @@
    "id": "bridge",
    "name": "Windows Bridge",
    "short": "Next to the printers",
-   "text": "A Rust program with a Tauri tray on the user's PC. It connects out to the cloud, checks every command again at its local gate, and drives printers through one interface.",
+   "text": "A Rust program with a Tauri tray on the user's PC. It connects out to the cloud, checks every command again at its local gate, holds the local half of auto-approve, and drives printers through one interface.",
    "passes": "a trait call: prepare, start, pause, cancel, stop",
    "groups": [
     {
@@ -154,7 +162,7 @@
    "id": "safety",
    "name": "Safety Layers",
    "short": "Three layers, every one checked",
-   "text": "A physical action must pass all three: the cloud policy, the bridge's local gate, and the printer's own firmware. Approval tokens join the first two; the kill switch takes agents out at once.",
+   "text": "A physical action must pass all three: the cloud policy, the bridge's local gate, and the printer's own firmware. Approval tokens join the first two, human or standing; auto-approve needs the cloud mode and a tick in the tray; the kill switch stops everything and turns auto-approve off.",
    "groups": [
     {
      "title": "Three Layers",
@@ -177,7 +185,7 @@
    "id": "workers",
    "name": "Workers",
    "short": "Heavy steps, in Python",
-   "text": "Containers that pull steps from the Postgres queue: photos to mesh, cleanup, CAD, slicing and renders. They cost money only while a job runs.",
+   "text": "Containers that pull steps from the Postgres queue: photos to mesh, cleanup, CAD, slicing and renders. They cost money only while a job runs. The model API serves the Assistant and the CAD agent.",
    "groups": [
     {
      "title": "Steps",

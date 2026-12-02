@@ -135,6 +135,9 @@ for i in sorted(set(nodes) - seen - {data['root']}):
 
 # 4. The seam: the outline names the one part that is the boundary between the kernel and the packs. It sits in a
 #    station that is followed by another (the packs hang off it), and its view has a row of extension points.
+pinned = outline.get('pinned')
+if pinned and pinned not in [s['id'] for s in outline.get('shelves', [])]:
+    bad.append(f'outline: pinned names {pinned}, which is not a shelf')
 seam = outline.get('seam')
 if seam:
     holders = [i for i, st in enumerate(outline['stations']) if any(seam in g['ids'] for g in st['groups'])]

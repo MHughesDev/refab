@@ -8,121 +8,184 @@
    "group": "Person",
    "where": "outside the product",
    "state": "x",
-   "text": "The person who owns the printers. Takes photos, answers the design questions, approves prints, and is the only one who can confirm that a bed is clear or change a safety setting."
+   "text": "The person who owns the printers. Chats with the Refab Assistant or their own agent, and is the only one who can approve a print, confirm a bed is clear, resume after a fault, pull the kill switch, enter a secret, or change a safety setting or the approval mode."
   },
   "ai-agent": {
    "name": "AI Agent",
    "group": "Caller",
    "where": "outside the product",
    "state": "x",
-   "text": "Claude, ChatGPT or any MCP client. It can design, slice, queue and ask for a print, within the scopes the user granted. It can never approve a print, confirm a bed is clear, or change a safety setting."
+   "text": "Claude, ChatGPT or any MCP client: the second way in. It can design, slice, queue and ask for a print within the scopes the user granted, and a start goes ahead without a tap only where the user put that agent in a printer's auto-approve. It can never approve, confirm a bed is clear, or change a safety setting."
   },
   "app-signin": {
    "name": "Sign-in and Account",
-   "group": "App screen",
+   "group": "Plain screen",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Sign up and sign in through the identity provider. Shows devices and sessions, and 2FA.",
+   "text": "Sign up and sign in through the identity provider; account, devices, sessions, 2FA and subscription. Plain UI.",
    "specs": [
-    "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
+    "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)",
+    "specs/safety-policy.md#Human-only actions"
    ],
    "decided": [
-    "Accounts come from a managed identity provider (0008)."
+    "Accounts come from a managed identity provider (0008).",
+    "Account and subscription are plain UI, never through an agent (0021)."
    ]
   },
-  "app-pairing": {
-   "name": "Add a PC",
-   "group": "App screen",
+  "app-chat": {
+   "name": "Assistant Chat",
+   "group": "Chat",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Asks the API for an 8-character pairing code, valid 10 minutes, and shows the user how to type it into the bridge.",
+   "text": "The main screen: a conversation with the Refab Assistant. The user says what they need; the Assistant asks for what is missing and shows cards.",
    "specs": [
-    "specs/bridge-hub-protocol.md#Authentication and pairing"
-   ]
-  },
-  "app-fleet": {
-   "name": "Printers",
-   "group": "App screen",
-   "where": "apps/mobile",
-   "state": "t",
-   "text": "The printer list and each printer's detail: state, live temperatures, progress, camera, and when it was last seen.",
-   "specs": [
-    "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
+    "product-overview.md#Agent-first (ADR-0021)"
    ],
    "decided": [
-    "The app shows the last-seen time, because the cloud copy of printer state can be briefly stale (0004)."
-   ]
-  },
-  "app-upload": {
-   "name": "Upload",
-   "group": "App screen",
-   "where": "apps/mobile",
-   "state": "t",
-   "text": "Uploads a ready G-code file (M1), or a model or photos later, straight to object storage with a presigned URL.",
-   "specs": [
-    "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
-   ]
-  },
-  "app-approval": {
-   "name": "Approval Sheet",
-   "group": "App screen",
-   "where": "apps/mobile",
-   "state": "t",
-   "text": "Shows the printer, a preview of the part, duration, material and cost, with Approve and Decline. When the printer is free and requires it, it asks separately: \"Is the bed clear?\"",
-   "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
-   ],
-   "decided": [
-    "Bed-clear is confirmed by a person at start time, never by a rule (0015)."
+    "Agent-first: no manual workflows for scanning, designing, slicing or printing (0021)."
    ],
    "never": [
-    "Never shows \"Start\" without the bed-clear checkbox when the printer requires it."
+    "Never sends a secret, an approval or a settings change as chat text."
    ]
   },
-  "app-stop": {
-   "name": "Stop and Cancel",
-   "group": "App screen",
+  "app-a2ui": {
+   "name": "A2UI Renderer",
+   "group": "Chat",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Pause, resume and cancel a job, and a separate Stop Printer button that sends an emergency stop. Stopping is always allowed.",
+   "text": "Renders A2UI surfaces from the Assistant natively, keeps their data models, and sends agent-card actions back as A2UI events.",
    "specs": [
-    "specs/safety-policy.md#Agent-specific protections",
-    "specs/safety-policy.md#Action classes"
-   ]
-  },
-  "app-agents": {
-   "name": "Agent Connections",
-   "group": "App screen",
-   "where": "apps/mobile",
-   "state": "t",
-   "text": "Each connected agent with its scopes, printer allow-list, approval rule and credit cap; revoke one, or pull the kill switch to revoke all.",
-   "specs": [
-    "specs/configuration.md#Agent grants",
-    "specs/safety-policy.md#Agent-specific protections"
+    "product-overview.md#Agent-first (ADR-0021)"
+   ],
+   "decided": [
+    "A2UI v1.0, our own React Native renderer, tested with the A2UI conformance suite (0022). Not: a WebView with the React DOM renderer."
    ],
    "never": [
-    "Never lets an agent change these settings; only the signed-in user, in the app."
+    "Never renders a component outside the A2UI basic catalog and the Refab catalog.",
+    "Never lets an agent call a rendererOnly function."
+   ]
+  },
+  "app-cards": {
+   "name": "Agent Cards",
+   "group": "Refab catalog",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Cards the Assistant composes: printer picker, slice summary (time, filament, cost), progress with a pinned Cancel, choice lists. Their taps go back to the Assistant as ordinary answers.",
+   "specs": [
+    "product-overview.md#Agent-first (ADR-0021)"
    ]
   },
   "app-capture": {
-   "name": "Guided Photo Capture",
-   "group": "App screen",
+   "name": "Camera Capture Card",
+   "group": "Refab catalog",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Guides the user round the object with a scale card, checks the photo count, and uploads them. Arrives in M4.",
+   "text": "Guides a scan round the object with the scale card and uploads the photos by presigned URL. Arrives in M4.",
    "specs": [
     "roadmap.md#M4 — Photos → CAD",
     "specs/configuration.md#Photo → CAD pipeline"
    ]
   },
   "app-review": {
-   "name": "Design Review",
-   "group": "App screen",
+   "name": "3D Preview Card",
+   "group": "Refab catalog",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Answers the one round of intake questions, then shows renders and key dimensions of the CAD draft to approve or send back. Arrives in M4.",
+   "text": "Shows the design in 3D with key dimensions; the user asks for changes in chat (\"deeper grip ridges\", \"add a gusset\"). Arrives in M4.",
    "specs": [
     "specs/job-lifecycle.md#Design states"
+   ]
+  },
+  "app-upload": {
+   "name": "Uploads",
+   "group": "App plumbing",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Puts photos and files straight into object storage with presigned URLs from the upload_file tool or the API.",
+   "specs": [
+    "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
+   ]
+  },
+  "app-approval": {
+   "name": "Approval Card",
+   "group": "Human-only card",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Approve or Deny a start, with printer, preview, duration, material and temperatures read from the API. Under always_ask, it asks \"Is the bed clear?\" when the printer is free.",
+   "specs": [
+    "specs/safety-policy.md#Human-only actions",
+    "specs/safety-policy.md#Approval modes"
+   ],
+   "decided": [
+    "A rendererOnly, user-activated function; the tap goes straight to the API, never to an agent (0022).",
+    "Content is fetched from the API by approval ID, never taken from the agent (0022)."
+   ],
+   "never": [
+    "Never shows \"Approve\" without the bed-clear check when the printer requires it under always_ask.",
+    "Never takes printer, material or temperature from an agent's payload."
+   ]
+  },
+  "app-secure": {
+   "name": "Secure Input Card",
+   "group": "Human-only card",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Takes a printer access code, a pairing code or another secret and sends it straight to the API. The model never sees it.",
+   "specs": [
+    "specs/safety-policy.md#Human-only actions",
+    "specs/bridge-hub-protocol.md#Message types (v0)"
+   ],
+   "never": [
+    "Never puts the value in chat text or in any data model an agent can read."
+   ]
+  },
+  "app-settings": {
+   "name": "Settings Cards",
+   "group": "Human-only card",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Safety limits, the approval mode with its limits and the bed-clear acknowledgment, and agent connections. The Assistant may place the card; only the user's taps change anything. Also on refab.ai.",
+   "specs": [
+    "specs/configuration.md#Printer",
+    "specs/configuration.md#Agent grants",
+    "specs/safety-policy.md#Approval modes"
+   ],
+   "decided": [
+    "Only the user changes safety settings, the approval mode or grants (0010, 0023)."
+   ]
+  },
+  "app-stop": {
+   "name": "Cancel, Stop and Kill Switch",
+   "group": "Human-only card",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Cancel a job, Stop Printer (emergency stop) and the kill switch. Always available, with or without the model.",
+   "specs": [
+    "specs/safety-policy.md#Agent-specific protections",
+    "specs/safety-policy.md#Action classes"
+   ]
+  },
+  "app-strip": {
+   "name": "Printer Status Strip",
+   "group": "Plain screen",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "A glanceable strip of every printer: state, temperatures, progress, last seen, and both auto-approve switches.",
+   "specs": [
+    "specs/safety-policy.md#Human-only actions"
+   ],
+   "decided": [
+    "The app shows the last-seen time, because the cloud copy can be briefly stale (0004)."
+   ]
+  },
+  "app-pairing": {
+   "name": "Add a PC",
+   "group": "Plain screen",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Shows the 8-character pairing code, valid 10 minutes, for the user to type into the bridge. The Assistant can guide it; the code itself is plain UI.",
+   "specs": [
+    "specs/bridge-hub-protocol.md#Authentication and pairing"
    ]
   },
   "app-client": {
@@ -130,7 +193,7 @@
    "group": "App plumbing",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Typed HTTPS calls and one WebSocket for live state, using TypeScript types generated from the Rust protocol crate.",
+   "text": "Typed HTTPS calls for human actions, and one WebSocket carrying live state, chat text and A2UI envelopes.",
    "specs": [
     "architecture.md#3. Components"
    ],
@@ -143,7 +206,7 @@
    "group": "App plumbing",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Receives pushes for approvals, bed-clear requests, done, failed and needs attention, and opens the right screen.",
+   "text": "Pushes for approvals, bed-clear, faults (\"Paused, filament runout at layer 63\"), done and failed; each opens the chat at the right card.",
    "specs": [
     "specs/configuration.md#Account"
    ],
@@ -156,55 +219,75 @@
    "group": "App",
    "where": "apps/mobile",
    "state": "t",
-   "text": "The user's remote control: account, pairing a PC, the fleet, approvals with the bed-clear check, stop buttons and agent connections. Later, guided photo capture and design review.",
+   "text": "A chat with the Refab Assistant, with A2UI cards for capture, 3D preview, printer choice and progress. Human-only cards (approve, cancel, stop, kill switch, settings, secrets) and a status strip are plain UI whose taps go straight to the API.",
    "specs": [
-    "product-overview.md#Core user journeys",
+    "product-overview.md#Agent-first (ADR-0021)",
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
    ],
    "decided": [
+    "Agent-first: a chat with the Refab Assistant plus rich cards (0021).",
+    "Cards are A2UI v1.0 (0022).",
     "React Native with Expo, in TypeScript (0014).",
-    "Android only in v1; no iOS."
+    "Android only in v1."
    ],
    "never": [
-    "Never talks to a printer or a bridge directly; everything goes through the cloud.",
-    "Never stores a printer access code."
+    "Never talks to a printer or a bridge directly.",
+    "Never stores a printer access code.",
+    "Never routes a human-only action through an agent."
    ],
    "rows": [
     {
      "cols": [
       {
-       "title": "Set Up",
        "ids": [
-        "app-signin",
-        "app-pairing"
-       ]
-      },
-      {
-       "title": "Watch and Act",
-       "ids": [
-        "app-fleet",
-        "app-upload",
-        "app-approval",
-        "app-stop",
-        "app-agents"
-       ]
-      },
-      {
-       "title": "Design (M4)",
-       "ids": [
-        "app-capture",
-        "app-review"
+        "app-chat",
+        "app-a2ui"
        ]
       }
      ],
-     "title": "Screens"
+     "title": "Chat"
+    },
+    {
+     "cols": [
+      {
+       "title": "Agent Cards",
+       "ids": [
+        "app-cards",
+        "app-capture",
+        "app-review"
+       ]
+      },
+      {
+       "title": "Human-only Cards",
+       "ids": [
+        "app-approval",
+        "app-secure",
+        "app-settings",
+        "app-stop"
+       ]
+      }
+     ],
+     "title": "Cards"
+    },
+    {
+     "cols": [
+      {
+       "ids": [
+        "app-strip",
+        "app-pairing",
+        "app-signin"
+       ]
+      }
+     ],
+     "title": "Plain UI"
     },
     {
      "cols": [
       {
        "ids": [
         "app-client",
-        "app-push"
+        "app-push",
+        "app-upload"
        ]
       }
      ],
@@ -213,48 +296,80 @@
    ],
    "edges": [
     [
-     "app-push",
-     "app-approval",
-     "opens the sheet for one request",
+     "app-chat",
+     "app-client",
+     "chat text and A2UI events",
      "path",
      1
     ],
     [
-     "app-approval",
-     "app-client",
-     "approve or decline; \"bed is clear\"",
+     "app-a2ui",
+     "app-cards",
+     "surfaces to render",
      "path",
      2
     ],
     [
-     "app-pairing",
+     "app-a2ui",
+     "app-approval",
+     "a card placed by approval ID",
+     "gate",
+     3
+    ],
+    [
+     "app-approval",
      "app-client",
-     "ask for a pairing code",
+     "Approve or Deny, as the user",
+     "gate",
+     4
+    ],
+    [
+     "app-a2ui",
+     "app-capture",
+     "a capture surface",
      "use"
     ],
     [
-     "app-fleet",
-     "app-client",
-     "a live-state subscription",
+     "app-a2ui",
+     "app-review",
+     "a preview surface",
      "use"
     ],
     [
-     "app-upload",
-     "app-client",
-     "ask for a presigned upload URL",
+     "app-a2ui",
+     "app-secure",
+     "a card placed by printer ID",
      "use"
+    ],
+    [
+     "app-a2ui",
+     "app-settings",
+     "a card placed by settings section",
+     "use"
+    ],
+    [
+     "app-cards",
+     "app-chat",
+     "the user's choice, as an answer",
+     "use"
+    ],
+    [
+     "app-secure",
+     "app-client",
+     "the secret, straight to the API",
+     "gate"
+    ],
+    [
+     "app-settings",
+     "app-client",
+     "a settings change, as the user",
+     "gate"
     ],
     [
      "app-stop",
      "app-client",
-     "pause, cancel, emergency stop",
-     "use"
-    ],
-    [
-     "app-agents",
-     "app-client",
-     "revoke one agent, or all of them",
-     "use"
+     "cancel, emergency stop, kill switch",
+     "gate"
     ],
     [
      "app-capture",
@@ -263,9 +378,21 @@
      "use"
     ],
     [
-     "app-review",
+     "app-push",
+     "app-chat",
+     "opens the right card",
+     "use"
+    ],
+    [
+     "app-strip",
      "app-client",
-     "intake answers; approve or ask for changes",
+     "a live-state subscription",
+     "use"
+    ],
+    [
+     "app-pairing",
+     "app-client",
+     "ask for a pairing code",
      "use"
     ],
     [
@@ -275,34 +402,33 @@
      "use"
     ]
    ],
-   "stepsTitle": "Approving a Print",
+   "stepsTitle": "A Card the Agent Cannot Press",
    "steps": [
     {
-     "text": "A push says a job is waiting. Tapping it opens the approval sheet.",
+     "text": "The Assistant places an approval card by its approval ID.",
      "at": [
-      "app-push",
+      "app-a2ui",
       "app-approval"
      ]
     },
     {
-     "text": "The user reads the printer, preview, duration and material, and approves.",
-     "at": [
-      "app-approval"
-     ]
-    },
-    {
-     "text": "When the printer is free, a second push asks whether the bed is clear, if the printer requires it.",
-     "at": [
-      "app-push",
-      "app-approval"
-     ]
-    },
-    {
-     "text": "The answer goes to the API. The app shows the job moving to starting, then printing.",
+     "text": "The app fetches what the card shows from the API: printer, material, temperatures, duration.",
      "at": [
       "app-approval",
-      "app-client",
-      "app-fleet"
+      "app-client"
+     ]
+    },
+    {
+     "text": "The user taps Approve. The tap goes straight to the API as the user, not to the Assistant.",
+     "at": [
+      "app-approval",
+      "app-client"
+     ]
+    },
+    {
+     "text": "The Assistant learns only the outcome, from its next tool call.",
+     "at": [
+      "app-chat"
      ]
     }
    ]
@@ -312,82 +438,368 @@
    "group": "Front door",
    "where": "services/api › http",
    "state": "t",
-   "text": "The app's front door: JSON over HTTPS for actions, a WebSocket for live state. It authenticates the user and hands each call to an application service with the account it belongs to.",
+   "text": "The app's plain front door, for what only a person does: Approve or Deny, bed-clear, Cancel, Stop, the kill switch, settings, secrets and account. JSON over HTTPS, with one WebSocket for live state, chat and A2UI envelopes. It authenticates the user and hands each call to an application service with the account it belongs to.",
    "specs": [
     "architecture.md#3. Components"
    ],
    "decided": [
     "axum on tokio (0014).",
-    "The app and MCP call the same application services (0012)."
+    "Human-only actions come here straight from the app's cards, never through an agent (0021, 0022)."
    ],
    "never": [
-    "Never holds a business rule; it parses, authenticates, and calls a service."
+    "Never holds a business rule; it parses, authenticates, and calls a service.",
+    "Never accepts a human-only action from an agent's credentials."
    ]
   },
-  "mcp-view": {
+  "tool-view": {
    "name": "View Tools",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
-   "text": "list_printers, get_printer_status, get_fleet_status, list_jobs, get_job, get_activity_log. Needs the view scope.",
+   "text": "list_printers, get_printer_status, get_fleet_status, list_jobs, get_job (every job on the account, with who queued it), get_activity_log, get_settings. Needs the view scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
    ]
   },
-  "mcp-design": {
+  "tool-design": {
    "name": "Design Tools",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
-   "text": "create_design, get_design, answer_intake, update_design, upload_model, measure_model. Needs the design scope.",
+   "text": "upload_file, create_design (description, scan or model), get_design, answer_intake, update_design, measure_model, render_preview. Needs the design scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
    ]
   },
-  "mcp-prepare": {
+  "tool-prepare": {
    "name": "Prepare Tools",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
-   "text": "slice, pick_best_printer, queue_job. Needs the prepare scope.",
+   "text": "slice, pick_best_printer (can split a batch), queue_job, save_calibration (agent_bounded fit values), scan_for_printers, add_printer. Needs the prepare scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
    ]
   },
-  "mcp-print": {
+  "tool-print": {
    "name": "Print Tools",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
-   "text": "request_print: returns awaiting_approval or started, as the policy decides. It says plainly when it is waiting for the owner. Needs the print scope.",
+   "text": "request_print: returns awaiting_approval with the reason, queued or started, as the policy decides. Needs the print scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
    ]
   },
-  "mcp-control": {
+  "tool-control": {
    "name": "Control Tools",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
-   "text": "pause_job, resume_job, cancel_job, set_temperature, home: within caps, printer idle or paused. Needs the control scope.",
+   "text": "pause_job, resume_job (a fault resume always waits for a person), cancel_job, set_temperature, home. Needs the control scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
    ]
   },
-  "mcp-raw": {
+  "tool-raw": {
    "name": "Raw G-code Tool",
-   "group": "MCP tools",
-   "where": "services/api › mcp",
+   "group": "Tool group",
+   "where": "services/api › tools",
    "state": "t",
    "text": "send_gcode: only if the user enabled raw G-code for that printer. Off by default. Needs the raw_gcode scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+   ]
+  },
+  "tool-settings": {
+   "name": "Settings Refusal",
+   "group": "Tool group",
+   "where": "services/api › tools",
+   "state": "t",
+   "text": "request_settings_change: always answers settings_change_refused for user-owned fields, with a refab.ai link the user can open. Nothing changes. Needs the view scope.",
+   "specs": [
+    "specs/mcp-tools.md#Tools",
+    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+   ],
+   "never": [
+    "Never changes a safety setting, the approval mode, a grant or a scope."
+   ]
+  },
+  "tool-dispatch": {
+   "name": "Grant and Scope Check",
+   "group": "Tool layer",
+   "where": "services/api › tools",
+   "state": "t",
+   "text": "Finds the calling agent's grant, refuses tools outside its scopes or suspended by the kill switch, and runs the tool with the agent as actor.",
+   "specs": [
+    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
+    "specs/safety-policy.md#Cloud policy (layer 1)"
+   ],
+   "decided": [
+    "The same check for the Assistant and outside agents (0021)."
+   ]
+  },
+  "tools": {
+   "name": "Tool Layer",
+   "group": "Shared tools",
+   "where": "services/api › tools",
+   "state": "t",
+   "text": "The one set of agent tools: name, schema, scope and the service call each makes. The in-app Assistant and outside MCP agents call exactly these, with the same grants and the same rules.",
+   "specs": [
+    "specs/mcp-tools.md#MCP tools (draft v0)",
+    "specs/mcp-tools.md#Behavior"
+   ],
+   "decided": [
+    "Every agent tool is defined once; the Assistant and the MCP server are thin adapters over it (0021, 0012)."
+   ],
+   "never": [
+    "Holds no business rules; each tool is one application-service call.",
+    "Never approves, confirms bed-clear, takes a secret or changes a safety setting."
+   ],
+   "rows": [
+    {
+     "cols": [
+      {
+       "ids": [
+        "tool-dispatch"
+       ]
+      }
+     ],
+     "title": "Entry"
+    },
+    {
+     "cols": [
+      {
+       "ids": [
+        "tool-view",
+        "tool-design",
+        "tool-prepare",
+        "tool-print",
+        "tool-control",
+        "tool-raw",
+        "tool-settings"
+       ]
+      }
+     ],
+     "title": "Tools by Scope"
+    }
+   ],
+   "edges": [
+    [
+     "tool-dispatch",
+     "tool-print",
+     "request_print, inside the grant",
+     "path",
+     1
+    ],
+    [
+     "tool-dispatch",
+     "tool-view",
+     "view calls",
+     "use"
+    ],
+    [
+     "tool-dispatch",
+     "tool-design",
+     "design calls",
+     "use"
+    ],
+    [
+     "tool-dispatch",
+     "tool-prepare",
+     "prepare calls",
+     "use"
+    ],
+    [
+     "tool-dispatch",
+     "tool-control",
+     "control calls",
+     "use"
+    ],
+    [
+     "tool-dispatch",
+     "tool-raw",
+     "raw_gcode calls, if granted",
+     "use"
+    ],
+    [
+     "tool-dispatch",
+     "tool-settings",
+     "a settings change asked for",
+     "gate"
+    ]
+   ],
+   "stepsTitle": "One Tool Call, From Either Way In",
+   "steps": [
+    {
+     "text": "A call arrives from the Assistant or the MCP server, with the agent's grant.",
+     "at": [
+      "tool-dispatch"
+     ]
+    },
+    {
+     "text": "Scopes, allow-list and the kill switch are checked.",
+     "at": [
+      "tool-dispatch"
+     ]
+    },
+    {
+     "text": "The tool calls one application service. The policy engine decides anything physical.",
+     "at": [
+      "tool-print"
+     ]
+    },
+    {
+     "text": "A settings change is always refused with a link the user can open.",
+     "at": [
+      "tool-settings"
+     ]
+    }
+   ]
+  },
+  "as-chat": {
+   "name": "Conversations",
+   "group": "Assistant",
+   "where": "services/api › assistant",
+   "state": "t",
+   "text": "Each account's conversations, summarised server-side to bound context; retention by the user's setting.",
+   "specs": [
+    "specs/configuration.md#Assistant"
+   ]
+  },
+  "as-loop": {
+   "name": "Agent Loop",
+   "group": "Assistant",
+   "where": "services/api › assistant",
+   "state": "t",
+   "text": "Sends the conversation and the tool definitions to the model, runs the tool calls it asks for under the Assistant grant, and loops until it answers.",
+   "specs": [
+    "specs/mcp-tools.md#MCP tools (draft v0)"
+   ],
+   "decided": [
+    "Calls the model through its API, Claude by default (0021).",
+    "Uses the tool layer in-process, not our MCP endpoint over the network (0021)."
+   ],
+   "never": [
+    "Never gets a tool the MCP server does not expose."
+   ]
+  },
+  "as-a2ui": {
+   "name": "Card Builder",
+   "group": "Assistant",
+   "where": "services/api › assistant",
+   "state": "t",
+   "text": "Turns tool results into A2UI surfaces from the Refab catalog and places human-only cards by ID.",
+   "specs": [
+    "specs/mcp-tools.md#Behavior"
+   ],
+   "decided": [
+    "A2UI v1.0 with the Refab catalog; human-only cards are placed by ID only (0022)."
+   ]
+  },
+  "as-meter": {
+   "name": "Usage Meter",
+   "group": "Assistant",
+   "where": "services/api › assistant",
+   "state": "t",
+   "text": "Counts model tokens per account, stops at the cap, and reports usage to credits.",
+   "specs": [
+    "specs/configuration.md#Assistant",
+    "product-overview.md#Business model (to validate)"
+   ],
+   "decided": [
+    "Every conversation is model usage on our bill; metered against credits with a monthly cap (0021)."
+   ]
+  },
+  "assistant": {
+   "name": "Refab Assistant",
+   "group": "Way in",
+   "where": "services/api › assistant",
+   "state": "t",
+   "text": "The first way in. The in-app agent the user chats with: it scans, designs, slices and prints by calling the shared tool layer, and asks the user for anything missing. It runs in the cloud and calls the model through its API.",
+   "specs": [
+    "product-overview.md#Agent-first (ADR-0021)",
+    "specs/mcp-tools.md#MCP tools (draft v0)"
+   ],
+   "decided": [
+    "Refab's own agent, with exactly the MCP tool set and an ordinary agent grant: no special powers (0021).",
+    "Cards are A2UI (0022)."
+   ],
+   "never": [
+    "Never approves, confirms bed-clear, sees a secret, or changes a safety or permission setting.",
+    "Never escapes the kill switch."
+   ],
+   "weighing": [
+    "Which Claude model by default, and when to switch to a cheaper one for routine turns? Decide with the cost model in M1."
+   ],
+   "rows": [
+    {
+     "cols": [
+      {
+       "ids": [
+        "as-chat",
+        "as-loop",
+        "as-a2ui",
+        "as-meter"
+       ]
+      }
+     ]
+    }
+   ],
+   "edges": [
+    [
+     "as-chat",
+     "as-loop",
+     "the conversation so far",
+     "path",
+     1
+    ],
+    [
+     "as-loop",
+     "as-a2ui",
+     "tool results to show",
+     "path",
+     2
+    ],
+    [
+     "as-loop",
+     "as-meter",
+     "tokens used",
+     "use"
+    ]
+   ],
+   "stepsTitle": "One Turn",
+   "steps": [
+    {
+     "text": "The user's message joins the conversation.",
+     "at": [
+      "as-chat"
+     ]
+    },
+    {
+     "text": "The model reads it with the tool definitions and asks for tool calls; each runs through the tool layer.",
+     "at": [
+      "as-loop"
+     ]
+    },
+    {
+     "text": "Results become chat text and A2UI cards.",
+     "at": [
+      "as-a2ui"
+     ]
+    },
+    {
+     "text": "Tokens are counted against the account's credits.",
+     "at": [
+      "as-meter"
+     ]
+    }
    ]
   },
   "mcp-transport": {
@@ -399,46 +811,42 @@
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)"
    ],
-   "weighing": [
-    "Does the Rust MCP SDK (rmcp) cover Streamable HTTP and the OAuth resource-server role well enough? Decided in the M0 SDK record; verified before M3 (0014)."
+   "decided": [
+    "rmcp's Streamable HTTP server, mounted on axum (0024)."
    ]
   },
   "mcp-auth": {
-   "name": "Token and Grant Check",
+   "name": "OAuth Resource Server",
    "group": "MCP transport",
    "where": "services/api › mcp",
    "state": "t",
-   "text": "Validates the OAuth 2.1 access token, finds the agent grant behind it, and refuses any tool outside the grant's scopes.",
+   "text": "Serves the protected-resource metadata, validates the OAuth 2.1 access token against the provider's keys, and finds the agent grant behind it.",
    "specs": [
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
     "specs/safety-policy.md#Cloud policy (layer 1)"
    ],
    "decided": [
-    "OAuth 2.1 from a managed provider (0008)."
+    "OAuth 2.1 from a managed provider (0008); protected-resource metadata and token checks are our code (0024)."
    ]
   },
   "mcp-server": {
    "name": "MCP Server",
-   "group": "Front door",
+   "group": "Way in",
    "where": "services/api › mcp",
    "state": "t",
-   "text": "The second front door. An agent connects with OAuth 2.1 and calls tools. Each tool maps to one application-service call, so agents follow exactly the rules the app follows. Built in M3.",
+   "text": "The second way in: Claude, ChatGPT or any MCP client connect with OAuth 2.1 and call the same tools the Assistant calls. Built in M3.",
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)",
-    "specs/mcp-tools.md#Behavior",
-    "roadmap.md#M3 — Hosted MCP server"
+    "roadmap.md#M3 — Hosted MCP server (second adapter over the tool layer)"
    ],
    "decided": [
-    "A thin layer over the same application services the app uses; no rules of its own (0012).",
-    "Hosted inside the API, not a separate service (0001, 0012). Not: a separate MCP service with its own logic."
+    "A thin adapter over the shared tool layer, like the Assistant (0012, 0021).",
+    "rmcp (0024). Not: a separate MCP service with its own logic."
    ],
    "never": [
     "Never holds business logic.",
-    "Never returns a secret (access codes, API keys).",
-    "Never approves a print or confirms a bed is clear."
-   ],
-   "weighing": [
-    "rmcp versus another Rust MCP SDK: chosen in the M0 record, re-verified before M3."
+    "Never returns a secret.",
+    "Never approves or confirms a bed is clear."
    ],
    "rows": [
     {
@@ -449,23 +857,7 @@
         "mcp-auth"
        ]
       }
-     ],
-     "title": "Transport"
-    },
-    {
-     "cols": [
-      {
-       "ids": [
-        "mcp-view",
-        "mcp-design",
-        "mcp-prepare",
-        "mcp-print",
-        "mcp-control",
-        "mcp-raw"
-       ]
-      }
-     ],
-     "title": "Tools by Scope"
+     ]
     }
    ],
    "edges": [
@@ -475,43 +867,6 @@
      "the bearer token and the tool asked for",
      "path",
      1
-    ],
-    [
-     "mcp-auth",
-     "mcp-print",
-     "request_print, inside the grant",
-     "path",
-     2
-    ],
-    [
-     "mcp-auth",
-     "mcp-view",
-     "view-scope calls",
-     "use"
-    ],
-    [
-     "mcp-auth",
-     "mcp-design",
-     "design-scope calls",
-     "use"
-    ],
-    [
-     "mcp-auth",
-     "mcp-prepare",
-     "prepare-scope calls",
-     "use"
-    ],
-    [
-     "mcp-auth",
-     "mcp-control",
-     "control-scope calls",
-     "use"
-    ],
-    [
-     "mcp-auth",
-     "mcp-raw",
-     "raw_gcode calls, if granted",
-     "use"
     ]
    ],
    "stepsTitle": "One Tool Call",
@@ -523,21 +878,15 @@
      ]
     },
     {
-     "text": "The token is checked and the grant found. A tool outside its scopes is refused here.",
+     "text": "The token is checked and the grant found.",
      "at": [
       "mcp-auth"
      ]
     },
     {
-     "text": "The tool calls one application service, the same one the app calls. The policy engine decides.",
+     "text": "The call goes to the shared tool layer, exactly as the Assistant's would.",
      "at": [
-      "mcp-print"
-     ]
-    },
-    {
-     "text": "The result goes back with a short summary, and the call is written to the activity log.",
-     "at": [
-      "mcp-transport"
+      "mcp-auth"
      ]
     }
    ]
@@ -547,7 +896,7 @@
    "group": "Application service",
    "where": "services/api › accounts",
    "state": "t",
-   "text": "Users, sessions, OAuth clients and agent grants: the scopes, printer allow-list, approval rule, credit cap and revoke flag of each agent connection.",
+   "text": "Users, sessions, OAuth clients and agent grants: the scopes, printer allow-list, credit cap and suspended flag of each agent connection, the Refab Assistant's grant among them.",
    "specs": [
     "specs/configuration.md#Agent grants",
     "architecture.md#Responsibilities"
@@ -1161,16 +1510,19 @@
    "group": "Bridge",
    "where": "apps/bridge › config",
    "state": "t",
-   "text": "The last config.sync, kept on disk: safety caps, bed-clear, allowed actions, after-print behaviour and bridge settings.",
+   "text": "The last config.sync, kept on disk: safety caps, bed-clear, approval mode, allowed actions, after-print behaviour and bridge settings. Beside it, the local fields: Allow auto-approve per printer, reported to the cloud read-only.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)",
-    "specs/safety-policy.md#Bridge local gate (layer 2)"
+    "specs/safety-policy.md#Bridge local gate (layer 2)",
+    "specs/safety-policy.md#Approval modes"
    ],
    "decided": [
-    "Before the first config.sync, no heat, move or start (safety policy, 0005)."
+    "Before the first config.sync, no heat, move, start or resume (safety policy, 0005).",
+    "Allow auto-approve is a local field, set only in the tray, never by config.sync (0023)."
    ],
    "never": [
-    "Never loosens a limit from data that has not been synced."
+    "Never loosens a limit from data that has not been synced.",
+    "Never lets config.sync tick Allow auto-approve."
    ]
   },
   "printer-manager": {
@@ -1178,7 +1530,7 @@
    "group": "Bridge",
    "where": "apps/bridge › printers",
    "state": "t",
-   "text": "One task per printer. Owns its driver, its state and its events, applies after-print and on-error behaviour, and builds the snapshot.",
+   "text": "One task per printer. Owns its driver, its state and its events, applies after-print and on-error behaviour, records a fault pause with its reason, and builds the snapshot.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)",
     "specs/safety-policy.md#After-print and failure behavior (user settings)"
@@ -1195,7 +1547,8 @@
    "text": "job.prepare downloads the G-code by presigned URL into the cache and checks its sha256; job.start runs it through the driver.",
    "specs": [
     "specs/bridge-hub-protocol.md#Message types (v0)",
-    "architecture.md#Outage mid-print"
+    "architecture.md#Outage mid-print",
+    "specs/job-lifecycle.md#Rules"
    ],
    "decided": [
     "USB prints stream from the local cache, so a cloud outage does not stop them (safety policy)."
@@ -1206,7 +1559,7 @@
    "group": "Bridge",
    "where": "apps/bridge › discovery",
    "state": "t",
-   "text": "Finds printers: new USB serial ports (CH340 and others), and mDNS/SSDP on the local network (Moonraker on 7125, OctoPrint, and so on).",
+   "text": "Finds printers: new USB serial ports (CH340 and others), and mDNS/SSDP on the local network (Moonraker on 7125, Bambu SSDP, OctoPrint, and so on), on its own or when a discovery.scan asks.",
    "specs": [
     "roadmap.md#M2 — Wi-Fi printers + multi-printer",
     "specs/bridge-hub-protocol.md#Message types (v0)"
@@ -1228,12 +1581,17 @@
    "group": "Bridge",
    "where": "apps/bridge › ui",
    "state": "t",
-   "text": "A small window: type the pairing code, see printers and status, enter a printer access code locally, open logs.",
+   "text": "A small window: type the pairing code, see printers and status, enter a printer access code locally, tick Allow auto-approve per printer, open logs.",
    "specs": [
-    "architecture.md#3. Components"
+    "architecture.md#3. Components",
+    "specs/safety-policy.md#Approval modes"
    ],
    "decided": [
-    "Tauri with a React front end (0014)."
+    "Tauri 2 with a React front end, hosting the bridge core in-process (0019).",
+    "The local half of the auto-approve double opt-in (0023)."
+   ],
+   "never": [
+    "Never ticks Allow auto-approve for the user."
    ]
   },
   "updater": {
@@ -2164,6 +2522,9 @@
    "text": "The grant holds the scope this action needs: view, design, prepare, print, control or raw_gcode.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
+   ],
+   "decided": [
+    "The kill switch suspends every grant except view (0023)."
    ]
   },
   "pol-allowlist": {
@@ -2197,13 +2558,17 @@
    ]
   },
   "pol-rule": {
-   "name": "Approval Rule",
+   "name": "Approval Mode",
    "group": "Cloud policy check",
    "where": "services/api › policy",
    "state": "t",
-   "text": "always_ask (default) or auto_approve_within_limits: max duration, materials, printers, jobs per day. Start-class actions without a matching rule go to the user.",
+   "text": "always_ask (default): a start goes to the user. auto_approve: a start goes ahead if this agent is allowed and the material, temperatures, duration and hour are inside the limits; otherwise needs_human, naming the limit. A resume after a fault is never auto-approved.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Approval modes"
+   ],
+   "decided": [
+    "Auto-approve per printer and per agent, set only by the user (0023)."
    ]
   },
   "pol-decision": {
@@ -2221,15 +2586,16 @@
    "group": "Safety layer",
    "where": "services/api › policy",
    "state": "t",
-   "text": "The first safety layer. Decides, in order, whether this actor may do this to this printer now, and whether a start needs the user. Every call from the app and from MCP passes here. Each check has its own unit test.",
+   "text": "The first safety layer. Decides, in order, whether this actor may do this to this printer now, and whether a start needs the user or may go ahead under auto-approve. Every physical request passes here, whichever way it came in. Each check has its own unit test.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
     "specs/safety-policy.md#Action classes"
    ],
    "decided": [
     "The first of three layers; a request must pass all three (0005). Not: cloud-only checks.",
-    "The same engine serves the app and MCP (0012).",
-    "Safety and permission fields are user-only (0010)."
+    "The same engine serves the Assistant, outside agents and the app (0012, 0021).",
+    "Safety and permission fields are user-only (0010).",
+    "Outcomes allow, needs_human or refuse; a standing approval only under auto_approve (0023)."
    ],
    "never": [
     "Never lets an agent approve, confirm bed-clear, or change a rule or a grant.",
@@ -2301,7 +2667,7 @@
     [
      "pol-rule",
      "pol-decision",
-     "allowed, needs the user, or refused",
+     "allow, needs_human with the reason, or refuse",
      "gate",
      6
     ]
@@ -2334,7 +2700,7 @@
      ]
     },
     {
-     "text": "A start goes to the user unless an auto-approve rule matches. The decision is recorded.",
+     "text": "A start goes to the user unless the printer is in auto_approve for this agent and every limit holds. The decision is recorded.",
      "at": [
       "pol-rule",
       "pol-decision"
@@ -2375,7 +2741,7 @@
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "Refuses heat, move and start while the offset from hub time is unknown or over 30 s.",
+   "text": "Refuses heat, move, start and resume while the offset from hub time is unknown or over 30 s.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
    ],
@@ -2388,7 +2754,7 @@
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "Before the first config.sync, refuses everything that heats, moves or starts. Never loosens a limit from unsynced data.",
+   "text": "Before the first config.sync, refuses everything that heats, moves, starts or resumes. Never loosens a limit from unsynced data.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
    ]
@@ -2408,7 +2774,7 @@
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "job.start carries a token signed by a pinned key, bound to this device, printer, job and file hash, unexpired and unused.",
+   "text": "job.start, and job.resume after a fault, carry a token signed by a pinned key, bound to this device, printer, job and file hash, unexpired and unused.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
    ],
@@ -2417,26 +2783,29 @@
    ]
   },
   "gate-bedclear": {
-   "name": "Bed-Clear",
+   "name": "Bed-Clear and Auto-Approve",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "If the printer requires it, the token carries a bed-clear confirmation from a person.",
+   "text": "Bed-clear comes from a person for this print, or from a standing token where the user ticked Allow auto-approve for this printer on this PC. A standing token needs that local opt-in and the synced cloud mode both on.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
    ],
    "decided": [
-    "Bed-clear only from a person (0015)."
+    "Per-print bed-clear from a person (0015), or the standing acknowledgment under a double opt-in (0023)."
    ]
   },
   "gate-state": {
-   "name": "Printer State",
+   "name": "Printer State and Fault Resume",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "Idle for a start; idle or paused for heat and move.",
+   "text": "Idle for a start; idle or paused for heat and move. After a fault pause (runout, error, interrupted USB print), resume needs a human token.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
+   ],
+   "decided": [
+    "Resume after a fault always needs a person (0023)."
    ]
   },
   "gate-temps": {
@@ -2454,7 +2823,7 @@
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "The cached file's hash matches job.prepare; its temperatures are within caps; no EEPROM writes, firmware settings, M303 or stray M112 unless the user allowed them.",
+   "text": "The cached file's hash matches job.prepare; its temperatures are within caps, and within the token's limits for a standing token; no EEPROM writes, firmware settings, M303 or stray M112 unless the user allowed them.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
    ]
@@ -2464,7 +2833,7 @@
    "group": "Bridge gate",
    "where": "apps/bridge › gate",
    "state": "t",
-   "text": "accepted, expired, duplicate, or rejected with a reason. The ID is recorded either way.",
+   "text": "accepted, expired, duplicate, or rejected with a reason that says retry with a fresh command (printer_not_idle, clock_skew, settings_not_synced) or failed (gcode_scan, token_invalid, auto_approve_not_allowed_locally, not_allowed, over_cap). The ID is recorded either way.",
    "specs": [
     "specs/bridge-hub-protocol.md#Delivery rules (ADR-0003)"
    ],
@@ -2486,12 +2855,14 @@
     "The bridge enforces local limits even if the cloud is wrong (0005, CLAUDE.md rule 3).",
     "Commands expire and run once (0003); bounded lifetime, persistent dedupe, clock guard (0016).",
     "Tokens verified offline with pinned keys (0015).",
+    "Auto-approve never bypasses the gate; a standing token needs the local opt-in (0023).",
     "One implementation of the rules shared with the cloud where they overlap, in Rust (0014)."
    ],
    "never": [
     "Never lets a command reach a driver without passing every rule.",
     "Never refuses pause, cancel or emergency stop for clock skew or missing settings.",
-    "Never replays a command after reconnecting."
+    "Never replays a command after reconnecting.",
+    "Never accepts a standing token while Allow auto-approve is off in the tray, or resumes after a fault without a person."
    ],
    "rows": [
     {
@@ -2588,7 +2959,7 @@
     [
      "gate-bedclear",
      "gate-state",
-     "bed confirmed clear, or not required",
+     "bed clear by a person, or a standing token both switches allow",
      "gate",
      7
     ],
@@ -2637,14 +3008,14 @@
      ]
     },
     {
-     "text": "For a start: a valid token for this job, and bed-clear when required.",
+     "text": "For a start: a valid token for this job; bed-clear from a person, or a standing token with the local opt-in ticked.",
      "at": [
       "gate-token",
       "gate-bedclear"
      ]
     },
     {
-     "text": "Is the printer ready, are temperatures within caps, and does the file pass the scan?",
+     "text": "Is the printer ready (and, after a fault, did a person resume it)? Are temperatures within caps? Does the file pass the scan?",
      "at": [
       "gate-state",
       "gate-temps",
@@ -2698,9 +3069,28 @@
    "group": "Approvals",
    "where": "services/api › approvals",
    "state": "t",
-   "text": "One request per job that needs the user, with printer, preview, duration, material and cost. Cancelled by the kill switch if an agent asked.",
+   "text": "One request per job that needs the user, with printer, preview, duration, material, cost and, under auto-approve, the limit that failed. Sent to the app and the user's other channels. Cancelled by the kill switch if an agent asked.",
    "specs": [
-    "specs/safety-policy.md#Cloud policy (layer 1)"
+    "specs/safety-policy.md#Cloud policy (layer 1)",
+    "specs/safety-policy.md#Approval modes"
+   ]
+  },
+  "appr-standing": {
+   "name": "Standing Approval",
+   "group": "Approvals",
+   "where": "services/api › approvals",
+   "state": "t",
+   "text": "Under auto_approve, stands in for the tap: the agent is allowed here and the job is inside every limit. Carries the user's standing bed-clear acknowledgment into the token.",
+   "specs": [
+    "specs/safety-policy.md#Approval modes",
+    "specs/configuration.md#Printer"
+   ],
+   "decided": [
+    "Per printer and per agent, with limits; needs a standing bed-clear acknowledgment; only the user sets it (0023)."
+   ],
+   "never": [
+    "Never covers a resume after a fault.",
+    "Never outlives the kill switch: it turns auto-approve off and clears the acknowledgment."
    ]
   },
   "appr-decision": {
@@ -2708,12 +3098,12 @@
    "group": "Approvals",
    "where": "services/api › approvals",
    "state": "t",
-   "text": "Approve or decline, from the signed-in user in the app.",
+   "text": "Approve or Deny, from the signed-in user's tap on a human-only card, sent straight to the API.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
    ],
    "never": [
-    "Never accepts a decision from an agent."
+    "Never accepts a decision from an agent, the Assistant included."
    ]
   },
   "appr-bedclear": {
@@ -2721,13 +3111,13 @@
    "group": "Approvals",
    "where": "services/api › approvals",
    "state": "t",
-   "text": "When the job is delivered and the printer is idle, the user is asked whether the bed is clear, if the printer requires it.",
+   "text": "Under always_ask, when the job is delivered and the printer is idle, the user is asked whether the bed is clear, if the printer requires it.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
     "specs/job-lifecycle.md#Print job states"
    ],
    "decided": [
-    "Asked when the printer is free, not when the job is approved; never supplied by a rule (0015)."
+    "Asked when the printer is free, not when the job is approved (0015); under auto_approve, the standing acknowledgment stands in (0023)."
    ]
   },
   "appr-mint": {
@@ -2735,12 +3125,13 @@
    "group": "Approvals",
    "where": "services/api › approvals",
    "state": "t",
-   "text": "Signs the approval token at start time and hands it to the job.",
+   "text": "Signs the approval token at start time, human or standing, and hands it to the job. Also signs the human token a resume after a fault needs.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
    ],
    "decided": [
-    "Ed25519, claims bound to device, printer, job and file hash, life at most 10 minutes (0015)."
+    "Ed25519, claims bound to device, printer, job and file hash, life at most 10 minutes (0015).",
+    "approval is human or standing (0023)."
    ]
   },
   "appr-keys": {
@@ -2761,17 +3152,18 @@
    "group": "Safety link",
    "where": "services/api › approvals",
    "state": "t",
-   "text": "Joins layer 1 to layer 2. Collects the user's approval and bed-clear confirmation, then signs the token the bridge checks before it starts a print.",
+   "text": "Joins layer 1 to layer 2. Collects the user's approval and bed-clear confirmation, or applies the standing approval under auto-approve, then signs the token the bridge checks before it starts a print.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
     "specs/job-lifecycle.md#Print job states"
    ],
    "decided": [
     "Approval and token are two steps; the token is minted at start time (0015).",
+    "A standing approval under auto_approve, with a double opt-in (0023).",
     "Phone-signed approvals wait for v2 (0005)."
    ],
    "never": [
-    "Never mints a token for an agent's say-so alone, unless the user's auto-approve rule allows it, and never with bed-clear."
+    "Never mints a token for an agent's say-so alone, unless the printer is in auto_approve for that agent and every limit holds."
    ],
    "rows": [
     {
@@ -2785,6 +3177,16 @@
       }
      ],
      "title": "Asking"
+    },
+    {
+     "cols": [
+      {
+       "ids": [
+        "appr-standing"
+       ]
+      }
+     ],
+     "title": "Standing"
     },
     {
      "cols": [
@@ -2821,6 +3223,12 @@
      3
     ],
     [
+     "appr-standing",
+     "appr-mint",
+     "inside every limit; the standing acknowledgment",
+     "gate"
+    ],
+    [
      "appr-keys",
      "appr-mint",
      "the current private key",
@@ -2848,6 +3256,12 @@
      ]
     },
     {
+     "text": "Under auto_approve, a job inside every limit skips the asking: the standing approval goes straight to minting.",
+     "at": [
+      "appr-standing"
+     ]
+    },
+    {
      "text": "The token is signed and the start goes out.",
      "at": [
       "appr-mint",
@@ -2857,19 +3271,22 @@
    ]
   },
   "kill-switch": {
-   "name": "Agent Kill Switch",
+   "name": "Kill Switch",
    "group": "Safety stop",
    "where": "services/api › accounts",
    "state": "t",
-   "text": "One switch in the app. Revokes every agent grant at once, cancels their pending approval requests, and writes it to the activity log.",
+   "text": "One switch in the app. Cancels every running job, holds the queue, turns auto-approve off on every printer and clears the acknowledgments, suspends every agent grant except view (the Assistant's too), and writes it to the activity log.",
    "specs": [
-    "specs/safety-policy.md#Agent-specific protections"
+    "specs/safety-policy.md#Agent-specific protections",
+    "specs/job-lifecycle.md#Rules"
    ],
    "decided": [
-    "Separate from Stop Printer, which halts a machine (safety policy)."
+    "Cancels everything running, holds the queue, turns auto-approve off everywhere and suspends agent grants except view (0023).",
+    "Separate from Stop Printer, which halts one machine at once (safety policy)."
    ],
    "never": [
-    "Never stops a running print by itself; use Stop Printer for that."
+    "Never reachable by an agent: a human-only card (0021, 0022).",
+    "Never undone by an agent; only the user re-enables."
    ]
   },
   "worker-runner": {
@@ -2969,18 +3386,18 @@
    "text": "A commercial photogrammetry API: up to 200 photos per upload, minutes to process."
   },
   "llm": {
-   "name": "LLM API",
+   "name": "Model API",
    "group": "Outside service",
    "where": "outside the product",
    "state": "x",
-   "text": "The language model behind the CAD agent. Usage is passed into credits."
+   "text": "The language model behind the Refab Assistant and the CAD agent, Claude by default, called through its API. Every conversation is usage on Refab's bill, metered into credits."
   },
   "cfg-account": {
    "name": "Account Layer",
    "group": "Settings layer",
    "where": "packages/config-schema",
    "state": "t",
-   "text": "Units, time zone, default material and quality, approval rule, notifications, retention, security.",
+   "text": "Units, time zone, default material and quality, the default approval mode for new printers, notifications, retention, security, Assistant settings.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
    ]
@@ -3010,7 +3427,7 @@
    "group": "Settings layer",
    "where": "packages/config-schema",
    "state": "t",
-   "text": "Identity, connection, capabilities, machine profile, materials, calibration, safety (user only), camera, queue.",
+   "text": "Identity, connection, capabilities, machine profile, materials, calibration (agent_bounded fit values), safety and the approval mode with its limits (user only), camera, queue.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
    ]
@@ -3030,15 +3447,15 @@
    "group": "Settings rule",
    "where": "packages/config-schema",
    "state": "t",
-   "text": "Every field has an owner. Safety and permission fields are user-only; agent_bounded fields move only inside the user's limits.",
+   "text": "Every field has an owner. Safety, permission and approval-mode fields are user-only; agent_bounded fields (a saved fit clearance) move only inside the user's limits; local fields live on the bridge and are only reported.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
    ],
    "decided": [
-    "user, agent_bounded, detected, system (0010)."
+    "user, agent_bounded, detected, system (0010); local, set only on the bridge (0023)."
    ],
    "never": [
-    "Never accepts a change to a user-owned field from an agent."
+    "Never accepts a change to a user-owned field from an agent; the tool answers settings_change_refused with a link."
    ]
   },
   "cfg-resolve": {
@@ -3085,7 +3502,7 @@
     "The resolver is Rust, shared by the cloud and the bridge (0014)."
    ],
    "never": [
-    "Never lets an agent change a safety field, approval rule or grant."
+    "Never lets an agent change a safety field, the approval mode or a grant."
    ],
    "weighing": [
     "Location layer in M1 or M2? Leaning M2; nothing in M1 needs quiet hours."
@@ -3418,7 +3835,7 @@
    "group": "Secrets",
    "where": "the host's secrets manager",
    "state": "t",
-   "text": "The cloud's own secrets: the approval-token signing key, API keys for KIRI and the LLM, database credentials.",
+   "text": "The cloud's own secrets: the approval-token signing key, API keys for KIRI and the model, database credentials.",
    "specs": [
     "architecture.md#5. Deployment (v1)"
    ],
@@ -3458,11 +3875,12 @@
    "group": "",
    "where": "MHughesDev/refab",
    "state": "t",
-   "text": "A phone, a cloud and a PC beside the printers. The Android app and AI agents ask; a Rust service in the cloud decides and records; each bridge connects out to the cloud, checks every command again, and drives printers through one driver interface. Nothing is built yet: every part on this page is designed, not built. Select a box to read about it; open a box marked with a number to see inside it.",
+   "text": "The Safety Layers sit above the line because every step on it passes them. The Assistant and outside agents have the same powers; neither can press a human-only card. Nothing is built yet: every part on this page is designed, not built. Select a box to read about it; open a box marked with a number to see inside it.",
    "decided": [
     "A modular monolith with async workers and an edge bridge (0001). Not: microservices, or all-serverless.",
     "Rust core, Python workers where needed, TypeScript and React for UIs (0014).",
     "Safety in three layers (0005); approval tokens minted at start (0015); bounded commands (0016).",
+    "Agent-first: the Assistant and MCP share one tool layer (0021); cards are A2UI (0022); auto-approve needs the cloud mode and a tick in the tray (0023).",
     "Android and Windows only in v1; USB (Marlin) and Wi-Fi printers; fleets from day one."
    ],
    "rows": [
@@ -3477,10 +3895,17 @@
        ]
       },
       {
-       "title": "Front Doors",
+       "title": "Two Ways In",
        "ids": [
-        "rest-api",
+        "assistant",
         "mcp-server"
+       ]
+      },
+      {
+       "title": "Shared Doors",
+       "ids": [
+        "tools",
+        "rest-api"
        ]
       },
       {
@@ -3643,35 +4068,56 @@
     [
      "user",
      "mobile-app",
-     "taps: approve, \"bed is clear\", stop",
+     "a chat message; taps on Approve, bed-clear, Cancel, Stop",
      "path",
      1,
      {
       "mobile-app": [
+       "app-chat",
        "app-approval",
-       "app-stop",
-       "app-capture"
+       "app-stop"
       ]
      }
     ],
     [
      "mobile-app",
-     "rest-api",
-     "HTTPS calls, and a WebSocket for live state",
+     "assistant",
+     "chat text and A2UI events, on the app WebSocket",
      "path",
      2,
      {
-      "mobile-app": "app-client"
+      "mobile-app": "app-client",
+      "assistant": "as-chat"
      }
     ],
     [
-     "rest-api",
-     "jobs",
-     "create a job, approve, cancel",
+     "assistant",
+     "tools",
+     "tool calls under the Assistant's grant",
      "path",
      3,
      {
-      "jobs": "jobs-machine"
+      "assistant": "as-loop",
+      "tools": "tool-dispatch"
+     }
+    ],
+    [
+     "tools",
+     "jobs",
+     "design, slice, queue, request_print",
+     "path",
+     4,
+     {
+      "tools": [
+       "tool-design",
+       "tool-prepare",
+       "tool-print",
+       "tool-control"
+      ],
+      "jobs": [
+       "jobs-design",
+       "jobs-machine"
+      ]
      }
     ],
     [
@@ -3679,7 +4125,7 @@
      "policy-engine",
      "may this actor start this job on this printer?",
      "gate",
-     4,
+     5,
      {
       "jobs": "jobs-machine",
       "policy-engine": "pol-actor"
@@ -3688,12 +4134,15 @@
     [
      "policy-engine",
      "approvals",
-     "a start that needs the user",
+     "needs_human, or allow under a standing approval",
      "gate",
-     5,
+     6,
      {
       "policy-engine": "pol-rule",
-      "approvals": "appr-request"
+      "approvals": [
+       "appr-request",
+       "appr-standing"
+      ]
      }
     ],
     [
@@ -3701,7 +4150,7 @@
      "jobs",
      "approved; at start time, a signed approval token",
      "path",
-     6,
+     7,
      {
       "approvals": [
        "appr-decision",
@@ -3715,7 +4164,7 @@
      "dispatcher",
      "job.prepare, then job.start with the token",
      "path",
-     7,
+     8,
      {
       "jobs": "jobs-machine",
       "dispatcher": "disp-stamp"
@@ -3726,7 +4175,7 @@
      "cloud-link",
      "signed command {id, expires_at}, sent once",
      "path",
-     8,
+     9,
      {
       "dispatcher": "disp-send",
       "cloud-link": "cl-socket"
@@ -3737,7 +4186,7 @@
      "bridge-gate",
      "every command, before anything acts on it",
      "gate",
-     9,
+     10,
      {
       "cloud-link": "cl-socket",
       "bridge-gate": "gate-expiry"
@@ -3748,7 +4197,7 @@
      "printer-manager",
      "a command that passed every rule",
      "path",
-     10,
+     11,
      {
       "bridge-gate": "gate-verdict"
      }
@@ -3758,14 +4207,14 @@
      "job-runner",
      "start this prepared job",
      "path",
-     11
+     12
     ],
     [
      "job-runner",
      "driver-iface",
      "prepare_job, start_job",
      "path",
-     12,
+     13,
      {
       "driver-iface": "drv-jobs"
      }
@@ -3775,7 +4224,7 @@
      "marlin-usb",
      "PrinterDriver calls",
      "path",
-     13,
+     14,
      {
       "driver-iface": [
        "drv-jobs",
@@ -3790,7 +4239,7 @@
      "p-ender3",
      "numbered G-code lines over USB serial",
      "path",
-     14,
+     15,
      {
       "marlin-usb": "marlin-serial"
      }
@@ -3806,6 +4255,43 @@
      "firmware",
      "thermal runaway protection, endstops",
      "gate"
+    ],
+    [
+     "assistant",
+     "mobile-app",
+     "chat text and A2UI surfaces from the Refab catalog",
+     "use",
+     {
+      "assistant": "as-a2ui",
+      "mobile-app": "app-a2ui"
+     }
+    ],
+    [
+     "assistant",
+     "llm",
+     "the conversation and the tool definitions; text and tool calls back",
+     "use",
+     {
+      "assistant": "as-loop"
+     }
+    ],
+    [
+     "assistant",
+     "credits",
+     "model tokens used",
+     "use",
+     {
+      "assistant": "as-meter"
+     }
+    ],
+    [
+     "assistant",
+     "postgres",
+     "conversations, by account",
+     "store",
+     {
+      "assistant": "as-chat"
+     }
     ],
     [
      "user",
@@ -3825,7 +4311,7 @@
     [
      "mcp-server",
      "accounts",
-     "token → agent grant: scopes, allow-list",
+     "token → agent grant",
      "gate",
      {
       "mcp-server": "mcp-auth"
@@ -3833,39 +4319,12 @@
     ],
     [
      "mcp-server",
-     "jobs",
-     "the same service calls the app makes",
+     "tools",
+     "the same tool calls the Assistant makes",
      "path",
      {
-      "mcp-server": [
-       "mcp-design",
-       "mcp-prepare",
-       "mcp-print",
-       "mcp-control"
-      ],
-      "jobs": [
-       "jobs-design",
-       "jobs-machine"
-      ]
-     }
-    ],
-    [
-     "mcp-server",
-     "fleet",
-     "list_printers, get_printer_status",
-     "use",
-     {
-      "mcp-server": "mcp-view"
-     }
-    ],
-    [
-     "mcp-server",
-     "config-resolver",
-     "agent_bounded settings changes",
-     "use",
-     {
-      "mcp-server": "mcp-prepare",
-      "config-resolver": "cfg-ownership"
+      "mcp-server": "mcp-auth",
+      "tools": "tool-dispatch"
      }
     ],
     [
@@ -3878,9 +4337,62 @@
      }
     ],
     [
+     "tools",
+     "accounts",
+     "the caller's grant: scopes, allow-list, suspended?",
+     "gate",
+     {
+      "tools": "tool-dispatch"
+     }
+    ],
+    [
+     "tools",
+     "fleet",
+     "printers, status; scan_for_printers, add_printer",
+     "use",
+     {
+      "tools": [
+       "tool-view",
+       "tool-prepare",
+       "tool-control"
+      ]
+     }
+    ],
+    [
+     "tools",
+     "files",
+     "upload_file: a presigned URL",
+     "use",
+     {
+      "tools": "tool-design"
+     }
+    ],
+    [
+     "tools",
+     "config-resolver",
+     "save_calibration (agent_bounded); a settings change, refused",
+     "use",
+     {
+      "tools": [
+       "tool-prepare",
+       "tool-settings"
+      ],
+      "config-resolver": "cfg-ownership"
+     }
+    ],
+    [
+     "tools",
+     "activity-log",
+     "every call, with the agent as actor",
+     "store",
+     {
+      "tools": "tool-dispatch"
+     }
+    ],
+    [
      "accounts",
      "policy-engine",
-     "the agent grant: scopes, allow-list, rule",
+     "the agent grant: scopes, allow-list",
      "gate",
      {
       "policy-engine": [
@@ -3897,9 +4409,18 @@
      "use"
     ],
     [
+     "mobile-app",
+     "rest-api",
+     "human-only taps: Approve, Deny, bed-clear, Cancel, Stop, settings, secrets",
+     "gate",
+     {
+      "mobile-app": "app-client"
+     }
+    ],
+    [
      "rest-api",
      "approvals",
-     "the user's approval and bed-clear confirmation",
+     "the user's approval, bed-clear, or a fault resume",
      "path",
      {
       "approvals": [
@@ -3911,7 +4432,7 @@
     [
      "approvals",
      "notifications",
-     "an approval or bed-clear request",
+     "an approval or bed-clear request, with the reason",
      "use",
      {
       "approvals": [
@@ -3923,7 +4444,7 @@
     [
      "notifications",
      "mobile-app",
-     "push: approval, bed-clear, done, failed",
+     "push: approval, bed-clear, fault, done, failed",
      "use",
      {
       "mobile-app": "app-push"
@@ -3932,8 +4453,17 @@
     [
      "rest-api",
      "fleet",
-     "printer views; stop, temperature, home",
+     "stop, temperature, home; an access code to relay once",
      "use"
+    ],
+    [
+     "rest-api",
+     "jobs",
+     "Cancel, as the user",
+     "use",
+     {
+      "jobs": "jobs-machine"
+     }
     ],
     [
      "rest-api",
@@ -3950,8 +4480,8 @@
     [
      "rest-api",
      "config-resolver",
-     "settings changes from the user",
-     "use",
+     "settings from the user: caps, approval mode and limits, standing acknowledgment",
+     "gate",
      {
       "config-resolver": "cfg-ownership"
      }
@@ -3965,7 +4495,7 @@
     [
      "mobile-app",
      "object-store",
-     "photos and G-code, by presigned URL",
+     "photos and files, by presigned URL",
      "store",
      {
       "mobile-app": [
@@ -3989,7 +4519,7 @@
     [
      "fleet",
      "dispatcher",
-     "printer.set_temperature, home, emergency_stop",
+     "printer.add, discovery.scan, set_temperature, emergency_stop",
      "use",
      {
       "dispatcher": "disp-stamp"
@@ -4013,7 +4543,7 @@
     [
      "fanout",
      "rest-api",
-     "live state for app WebSockets",
+     "live state for the status strip",
      "use"
     ],
     [
@@ -4056,6 +4586,15 @@
      }
     ],
     [
+     "jobs",
+     "notifications",
+     "paused with a reason, done, failed",
+     "use",
+     {
+      "jobs": "jobs-machine"
+     }
+    ],
+    [
      "files",
      "object-store",
      "presigned upload and download URLs",
@@ -4073,11 +4612,17 @@
     [
      "dispatcher",
      "jobs",
-     "not_delivered when no ack came by the expiry",
+     "not_delivered when no ack came by the expiry; a rejection with its reason",
      "use",
      {
-      "dispatcher": "disp-expire",
-      "jobs": "jobs-machine"
+      "dispatcher": [
+       "disp-expire",
+       "disp-ack"
+      ],
+      "jobs": [
+       "jobs-machine",
+       "jobs-retry"
+      ]
      }
     ],
     [
@@ -4134,7 +4679,7 @@
     [
      "ingest",
      "jobs",
-     "job.progress, job.finished, job.failed",
+     "job.progress, job.paused with a reason, job.finished, job.failed",
      "use",
      {
       "jobs": "jobs-machine"
@@ -4170,7 +4715,7 @@
     [
      "bridge-gate",
      "cloud-link",
-     "ack: accepted, expired, duplicate, rejected",
+     "ack: accepted, expired, duplicate, rejected with a reason",
      "use",
      {
       "bridge-gate": "gate-verdict",
@@ -4190,7 +4735,7 @@
     [
      "cloud-link",
      "config-cache",
-     "config.sync",
+     "config.sync (never the local fields)",
      "use",
      {
       "cloud-link": "cl-socket"
@@ -4198,8 +4743,17 @@
     ],
     [
      "config-cache",
+     "cloud-link",
+     "printer.local_settings: Allow auto-approve, read-only",
+     "use",
+     {
+      "cloud-link": "cl-buffer"
+     }
+    ],
+    [
+     "config-cache",
      "bridge-gate",
-     "local safety settings: caps, bed-clear, allowed actions",
+     "caps, bed-clear, approval mode, allowed actions; the local opt-in",
      "gate",
      {
       "bridge-gate": [
@@ -4209,6 +4763,12 @@
        "gate-temps"
       ]
      }
+    ],
+    [
+     "tray-ui",
+     "config-cache",
+     "Allow auto-approve, ticked by a person at the PC",
+     "gate"
     ],
     [
      "dpapi",
@@ -4222,7 +4782,7 @@
     [
      "printer-manager",
      "bridge-gate",
-     "the printer's current state",
+     "the printer's state, and whether a pause was a fault",
      "gate",
      {
       "bridge-gate": "gate-state"
@@ -4240,7 +4800,7 @@
     [
      "printer-manager",
      "driver-iface",
-     "pause, cancel, emergency_stop, set_temperature",
+     "pause, resume, cancel, emergency_stop, set_temperature",
      "use",
      {
       "driver-iface": [
@@ -4280,6 +4840,15 @@
      "use"
     ],
     [
+     "cloud-link",
+     "discovery",
+     "discovery.scan",
+     "use",
+     {
+      "cloud-link": "cl-socket"
+     }
+    ],
+    [
      "printer-manager",
      "dpapi",
      "printer access codes",
@@ -4312,7 +4881,7 @@
     [
      "user",
      "tray-ui",
-     "pairing code, access codes",
+     "pairing code, access codes, Allow auto-approve",
      "use"
     ],
     [
@@ -4363,7 +4932,7 @@
     [
      "marlin-usb",
      "driver-iface",
-     "normalized events: state, telemetry, finished",
+     "normalized events: state, telemetry, runout, finished",
      "use",
      {
       "marlin-usb": "marlin-impl",
@@ -4506,16 +5075,37 @@
     [
      "mobile-app",
      "kill-switch",
-     "the kill switch",
+     "the kill switch, a human-only card",
      "gate",
      {
-      "mobile-app": "app-agents"
+      "mobile-app": "app-stop"
+     }
+    ],
+    [
+     "kill-switch",
+     "jobs",
+     "cancel every running job; hold the queue",
+     "gate",
+     {
+      "jobs": [
+       "jobs-machine",
+       "jobs-queue"
+      ]
+     }
+    ],
+    [
+     "kill-switch",
+     "config-resolver",
+     "auto_approve off on every printer; acknowledgments cleared",
+     "gate",
+     {
+      "config-resolver": "cfg-versions"
      }
     ],
     [
      "kill-switch",
      "accounts",
-     "revoke every agent grant",
+     "suspend every agent grant except view",
      "gate"
     ],
     [
@@ -4543,9 +5133,18 @@
      }
     ],
     [
+     "secrets-manager",
+     "assistant",
+     "the model API key",
+     "store",
+     {
+      "assistant": "as-loop"
+     }
+    ],
+    [
      "config-resolver",
      "policy-engine",
-     "approval rules, caps, schedules",
+     "approval mode and limits, caps, schedules",
      "gate",
      {
       "config-resolver": "cfg-resolve",
@@ -4579,7 +5178,7 @@
     [
      "config-resolver",
      "slicer",
-     "machine profile and slicing preset",
+     "machine profile, preset, saved fit clearance",
      "use",
      {
       "config-resolver": "cfg-resolve"
@@ -4773,11 +5372,12 @@
     [
      "approvals",
      "postgres",
-     "requests, decisions, used token IDs",
+     "requests, decisions, standing acknowledgments, used token IDs",
      "store",
      {
       "approvals": [
        "appr-request",
+       "appr-standing",
        "appr-mint"
       ]
      }
@@ -4791,13 +5391,14 @@
    ],
    "walks": [
     {
-     "name": "Photo to Print on an Ender 3 (USB)",
+     "name": "S1 · Knob From a Scan (Assistant, Always Ask)",
      "steps": [
       {
-       "text": "The user photographs the part with the scale card. The photos go straight to object storage.",
+       "text": "\"My dryer knob broke.\" The Assistant opens the camera card and guides the scan; the photos go straight to object storage.",
        "at": [
         "user",
         "mobile-app",
+        "assistant",
         "object-store"
        ],
        "edges": [
@@ -4807,20 +5408,35 @@
         ],
         [
          "mobile-app",
+         "assistant"
+        ],
+        [
+         "mobile-app",
          "object-store"
         ]
        ]
       },
       {
-       "text": "The design moves through its states. Workers turn photos into a mesh, clean and scale it.",
+       "text": "It asks for the shaft hole with calipers: \"6 mm, D-shaped\". Photos become a mesh, then CAD.",
        "at": [
+        "assistant",
+        "tools",
         "jobs",
         "worker-runner",
         "photo-mesh",
-        "mesh-clean",
-        "kiri"
+        "kiri",
+        "cad-agent",
+        "llm"
        ],
        "edges": [
+        [
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
+        ],
         [
          "jobs",
          "worker-runner"
@@ -4835,26 +5451,26 @@
         ],
         [
          "worker-runner",
-         "mesh-clean"
-        ]
-       ]
-      },
-      {
-       "text": "The user answers one round of questions; the CAD agent writes build123d code; renders come back for review.",
-       "at": [
-        "mobile-app",
-        "cad-agent",
-        "llm",
-        "renders"
-       ],
-       "edges": [
-        [
-         "worker-runner",
          "cad-agent"
         ],
         [
          "cad-agent",
          "llm"
+        ]
+       ]
+      },
+      {
+       "text": "A 3D preview card. The user asks for deeper grip ridges and it revises.",
+       "at": [
+        "assistant",
+        "mobile-app",
+        "worker-runner",
+        "renders"
+       ],
+       "edges": [
+        [
+         "assistant",
+         "mobile-app"
         ],
         [
          "worker-runner",
@@ -4863,13 +5479,19 @@
        ]
       },
       {
-       "text": "The approved design is sliced for the Ender 3's profile. A print job is created with one G-code hash.",
+       "text": "It picks the Ender 3 (idle, PLA loaded), slices, and shows time and filament.",
        "at": [
+        "tools",
+        "fleet",
+        "worker-runner",
         "slicer",
-        "config-resolver",
-        "jobs"
+        "config-resolver"
        ],
        "edges": [
+        [
+         "tools",
+         "fleet"
+        ],
         [
          "worker-runner",
          "slicer"
@@ -4881,8 +5503,9 @@
        ]
       },
       {
-       "text": "Layer 1: the policy engine says a start needs the user. An approval request is pushed to the phone.",
+       "text": "request_print: layer 1 answers needs_human. An approval card appears, filled from the API by its ID.",
        "at": [
+        "tools",
         "jobs",
         "policy-engine",
         "approvals",
@@ -4890,6 +5513,10 @@
         "mobile-app"
        ],
        "edges": [
+        [
+         "tools",
+         "jobs"
+        ],
         [
          "jobs",
          "policy-engine"
@@ -4909,9 +5536,8 @@
        ]
       },
       {
-       "text": "The user approves. The job waits in the queue for the printer.",
+       "text": "The user checks the bed and taps Approve: straight to the API, never through the Assistant. The token is minted.",
        "at": [
-        "user",
         "mobile-app",
         "rest-api",
         "approvals",
@@ -4919,47 +5545,9 @@
        ],
        "edges": [
         [
-         "rest-api",
-         "approvals"
+         "mobile-app",
+         "rest-api"
         ],
-        [
-         "approvals",
-         "jobs"
-        ]
-       ]
-      },
-      {
-       "text": "The printer is free: job.prepare goes out once, and the bridge downloads the G-code and checks its hash.",
-       "at": [
-        "jobs",
-        "dispatcher",
-        "cloud-link",
-        "job-runner",
-        "object-store"
-       ],
-       "edges": [
-        [
-         "jobs",
-         "dispatcher"
-        ],
-        [
-         "dispatcher",
-         "cloud-link"
-        ],
-        [
-         "object-store",
-         "job-runner"
-        ]
-       ]
-      },
-      {
-       "text": "The phone asks \"Is the bed clear?\" The user confirms; the cloud signs an approval token.",
-       "at": [
-        "mobile-app",
-        "approvals",
-        "jobs"
-       ],
-       "edges": [
         [
          "rest-api",
          "approvals"
@@ -4971,45 +5559,11 @@
        ]
       },
       {
-       "text": "job.start goes out with an ID, a 60-second expiry and the token.",
+       "text": "job.start reaches the bridge. The gate checks idle, temperatures and the G-code, and the Ender 3 prints.",
        "at": [
         "jobs",
         "dispatcher",
-        "cloud-link"
-       ],
-       "edges": [
-        [
-         "jobs",
-         "dispatcher"
-        ],
-        [
-         "dispatcher",
-         "cloud-link"
-        ]
-       ]
-      },
-      {
-       "text": "Layer 2: the bridge gate checks expiry, dedupe, clock, settings, the token, bed-clear, printer state, caps and the G-code scan.",
-       "at": [
         "cloud-link",
-        "bridge-gate",
-        "config-cache",
-        "printer-manager"
-       ],
-       "edges": [
-        [
-         "cloud-link",
-         "bridge-gate"
-        ],
-        [
-         "config-cache",
-         "bridge-gate"
-        ]
-       ]
-      },
-      {
-       "text": "Accepted. The job runner streams the file through the Marlin driver to the Ender 3.",
-       "at": [
         "bridge-gate",
         "printer-manager",
         "job-runner",
@@ -5018,6 +5572,18 @@
         "p-ender3"
        ],
        "edges": [
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ],
         [
          "bridge-gate",
          "printer-manager"
@@ -5041,26 +5607,14 @@
        ]
       },
       {
-       "text": "Layer 3: the printer's firmware watches for thermal runaway the whole time.",
-       "at": [
-        "p-ender3",
-        "firmware"
-       ],
-       "edges": [
-        [
-         "p-ender3",
-         "firmware"
-        ]
-       ]
-      },
-      {
-       "text": "Telemetry flows back to the phone. When it is done, a push says so.",
+       "text": "A pinned progress card with Cancel.",
        "at": [
         "printer-manager",
         "cloud-link",
         "ingest",
         "fleet",
         "fanout",
+        "assistant",
         "mobile-app"
        ],
        "edges": [
@@ -5079,20 +5633,47 @@
         [
          "fleet",
          "fanout"
+        ],
+        [
+         "assistant",
+         "mobile-app"
         ]
        ]
       }
      ]
     },
     {
-     "name": "An Agent Prints Through MCP",
+     "name": "S2 · The Same Knob Through Claude (Auto-Approve)",
      "steps": [
       {
-       "text": "The user asks their agent for a print. The agent calls queue_job, then request_print, with its OAuth token.",
+       "text": "Auto-approve is on for Claude on the Ender 3: PLA, at most 4 h, bed at most 70 °C. The user ticked Allow auto-approve in the tray too.",
+       "at": [
+        "rest-api",
+        "config-resolver",
+        "tray-ui",
+        "config-cache",
+        "user"
+       ],
+       "edges": [
+        [
+         "rest-api",
+         "config-resolver"
+        ],
+        [
+         "tray-ui",
+         "config-cache"
+        ]
+       ]
+      },
+      {
+       "text": "The user attaches photos in Claude. Claude uploads them with upload_file and starts the scan job.",
        "at": [
         "user",
         "ai-agent",
-        "mcp-server"
+        "mcp-server",
+        "tools",
+        "files",
+        "jobs"
        ],
        "edges": [
         [
@@ -5102,68 +5683,186 @@
         [
          "ai-agent",
          "mcp-server"
-        ]
-       ]
-      },
-      {
-       "text": "The token resolves to an agent grant. The print scope and the printer allow-list are checked.",
-       "at": [
-        "mcp-server",
-        "accounts",
-        "policy-engine"
-       ],
-       "edges": [
-        [
-         "mcp-server",
-         "accounts"
         ],
         [
-         "accounts",
-         "policy-engine"
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "tools",
+         "files"
+        ],
+        [
+         "tools",
+         "jobs"
         ]
        ]
       },
       {
-       "text": "The tool calls the same jobs service the app calls. Layer 1 runs every check.",
+       "text": "Claude asks for the shaft size, shows a preview image and a 3D viewer link, then slices and queues.",
        "at": [
-        "mcp-server",
+        "tools",
         "jobs",
-        "policy-engine"
+        "worker-runner",
+        "slicer"
        ],
        "edges": [
         [
-         "mcp-server",
+         "tools",
          "jobs"
         ],
         [
          "jobs",
+         "worker-runner"
+        ],
+        [
+         "worker-runner",
+         "slicer"
+        ]
+       ]
+      },
+      {
+       "text": "Layer 1: Claude is allowed here and the job is inside every limit, so no tap. The token is minted from the standing approval.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "config-resolver",
+        "approvals"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "config-resolver",
+         "policy-engine"
+        ],
+        [
+         "policy-engine",
+         "approvals"
+        ],
+        [
+         "approvals",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "Layer 2: the gate checks the standing token, the local opt-in, the synced mode and the file's temperatures against the limits, then starts.",
+       "at": [
+        "jobs",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate",
+        "config-cache",
+        "printer-manager"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ],
+        [
+         "config-cache",
+         "bridge-gate"
+        ],
+        [
+         "bridge-gate",
+         "printer-manager"
+        ]
+       ]
+      },
+      {
+       "text": "Claude reports progress when asked, with get_job.",
+       "at": [
+        "mcp-server",
+        "tools",
+        "fleet"
+       ],
+       "edges": [
+        [
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "tools",
+         "fleet"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S3 · Overnight PETG Over the Bed Limit (Claude, Auto-Approve)",
+     "steps": [
+      {
+       "text": "\"Print this STL tonight, 6 of them.\" Overnight is allowed. Claude checks the bed fit and picks a PETG profile.",
+       "at": [
+        "user",
+        "ai-agent",
+        "mcp-server",
+        "tools",
+        "jobs"
+       ],
+       "edges": [
+        [
+         "user",
+         "ai-agent"
+        ],
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "The PETG bed is 80 °C, over the 70 °C auto-approve limit. Layer 1 answers needs_human, naming the limit. No token.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "config-resolver",
          "policy-engine"
         ]
        ]
       },
       {
-       "text": "The rule is always_ask, so the job waits. The tool answers plainly: waiting for approval on the owner's phone.",
+       "text": "An approval request goes to the app and to email.",
        "at": [
         "policy-engine",
         "approvals",
-        "mcp-server"
+        "notifications",
+        "mobile-app"
        ],
        "edges": [
         [
          "policy-engine",
          "approvals"
-        ]
-       ]
-      },
-      {
-       "text": "The phone gets a push. The user approves, and later confirms the bed is clear. The agent cannot do either.",
-       "at": [
-        "approvals",
-        "notifications",
-        "mobile-app",
-        "user"
-       ],
-       "edges": [
+        ],
         [
          "approvals",
          "notifications"
@@ -5175,15 +5874,110 @@
        ]
       },
       {
-       "text": "The token is minted and job.start goes to the bridge, where layer 2 checks it again.",
+       "text": "Claude tells the user why it is waiting. Nothing starts until the user taps.",
        "at": [
-        "approvals",
+        "tools",
         "jobs",
+        "mobile-app",
+        "rest-api",
+        "approvals"
+       ],
+       "edges": [
+        [
+         "tools",
+         "jobs"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S4 · An L-Bracket From a Description (Assistant, Auto-Approve)",
+     "steps": [
+      {
+       "text": "\"I need an L-bracket for a shelf.\" The Assistant asks for size, thickness, screw size and load.",
+       "at": [
+        "user",
+        "mobile-app",
+        "assistant",
+        "tools"
+       ],
+       "edges": [
+        [
+         "user",
+         "mobile-app"
+        ],
+        [
+         "mobile-app",
+         "assistant"
+        ],
+        [
+         "assistant",
+         "tools"
+        ]
+       ]
+      },
+      {
+       "text": "It generates the part and shows a preview. \"Add a gusset.\" It revises.",
+       "at": [
+        "tools",
+        "jobs",
+        "worker-runner",
+        "cad-agent",
+        "llm",
+        "assistant",
+        "mobile-app"
+       ],
+       "edges": [
+        [
+         "tools",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "worker-runner"
+        ],
+        [
+         "worker-runner",
+         "cad-agent"
+        ],
+        [
+         "cad-agent",
+         "llm"
+        ],
+        [
+         "assistant",
+         "mobile-app"
+        ]
+       ]
+      },
+      {
+       "text": "Inside the limits, the start needs no tap: a standing token, checked again at the bridge.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "approvals",
         "dispatcher",
         "cloud-link",
         "bridge-gate"
        ],
        "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "policy-engine",
+         "approvals"
+        ],
         [
          "approvals",
          "jobs"
@@ -5203,54 +5997,470 @@
        ]
       },
       {
-       "text": "The agent polls get_job and sees printing. Every call it made is in the activity log.",
+       "text": "It prints. A progress card follows it.",
        "at": [
-        "mcp-server",
-        "jobs",
-        "activity-log"
+        "bridge-gate",
+        "printer-manager",
+        "cloud-link",
+        "assistant",
+        "mobile-app"
        ],
        "edges": [
         [
-         "mcp-server",
-         "activity-log"
+         "bridge-gate",
+         "printer-manager"
+        ],
+        [
+         "printer-manager",
+         "cloud-link"
+        ],
+        [
+         "assistant",
+         "mobile-app"
         ]
        ]
       }
      ]
     },
     {
-     "name": "The Bridge Reconnects",
+     "name": "S5 · A Test-Fit Loop (Assistant, Always Ask)",
      "steps": [
       {
-       "text": "The home internet drops mid-print. The USB print carries on, streaming from the bridge's cache.",
+       "text": "\"The knob is loose, about 0.2 mm.\" The Assistant adjusts the hole and offers a 10-minute test ring first.",
        "at": [
-        "job-runner",
-        "driver-iface",
-        "marlin-usb",
-        "p-ender3"
+        "user",
+        "mobile-app",
+        "assistant",
+        "tools",
+        "jobs"
        ],
        "edges": [
         [
-         "job-runner",
-         "driver-iface"
+         "user",
+         "mobile-app"
         ],
         [
-         "driver-iface",
-         "marlin-usb"
+         "mobile-app",
+         "assistant"
         ],
         [
-         "marlin-usb",
-         "p-ender3"
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
         ]
        ]
       },
       {
-       "text": "Telemetry is buffered on the PC. After 60 s of silence the hub marks the bridge offline; the app shows last seen.",
+       "text": "The user approves the ring, and it prints.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "approvals",
+        "mobile-app",
+        "rest-api",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "policy-engine",
+         "approvals"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ],
+        [
+         "approvals",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ]
+       ]
+      },
+      {
+       "text": "\"Fits.\" save_calibration stores the 0.2 mm clearance as this printer's fit value: agent_bounded, not a safety field.",
+       "at": [
+        "assistant",
+        "tools",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "config-resolver"
+        ]
+       ]
+      },
+      {
+       "text": "The next slice uses it. The user approves the full knob.",
+       "at": [
+        "config-resolver",
+        "slicer",
+        "mobile-app",
+        "rest-api",
+        "approvals"
+       ],
+       "edges": [
+        [
+         "config-resolver",
+         "slicer"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S6 · A Fleet Batch, Mixed Policy (Claude)",
+     "steps": [
+      {
+       "text": "Ender 3: auto-approve for Claude. Bambu A1: always ask. \"Print 12 cable clips as fast as possible.\"",
+       "at": [
+        "user",
+        "ai-agent",
+        "mcp-server",
+        "tools"
+       ],
+       "edges": [
+        [
+         "user",
+         "ai-agent"
+        ],
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ]
+       ]
+      },
+      {
+       "text": "pick_best_printer splits the batch: 8 on the Bambu, 4 on the Ender.",
+       "at": [
+        "tools",
+        "fleet",
+        "jobs"
+       ],
+       "edges": [
+        [
+         "tools",
+         "fleet"
+        ],
+        [
+         "tools",
+         "jobs"
+        ],
+        [
+         "fleet",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "Each job is checked on its own. The Ender jobs start on standing tokens; the Bambu jobs raise one approval card.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "approvals",
+        "notifications",
+        "mobile-app"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "policy-engine",
+         "approvals"
+        ],
+        [
+         "approvals",
+         "notifications"
+        ],
+        [
+         "notifications",
+         "mobile-app"
+        ]
+       ]
+      },
+      {
+       "text": "The user approves. Both printers run, each through the gate.",
+       "at": [
+        "mobile-app",
+        "rest-api",
+        "approvals",
+        "jobs",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate",
+        "driver-iface",
+        "bambu-lan",
+        "p-bambu"
+       ],
+       "edges": [
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ],
+        [
+         "approvals",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ],
+        [
+         "driver-iface",
+         "bambu-lan"
+        ],
+        [
+         "bambu-lan",
+         "p-bambu"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S7 · Auto-Approve, and the Bridge Still Says No (Claude)",
+     "steps": [
+      {
+       "text": "Claude queues a print while the Ender is still cooling from the last job. The cloud mints a standing token.",
+       "at": [
+        "user",
+        "ai-agent",
+        "mcp-server",
+        "tools",
+        "jobs",
+        "policy-engine",
+        "approvals"
+       ],
+       "edges": [
+        [
+         "user",
+         "ai-agent"
+        ],
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "approvals",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "The gate rejects it: printer_not_idle, a reason that allows a retry.",
+       "at": [
+        "jobs",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate",
+        "printer-manager"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ],
+        [
+         "printer-manager",
+         "bridge-gate"
+        ],
+        [
+         "bridge-gate",
+         "cloud-link"
+        ]
+       ]
+      },
+      {
+       "text": "The job returns to the queue. When the printer is idle it retries with a fresh command: new ID, expiry and token. The old one is never sent again.",
+       "at": [
+        "cloud-link",
+        "ingest",
+        "dispatcher",
+        "jobs",
+        "policy-engine"
+       ],
+       "edges": [
+        [
+         "cloud-link",
+         "ingest"
+        ],
+        [
+         "ingest",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ]
+       ]
+      },
+      {
+       "text": "Variant: the G-code scan finds a firmware-settings write (M500). Rejected gcode_scan; the job fails.",
+       "at": [
+        "job-runner",
+        "bridge-gate",
+        "cloud-link",
+        "dispatcher",
+        "jobs"
+       ],
+       "edges": [
+        [
+         "job-runner",
+         "bridge-gate"
+        ],
+        [
+         "bridge-gate",
+         "cloud-link"
+        ],
+        [
+         "dispatcher",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "Claude is told why, on its next call, and the user gets a push.",
+       "at": [
+        "jobs",
+        "notifications",
+        "mobile-app",
+        "mcp-server",
+        "tools"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "notifications"
+        ],
+        [
+         "notifications",
+         "mobile-app"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S8 · Filament Runout (Assistant, Auto-Approve)",
+     "steps": [
+      {
+       "text": "Filament runs out. The driver reports it and the printer pauses: a fault pause.",
+       "at": [
+        "p-ender3",
+        "marlin-usb",
+        "driver-iface",
+        "printer-manager"
+       ],
+       "edges": [
+        [
+         "p-ender3",
+         "marlin-usb"
+        ],
+        [
+         "marlin-usb",
+         "driver-iface"
+        ],
+        [
+         "driver-iface",
+         "printer-manager"
+        ]
+       ]
+      },
+      {
+       "text": "The pause goes up with its reason; a push goes out.",
        "at": [
         "printer-manager",
         "cloud-link",
-        "sessions",
-        "fleet"
+        "ingest",
+        "jobs",
+        "notifications",
+        "mobile-app"
        ],
        "edges": [
         [
@@ -5258,13 +6468,118 @@
          "cloud-link"
         ],
         [
+         "cloud-link",
+         "ingest"
+        ],
+        [
+         "ingest",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "notifications"
+        ],
+        [
+         "notifications",
+         "mobile-app"
+        ]
+       ]
+      },
+      {
+       "text": "The Assistant posts \"Paused, filament runout at layer 63\" with Resume and Cancel.",
+       "at": [
+        "assistant",
+        "mobile-app"
+       ],
+       "edges": [
+        [
+         "assistant",
+         "mobile-app"
+        ]
+       ]
+      },
+      {
+       "text": "Resume needs a person even under auto-approve: layer 1 never auto-approves it, and the gate needs a human token.",
+       "at": [
+        "mobile-app",
+        "rest-api",
+        "approvals",
+        "jobs",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate"
+       ],
+       "edges": [
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ],
+        [
+         "approvals",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ]
+       ]
+      },
+      {
+       "text": "The user reloads and taps Resume. The print carries on.",
+       "at": [
+        "bridge-gate",
+        "printer-manager",
+        "driver-iface",
+        "marlin-usb"
+       ],
+       "edges": [
+        [
+         "bridge-gate",
+         "printer-manager"
+        ],
+        [
+         "printer-manager",
+         "driver-iface"
+        ],
+        [
+         "driver-iface",
+         "marlin-usb"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S9 · The Bridge Goes Offline (Claude, Auto-Approve)",
+     "steps": [
+      {
+       "text": "The PC sleeps mid-queue. The running print continues on the printer; the hub marks the bridge offline.",
+       "at": [
+        "sessions",
+        "fleet",
+        "p-ender3"
+       ],
+       "edges": [
+        [
          "sessions",
          "fleet"
         ]
        ]
       },
       {
-       "text": "A job.start the user sent before the drop got no ack. At its expiry the job shows not delivered. It is never sent again.",
+       "text": "Queued commands expire in the cloud: not delivered. They are never sent again.",
        "at": [
         "dispatcher",
         "jobs"
@@ -5277,12 +6592,13 @@
        ]
       },
       {
-       "text": "The link comes back with backoff. hello and a full state.snapshot replace the cloud's copy; buffered events follow.",
+       "text": "On reconnect, hello and a full snapshot: the bridge is the source of truth. The first pong sets the clock offset.",
        "at": [
         "cloud-link",
         "pairing",
         "ingest",
-        "fleet"
+        "fleet",
+        "heartbeat"
        ],
        "edges": [
         [
@@ -5296,29 +6612,15 @@
         [
          "ingest",
          "fleet"
-        ]
-       ]
-      },
-      {
-       "text": "The first pong carries the hub's time; the bridge measures its clock offset before it accepts any start.",
-       "at": [
-        "heartbeat",
-        "cloud-link",
-        "bridge-gate"
-       ],
-       "edges": [
+        ],
         [
          "heartbeat",
          "cloud-link"
-        ],
-        [
-         "cloud-link",
-         "bridge-gate"
         ]
        ]
       },
       {
-       "text": "If an old start arrives late, the gate rejects it as expired. If one arrives twice, the second is a duplicate. Nothing is replayed.",
+       "text": "Any old command that arrives late is rejected as expired or duplicate. Nothing replays.",
        "at": [
         "cloud-link",
         "bridge-gate"
@@ -5333,19 +6635,293 @@
          "cloud-link"
         ]
        ]
+      },
+      {
+       "text": "Queued jobs get fresh commands, re-checked against the policy as it stands now.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "dispatcher"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ]
+       ]
+      },
+      {
+       "text": "If the print was interrupted, recovery is a fault: a person must resume it.",
+       "at": [
+        "jobs",
+        "notifications",
+        "mobile-app",
+        "rest-api"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "notifications"
+        ],
+        [
+         "notifications",
+         "mobile-app"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ]
+       ]
       }
      ]
     },
     {
-     "name": "A Wi-Fi Printer Is Added",
+     "name": "S10 · An Agent Asks to Change Safety Settings (Claude)",
      "steps": [
       {
-       "text": "Discovery finds a Moonraker service on port 7125 on the home network.",
+       "text": "\"Turn on auto-approve for my Bambu.\" Claude calls request_settings_change.",
        "at": [
+        "user",
+        "ai-agent",
+        "mcp-server",
+        "tools"
+       ],
+       "edges": [
+        [
+         "user",
+         "ai-agent"
+        ],
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ]
+       ]
+      },
+      {
+       "text": "The field is user-owned. The tool answers settings_change_refused with a refab.ai link. Nothing changes; the attempt is logged.",
+       "at": [
+        "tools",
+        "config-resolver",
+        "activity-log"
+       ],
+       "edges": [
+        [
+         "tools",
+         "config-resolver"
+        ],
+        [
+         "tools",
+         "activity-log"
+        ]
+       ]
+      },
+      {
+       "text": "The same for \"raise the temp cap to 300\" and \"add ChatGPT to the allowed agents\". The Assistant gets the same answer.",
+       "at": [
+        "assistant",
+        "tools"
+       ],
+       "edges": [
+        [
+         "assistant",
+         "tools"
+        ]
+       ]
+      },
+      {
+       "text": "The user opens the link and decides, on a settings card only a person can press.",
+       "at": [
+        "user",
+        "mobile-app",
+        "rest-api",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "user",
+         "mobile-app"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "config-resolver"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S11 · The Kill Switch (Any Way In, Auto-Approve)",
+     "steps": [
+      {
+       "text": "The user taps the kill switch, a human-only card.",
+       "at": [
+        "user",
+        "mobile-app",
+        "kill-switch"
+       ],
+       "edges": [
+        [
+         "user",
+         "mobile-app"
+        ],
+        [
+         "mobile-app",
+         "kill-switch"
+        ]
+       ]
+      },
+      {
+       "text": "Everything running is cancelled and the queue is held.",
+       "at": [
+        "kill-switch",
+        "jobs",
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate"
+       ],
+       "edges": [
+        [
+         "kill-switch",
+         "jobs"
+        ],
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ]
+       ]
+      },
+      {
+       "text": "Auto-approve goes off on every printer and the acknowledgments are cleared; config.sync tells every bridge.",
+       "at": [
+        "kill-switch",
+        "config-resolver",
+        "dispatcher"
+       ],
+       "edges": [
+        [
+         "kill-switch",
+         "config-resolver"
+        ],
+        [
+         "config-resolver",
+         "dispatcher"
+        ]
+       ]
+      },
+      {
+       "text": "Every agent grant except view is suspended, the Assistant's too. Pending agent requests are cancelled.",
+       "at": [
+        "kill-switch",
+        "accounts",
+        "approvals"
+       ],
+       "edges": [
+        [
+         "kill-switch",
+         "accounts"
+        ],
+        [
+         "kill-switch",
+         "approvals"
+        ]
+       ]
+      },
+      {
+       "text": "Each agent sees the new state on its next call, and nothing restarts until the user re-enables it.",
+       "at": [
+        "ai-agent",
+        "mcp-server",
+        "tools",
+        "accounts",
+        "kill-switch",
+        "activity-log"
+       ],
+       "edges": [
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "tools",
+         "accounts"
+        ],
+        [
+         "kill-switch",
+         "activity-log"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "S12 · Adding a Bambu A1 (Assistant)",
+     "steps": [
+      {
+       "text": "\"I got a Bambu A1.\" The Assistant calls scan_for_printers; the bridge scans the LAN and finds it.",
+       "at": [
+        "user",
+        "mobile-app",
+        "assistant",
+        "tools",
+        "fleet",
+        "dispatcher",
+        "cloud-link",
         "discovery",
         "printer-manager"
        ],
        "edges": [
+        [
+         "user",
+         "mobile-app"
+        ],
+        [
+         "mobile-app",
+         "assistant"
+        ],
+        [
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "fleet"
+        ],
+        [
+         "fleet",
+         "dispatcher"
+        ],
+        [
+         "dispatcher",
+         "cloud-link"
+        ],
+        [
+         "cloud-link",
+         "discovery"
+        ],
         [
          "discovery",
          "printer-manager"
@@ -5353,55 +6929,40 @@
        ]
       },
       {
-       "text": "printer.discovered goes up the link; the app shows \"New printer found\".",
+       "text": "It explains LAN-only and Developer Mode, and walks the user through them.",
        "at": [
-        "printer-manager",
-        "cloud-link",
-        "ingest",
-        "fleet",
+        "assistant",
         "mobile-app"
        ],
        "edges": [
         [
-         "printer-manager",
-         "cloud-link"
-        ],
-        [
-         "cloud-link",
-         "ingest"
-        ],
-        [
-         "ingest",
-         "fleet"
+         "assistant",
+         "mobile-app"
         ]
        ]
       },
       {
-       "text": "The user confirms the profile and, if the printer needs one, enters its API key, in the app or at the PC.",
+       "text": "The access code goes into a secure input card: never chat text, never seen by the model. printer.add relays it once; DPAPI keeps it.",
        "at": [
-        "user",
         "mobile-app",
-        "tray-ui"
-       ],
-       "edges": [
-        [
-         "user",
-         "tray-ui"
-        ]
-       ]
-      },
-      {
-       "text": "printer.add relays the key once. The bridge stores it with DPAPI; the cloud never keeps it.",
-       "at": [
+        "rest-api",
+        "fleet",
         "dispatcher",
-        "cloud-link",
         "printer-manager",
         "dpapi"
        ],
        "edges": [
         [
-         "dispatcher",
-         "cloud-link"
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "fleet"
+        ],
+        [
+         "fleet",
+         "dispatcher"
         ],
         [
          "printer-manager",
@@ -5410,12 +6971,27 @@
        ]
       },
       {
-       "text": "The printer manager starts the moonraker driver, which connects and reports capabilities.",
+       "text": "The Assistant proposes default safety limits; the user confirms them on the settings card.",
+       "at": [
+        "rest-api",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "rest-api",
+         "config-resolver"
+        ]
+       ]
+      },
+      {
+       "text": "The printer starts in always ask. Auto-approve stays off until the user turns it on in the app and ticks it in the tray.",
        "at": [
         "printer-manager",
         "driver-iface",
-        "moonraker",
-        "p-klipper"
+        "bambu-lan",
+        "p-bambu",
+        "tray-ui",
+        "config-cache"
        ],
        "edges": [
         [
@@ -5424,28 +7000,14 @@
         ],
         [
          "driver-iface",
-         "moonraker"
+         "bambu-lan"
         ],
         [
-         "moonraker",
-         "p-klipper"
-        ]
-       ]
-      },
-      {
-       "text": "The new printer's state appears in the snapshot and on the phone. Its safety settings arrive with the next config.sync.",
-       "at": [
-        "printer-manager",
-        "cloud-link",
-        "config-cache"
-       ],
-       "edges": [
-        [
-         "printer-manager",
-         "cloud-link"
+         "bambu-lan",
+         "p-bambu"
         ],
         [
-         "cloud-link",
+         "tray-ui",
          "config-cache"
         ]
        ]
@@ -5453,10 +7015,194 @@
      ]
     },
     {
-     "name": "Stop: Cancel, Emergency Stop, Kill Switch",
+     "name": "S13 · Two Agents at Once (Claude and the Assistant)",
      "steps": [
       {
-       "text": "Cancel: the user taps Cancel. Control-class actions are always allowed by the policy.",
+       "text": "Claude queues a job on the Ender 3 while the user's Assistant queues another.",
+       "at": [
+        "ai-agent",
+        "mcp-server",
+        "tools",
+        "mobile-app",
+        "assistant",
+        "jobs"
+       ],
+       "edges": [
+        [
+         "ai-agent",
+         "mcp-server"
+        ],
+        [
+         "mcp-server",
+         "tools"
+        ],
+        [
+         "mobile-app",
+         "assistant"
+        ],
+        [
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
+        ]
+       ]
+      },
+      {
+       "text": "The queue orders them. The printer runs one job at a time.",
+       "at": [
+        "jobs",
+        "dispatcher"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "dispatcher"
+        ]
+       ]
+      },
+      {
+       "text": "Auto-approve is checked per agent: Claude may be allowed where ChatGPT is not.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "accounts",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "accounts",
+         "policy-engine"
+        ],
+        [
+         "config-resolver",
+         "policy-engine"
+        ]
+       ]
+      },
+      {
+       "text": "Each agent sees the other's job in the queue status, with who queued it.",
+       "at": [
+        "tools",
+        "fleet",
+        "jobs"
+       ],
+       "edges": [
+        [
+         "tools",
+         "fleet"
+        ],
+        [
+         "tools",
+         "jobs"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Three Safety Layers",
+     "steps": [
+      {
+       "text": "Layer 1, in the cloud: who is asking, their scopes and allow-list, schedule, fit, and the approval mode.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "accounts",
+        "config-resolver"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "accounts",
+         "policy-engine"
+        ],
+        [
+         "config-resolver",
+         "policy-engine"
+        ]
+       ]
+      },
+      {
+       "text": "Between them: the approval token, human or standing, minted at start time, bound to device, printer, job and file hash, and verifiable offline.",
+       "at": [
+        "protocol",
+        "approvals",
+        "secrets-manager"
+       ],
+       "edges": [
+        [
+         "protocol",
+         "approvals"
+        ],
+        [
+         "secrets-manager",
+         "approvals"
+        ]
+       ]
+      },
+      {
+       "text": "Layer 2, on the PC: expiry, dedupe, clock, synced settings, allowed set, token, bed-clear and the local auto-approve opt-in, state and fault resume, caps, scan.",
+       "at": [
+        "cloud-link",
+        "bridge-gate",
+        "config-cache",
+        "tray-ui",
+        "dpapi",
+        "job-runner"
+       ],
+       "edges": [
+        [
+         "cloud-link",
+         "bridge-gate"
+        ],
+        [
+         "config-cache",
+         "bridge-gate"
+        ],
+        [
+         "tray-ui",
+         "config-cache"
+        ],
+        [
+         "dpapi",
+         "bridge-gate"
+        ],
+        [
+         "job-runner",
+         "bridge-gate"
+        ]
+       ]
+      },
+      {
+       "text": "Layer 3, in the printer: thermal runaway protection and endstops.",
+       "at": [
+        "p-ender3",
+        "firmware"
+       ],
+       "edges": [
+        [
+         "p-ender3",
+         "firmware"
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Stop: Cancel and Emergency Stop",
+     "steps": [
+      {
+       "text": "Cancel: the user taps Cancel on a human-only card. Control-class actions are always allowed.",
        "at": [
         "user",
         "mobile-app",
@@ -5484,7 +7230,7 @@
        ]
       },
       {
-       "text": "job.cancel goes out once with an expiry. The gate checks only expiry and dedupe, never clock or settings, then the driver cancels and the printer cools down.",
+       "text": "job.cancel goes out once with an expiry. The gate checks only expiry and dedupe, never clock or settings; the driver cancels and the printer cools down.",
        "at": [
         "jobs",
         "dispatcher",
@@ -5542,143 +7288,6 @@
         [
          "marlin-usb",
          "p-ender3"
-        ]
-       ]
-      },
-      {
-       "text": "Kill switch: the user pulls it in Agent Connections. Every agent grant is revoked at once.",
-       "at": [
-        "user",
-        "mobile-app",
-        "kill-switch",
-        "accounts"
-       ],
-       "edges": [
-        [
-         "mobile-app",
-         "kill-switch"
-        ],
-        [
-         "kill-switch",
-         "accounts"
-        ]
-       ]
-      },
-      {
-       "text": "Pending approval requests from agents are cancelled; their next MCP call is refused at the token check.",
-       "at": [
-        "kill-switch",
-        "approvals",
-        "mcp-server"
-       ],
-       "edges": [
-        [
-         "kill-switch",
-         "approvals"
-        ],
-        [
-         "mcp-server",
-         "accounts"
-        ]
-       ]
-      },
-      {
-       "text": "It is written to the activity log. Running prints are not stopped by the kill switch; Stop Printer does that.",
-       "at": [
-        "kill-switch",
-        "activity-log"
-       ],
-       "edges": [
-        [
-         "kill-switch",
-         "activity-log"
-        ]
-       ]
-      }
-     ]
-    },
-    {
-     "name": "Three Safety Layers",
-     "steps": [
-      {
-       "text": "Layer 1, in the cloud: who is asking, their scopes and allow-list, schedule, fit, and the approval rule.",
-       "at": [
-        "jobs",
-        "policy-engine",
-        "accounts",
-        "config-resolver"
-       ],
-       "edges": [
-        [
-         "jobs",
-         "policy-engine"
-        ],
-        [
-         "accounts",
-         "policy-engine"
-        ],
-        [
-         "config-resolver",
-         "policy-engine"
-        ]
-       ]
-      },
-      {
-       "text": "Between them: the approval token, minted at start time, bound to device, printer, job and file hash, and verifiable offline.",
-       "at": [
-        "approvals",
-        "protocol",
-        "secrets-manager"
-       ],
-       "edges": [
-        [
-         "protocol",
-         "approvals"
-        ],
-        [
-         "secrets-manager",
-         "approvals"
-        ]
-       ]
-      },
-      {
-       "text": "Layer 2, on the PC: the gate trusts nothing it cannot check locally: expiry, dedupe, clock, synced settings, token, bed-clear, state, caps, scan.",
-       "at": [
-        "cloud-link",
-        "bridge-gate",
-        "config-cache",
-        "dpapi",
-        "job-runner"
-       ],
-       "edges": [
-        [
-         "cloud-link",
-         "bridge-gate"
-        ],
-        [
-         "config-cache",
-         "bridge-gate"
-        ],
-        [
-         "dpapi",
-         "bridge-gate"
-        ],
-        [
-         "job-runner",
-         "bridge-gate"
-        ]
-       ]
-      },
-      {
-       "text": "Layer 3, in the printer: thermal runaway protection and endstops.",
-       "at": [
-        "p-ender3",
-        "firmware"
-       ],
-       "edges": [
-        [
-         "p-ender3",
-         "firmware"
         ]
        ]
       }

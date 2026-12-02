@@ -377,6 +377,8 @@ summary:hover h3 { color: var(--route); }
 <script>
 (function(){
   var A=/*DATA*/null/*END*/, N=A.nodes, O=A.outline, S={}, ORDER=O.stations.concat(O.shelves), ROOT=A.root, REC=A.records||{};
+  var PIN=O.shelves.filter(function(s){ return s.id===O.pinned; }), UNDER=O.shelves.filter(function(s){ return s.id!==O.pinned; });
+  function shelfSide(s){ return s&&s.id===O.pinned?'Over the line':'Beneath the line'; }
   var GHD='https://github.com/MHughesDev/refab/blob/main/docs/', GH=GHD+'decisions/', PK=A.packages||{};
   ORDER.forEach(function(s){ S[s.id]=s; });
   // Where each arrow lands: an arrow whose end is a module with inner parts carries, as its last item, which inner
@@ -484,9 +486,10 @@ summary:hover h3 { color: var(--route); }
       if(sub.length&&treeOpen[id]) sub.forEach(function(k){ row(k,d+1); });
     }
     row(ROOT,0);
+    if(PIN.length){ T.appendChild(h('div','tsep','Over the line')); PIN.forEach(function(s){ row(s.id,0); }); T.appendChild(h('div','tsep','The line')); }
     O.stations.forEach(function(s){ row(s.id,0); });
     T.appendChild(h('div','tsep','Beneath the line'));
-    O.shelves.forEach(function(s){ row(s.id,0); });
+    UNDER.forEach(function(s){ row(s.id,0); });
   }
   // ---- Left: filters ----
   function drawFilters(){
@@ -554,12 +557,13 @@ summary:hover h3 { color: var(--route); }
     if(!id){ var R=N[ROOT];
       X.appendChild(h('div','eyebrow','Overview')); X.appendChild(h('h2','',R.name)); X.appendChild(h('p','',O.says)); X.appendChild(h('p','',R.text));
       X.appendChild(h('p','hint','Hover a module for a glance; select one to read it here. Choose a layer or a walk on the left.'));
+      if(PIN.length){ var g0=h('div','group'); g0.appendChild(h('h3','','Over the line')); g0.appendChild(rowsOfStations(PIN)); X.appendChild(g0); }
       var g=h('div','group'); g.appendChild(h('h3','','On the line')); g.appendChild(rowsOfStations(O.stations)); X.appendChild(g);
-      var g2=h('div','group'); g2.appendChild(h('h3','','Beneath the line')); g2.appendChild(rowsOfStations(O.shelves)); X.appendChild(g2);
+      var g2=h('div','group'); g2.appendChild(h('h3','','Beneath the line')); g2.appendChild(rowsOfStations(UNDER)); X.appendChild(g2);
       if(R.decided&&R.decided.length) X.appendChild(fold('Decisions',String(R.decided.length),false,function(b){ b.appendChild(plainList(R.decided,true)); }));
       return X; }
     var st=S[id], n=st||N[id];
-    X.appendChild(h('div','eyebrow',st?(O.stations.indexOf(st)>=0?'Station '+(O.stations.indexOf(st)+1)+' of '+O.stations.length:'Beneath the line'):(n.group||'Part')));
+    X.appendChild(h('div','eyebrow',st?(O.stations.indexOf(st)>=0?'Station '+(O.stations.indexOf(st)+1)+' of '+O.stations.length:shelfSide(st)):(n.group||'Part')));
     X.appendChild(h('h2','',n.name));
     var m=h('div','meta');
     if(!st){ var sp=h('span','state'); sp.appendChild(pip(n.state)); sp.appendChild(document.createTextNode(LABEL[n.state]||'')); m.appendChild(sp); if(n.where) m.appendChild(h('span','where',n.where)); }
@@ -731,6 +735,8 @@ summary:hover h3 { color: var(--route); }
     function layoutRoot(){
       var x0=tall?12:0, w=W-x0-(tall?1:GUT), y=0, packsAt=SEAMAT!=null?SEAMAT+1:-1;
       var packN=packsAt>=0?kids(O.stations[packsAt].id).length:0, pcols=Math.max(1,Math.min(packN,Math.floor((w-2*PAD+GX)/(PLUGW+GX))));
+      var pin=O.pinned?O.shelves.filter(function(s){ return s.id===O.pinned; })[0]:null, rest=O.shelves.filter(function(s){ return s!==pin; });
+      if(pin){ y=stationBox(pin,y,w,{x0:x0}); y+=26; B.push({k:'div:line',kind:'div',x:x0,y:y,w:W-x0,h:1,t:'The line: where a print travels'}); y+=22; }
       O.stations.forEach(function(st,i){
         var o={x0:x0}; if(i>=packsAt&&packsAt>=0&&i<=packsAt+1){ o.minW=PLUGW; o.cols=Math.min(pcols,kids(st.id).length); o.kind=i===packsAt?'plug':'tile'; }
         y=stationBox(st,y,w,o);
@@ -738,7 +744,7 @@ summary:hover h3 { color: var(--route); }
         else if(i<O.stations.length-1) y+=(i===packsAt?30:34);
       });
       y+=26; B.push({k:'div',kind:'div',x:x0,y:y,w:W-x0,h:1,t:'Beneath the line'}); y+=22;
-      O.shelves.forEach(function(st,i){ y=stationBox(st,y,w,{x0:x0}); if(i<O.shelves.length-1) y+=14; });
+      rest.forEach(function(st,i){ y=stationBox(st,y,w,{x0:x0}); if(i<rest.length-1) y+=14; });
       cw=W; ch=y+2;
     }
     function layoutScope(id){
@@ -1121,7 +1127,7 @@ summary:hover h3 { color: var(--route); }
     var q=document.getElementById('q'), hits=document.getElementById('hits'), hi=0, found=[];
     var INDEX=ORDER.map(function(s){ return {id:s.id,name:s.name}; }).concat(Object.keys(N).filter(function(id){ return id!==ROOT&&parent[id]; }).map(function(id){ return {id:id,name:N[id].name}; }));
     INDEX.forEach(function(x){ x.low=x.name.toLowerCase(); });
-    function context(id){ var p=pathTo(id).slice(0,-1).map(nameOf); return p.length?p.join(' › '):(O.stations.indexOf(S[id])>=0?'On the line':'Beneath the line'); }
+    function context(id){ var p=pathTo(id).slice(0,-1).map(nameOf); return p.length?p.join(' › '):(O.stations.indexOf(S[id])>=0?'On the line':shelfSide(S[id])); }
     function listHits(){
       var t=q.value.trim().toLowerCase(); hits.textContent=''; if(!t){ hits.hidden=true; found=[]; return; }
       var words=t.split(/\s+/);
