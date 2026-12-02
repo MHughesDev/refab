@@ -1,6 +1,6 @@
 # M0-03 · packages/protocol v0: types, token, schema, TypeScript, Python
 
-**Milestone:** M0 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
+**Milestone:** M0 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
 
 ## Goal
 Define every v0 message of the bridge ↔ hub protocol and the approval token in Rust, with sign and verify, and export JSON Schema, TypeScript and pydantic models from it.

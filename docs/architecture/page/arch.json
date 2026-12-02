@@ -3758,7 +3758,7 @@
    "name": "Envelope and Messages",
    "group": "Protocol",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "The Rust types for the envelope and every v0 message, with serde.",
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
@@ -3773,7 +3773,7 @@
    "name": "Approval Token Encoding",
    "group": "Protocol",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "The token's claims and the canonical bytes that are signed (0015).",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
@@ -3787,7 +3787,7 @@
    "name": "JSON Schema Export",
    "group": "Protocol",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "schemars output for every message.",
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
@@ -3802,7 +3802,7 @@
    "name": "TypeScript Types",
    "group": "Protocol",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "Generated from the JSON Schema for the app and the tray UI.",
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
@@ -3814,7 +3814,7 @@
    "name": "Python Models",
    "group": "Protocol",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "Generated pydantic models for the workers.",
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
@@ -3826,7 +3826,7 @@
    "name": "packages/protocol",
    "group": "Shared package",
    "where": "packages/protocol",
-   "state": "t",
+   "state": "b",
    "text": "The one definition of every message between cloud and bridge, and of the approval token, exported for the app and the workers. Built in M0.",
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",

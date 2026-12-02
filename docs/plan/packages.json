@@ -24,7 +24,7 @@
    "id": "M0-03",
    "title": "packages/protocol v0: types, token, schema, TypeScript, Python",
    "milestone": "M0",
-   "status": "planned",
+   "status": "done",
    "file": "m0-03-packages-protocol-v0-types-token-schema.md",
    "depends": [
     "M0-01"
