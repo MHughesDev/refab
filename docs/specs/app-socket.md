@@ -1,0 +1,101 @@
+# App socket and the Refab Assistant (draft v0)
+
+The app's live connection to the server on the PC (ADR-0022 "Transport", ADR-0028): the Refab Assistant's chat, the A2UI cards it places, and the in-app events while the app is open (there is no push). Built by M1-14 (chat, cards, Assistant) and M1-10 (events).
+
+The socket **never carries a human-only action or a secret** (`safety-policy.md`, "Human-only actions"). Approve, deny, bed-clear, cancel, Stop Printer, the kill switch, settings changes and secrets are HTTP requests a person's tap makes on a human-only card, straight to the API with the phone's device credential.
+
+## Endpoint
+`GET /v1/app/socket`, a WebSocket upgrade (RFC 6455, `Sec-WebSocket-Version: 13`).
+- On the **local-network listener** (HTTPS), opened by a paired phone with its device credential, `Authorization: Bearer rfp.…`, like every other `/v1/…` route.
+- On the **loopback listener**, opened by the tray with its own credential.
+- Only a person may open it. Without a credential the answer is `401`; with an agent grant token (any agent, the Refab Assistant's included) it is `403 human_only` and the attempt is written to the activity log. A credential the listener does not accept (the tray's on the local network, a phone's on loopback) is `401`.
+- Removing a phone in the tray closes its sockets at once, with its other connections.
+
+## Framing and limits
+- One JSON object per WebSocket **text** message, UTF-8. Every object has a `type`. Binary messages are refused.
+- App → server: a message is at most **64 KiB**; a larger one gets an `error` frame with code `too_large`, and the server then ends the socket. `user.text` text is 1–8000 characters; `message_id` is 1–64 of `A-Z a-z 0-9 _ -`.
+- Server → app: a message is at most **1 MiB**.
+- A frame that does not parse, has an unknown `type`, or breaks a limit gets an `error` frame and is otherwise ignored: it never reaches the conversation or the model. The socket stays open.
+
+## Server → app
+| `type` | Fields | When |
+|---|---|---|
+| `assistant.status` | `available` (bool), `reason?`, `message?` | On connect, and whenever the Assistant's availability changes. `reason` is one of the degraded states below; `message` is one sentence for the person. |
+| `assistant.text` | `message_id`, `text` | The Assistant's reply text, one frame per text block. `message_id` is the server's (`asm_…`). |
+| `assistant.a2ui` | `payload` | One A2UI v1.0 agent-to-renderer message (`agent_to_renderer.json`), from the Refab catalog (see "Cards"). |
+| `user.text` | `message_id`, `text` | A person's message as the conversation stored it, sent to every open socket, so every phone and the tray show the same conversation. The sender gets its own back (same `message_id`). |
+| `event` | `event` | Every `AppEvent` the server publishes (`notifications`), as the app's `AppEvent` shape. |
+| `error` | `code`, `message`, `message_id?` | A refused frame. `code`: `bad_frame`, `too_large`, `human_only` (a frame that tries a human-only action), `not_allowed` (an A2UI message the Assistant does not take). |
+
+## App → server
+| `type` | Fields | Meaning |
+|---|---|---|
+| `user.text` | `message_id`, `text` | The person's chat message. Stored, echoed as `user.text`, and answered by the Assistant. |
+| `user.file` | `file_id`, `name` | The person uploaded a file (`POST /v1/files`) and gives it to the Assistant: stored as a user message naming the file's name and ID, then answered. The file must exist on this install (`fil_…`). |
+| `a2ui` | `message`, `metadata?` | An A2UI v1.0 renderer-to-agent message (`renderer_to_agent.json`) from an **agent card**. Only `action` (from a card the Assistant placed, by its action name) and `error` are taken. An `action` becomes a short user message naming the action and its context; an `error` becomes a note for the model. |
+
+Refused, with an `error` frame and nothing else happening:
+- any other `type`, including anything that names a human-only action (`approve`, `deny`, `bed_clear`, `cancel`, `stop`, `kill_switch`, `settings`, `secret`, …): `human_only`;
+- an `a2ui` message that is `callAgentFunction` or `rendererFunctionResponse` (the Assistant exposes no agent functions), names an action the Assistant did not place, or refers anywhere to a human-only function or component (`approveJob`, `denyJob`, `cancelJob`, `stopPrinter`, `engageKillSwitch`, `submitSecret`, `saveSettings`, `ApprovalCard`, `SecureInput`, `SettingsCard`, …): `not_allowed` (`human_only` when it names a human-only function).
+
+An A2UI action's `context` may hold only strings, numbers, booleans and `null`, at most 16 keys.
+
+## The conversation
+- **One conversation per install.** Every paired phone and the tray see the same one. Turns run one at a time, in the order the server received them.
+- The server stores it in SQLite: each person's message, each model turn (as the model API returned it), each tool result, notes and summaries.
+- `GET /v1/assistant/conversation?limit=N` (a person only; `N` 1–200, default 50) → `{messages: [{message_id, role, text, at}]}`: the latest person and Assistant text messages, oldest first, for an app that just opened.
+- **Notes.** From each job, settings and kill-switch event the server publishes, the Assistant adds a short note (`kind: title`, with the job and printer IDs). Notes reach the model as a text block at the start of the next person's message, marked as coming from the Refab server, never from the renderer. They never say what a person did on a human-only card beyond what the event itself says.
+- **Retention.** Messages older than the Assistant's `retention_days` (configuration.md, "Assistant") are deleted before each turn and when the server starts.
+- **Summaries.** When the conversation sent to the model would exceed the **context budget** (60 000 tokens, estimated as 4 characters per token), the server first asks the model, with no tools, for a summary of everything but the last 4 person messages and what followed them. The summary replaces that older part in every later request. Thinking blocks of turns from before a summary or a retention cut are not sent again (the model API refuses them once the history before them changed).
+
+## The agent loop
+For each person's message (or card action, or file):
+1. Check the Assistant can run (the degraded states below, in that order). If not, send `assistant.status` with the reason and stop; the message stays in the conversation.
+2. Send the model the system prompt, the conversation, and as tools **exactly the tool layer's definitions** (`tools::registry()`: name, description, input schema, in registry order), and nothing else.
+3. Store the model's turn. Send each text block as `assistant.text`.
+4. For each tool call, in order: run it through the tool layer (`tools::call`) **under the install's Assistant grant** (`agent_grants` where `kind = 'assistant'`), which checks the grant, scope, allow-list and kill switch on every call. The result (or the tool's error, marked as an error) is fed back to the model; a result over 50 000 characters is cut, with a marker saying so. From each result the card builder may place cards.
+5. Repeat from 2 until the model stops calling tools, or **8 model requests** in this turn (the step limit): then the Assistant says it stopped and the person can ask it to go on.
+
+Before each model request the grant is read again: if the kill switch suspends it mid-turn, the turn stops at once.
+
+The model is never given a secret: the API key travels only in the model API's authentication header, tool results never hold secrets (mcp-tools spec, Behavior), and the socket refuses secret traffic. The model is never told what a person did on a human-only card except through tool results and notes.
+
+## Degraded states
+`assistant.status` with `available: false` and a `reason`, checked in this order:
+
+| `reason` | When |
+|---|---|
+| `not_available` | The install has no Assistant grant, or a person revoked it in the tray; or the model API refused the request as malformed. |
+| `suspended_by_kill_switch` | The Assistant's grant is suspended (the kill switch). No turn runs until a person re-enables agents. |
+| `no_api_key` | No model API key is set, or the model API refused it (401/403). A person enters it in a secure input: `PUT /v1/secrets/model-api-key` (human-only). |
+| `usage_cap_reached` | This month's tokens have reached the monthly cap (below). |
+| `model_unreachable` | The model API could not be reached, timed out, or answered 429, 5xx or 529. The message says to try again later. |
+
+The status strip, the approval cards, Cancel, Stop and the kill switch work without the Assistant (ADR-0021).
+
+## Usage meter
+- Every model response's usage is counted: input, output, cache-write and cache-read tokens, each as one token, per **calendar month in UTC** (`YYYY-MM`). Summary requests count too.
+- Before each model request, if the month's count has reached the cap, the request is not sent (`usage_cap_reached`). A request that starts under the cap may finish over it; the next one is refused. The count starts again at the next month.
+- `GET /v1/assistant` (a person only) → `{settings, usage: {month, used_tokens, cap_tokens}, status: {available, reason?}}`.
+
+## Settings
+`PATCH /v1/assistant/settings` (a person only; an agent gets `403 human_only`) with any of `model`, `monthly_cap_tokens`, `retention_days` (configuration.md, "Assistant"). Each change is written to the activity log with the person as the actor.
+
+## Cards
+The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2ui/catalogs/refab-catalog.ts`, catalog ID `https://refab.ai/a2ui/catalogs/refab/v1/catalog.json`). The model never writes A2UI: the server's card builder makes each card from a tool result. Each card is one `createSurface` message with a fresh `surfaceId` (`srf_…`), the Refab catalog, and a component list whose root is the card.
+
+| Tool call and result | Card |
+|---|---|
+| `request_print` with `status: "awaiting_approval"`: the job (`job.job_id`) is remembered; once the server's `job.awaiting_approval` event for that job names its `approval_request_id` (in either order), the card is placed, once. A result that itself carries `approval_request_id` places it at once. | `ApprovalCard` |
+| `request_print` with `status: "started"`, or `get_job` with a job `starting`, `printing` or `paused`, and its `job_id` (top level or in `job`) | `PrintProgress` (the app pins the human-only Cancel to it); with the `printer_id`, also `StopPrinterButton` |
+| `slice` with `print_time_s` and `filament_g` (no such tool in v0) | `SliceSummary` |
+| `pick_best_printer` with `candidates: [{printer_id, name, status?, detail?}]` (no such tool in v0) | `PrinterPicker` (action `printer_picked`, context `printerId`) |
+| `add_printer` with `printer_id` (no such tool in v0) | `SecureInput` (`access_code`) and `SettingsCard` (`safety_limits`) |
+| `request_settings_change` refused (`settings_change_refused`), for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, else `safety_limits`) |
+
+**Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
+
+## The model API key
+The user's own key (ADR-0028), a secret named **`model-api-key`** in the server's secret store (DPAPI on the PC). A person sets it through `PUT /v1/secrets/model-api-key` from a secure input card or the tray, and clears it with `DELETE`. The server reads it only to call the model API; it is never logged, never in the conversation, never in a model request body, and never sent on the socket.
+
+The Assistant calls the model API (`https://api.anthropic.com/v1/messages`, the Claude Messages API) over HTTPS with rustls (`ring`) and the operating system's trust store; this and the update check are the server's only outbound traffic (ADR-0028).

@@ -131,3 +131,12 @@ v0 grant fields (all user-owned; agents, the Assistant included, can change none
 
 ## Assistant
 model (default: a Claude model), monthly usage cap, conversation retention. Owner: user; usage counters system. The Assistant uses the user's own model API key. The key is a secret, entered once in a secure input, held with DPAPI, and never a settings field. The usage cap guards the user's own spend on that key.
+
+| Field | Owner | Default |
+|---|---|---|
+| model | user | `claude-sonnet-5-5` |
+| monthly usage cap | user | 5 000 000 tokens a month |
+| conversation retention | user | 90 d |
+| usage this month | system | — |
+
+v0 keys and types: `assistant.model`, a model API model ID (1–64 of `a-z 0-9 - .`); `assistant.monthly_cap_tokens` (1 – 10<sup>12</sup>), counted as the model API reports usage, input, output, cache-write and cache-read tokens alike, per calendar month in UTC; `assistant.retention_days` (1–3650): conversation messages older than this are deleted. In v0 these three are held by the Assistant service, not yet as a layer of `refab-config`: only a person changes them (`PATCH /v1/assistant/settings`, `app-socket.md`), and each change is written to the activity log with the old and new values; versions and revert come when they move into the install layer. The key's secret name is `model-api-key`; the usage counters, the conversation and its summaries are system-owned (`app-socket.md`).
