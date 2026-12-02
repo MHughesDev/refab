@@ -1,6 +1,6 @@
 # M1-18 · Manual controls: pause, heat and home
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md), [M1-11](m1-11-android-app-pairing-assistant-chat-human.md), [M1-13](m1-13-tool-layer-one-set-of-agent.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md), [M1-11](m1-11-android-app-pairing-assistant-chat-human.md), [M1-13](m1-13-tool-layer-one-set-of-agent.md)
 
 ## Goal
 Give a person (paired phone, tray) and an agent with the control scope the stop-direction and manual controls the hardware checklist needs: pause a print, resume it (already built), set a heater target, and home axes. The bridge, the protocol and the policy already support them (`job.pause`, `printer.set_temperature`, `printer.home`; action classes Control and HeatMove); this package adds the server routes and services, the four control tools, and the app buttons.

@@ -418,7 +418,7 @@
    "id": "M1-18",
    "title": "Manual controls: pause, heat and home",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-18-manual-controls-pause-heat-and-home.md",
    "depends": [
     "M1-10",
