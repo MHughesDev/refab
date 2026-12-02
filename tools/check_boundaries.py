@@ -213,10 +213,13 @@ def check(meta: dict) -> list[str]:
 
 
 def cargo_metadata() -> dict:
-    out = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--all-features"],
-        check=True, capture_output=True, text=True,
-    )
+    # Not --locked: a manifest edit not yet in Cargo.lock must still be checked,
+    # the way `cargo build` would see it.
+    cmd = ["cargo", "metadata", "--format-version", "1", "--all-features"]
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.stderr.write(out.stderr)
+        raise SystemExit(f"crate boundaries: `{' '.join(cmd)}` failed ({out.returncode})")
     return json.loads(out.stdout)
 
 
