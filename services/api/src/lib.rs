@@ -29,6 +29,7 @@ pub mod http;
 pub mod hub;
 pub mod ids;
 pub mod install;
+pub mod jobs;
 pub mod listen;
 pub mod pairing;
 pub mod principal;
@@ -36,6 +37,7 @@ pub mod secrets;
 pub mod state;
 pub mod supervise;
 pub mod telemetry;
+pub mod tools;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

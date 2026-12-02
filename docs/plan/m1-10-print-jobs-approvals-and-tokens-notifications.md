@@ -57,4 +57,5 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 `jobs`, `jobs-machine`, `jobs-queue`, `jobs-retry`, `approvals`, `appr-request`, `appr-decision`, `appr-bedclear`, `appr-mint`, `appr-keys`, `notifications`, `kill-switch`
 
 ## Notes
+- Interface first: `services/api/src/jobs/mod.rs` already holds the public job API (types and signatures fixed by the orchestrator so M1-13 and M1-14 can be built at the same time). Fill in the bodies; add to it freely, but change or remove nothing without the orchestrator.
 - Standing tokens (auto-approve) are minted from M2; the state machine and token type allow them now.

@@ -3,7 +3,7 @@
 **Milestone:** M1 · **Status:** planned · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
 
 ## Goal
-The in-app agent: conversations per account, an agent loop that sends the conversation and the tool-layer definitions to the model and runs the tool calls it asks for under the account's Assistant grant, a card builder that turns results into A2UI v1.0 messages from the Refab catalog (human-only cards by ID only), and a usage meter with a monthly cap.
+The in-app agent: conversations on this install, an agent loop that sends the conversation and the tool-layer definitions to the model and runs the tool calls it asks for under the install's Assistant grant, a card builder that turns results into A2UI v1.0 messages from the Refab catalog (human-only cards by ID only), and a usage meter with a monthly cap.
 
 ## Owns (may create and change)
 - services/api/src/assistant/**
@@ -49,4 +49,5 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 `assistant`, `as-chat`, `as-loop`, `as-a2ui`, `as-meter`
 
 ## Notes
+- Interface first: read only `tools::registry()` and call only `tools::call()` (`services/api/src/tools/mod.rs`, fixed by the orchestrator), so this package runs at the same time as M1-13; tests use a fake registry behind the same types.
 - The model API key is the user's own, entered once in a secure input and held with DPAPI (ADR-0028); the owner needs a key for development and CI uses a scripted fake model.

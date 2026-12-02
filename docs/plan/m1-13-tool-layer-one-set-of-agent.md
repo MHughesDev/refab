@@ -45,3 +45,6 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 
 ## Architecture parts it builds
 `tools`, `tool-dispatch`, `tool-view`, `tool-design`, `tool-prepare`, `tool-print`, `tool-control`, `tool-raw`, `tool-settings`
+
+## Notes
+- Interface first: build against `services/api/src/jobs/mod.rs` (the job service API the orchestrator fixed for M1-10) and fill in `services/api/src/tools/mod.rs` (`ToolDef`, `registry`, `call`) without changing its signatures, so this package runs at the same time as M1-10 and M1-14. Job tools are tested against the interface (they answer `unavailable` until M1-10 lands) and again end to end after the merge.
