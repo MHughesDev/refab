@@ -1,6 +1,6 @@
 # M1-15 · A2UI React Native renderer and Refab catalog
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
 
 ## Goal
 A React Native renderer for A2UI v1.0 (message handling, data model, basic catalog) that passes the A2UI conformance suite, and the Refab catalog: agent cards (printer picker, slice summary, progress with Cancel pinned) and the human-only card components whose functions are `rendererOnly` and need user activation.

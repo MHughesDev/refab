@@ -54,7 +54,7 @@
    "name": "A2UI Renderer",
    "group": "Chat",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Renders A2UI surfaces from the Assistant natively, keeps their data models, and sends agent-card actions back as A2UI events.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)"
@@ -72,7 +72,7 @@
    "name": "Agent Cards",
    "group": "Refab catalog",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Cards the Assistant composes: printer picker, slice summary (time, filament, cost), progress with a pinned Cancel, choice lists. Their taps go back to the Assistant as ordinary answers.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)"
