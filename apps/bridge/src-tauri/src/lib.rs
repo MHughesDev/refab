@@ -1,6 +1,13 @@
 //! The Refab tray app (ADR-0019, ADR-0028): the one app the user installs.
 //!
-//! It supervises the `refab-api` server as its child process:
+//! It hosts the bridge core in-process, supervises the `refab-api` server as
+//! its child process, pairs the bridge with that server over 127.0.0.1
+//! without typing, and holds the human-only controls of a person at the PC:
+//! phone pairing, agent grants, printer access codes, the "Allow
+//! auto-approve" tick, Stop Printer, the kill switch and the model API key.
+//!
+//! Everything but the window is in this library and is tested on every
+//! platform:
 //! - [`channel`]: the supervision channel (`supervision-channel.md`);
 //! - [`supervisor`]: start, health check, restart with backoff, shutdown;
 //!   planned restarts (updates, phone access) never mid-print;
@@ -8,13 +15,20 @@
 //! - [`http`]: the tray's client for the server, with its credential;
 //! - [`stop`]: Stop Printer through the core's gate, server or not;
 //! - [`lan`]: the phones' listener address;
+//! - [`host`]: all of it wired together; [`commands`]: what the UI calls;
 //! - [`logging`]: the redacted log file.
 
 pub mod channel;
+pub mod commands;
+pub mod host;
 pub mod http;
 pub mod ids;
 pub mod lan;
 pub mod logging;
 pub mod pairing;
+pub mod qr;
+pub mod settings;
 pub mod stop;
 pub mod supervisor;
+
+pub use host::{Host, HostConfig, Notifier};
