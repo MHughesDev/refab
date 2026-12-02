@@ -89,7 +89,7 @@ Thermal runaway protection and endstops are the printer's job. The onboarding wa
   - suspends every agent grant except `view`, including the Assistant's.
 
   Agents see the new state on their next call. Nothing restarts until the user re-enables it in the app.
-- **Stop printer** in the app sends `printer.emergency_stop` (Control class): the driver halts the printer at once (Marlin `M112`). It is separate from cancelling a job, which finishes with the after-print behaviour.
+- **Stop printer** in the app sends `printer.emergency_stop` (Control class): the driver sends the halt at once, ahead of anything queued (Marlin `M112`). Firmware without an emergency parser (stock Marlin 1.1.x on the Ender 3) acts on it only after the command it is running, which can be a long homing or heat-and-wait; where the bridge knows this, the app says so next to the Stop button, and the power switch remains the immediate stop. It is separate from cancelling a job, which finishes with the after-print behaviour.
 - Every agent action is written to the activity log (actor, tool, printer, result).
 - Several agents may use one account at once. The queue runs one job per printer at a time, in order, and each job is checked against its own agent's grant and auto-approve membership.
 
