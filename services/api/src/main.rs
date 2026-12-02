@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 use refab_api::app_config::AppConfig;
-use refab_api::{build_state, listen, serve, telemetry};
+use refab_api::{build_server, listen, router_with_hub, serve_router, telemetry};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -30,11 +30,11 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), String> {
     let config = AppConfig::from_env()?;
-    let state = build_state(&config).await?;
+    let (state, hub) = build_server(&config).await?;
     let listener = listen(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, data = %config.data_dir.display(), "refab-api listening");
     let db = state.db.clone();
-    serve(listener, state, async {
+    serve_router(listener, router_with_hub(state, hub), async {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
