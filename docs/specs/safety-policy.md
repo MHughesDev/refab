@@ -1,40 +1,70 @@
 # Safety and approval policy (draft v0)
 
-Physical actions are enforced in three layers (ADR-0005): **cloud policy → bridge local gate → printer firmware.** A request must pass every layer.
+Physical actions are enforced in three layers (ADR-0005): **cloud policy → bridge local gate → printer firmware.** A request must pass every layer. The same rules apply to every agent: the in-app Refab Assistant and outside MCP agents call one tool layer and have identical powers (ADR-0021).
 
 ## Action classes
 | Class | Examples | Default rule |
 |---|---|---|
 | Observe | status, telemetry, camera | Allowed for granted scopes |
 | Prepare | upload model, slice, queue | Allowed for granted scopes |
-| **Start** | start a print | **User approval required** (unless an auto-approve rule matches) |
-| Control | pause, resume, cancel, emergency stop | Allowed (stopping is the safe direction) |
+| **Start** | start a queued print | **A human tap** (`always_ask`), unless the printer is in `auto_approve` for this agent and every limit holds (see Approval modes) |
+| Control | pause, cancel, emergency stop | Allowed (stopping is the safe direction) |
+| Resume | resume a paused print | Allowed after a plain pause; **after a fault, a human tap always**, in every mode |
 | Heat / move | set temperature, home, jog | Scope-gated, within caps, printer must be idle or paused |
 | Raw G-code | arbitrary commands | Off by default; user opt-in per printer |
 
+## Human-only actions
+These never pass through any agent, including the Assistant (ADR-0021, ADR-0022). In the app they are human-only cards whose taps go straight to the HTTP API with the user's session. Settings and secrets can also be changed on refab.ai.
+- Approve / Deny, bed-clear confirmation, Cancel, Stop Printer, the kill switch.
+- Safety and permission settings, including the approval mode and its limits, agent grants and scopes.
+- Printer access codes, pairing codes and every other secret (secure input card or refab.ai; never chat text, never visible to a model).
+- Account and subscription.
+
+An agent tool that asks to change any of these gets a refusal with a link the user can open (`settings_change_refused`, see `mcp-tools.md`).
+
+## Approval modes
+Set per printer, by the user only (ADR-0023):
+- **`always_ask`** (default): every start needs a human tap on an approval card. If the printer requires bed-clear, the user confirms it at start time (ADR-0015).
+- **`auto_approve`**: starts of queued jobs from the allowed agents happen without a tap, inside the printer's auto-approve limits:
+  - allowed agents (Refab Assistant, Claude, ChatGPT, named clients; each is an agent grant);
+  - allowed materials;
+  - max nozzle and max bed temperature, never above the printer's hard caps;
+  - max print duration;
+  - allowed hours (for example, overnight allowed or not).
+
+  A job outside any limit falls back to asking. The approval request goes to the app and to the user's other notification channels, and the agent is told which limit failed.
+
+Turning `auto_approve` on requires the user to accept a **standing bed-clear acknowledgment**: "I'm responsible for keeping this printer's bed clear." It is recorded with user, printer and time, and under `auto_approve` it replaces the per-print bed-clear confirmation. It is cleared whenever auto-approve is turned off.
+
+`auto_approve` takes effect only if the user has **also** ticked "Allow auto-approve" for that printer in the bridge tray on the PC. That **local opt-in** is set only on the bridge, is reported to the cloud read-only, and is never written by `config.sync`. The app shows both switches ("cloud: on · PC: off").
+
+Auto-approve covers **starting queued jobs only**. It never bypasses the bridge's local limits, command expiry and run-once, firmware protections, the fault-resume rule, or the kill switch.
+
 ## Cloud policy (layer 1)
-Checks, in order: authenticated actor → agent grant scopes → printer in the grant's allow-list → printer enabled and within schedule/quiet hours → job fits printer (bed size, nozzle, loaded material) → approval rule.
+Checks, in order: authenticated actor → agent grant scopes (and not suspended by the kill switch) → printer in the grant's allow-list → printer enabled and within schedule/quiet hours → job fits printer (bed size, nozzle, loaded material, temperatures within caps) → approval mode (is this agent auto-approved here, and do all limits hold?).
 
-**Approval rules** (account default, overridable per printer by the user only):
-- `always_ask` (default)
-- `auto_approve_within_limits`: max duration, allowed materials, allowed printers, max jobs per day.
-Approval requests go to the app with printer, part preview, duration, material and cost.
+Outcomes: `allow`, `needs_human` (with the reason, e.g. "bed temperature 80 °C is over the 70 °C auto-approve limit"), or `refuse` (with the reason). Every outcome is written to the activity log.
 
-**Approval tokens (ADR-0015).** Approving a job (by the user, or by an auto-approve rule) lets it be queued. The **approval token** is minted later, when the job is about to start: the file is in the bridge cache with a matching hash, the printer is idle, and, if the printer requires it, the user has just confirmed **"bed is clear"** in the app. An auto-approve rule never supplies a bed-clear confirmation. The token is signed by the cloud (Ed25519; the private key is in the cloud secrets manager) and binds `token_id`, `account_id`, `device_id`, `printer_id`, `job_id`, `gcode_sha256`, `approved_by`, `bed_clear` (who and when, or absent), `issued_at` and `expires_at` (at most 10 minutes). `job.start` carries it.
+**Approval tokens (ADR-0015, ADR-0023).** Approving a job lets it be queued. The **approval token** is minted when the job is about to start: the file is in the bridge cache with a matching hash and the printer is idle. Then:
+- under `always_ask`, after the user's tap, and, if the printer requires it, a fresh "bed is clear" confirmation;
+- under `auto_approve`, from the standing policy, with no tap.
+
+The token is signed by the cloud (Ed25519; the private key is in the cloud secrets manager). It binds `token_id`, `account_id`, `device_id`, `printer_id`, `job_id`, `gcode_sha256`, `approval` (`human {by_user, at}` or `standing {ack_by_user, ack_at, limits}`), `bed_clear` (a per-print confirmation `{by_user, at}`, or the standing acknowledgment, or absent), `issued_at` and `expires_at` (at most 10 minutes). `job.start` carries it, and so does `job.resume` after a fault. A rejected start is never replayed. A retry is a new command with a new ID, expiry and token, and the policy is re-checked as it stands then.
 
 ## Bridge local gate (layer 2)
-Before executing any physical command, the bridge checks:
-1. Command not expired, not a duplicate (protocol rules).
-2. `job.start` carries a valid approval token (ADR-0015): signature valid against a key pinned at pairing; `device_id`, `printer_id`, `job_id` and `gcode_sha256` match; not expired; `token_id` not used before.
-3. **Bed-clear:** if the printer's local safety settings require bed-clear confirmation for a remote start, the token carries a `bed_clear` confirmation from a user.
-4. Printer state allows it (idle for start; idle/paused for heat/move).
-5. Requested temperatures ≤ the user's caps and the printer's maximum.
-6. **G-code scan** of the job file: temperatures within caps; no disallowed commands (e.g. EEPROM writes `M500`/`M502`, firmware settings, `M303` autotune, `M112` misuse) unless the user enabled them; file hash matches `job.prepare`.
-7. Locally configured safety settings (from the last `config.sync`) — the bridge refuses to loosen limits based on unsynced data. **Before the first `config.sync`** the bridge refuses every command that heats, moves or starts; stop-direction commands (pause, cancel, emergency stop) are always allowed.
-8. **Clock:** the bridge's measured offset from hub time is known and within 30 s (ADR-0016); otherwise heat, move and start are refused.
-9. **Allowed command set:** the command type is in the printer's allowed remote actions; raw G-code only if the user enabled it for that printer.
+Before executing any command, the bridge checks, in this order:
+1. **Expiry:** not expired, and lifetime (`expires_at − ts`) at most 10 minutes (ADR-0016). Applies to every command, stop-direction ones too: a stale cancel must not stop a later print.
+2. **Dedupe:** the ID has not been seen. IDs are kept on disk for 24 h (ADR-0016).
+3. **Clock:** the measured offset from hub time is known and within 30 s; otherwise heat, move, start and resume are refused (stop-direction commands are not).
+4. **Synced settings:** before the first `config.sync`, everything that heats, moves, starts or resumes is refused; stop-direction commands are always allowed. The bridge never loosens a limit based on unsynced data.
+5. **Allowed command set:** the command type is in the printer's allowed remote actions; raw G-code only if the user enabled it for that printer.
+6. **Token** (on `job.start`, and on `job.resume` after a fault): signature valid against a key pinned at pairing; `device_id`, `printer_id`, `job_id` and `gcode_sha256` match; not expired; `token_id` not used before.
+7. **Bed-clear and auto-approve:** if the printer requires bed-clear, the token carries a per-print confirmation from a user, or it is a `standing` token and the printer's **local auto-approve opt-in** is ticked on this bridge. Whatever the printer's bed-clear setting, a `standing` token is rejected (`auto_approve_not_allowed_locally`) unless the local opt-in is ticked **and** the last `config.sync` says the printer is in `auto_approve`. Either switch being off is enough to refuse.
+8. **Printer state:** idle for a start; idle or paused for heat and move. **Fault resume:** if the bridge paused the print because of a fault (filament runout, thermal warning, printer error, failed-print detection, or a USB print interrupted by a bridge restart or sleep), `job.resume` needs a `human` token.
+9. **Temperature caps:** requested temperatures ≤ the user's caps and the printer's maximum.
+10. **G-code scan** of the job file: hash matches `job.prepare`; temperatures within caps, and for a `standing` token within the token's stated limits; no disallowed commands (e.g. EEPROM writes `M500`/`M502`, firmware settings, `M303` autotune, `M112` misuse) unless the user enabled them. The exact list is fixed by work package M1-01.
 
-Every rule above has its own unit test in the bridge, and the cloud policy's checks have their own unit tests in the API.
+A rejection is acked with its reason. The reason tells the cloud whether the job may be retried with a fresh command (`printer_not_idle`, `clock_skew`, `settings_not_synced`) or has failed (`gcode_scan`, `token_invalid`, `auto_approve_not_allowed_locally`, `not_allowed`, `over_cap`).
 
 ## Printer firmware (layer 3)
 Thermal runaway protection and endstops are the printer's job. The onboarding warns if firmware reports thermal protection disabled (where detectable).
@@ -42,11 +72,38 @@ Thermal runaway protection and endstops are the printer's job. The onboarding wa
 ## After-print and failure behavior (user settings)
 - After print: cool down + motors off (default).
 - **Cloud disconnect** (bridge loses the internet or the cloud is down): the print **continues** (default, bridge setting `on_cloud_disconnect`). USB prints stream from the bridge's local cache; Wi-Fi printers hold the file themselves. The user may choose `pause` instead.
-- **Printer error, or the bridge loses the printer** (USB unplugged, serial timeout): pause + notify where the printer allows it (printer setting "on error / disconnect").
-- Filament runout: pause + notify.
+- **Printer error, or the bridge loses the printer** (USB unplugged, serial timeout): pause + notify where the printer allows it (printer setting "on error / disconnect"). This is a fault pause.
+- Filament runout: pause + notify (a fault pause).
+- After a fault pause, resuming always needs a human tap, in every approval mode (gate rule 8).
 
 ## Agent-specific protections
-- Agents can never change safety settings, approval rules or grants (user-only fields, ADR-0010).
-- **Agent kill switch** in the app revokes all agent grants immediately and cancels their pending approval requests. It does not stop running prints.
+- Agents, including the Assistant, can never change safety settings, the approval mode or its limits, grants or scopes (user-only fields, ADR-0010). Tools that try get a refusal with a settings link.
+- **Kill switch** (app, human-only; ADR-0023). It does four things:
+  - cancels every running job on the account;
+  - holds the queue;
+  - turns `auto_approve` off on every printer, which clears the standing acknowledgments;
+  - suspends every agent grant except `view`, including the Assistant's.
+
+  Agents see the new state on their next call. Nothing restarts until the user re-enables it in the app.
 - **Stop printer** in the app sends `printer.emergency_stop` (Control class): the driver halts the printer at once (Marlin `M112`). It is separate from cancelling a job, which finishes with the after-print behaviour.
 - Every agent action is written to the activity log (actor, tool, printer, result).
+- Several agents may use one account at once. The queue runs one job per printer at a time, in order, and each job is checked against its own agent's grant and auto-approve membership.
+
+## Required test cases
+Every rule above has its own unit test: the cloud checks in `refab-policy` (M1-09, M1-10) and the gate rules in `refab-gate` (M1-01). In addition, these scenario tests are required (scenario numbers refer to the architecture page's walks):
+
+| Scenario | Layer | Test |
+|---|---|---|
+| S3 PETG over the auto-approve bed limit | cloud | `auto_approve_bed_temp_over_limit_needs_human`: Claude auto-approved on a printer with a 70 °C bed limit; a job at 80 °C returns `needs_human` naming the limit; no token is minted; an approval request is created |
+| S3 | cloud | `auto_approve_outside_allowed_hours_needs_human`; `auto_approve_material_not_allowed_needs_human`; `auto_approve_duration_over_limit_needs_human` |
+| S7 printer not idle | bridge | `standing_token_printer_not_idle_rejected_retryable`: valid standing token, local opt-in ticked, printer `Busy`/cooling → rejected `printer_not_idle` |
+| S7 | cloud | `rejected_not_idle_requeues_and_retries_with_fresh_command`: the job returns to `queued`; the retry has a new command ID, expiry and token; the old command is never re-sent |
+| S7 scan | bridge | `standing_token_gcode_scan_violation_rejected_final`: file contains `M500` → rejected `gcode_scan`; the job fails; the agent and the user are told |
+| S7 / ADR-0023 | bridge | `standing_token_without_local_opt_in_rejected`; `standing_token_file_temps_over_token_limits_rejected` |
+| S8 runout | bridge | `fault_pause_resume_without_human_token_rejected`: after a runout pause, `job.resume` with a standing token, or none, is rejected; with a human token it passes |
+| S8 | cloud | `fault_resume_never_auto_approved`: under `auto_approve`, a resume after a fault returns `needs_human` |
+| S9 reconnect | bridge | `expired_commands_after_reconnect_rejected`; `duplicate_after_reconnect_rejected`; `interrupted_usb_print_is_fault_pause` |
+| S9 | cloud | `queued_jobs_get_fresh_commands_after_reconnect` and are re-checked against the current policy (e.g. limits tightened while offline → `needs_human`) |
+| S10 settings by agent | cloud | `agent_cannot_enable_auto_approve`; `agent_cannot_raise_temp_cap`; `agent_cannot_add_allowed_agent`: each returns `settings_change_refused` with a link; nothing changes; same for the Assistant's grant |
+| S11 kill switch | cloud | `kill_switch_cancels_running_jobs`; `kill_switch_holds_queue`; `kill_switch_turns_off_auto_approve_everywhere_and_clears_ack`; `kill_switch_suspends_agent_write_scopes_keeps_view`; `after_kill_switch_agent_start_refused` |
+| S11 | bridge | `after_auto_approve_off_standing_token_rejected` (the cloud's mode is off in `config.sync`, so a standing token is refused even with the local opt-in ticked) |

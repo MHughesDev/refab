@@ -44,6 +44,7 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 | B → C | `printer.state` | State change (idle/printing/paused/error/offline) |
 | B → C | `printer.telemetry` | Temperatures, progress, layer, ETA (rate-limited, ~1/s while printing) |
 | B → C | `printer.discovered` | New printer found on USB or the network |
+| B → C | `printer.local_settings` | Read-only report of `local`-owned settings, e.g. `allow_auto_approve` per printer (also part of `state.snapshot`) |
 | B → C | `job.progress` / `job.finished` / `job.failed` | Job events |
 | B → C | `camera.snapshot` | JPEG reference (uploaded to a presigned URL) |
 | B → C | `ack` / `result` | Command responses |
@@ -51,12 +52,13 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 | C → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers. A printer access code typed in the app is relayed once inside `printer.add` and stored only on the bridge (DPAPI). The cloud never stores or logs it. Codes can also be typed into the bridge tray UI directly. |
 | C → B | `job.prepare` | Download G-code (presigned URL + sha256) into the local cache |
 | C → B | `job.start` | Start a prepared job. Payload carries the approval token (ADR-0015, safety policy) |
-| C → B | `job.pause` / `job.resume` / `job.cancel` | Job control |
+| C → B | `job.pause` / `job.resume` / `job.cancel` | Job control. `job.resume` after a fault pause carries a human approval token (safety policy, gate rule 8) |
 | C → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
 | C → B | `printer.set_temperature` / `printer.home` / `printer.move` | Manual control (scope-gated) |
 | C → B | `printer.gcode` | Raw G-code (off by default) |
 | C → B | `camera.request_snapshot` / `camera.stream_start` | Camera |
-| C → B | `config.sync` | Resolved settings for this device and its printers |
+| C → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
+| C → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool) |
 | C → B | `bridge.update_available` | Prompt an update (never applied mid-print) |
 
 ## Versioning

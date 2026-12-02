@@ -10,7 +10,8 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 | D2 | **Prints survive outages** | Internet or cloud goes down mid-print: the print continues, and no stale command (e.g. start) executes after reconnecting. |
 | D3 | **Security** | Printers are never reachable from the internet; bridges connect outbound only. A stolen agent token is limited to its scopes and revocable instantly. |
 | D4 | **Modifiability** | A new printer brand is one new driver module in the bridge. A new AI client needs no change (MCP standard). |
-| D5 | **Solo-operable and cost-proportional** | Managed services, no Kubernetes. GPU and LLM costs are incurred only per job. |
+| D5 | **Solo-operable and cost-proportional** | Managed services, no Kubernetes. GPU and LLM costs are incurred only per job or per Assistant conversation, and are metered against credits. |
+| D6 | **One rule set for every agent** | The in-app Assistant and outside MCP agents use one tool layer with identical powers; human-only controls never pass through any agent (ADR-0021, ADR-0022). |
 
 **Constraints:** one developer; v1 is Android + Windows; commercial product (avoid modifying AGPL code); Bambu can change third-party access rules; ChatGPT custom MCP availability is limited to some plans.
 
@@ -22,11 +23,12 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 **Languages (ADR-0014):** Rust core (API, MCP, Device Hub, bridge, protocol), Python workers where geometry libraries require it, TypeScript + React for UIs.
 
 ```
- Android app      Claude / ChatGPT / any MCP agent      (later: web)
-     │ HTTPS / WS        │ MCP (Streamable HTTP) + OAuth 2.1
-     ▼                   ▼
+ Android app (Assistant chat + A2UI cards)   Claude / ChatGPT / any MCP agent
+     │ HTTPS / WS (human actions; chat + A2UI)   │ MCP (Streamable HTTP) + OAuth 2.1
+     ▼                                            ▼
 ┌────────────────────── services/api (Rust) ────────────────────────┐
-│ HTTP + WS API │ MCP server (thin layer over the same services)    │
+│ HTTP + WS API (human actions) │ Refab Assistant │ MCP server      │
+│        both agents are thin adapters over ONE tool layer          │
 │ Modules: accounts · fleet · config resolver · jobs/queue/routing  │
 │          approvals & policy · files · notifications · credits     │
 │          activity log · Device Hub (bridge connections)           │
@@ -60,17 +62,20 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 | Approvals & policy | Agent scopes, approval rules, approval requests | Config, notifications |
 | Device Hub | Bridge WebSocket sessions, command delivery, telemetry fan-out | Redis (when > 1 instance) |
 | Files | Upload/download URLs, retention | Object storage |
-| MCP server | Tool definitions mapped onto the services above | All services, via the same interfaces as the API |
+| Tool layer | Every agent tool, defined once: schema, scope, the one service call it makes | All services |
+| Refab Assistant | The in-app agent: conversation, model calls (Claude API), A2UI cards; acts under its own agent grant | Tool layer, LLM API |
+| MCP server | Exposes the tool layer over Streamable HTTP + OAuth 2.1 | Tool layer |
 | Workers | Heavy compute steps of the pipeline | Object storage, external APIs |
 | Bridge | Driving printers locally and safely | Device Hub |
 
 ## 4. Key flows
 
 ### Agent starts a print
-1. Agent calls `start_job`. API checks the agent grant's scopes, the printer allow-list and the approval policy.
-2. If approval is required, the job moves to `awaiting_approval`; the app gets a push with printer, part, duration and material.
-3. When the printer is free the job is delivered (`job.prepare`). If the printer requires it, the user confirms "bed is clear" in the app. The cloud mints a signed approval token (ADR-0015), and Device Hub sends `job.start` with `id`, `expires_at` (default 60 s) and the token.
-4. Bridge local gate re-checks: command not expired or duplicated, token valid for this job and printer, bed-clear present if required, printer idle, temperatures within caps, G-code scan passed. Then it starts and acks.
+The agent is the in-app Assistant or an outside MCP agent; the path is identical.
+1. Agent calls `request_print`. API checks the agent grant's scopes, the printer allow-list and the approval policy.
+2. If the printer is in `always_ask`, or an auto-approve limit fails, the job moves to `awaiting_approval`; the app shows an approval card (human-only) and pushes. Under `auto_approve` for this agent within limits, it is queued with no tap (ADR-0023).
+3. When the printer is free the job is delivered (`job.prepare`). Under `always_ask`, if the printer requires it, the user confirms "bed is clear". Under `auto_approve` the standing acknowledgment applies. The cloud mints a signed approval token (ADR-0015, ADR-0023), and Device Hub sends `job.start` with `id`, `expires_at` (default 60 s) and the token.
+4. Bridge local gate re-checks: command not expired or duplicated, token valid for this job and printer, bed-clear present (or, for a standing token, the printer's local auto-approve opt-in ticked), printer idle, temperatures within caps, G-code scan passed. Then it starts and acks. A retryable rejection (e.g. not idle) sends the job back to the queue for a fresh command later.
 5. Telemetry streams back to the app and the agent.
 
 ### Outage mid-print
@@ -98,6 +103,9 @@ A **design** goes `created → capturing → reconstructing → cleaning → int
 | Risk | Bambu changes third-party access again | Isolated driver, labeled beta |
 | Risk | Windows sleep / USB power saving breaks USB streaming | Block sleep during prints, detect and warn about USB selective suspend, connection watchdog |
 | Risk | AI CAD quality and LLM cost | Mandatory user review, credit caps, track fit success |
+| Risk | Assistant conversation cost: every chat turn is model usage on our bill | Meter per account against credits, monthly caps, server-side summarisation, price tiers that cover it (ADR-0021) |
+| Risk | Auto-approve starts a print on an uncleared bed | Standing user acknowledgment + local bridge opt-in + all bridge limits; faults always need a human (ADR-0023) |
+| Risk | A2UI is young; no React Native renderer | Pin spec v1.0, our own renderer tested with the A2UI conformance suite (ADR-0022) |
 | Risk | Prompt injection makes an agent request a print | Approval policy + bridge gate: an agent alone cannot start a print unless the user pre-authorized it within limits |
 | Risk | AGPL tools in a commercial cloud | Run unmodified as separate processes; legal review before launch |
 | Sensitivity | Command expiry window | Default 60 s, configurable |

@@ -6,16 +6,16 @@ Read `README.md`, `docs/architecture.md` and `docs/roadmap.md` before starting w
 These protect real machines that heat to 250 °C and move on their own.
 1. **No physical action without authorization.** Starting a print, heating, moving axes or sending raw G-code must pass the approval and permission checks in `docs/specs/safety-policy.md`, in the cloud **and** again in the bridge.
 2. **Commands expire and run once.** Every command carries an ID and an expiry. The bridge rejects expired or duplicate commands and never replays old commands after reconnecting.
-3. **The bridge enforces local limits even if the cloud is wrong:** temperature caps, printer idle, bed-clear confirmation, allowed command set, G-code scan.
+3. **The bridge enforces local limits even if the cloud is wrong:** temperature caps, printer idle, allowed command set, G-code scan, and bed-clear. Bed-clear is either a person's confirmation for this print, or, under Auto-approve, the user's standing acknowledgment, accepted only where the user has also ticked "Allow auto-approve" for that printer in the bridge itself. Resuming after a fault always needs a person (ADR-0023).
 4. **Printers are never exposed to the internet.** Bridges only make outbound connections.
 5. **Secrets** (printer access codes, API keys, tokens) are stored encrypted (Windows DPAPI on the bridge, a secrets manager in the cloud), never logged, never committed.
-6. **Agents cannot change safety settings or permissions.** Only the user can, through the app.
+6. **Agents cannot change safety settings or permissions**, including the approval mode, and that includes our own Refab Assistant. Only the user can, through human-only UI in the app or on refab.ai. Approve/Deny, Cancel, Stop, the kill switch and secrets never pass through any agent (ADR-0021, ADR-0022).
 
 ## Engineering conventions
 - **Monorepo**, layout in `README.md`. **Languages (ADR-0014):** Rust for the core (cloud API, MCP server, Device Hub, bridge, protocol types); Python only where its libraries are needed (geometry/CAD/photogrammetry workers); TypeScript + React for user interfaces (Android app, bridge tray UI, later web). Shared message types are defined in Rust in `packages/protocol` and exported as JSON Schema + generated TypeScript for the app and workers.
 - **Decisions:** any significant architectural choice gets an ADR in `docs/decisions/` (MADR format, next number, status set). Supersede, don't edit, accepted ADRs.
 - **Printer brands** are added only as a new driver module implementing `docs/specs/printer-driver-interface.md`. No brand-specific code outside driver modules.
-- **The MCP server is a thin layer** over the same application services the app uses. No business logic in MCP handlers.
+- **One tool layer, two thin adapters:** the MCP server and the in-app Refab Assistant expose the same tools, defined once over the application services. No business logic in either adapter (ADR-0012, ADR-0021). The app's agent cards use A2UI v1.0 (ADR-0022).
 - **Multi-tenant:** every table and query is scoped by `account_id`.
 - **Licensing (subscription product):** follow `docs/licensing.md`. Nothing GPL/AGPL in the bridge or mobile app (they're distributed). In the cloud, GPL libraries only unmodified, and AGPL tools (OrcaSlicer, OpenMVS) only unmodified as separate processes. Never copy code from AGPL projects (Kiln, Obico, OctoPrint). New dependencies outside the policy need an ADR.
 - **Tests:** drivers get tests against simulated printers (a fake Marlin serial device, recorded Moonraker responses). Safety checks get explicit unit tests for every rule.

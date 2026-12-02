@@ -6,6 +6,7 @@ Settings are layered (ADR-0010): **account → location → bridge → printer �
 - `agent_bounded` — the user or an agent, within limits the user sets
 - `detected` — read from the printer/bridge, shown read-only (re-detect button)
 - `system` — managed by the platform
+- `local` — set only on the bridge, in the tray UI on that PC; reported to the cloud read-only and never written by `config.sync` (ADR-0023)
 
 All changes are versioned with actor and timestamp, and can be reverted.
 
@@ -16,7 +17,7 @@ All changes are versioned with actor and timestamp, and can be reverted.
 | time_zone | user | from phone |
 | default_material | user | PLA |
 | default_quality (draft/standard/fine/strong) | user | standard |
-| approval_rule | user | always_ask |
+| default approval mode for new printers | user | always_ask (a new printer always starts in always_ask) |
 | notifications (channels × events) | user | push: done, failed, needs attention, approval |
 | retention (photos / scans / gcode / cad) | user | 90 d / 90 d / 90 d / forever |
 | security (2FA, sessions, devices) | user | 2FA prompted |
@@ -48,7 +49,7 @@ name, icon, quiet hours (no starts / no notifications), visibility. Owner: user.
 
 **Materials loaded:** per slot: material, color, brand, remaining. Owner: user (or detected where the printer reports it).
 
-**Calibration:** fit clearances per material (press/snug/sliding), flow, e-steps, shrinkage, hole compensation, lessons. Owner: user + system (filled from clearance test and print feedback); agents read it.
+**Calibration:** fit clearances per material (press/snug/sliding), flow, e-steps, shrinkage, hole compensation, lessons. Owner: `agent_bounded` for fit clearances and hole compensation (an agent may save a value learned from a test print, within a user-set range, default 0–1 mm, via `save_calibration`); user + system for the rest. Never a safety field.
 
 **Safety (user only):**
 | Field | Default |
@@ -61,6 +62,19 @@ name, icon, quiet hours (no starts / no notifications), visibility. Owner: user.
 | max job duration without explicit ask | 8 h |
 | filament runout | pause + notify |
 | raw G-code allowed | false |
+
+**Approval mode (user only, ADR-0023):**
+| Field | Default |
+|---|---|
+| approval_mode (always_ask / auto_approve) | always_ask |
+| auto_approve.allowed_agents (agent grants, incl. the Refab Assistant) | none |
+| auto_approve.materials | none |
+| auto_approve.max_nozzle_c / max_bed_c (never above the temperature caps) | — |
+| auto_approve.max_duration | — |
+| auto_approve.allowed_hours (e.g. overnight yes/no) | — |
+| auto_approve.bed_clear_ack {user, at} (required to turn it on; cleared when it is turned off) | — |
+
+**Local, on the bridge (owner `local`):** `allow_auto_approve` per printer, default **off**. Ticked in the tray UI on that PC. Auto-approve works only when both this and `approval_mode = auto_approve` are on.
 
 **Camera:** source, URL, rotation/flip, snapshot interval, timelapse, visibility. Owner: user.
 
@@ -81,7 +95,10 @@ target (printer or routing), material, color, quality, quantity, priority, deadl
 Hard constraints: fits bed, material loaded, nozzle matches, printer idle/enabled, schedule allows. Preferences (ordered): soonest finish, same location, least used, cheapest. If none qualifies: wait or ask.
 
 ## Agent grants
-scopes, printer allow-list, approval rule per grant (subject to account rule), monthly credit cap, activity log, revoke. Owner: user only.
+scopes, printer allow-list, monthly credit cap, activity log, revoke, suspended (by the kill switch). Owner: user only. Each account has one grant for the **Refab Assistant**, created at sign-up (default scopes `view, design, prepare, print, control`), managed like any other. Whether an agent is auto-approved on a printer is set on the printer (`auto_approve.allowed_agents`), not on the grant.
+
+## Assistant
+model (default: Claude), monthly usage cap, conversation retention. Owner: user (within plan limits); usage counters system.
 
 ## Photo → CAD pipeline
 accuracy target (±0.1–0.2 mm), scale reference type, processing quality, output (CAD+STL / mesh only / auto), caliper prompts for fits, photo guidance and minimum count, photo retention. Owner: user.

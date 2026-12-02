@@ -18,10 +18,14 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
 | 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted |
 | 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted |
-| 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted |
+| 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted; bed-clear clause superseded by 0023 |
 | 0016 | [Command lifetime is bounded, dedupe is persistent, and clock skew blocks physical commands](0016-command-lifetime-bounds-and-persistent-dedupe.md) | Accepted |
 | 0017 | [Monorepo tooling: native workspaces and a `just` task file](0017-monorepo-tooling.md) | Accepted |
 | 0018 | [Crate layout and module boundaries](0018-crate-layout-and-module-boundaries.md) | Accepted |
 | 0019 | [Bridge tray UI: Tauri 2 with React, hosting the bridge core in-process](0019-bridge-ui-tauri.md) | Accepted |
 | 0020 | [Drivers talk to a transport trait; simulators run in-process](0020-driver-transports-and-in-process-simulators.md) | Accepted |
+| 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted |
+| 0022 | [A2UI v1.0 for the cards in the Assistant chat, with human-only cards outside the agent's reach](0022-a2ui-for-agent-rendered-cards.md) | Accepted |
+| 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted |
+| 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Proposed |

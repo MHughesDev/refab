@@ -6,10 +6,10 @@ The product has four parts:
 
 | Part | What it does | Platform (v1) |
 |---|---|---|
-| **Mobile app** | Account, onboarding, photo capture, fleet dashboard, approvals, live printer view | Android (Google Play), React Native / Expo (TypeScript) |
+| **Mobile app** | A chat with the Refab Assistant plus A2UI cards (capture, 3D preview, printer picker, approval, progress, secure input); plain UI for approvals, stop, settings and secrets | Android (Google Play), React Native / Expo (TypeScript) |
 | **Bridge** | Runs on the user's PC next to the printers. Controls USB printers and Wi-Fi printers on the home network, and keeps an outbound connection to the cloud | Windows, Rust core + Tauri with a React (TypeScript) tray UI |
 | **Cloud backend** | Accounts, fleets, settings, jobs, queue and routing, approvals, files, notifications, billing, and the photo → CAD → G-code pipeline | Rust API + Python workers |
-| **Hosted MCP server** | Lets Claude, ChatGPT or any MCP agent run a print end to end, inside the user's permission and approval rules | Part of the cloud backend, OAuth 2.1 |
+| **Refab Assistant + hosted MCP server** | One tool layer, two ways in: the in-app Assistant, and Claude, ChatGPT or any MCP agent; same tools, same rules | Part of the cloud backend; Claude API; MCP over OAuth 2.1 |
 
 ## What makes it different
 Existing tools already let agents control printers remotely. This product goes further: **photos → measured model → editable CAD → printed part**, with the user only taking photos, answering one round of design questions and approving the print.

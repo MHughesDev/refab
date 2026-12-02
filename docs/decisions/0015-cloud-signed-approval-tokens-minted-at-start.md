@@ -1,7 +1,7 @@
 # Approval tokens are signed by the cloud and minted at start time
 
 ## Status
-Accepted (2026-12-02)
+Accepted (2026-12-02). The clause "an auto-approve rule never supplies a bed-clear confirmation" is superseded by ADR-0023 (standing acknowledgment plus local bridge opt-in).
 
 ## Context and Problem Statement
 The safety policy says an approval produces a "signed approval token" that `job.start` carries and the bridge checks, but it did not say who signs it, how the bridge verifies it, how long it lives, or how it relates to the bed-clear confirmation. Two cases break a naive "mint at approval" design:

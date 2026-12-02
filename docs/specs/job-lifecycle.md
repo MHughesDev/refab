@@ -25,7 +25,7 @@ draft
   → delivering           (job.prepare: bridge downloads/uploads the file and checks its hash)
   → awaiting_bed_clear   (only if the printer requires bed-clear: the user confirms in the app; never by a rule)
   → starting             (approval token minted (ADR-0015); job.start sent; waiting for ack)
-  → printing ⇄ paused
+  → printing ⇄ paused     (pause_reason: user | agent | fault{runout, thermal, error, failed_print, interrupted})
   → completed | failed | cancelled | not_delivered
   → feedback             (optional: user reports fit; lessons saved to printer calibration)
 ```
@@ -35,3 +35,8 @@ draft
 - Artifacts (photos, mesh, cleaned mesh, CAD script, STEP, STL, G-code, renders) are stored in object storage, referenced by version; a design keeps its history.
 - A print job references an exact design version and an exact G-code hash.
 - `not_delivered`: the start command expired without an ack. Never retried automatically.
+- **Retry with a fresh command.** If the bridge rejects a start with a retryable reason (`printer_not_idle`, `clock_skew`, `settings_not_synced`), the job returns to `queued`. When the printer is idle again it is re-checked against the policy as it stands then, and sent as a new command with a new ID, expiry and token. The rejected command is never re-sent. A final reason (`gcode_scan`, `token_invalid`, `auto_approve_not_allowed_locally`, `not_allowed`, `over_cap`) moves the job to `failed`, and the agent and the user are told why.
+- **Resume after a fault** (`pause_reason: fault`) needs a human tap in every approval mode, and the bridge requires a human token for it (safety policy, gate rule 8).
+- **After a bridge reconnect**, jobs still `queued` get fresh commands, and are re-checked against the current policy. A USB print interrupted by a bridge restart or sleep is reported as a fault pause, or failed if it cannot resume.
+- **Kill switch:** every running job → `cancelled`; every `queued` job is held (`held: true`) until the user releases the queue.
+- **One job per printer at a time**, in queue order, whichever agent queued it. Each job carries its actor.

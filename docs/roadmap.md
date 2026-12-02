@@ -9,18 +9,21 @@ Build vertical slices: each milestone ends with something that works end to end.
 - `packages/protocol` v0 message types in Rust from `docs/specs/bridge-hub-protocol.md`, exported to JSON Schema + TypeScript.
 
 ## M1 — Vertical slice: phone → PC → Ender 3 (USB)
-- Android: sign up/in, "Add a PC" pairing code, printer list, printer detail with live temperatures.
+- Agent-first from the start (ADR-0021): the tool layer, a minimal Refab Assistant (Claude API) with the tools the slice needs (`list_printers`, `get_printer_status`, `upload_file`, `queue_job`, `request_print`, `get_job`, `cancel_job`, `get_settings`, `request_settings_change`).
+- Android: sign up/in, the Assistant chat with an A2UI React Native renderer and the first Refab cards (printer picker, approval, bed-clear, progress with Cancel, secure input, settings), a printer status strip, Stop Printer and the kill switch.
 - Bridge: pairing, outbound WebSocket, `marlin_usb` driver with simulator, keep-awake, local safety gate.
 - API: accounts, devices, printers, Device Hub, shadow state.
-- Upload a ready G-code file → approval in the app (with bed-clear check) → print on the Ender 3 → progress → done notification.
-- **Exit criteria:** a 20 mm cube prints from the phone while away from the PC; pulling the network mid-print does not stop the print; an expired start is rejected.
+- Ask the Assistant to print a ready G-code file → approval card (with bed-clear check) → print on the Ender 3 → progress card → done notification.
+- **Exit criteria:** a 20 mm cube prints from the phone while away from the PC; pulling the network mid-print does not stop the print; an expired start is rejected; the Assistant cannot approve, change a safety setting or see a secret.
+
+Auto-approve (ADR-0023) is designed now and built in M2, with its bridge opt-in; until then every printer is `always_ask`.
 
 ## M2 — Wi-Fi printers + multi-printer
 - `moonraker` and `octoprint` drivers, network discovery.
 - Fleet dashboard, per-printer settings, layered configuration resolver.
 - Queue + routing ("best available printer").
 
-## M3 — Hosted MCP server
+## M3 — Hosted MCP server (second adapter over the tool layer)
 - OAuth connector flow, scopes, printer allow-list, activity log, kill switch.
 - Tools: status, upload model, slice (cloud OrcaSlicer), queue, request print, control.
 - Test from Claude Code, then Claude connector; ChatGPT where available.
