@@ -75,10 +75,12 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 - **Events** (bridge → cloud) are at-least-once with IDs; the cloud deduplicates.
 
 ## Connection lifecycle
-- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state). The cloud replaces its shadow copy (ADR-0004).
-- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
-- Reconnect with exponential backoff (1 s → 60 s, jittered).
-- Telemetry while disconnected is buffered (bounded) and flushed on reconnect; only the latest state per printer is kept if the buffer fills.
+- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The cloud replaces its shadow copy (ADR-0004).
+- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
+- Clock offset = `server_time` − the midpoint of the `ping`'s send and the `pong`'s arrival on the bridge's clock, in whole seconds. The bridge anchors it to its monotonic clock, so a change of the PC clock after the measurement shows at once. It stays known across reconnects; it is unknown until the first `pong`.
+- Reconnect with exponential backoff (1 s → 60 s, jittered): retry `n` (from 0) waits a random time between `d/2` and `d`, where `d = min(60 s, 2ⁿ s)`, and never less than 1 s. The count resets once a connection has received a `pong`.
+- Commands are never queued: each is handed to the local gate as it arrives, and its ack is sent back. A command not yet read when a connection drops is lost; the cloud never re-sends it.
+- Events, telemetry and acks the bridge cannot send at once (while disconnected) are buffered (bounded) and flushed on reconnect, after the snapshot, oldest first, each with its original `ts`. They are history: one older than the snapshot does not replace the snapshot's state. If the buffer fills, only the latest state per printer is kept: `printer.state`, `printer.telemetry`, `printer.local_settings` and `job.progress` collapse to the newest per printer and type; if it is still full, the oldest `log`, then the oldest message, is dropped.
 
 ## Message types (v0)
 | Direction | Type | Purpose |
