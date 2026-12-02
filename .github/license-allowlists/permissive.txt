@@ -1,0 +1,18 @@
+# Licences allowed anywhere: the bridge and mobile app (distributed) and the
+# cloud. docs/licensing.md "Policy" item 1, ADR-0013. SPDX ids, one per line.
+#
+# Used by: deny.toml [licenses].allow (Rust; `just licenses` fails if the two
+# lists differ), the npm check over apps/mobile and apps/bridge/ui, and the
+# Python check over services/workers. A licence outside this list needs an ADR
+# first (docs/licensing.md, item 6).
+MIT
+Apache-2.0
+BSD-2-Clause
+BSD-3-Clause
+ISC
+Zlib
+MPL-2.0
+Unicode-3.0
+Unicode-DFS-2016
+CC0-1.0
+Unlicense

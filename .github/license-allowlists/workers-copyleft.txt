@@ -1,0 +1,10 @@
+# Python packages in services/workers allowed under GPL or LGPL, by name.
+# docs/licensing.md "Policy" item 2: cloud only, used unmodified. Every other
+# Python package needs a licence in permissive.txt. AGPL is never allowed as a
+# Python dependency, listed here or not (item 3: AGPL tools run only as separate
+# processes). Nothing GPL or LGPL is allowed in apps/ at all.
+#
+# One package per line: <PyPI name>  <licence as published>  <why it is here>.
+# Only the name is read. Add a package only once docs/licensing.md lists it as OK.
+pymeshlab   GPL-3.0   mesh cleanup (docs/licensing.md "Planned dependencies")
+pymeshfix   GPL-3.0   watertight repair (docs/licensing.md "Planned dependencies")

@@ -39,8 +39,17 @@ test-py:
 # Run every test
 test: test-rust test-ts test-py
 
-# Format check, lint and all tests: what CI runs
-check: fmt-check lint test
+# The bridge crates' tests (CI runs these on Windows as well as Linux)
+test-bridge:
+    cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
+
+# Check the crate boundaries of ADR-0018 against `cargo metadata`
+deps:
+    python3 tools/check_boundaries.py --self-test
+    python3 tools/check_boundaries.py
+
+# Format check, lint, all tests and the crate boundaries: what CI runs
+check: fmt-check lint test deps
 
 # Regenerate the protocol exports (JSON Schema, TypeScript, Python)
 schema:
@@ -57,3 +66,42 @@ dev-down:
 # Check that DATABASE_URL (default: the compose database) reaches PostgreSQL 16. Needs psql on PATH
 db-check url=env('DATABASE_URL', 'postgres://refab:refab@localhost:5432/refab'):
     @psql -X -w -q -A -t -v ON_ERROR_STOP=1 -d '{{ url }}' -c "SELECT CASE WHEN current_setting('server_version_num')::int / 10000 = 16 THEN 'db-check ok: ' || version() ELSE ('db-check failed: expected PostgreSQL 16, got ' || version())::int::text END"
+
+# Check every dependency licence against docs/licensing.md (Rust, npm, Python)
+licenses: licenses-selftest licenses-rust licenses-npm licenses-py
+
+alias licences := licenses
+
+# Unit tests of the licence checker
+licenses-selftest:
+    python3 .github/license-allowlists/check_licenses.py --self-test
+
+# Rust: deny.toml equals the allow-list; cargo-deny licences, bans and sources
+licenses-rust:
+    python3 .github/license-allowlists/check_licenses.py deny-sync deny.toml
+    cargo deny --locked check licenses bans sources
+
+# npm: apps/mobile and apps/bridge/ui (distributed), permissive allow-list only
+licenses-npm:
+    pnpm install --frozen-lockfile
+    python3 .github/license-allowlists/check_licenses.py npm -- pnpm --filter @refab/mobile --filter @refab/bridge-ui licenses list --json
+
+# Python: services/workers (cloud); GPL/LGPL only by name in workers-copyleft.txt
+licenses-py:
+    uv sync --locked --all-packages
+    python3 .github/license-allowlists/check_licenses.py python -- uvx --from pip-licenses==5.5.5 pip-licenses --python .venv/bin/python --format=json --from=all
+
+# Rebuild the architecture page (docs/architecture/page/RefabArchitecture.html)
+page:
+    cd docs/architecture/page && python3 build.py
+
+# Build the architecture page and check the committed page equals the build
+page-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    cd docs/architecture/page
+    python3 build.py "$out"
+    cmp "$out" RefabArchitecture.html
+    echo "page-check ok: RefabArchitecture.html equals the build"
