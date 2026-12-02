@@ -1,0 +1,14 @@
+[package]
+name = "refab-driver-marlin-usb"
+description = "Marlin over USB serial printer driver, with its simulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+refab-driver.workspace = true

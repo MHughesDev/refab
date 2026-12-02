@@ -1,0 +1,41 @@
+# Cargo workspace for every Rust crate (ADR-0017). Crate names, paths and the
+# dependencies allowed between them follow ADR-0018 exactly.
+[workspace]
+resolver = "3"
+members = [
+    # Shared packages
+    "packages/protocol",
+    "packages/config-schema",
+    # Cloud
+    "services/api",
+    "services/api/crates/policy",
+    # Bridge
+    "apps/bridge/crates/gate",
+    "apps/bridge/crates/driver",
+    "apps/bridge/crates/drivers/marlin_usb",
+    "apps/bridge/crates/link",
+    "apps/bridge/crates/core",
+    # "apps/bridge/src-tauri" (refab-bridge, the Tauri tray app) is added by M1-06.
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+# Our crates. Each crate's manifest names only the edges ADR-0018 allows.
+refab-protocol = { path = "packages/protocol" }
+refab-config = { path = "packages/config-schema" }
+refab-policy = { path = "services/api/crates/policy" }
+refab-gate = { path = "apps/bridge/crates/gate" }
+refab-driver = { path = "apps/bridge/crates/driver" }
+refab-driver-marlin-usb = { path = "apps/bridge/crates/drivers/marlin_usb" }
+refab-link = { path = "apps/bridge/crates/link" }
+
+[workspace.lints.rust]
+# Denied everywhere by default. A crate that needs unsafe later opts out
+# explicitly in its own manifest (and says why).
+unsafe_code = "deny"

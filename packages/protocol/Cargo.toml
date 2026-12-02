@@ -1,0 +1,13 @@
+[package]
+name = "refab-protocol"
+description = "Wire types, envelope, approval-token claims, canonical encoding, sign and verify; schema export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

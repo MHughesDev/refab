@@ -1,0 +1,20 @@
+[package]
+name = "refab-api"
+description = "The Refab cloud binary: API, MCP server, Device Hub"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "refab-api"
+path = "src/main.rs"
+
+[dependencies]
+refab-protocol.workspace = true
+refab-config.workspace = true
+refab-policy.workspace = true

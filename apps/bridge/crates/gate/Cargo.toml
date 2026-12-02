@@ -1,0 +1,15 @@
+[package]
+name = "refab-gate"
+description = "Layer-2 bridge gate rules and the G-code scanner; pure, no I/O, no clock reads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+refab-protocol.workspace = true
+refab-config.workspace = true

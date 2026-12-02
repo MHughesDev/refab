@@ -1,0 +1,17 @@
+[package]
+name = "refab-bridge-core"
+description = "Bridge printer manager, job runner and cache, local settings, secret store, keep-awake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+refab-gate.workspace = true
+refab-driver.workspace = true
+refab-driver-marlin-usb.workspace = true
+refab-link.workspace = true
