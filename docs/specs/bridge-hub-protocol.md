@@ -1,16 +1,16 @@
 # Bridge ↔ Device Hub protocol (draft v0)
 
-Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` (ADR-0002). JSON messages. Message types are defined in Rust in `packages/protocol` and exported as JSON Schema and TypeScript (ADR-0014).
+The **hub** is the Device Hub inside the server (`refab-api`) on the same PC. The tray app starts the server as a child process and hosts the bridge core (ADR-0028). Transport: a single **outbound WebSocket** from the bridge to the server on the loopback address, `ws://127.0.0.1:<port>/hub` (ADR-0002). The bridge never listens and never connects anywhere else for this protocol. JSON messages. Message types are defined in Rust in `packages/protocol` and exported as JSON Schema and TypeScript (ADR-0014).
 
 ## Authentication and pairing
-1. User taps "Add a PC" in the app → API issues a **pairing code** (8 characters, valid 10 minutes).
-2. User enters the code in the bridge. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the cloud's **approval-token public key set** (ADR-0015), which it pins. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
-3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`.
-4. Revoking the device in the app closes the session and invalidates the credential.
-5. In local server mode (ADR-0027) the hub is the server the bridge supervises on the same PC. Pairing and every message are the same, over a loopback address (`127.0.0.1`), and the bridge pins that server's token keys. Plain `ws://` and `http://` are allowed only to a loopback address.
+1. The tray asks the server it supervises for a **pairing code** (8 characters, valid 10 minutes) over its supervision channel (the child process's pipes) and hands it to the bridge core. Nobody types it. The tray also reads the server's **approval-token public key set** over that channel.
+2. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the server's approval-token public key set (ADR-0015). It pins that key set only if it equals the one the tray read from the server; otherwise it stores nothing. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
+3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`. `account_id` is a fixed ID for this install: there are no accounts, but the field and its encoding are kept.
+4. Removing the bridge's pairing in the tray closes the session and invalidates the credential.
+5. Every request and the WebSocket go to a loopback address (`127.0.0.1`). Plain `ws://` and `http://` are allowed only to a loopback address. The hub's endpoints (`/devices/…`, `/hub`) are served only on 127.0.0.1, never on the local-network listener the phones use.
 
 ### Requests
-Every request is made by the bridge (outbound only), to the API base URL `https://<api>`, with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address (tests and local development).
+Every request is made by the bridge (outbound only), to the server's base URL on the loopback address, `http://127.0.0.1:<port>` (the port the tray got from the server it started), with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address.
 
 | Step | Request | Answer (`200`) |
 |---|---|---|
@@ -21,11 +21,11 @@ Every request is made by the bridge (outbound only), to the API base URL `https:
 
 | Field | Type | Rule |
 |---|---|---|
-| `code` | secret string | The pairing code: 8 Crockford base-32 characters (`0`–`9`, `A`–`Z` without `I`, `L`, `O`, `U`), upper case. Valid 10 minutes, single use. The bridge upper-cases what the user typed and drops spaces and hyphens before sending. Redacted in every log. |
+| `code` | secret string | The pairing code: 8 Crockford base-32 characters (`0`–`9`, `A`–`Z` without `I`, `L`, `O`, `U`), upper case. Valid 10 minutes, single use. The tray hands it to the bridge; the bridge still upper-cases it and drops spaces and hyphens before sending. Redacted in every log. |
 | `public_key` | string | The device's Ed25519 public key, 64 lower-case hex characters. |
-| `name` | string, optional | The PC's name as shown in the app, 1–64 characters. |
+| `name` | string, optional | The PC's name as shown in the app and the tray, 1–64 characters. |
 | `device_id` | entity ID `dev_…` | The paired device. |
-| `token_keys` | key set | The approval-token key set ("Approval token", "Key set"). The bridge pins it with its device key and device ID. It refuses an empty set, a duplicate `kid` or an invalid key, and then stores nothing. |
+| `token_keys` | key set | The approval-token key set ("Approval token", "Key set"). The bridge pins it with its device key and device ID. It refuses an empty set, a duplicate `kid`, an invalid key, or a set that differs from the one the tray read from the server, and then stores nothing. |
 | `challenge` | string | 32 random bytes as 64 lower-case hex characters. Single use, valid 60 s, bound to the `device_id` that asked for it. |
 | `signature` | string | Ed25519 signature, 128 lower-case hex characters, over `str("refab.device_auth.v0") ‖ str(device_id) ‖ str(challenge)` (`str` as in "Canonical encoding"). The hub verifies it strictly against the paired public key. |
 | `session_token` | secret string | Single use, valid 60 s, good for one WebSocket upgrade. The hub binds that connection to the device's `account_id` and `device_id`. Redacted in every log. |
@@ -35,9 +35,9 @@ A refused request is answered `4xx` with `{error, message?}`. An upgrade with a 
 | `error` | When | The bridge |
 |---|---|---|
 | `malformed` | The body did not parse | Pairing fails; a connect is retried with backoff |
-| `invalid_code` | The pairing code is unknown, expired or used (not told apart) | Asks the user for a new code |
+| `invalid_code` | The pairing code is unknown, expired or used (not told apart) | Asks the tray for a new code |
 | `rate_limited` | Too many attempts | Pairing fails; a connect is retried with backoff |
-| `revoked` | The device is unknown or was revoked | Stops reconnecting and asks the user to pair again |
+| `revoked` | The device is unknown or was revoked | Stops reconnecting and asks the person at the PC to pair again in the tray |
 | `challenge_invalid` | The challenge is unknown, expired, used or for another device | Retries with backoff and a new challenge |
 | `bad_signature` | The signature does not verify | Retries with backoff and a new challenge |
 
@@ -60,62 +60,64 @@ A refused request is answered `4xx` with `{error, message?}`. An upgrade with a 
 | `type` | string | One of the types in "Message types (v0)". An unknown type fails to parse. |
 | `id` | message ID | Unique per message. Commands use the prefix `cmd`, `pong` uses `hub`, bridge messages use `evt`. |
 | `ts` | timestamp | When the sender created the message. |
-| `expires_at` | timestamp | **Required on every command** (every C → B type except `pong`). Not sent on other messages; ignored if present. |
+| `expires_at` | timestamp | **Required on every command** (every S → B type except `pong`). Not sent on other messages; ignored if present. |
 | `printer_id` | printer ID | **Required** on printer-scoped types, **absent** on device-scoped types, optional on `ack`, `result` and `log` (the "Scope" column in "Payloads (v0)"). A message that breaks this fails to parse (`pong` has no `printer_id`; one sent there is ignored as an unknown field). |
 | `payload` | object | Always present; `{}` when the type has no fields. |
 
 Unknown fields are ignored everywhere (see Versioning). Unknown values of an enumerated field fail to parse, as does a missing required field. A command that fails to parse is acked `rejected` with reason `malformed` when its `id` can still be read.
 
 ## Delivery rules (ADR-0003)
-- **Commands** (cloud → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
+- **Commands** (server → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
   1. rejects if expired → `ack {status: "expired"}`, or if its lifetime exceeds the bound → `ack {status: "rejected", reason: "lifetime_too_long"}`;
-  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge acks `duplicate` for every command with `ts` before its own start time, and for any command it cannot record, except stop-direction commands that have not expired (safety policy, gate rule 2). The cloud treats a `duplicate` ack as "not run": the command is never re-sent, and a job that still needs it gets a fresh command after the policy is re-checked;
+  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge acks `duplicate` for every command with `ts` before its own start time, and for any command it cannot record, except stop-direction commands that have not expired (safety policy, gate rule 2). The server treats a `duplicate` ack as "not run": the command is never re-sent, and a job that still needs it gets a fresh command after the policy is re-checked;
   3. runs the local safety gate (`docs/specs/safety-policy.md`) → `ack {status: "rejected", reason}` on failure;
   4. otherwise executes → `ack {status: "accepted"}`, then `result {status: "ok" | "error"}`.
-- The cloud **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
-- **Events** (bridge → cloud) are at-least-once with IDs; the cloud deduplicates.
+- The server **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
+- **Events** (bridge → server) are at-least-once with IDs; the server deduplicates.
 
 ## Connection lifecycle
-- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The cloud replaces its shadow copy (ADR-0004).
-- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016).
+- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The server replaces its shadow copy (ADR-0004).
+- Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016). The server runs on the same PC, so the offset is normally 0, but the rule is unchanged.
 - Clock offset = `server_time` − the midpoint of the `ping`'s send and the `pong`'s arrival on the bridge's clock, in whole seconds. The bridge anchors it to its monotonic clock, so a change of the PC clock after the measurement shows at once. It stays known across reconnects; it is unknown until the first `pong`.
 - Reconnect with exponential backoff (1 s → 60 s, jittered): retry `n` (from 0) waits a random time between `d/2` and `d`, where `d = min(60 s, 2ⁿ s)`, and never less than 1 s. The count resets once a connection has received a `pong`.
-- Commands are never queued: each is handed to the local gate as it arrives, and its ack is sent back. A command not yet read when a connection drops is lost; the cloud never re-sends it.
+- Commands are never queued: each is handed to the local gate as it arrives, and its ack is sent back. A command not yet read when a connection drops is lost; the server never re-sends it.
 - Events, telemetry and acks the bridge cannot send at once (while disconnected) are buffered (bounded) and flushed on reconnect, after the snapshot, oldest first, each with its original `ts`. They are history: one older than the snapshot does not replace the snapshot's state. If the buffer fills, only the latest state per printer is kept: `printer.state`, `printer.telemetry`, `printer.local_settings` and `job.progress` collapse to the newest per printer and type; if it is still full, the oldest `log`, then the oldest message, is dropped.
 
 ## Message types (v0)
+**B** is the bridge and **S** is the server (the hub).
+
 | Direction | Type | Purpose |
 |---|---|---|
-| B → C | `hello` | Versions, capabilities |
-| B → C | `state.snapshot` | Full state of all printers |
-| B → C | `printer.state` | State change (idle/printing/paused/error/offline) |
-| B → C | `printer.telemetry` | Temperatures, progress, layer, ETA (rate-limited, ~1/s while printing) |
-| B → C | `printer.discovered` | New printer found on USB or the network |
-| B → C | `printer.local_settings` | Read-only report of `local`-owned settings, e.g. `allow_auto_approve` per printer (also part of `state.snapshot`) |
-| B → C | `job.progress` / `job.finished` / `job.failed` | Job events |
-| B → C | `camera.snapshot` | JPEG reference (uploaded to a presigned URL) |
-| B → C | `ack` / `result` | Command responses |
-| B → C | `log` | Diagnostics (opt-in level) |
-| C → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers. A printer access code typed in the app is relayed once inside `printer.add` and stored only on the bridge (DPAPI). The cloud never stores or logs it. Codes can also be typed into the bridge tray UI directly. |
-| C → B | `job.prepare` | Download G-code (presigned URL + sha256) into the local cache |
-| C → B | `job.start` | Start a prepared job. Payload carries the approval token (ADR-0015, safety policy) |
-| C → B | `job.pause` / `job.resume` / `job.cancel` | Job control. `job.resume` after a fault pause carries a human approval token (safety policy, gate rule 8) |
-| C → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
-| C → B | `printer.set_temperature` / `printer.home` / `printer.move` | Manual control (scope-gated) |
-| C → B | `printer.gcode` | Raw G-code (off by default) |
-| C → B | `camera.request_snapshot` / `camera.stream_start` | Camera |
-| C → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
-| C → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool) |
-| C → B | `bridge.update_available` | Prompt an update (never applied mid-print) |
+| B → S | `hello` | Versions, capabilities |
+| B → S | `state.snapshot` | Full state of all printers |
+| B → S | `printer.state` | State change (idle/printing/paused/error/offline) |
+| B → S | `printer.telemetry` | Temperatures, progress, layer, ETA (rate-limited, ~1/s while printing) |
+| B → S | `printer.discovered` | New printer found on USB or the network |
+| B → S | `printer.local_settings` | Read-only report of `local`-owned settings, e.g. `allow_auto_approve` per printer (also part of `state.snapshot`) |
+| B → S | `job.progress` / `job.finished` / `job.failed` | Job events |
+| B → S | `camera.snapshot` | JPEG reference (uploaded to a one-time URL on the server) |
+| B → S | `ack` / `result` | Command responses |
+| B → S | `log` | Diagnostics (opt-in level) |
+| S → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers. A printer access code typed in the app is relayed once inside `printer.add` and stored only by the bridge (DPAPI). The server never stores or logs it. Codes can also be typed into the tray directly. |
+| S → B | `job.prepare` | Read the G-code from the server over 127.0.0.1 (one-time URL + sha256) into the local cache |
+| S → B | `job.start` | Start a prepared job. Payload carries the approval token (ADR-0015, safety policy) |
+| S → B | `job.pause` / `job.resume` / `job.cancel` | Job control. `job.resume` after a fault pause carries a human approval token (safety policy, gate rule 8) |
+| S → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
+| S → B | `printer.set_temperature` / `printer.home` / `printer.move` | Manual control (scope-gated) |
+| S → B | `printer.gcode` | Raw G-code (off by default) |
+| S → B | `camera.request_snapshot` / `camera.stream_start` | Camera |
+| S → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
+| S → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool) |
+| S → B | `bridge.update_available` | Prompt an update of the install (never applied mid-print) |
 
 ## Common types
 | Type | JSON | Rule |
 |---|---|---|
 | timestamp | string `YYYY-MM-DDTHH:MM:SSZ` | UTC, whole seconds, years 1970–9999. No other form (offsets, fractions, lower-case `t`/`z`) is accepted. |
 | message ID | string `<prefix>_<ULID>` | `prefix` is three lower-case letters; the ULID is 26 Crockford base-32 characters, upper case, first character `0`–`7`. |
-| entity ID | string `<prefix>_<ULID>` | Fixed prefix per kind: `acc` account, `usr` user, `dev` device (bridge), `prn` printer, `job` print job, `tok` approval token, `agt` agent grant. A wrong prefix fails to parse. |
+| entity ID | string `<prefix>_<ULID>` | Fixed prefix per kind: `acc` the install (one fixed ID; there are no accounts), `usr` a person (the tray, or one paired phone), `dev` device (bridge), `prn` printer, `job` print job, `tok` approval token, `agt` agent grant. A wrong prefix fails to parse. |
 | sha256 | string | 64 lower-case hex characters. |
-| secret | string | Travels in clear inside the TLS connection, but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and presigned URLs. |
+| secret | string | Travels in clear inside the connection (127.0.0.1 for the bridge, so it never leaves the PC), but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and one-time file URLs. |
 | °C | number | Degrees Celsius. |
 | heater | string | `nozzle`, `bed` or `chamber`, with an integer `index` (default `0`, omitted when `0`) for printers with several nozzles. |
 
@@ -125,7 +127,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 ## Payloads (v0)
 Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`printer_id` absent), **E** = either. "?" marks an optional field (omitted when absent).
 
-### Bridge → cloud
+### Bridge → server
 | Type | Scope | Payload |
 |---|---|---|
 | `hello` | D | `bridge_version` string · `os` string · `capabilities` [string] (e.g. `usb`, `network`, `camera`) |
@@ -145,14 +147,14 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 
 **Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep), or `panel` (paused on the printer itself, from its screen or button; treated like a fault because someone may be working at the printer). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
 
-### Cloud → bridge
+### Server → bridge
 | Type | Scope | Payload |
 |---|---|---|
 | `pong` | D | `server_time` timestamp · `ping_id` (the `ping` it answers). Not a command: no `expires_at`, no ack. |
 | `printer.add` | P | `name` string · `driver` string (`[a-z0-9_]{1,32}`, e.g. `marlin_usb`) · `connection` · `access_code`? secret · `discovery_key`? string. `connection` is tagged by `kind`: `usb` with `port` string and `baud`? integer, or `network` with `host` string and `port`? integer. The access code travels only here, once; the bridge stores it with DPAPI |
 | `printer.update` | P | `name`? · `connection`? |
 | `printer.remove` | P | `{}` |
-| `job.prepare` | P | `job_id` · `gcode_url` secret (presigned HTTPS URL) · `gcode_sha256` sha256 · `size_bytes` integer |
+| `job.prepare` | P | `job_id` · `gcode_url` secret (one-time URL on the server's loopback address) · `gcode_sha256` sha256 · `size_bytes` integer |
 | `job.start` | P | `job_id` · `token` approval token |
 | `job.pause` | P | `job_id` |
 | `job.resume` | P | `job_id` · `token`? approval token (required by the gate after a fault pause) |
@@ -162,14 +164,14 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `printer.home` | P | `axes` [`x` \| `y` \| `z`], at least one |
 | `printer.move` | P | relative move: `x_mm`? · `y_mm`? · `z_mm`? · `feedrate_mm_min`? |
 | `printer.gcode` | P | `line` string: one line, no CR or LF (a line break fails to parse) |
-| `camera.request_snapshot` | P | `upload_url` secret (presigned HTTPS URL for the JPEG) |
-| `camera.stream_start` | P | `ingest_url` secret · `max_duration_s` integer |
+| `camera.request_snapshot` | P | `upload_url` secret (one-time URL on the server's loopback address for the JPEG) |
+| `camera.stream_start` | P | `ingest_url` secret (on the server's loopback address) · `max_duration_s` integer |
 | `config.sync` | D | `config_version` integer · `bridge` object · `printers` [`{printer_id, settings` object`}`]. The settings objects are defined by `refab-config` (configuration spec). Fields owned `local` (`allow_auto_approve`) are removed, at any depth, when this payload is built and when it is parsed, so they are never sent and never read |
 | `discovery.scan` | D | `{}` |
 | `bridge.update_available` | D | `version` string · `channel` `stable` \| `beta` · `notes_url`? string |
 
 ## Ack reasons
-`reason` on `ack {status: "rejected"}`. Each reason is either **retryable** (the cloud may send the job again later as a new command with a new ID, expiry and token, after re-checking the policy) or **final** (the job fails and the agent and the user are told). `refab-protocol` exposes this split as a method on the reason.
+`reason` on `ack {status: "rejected"}`. Each reason is either **retryable** (the server may send the job again later as a new command with a new ID, expiry and token, after re-checking the policy) or **final** (the job fails and the agent and the user are told). `refab-protocol` exposes this split as a method on the reason.
 
 | Reason | Kind | When |
 |---|---|---|
@@ -179,13 +181,13 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `lifetime_too_long` | final | Gate rule 1: `expires_at − ts` over 600 s |
 | `not_allowed` | final | Gate rule 5: type not in the printer's allowed remote actions, raw G-code off, or unknown printer |
 | `token_invalid` | final | Gate rules 6–8: missing, unsigned, mismatched, expired or reused token, missing bed-clear, or a `standing` token where a `human` one is needed |
-| `auto_approve_not_allowed_locally` | final | Gate rule 7: `standing` token without the local opt-in or with the cloud mode off |
+| `auto_approve_not_allowed_locally` | final | Gate rule 7: `standing` token without the local opt-in or with the server's mode off |
 | `over_cap` | final | Gate rule 9: temperature over a cap |
 | `gcode_scan` | final | Gate rule 10: file hash or content fails the scan |
 | `malformed` | final | The command did not parse |
 
 ## Approval token
-Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Cloud policy (layer 1)"). It is minted only by the cloud, signed with Ed25519, and verified by the bridge against a key pinned at pairing.
+Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Server policy (layer 1)"). It is minted only by the server on the PC, signed with Ed25519, and verified by the bridge against a key pinned at pairing.
 
 **Wire form:** `{"claims": {…}, "kid": "<key id>", "sig": "<128 lower-case hex>"}`. `kid` matches `[A-Za-z0-9._-]{1,64}` and names the signing key; `sig` is the 64-byte Ed25519 signature over the canonical encoding of `claims`.
 
@@ -193,12 +195,12 @@ Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Cloud policy (la
 | Claim | Type |
 |---|---|
 | `token_id` | entity ID `tok_…` |
-| `account_id` | entity ID `acc_…` |
+| `account_id` | entity ID `acc_…`: the fixed install ID |
 | `device_id` | entity ID `dev_…` |
 | `printer_id` | entity ID `prn_…` |
 | `job_id` | entity ID `job_…` |
 | `gcode_sha256` | sha256 |
-| `approval` | tagged by `kind`: `human` with `by_user` (`usr_…`) and `at` timestamp; or `standing` with `ack_by_user` (`usr_…`), `ack_at` timestamp and `limits` |
+| `approval` | tagged by `kind`: `human` with `by_user` (`usr_…`, the person who approved) and `at` timestamp; or `standing` with `ack_by_user` (`usr_…`), `ack_at` timestamp and `limits` |
 | `limits` (in `standing`) | `agent_id` (`agt_…`, the auto-approved agent) · `materials` [string] · `max_nozzle_c` integer · `max_bed_c` integer · `max_duration_s` integer. Allowed hours are checked when the token is minted and are not carried |
 | `bed_clear` | optional, tagged by `kind`: `confirmed` (a person's per-print confirmation) with `by_user` and `at`; or `standing_ack` (the standing acknowledgment) with `by_user` and `at`. Absent when the printer does not require bed-clear |
 | `issued_at` | timestamp |
