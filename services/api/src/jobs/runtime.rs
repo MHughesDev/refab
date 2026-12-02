@@ -354,7 +354,7 @@ impl Runtime {
     async fn decide_start(&self, ctx: &PrinterCtx, job: &JobRow) -> Result<Decision, ServiceError> {
         let actor = facts::requester(&self.app, job).await?;
         let mut tx = self.app.db.read().await?;
-        let install = facts::install_facts(&mut tx).await?;
+        let install = facts::install_facts(&mut tx, self.app.clock.now()).await?;
         tx.rollback().await?;
         let action = Action::Start(refab_policy::StartRequest {
             job: job_facts(job),

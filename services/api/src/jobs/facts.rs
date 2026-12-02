@@ -10,7 +10,7 @@ use refab_config::{
 };
 use refab_policy::{Actor, InstallFacts, Via};
 use refab_protocol::events::PrinterState;
-use refab_protocol::{DeviceId, PrinterId, UserId};
+use refab_protocol::{DeviceId, PrinterId, Timestamp, UserId};
 use serde_json::{Map, Value};
 
 use crate::db::Tx;
@@ -143,35 +143,25 @@ pub(crate) async fn printer_ctx(
     }))
 }
 
-/// The UTC offset of an IANA time zone, where it can be known without a
-/// time-zone database: `UTC`, `Etc/UTC`, `GMT` and `Etc/GMT±N`. Anything
-/// else is unknown: the policy then refuses starts inside a schedule or
-/// quiet hours, and allowed hours cannot hold (the safe direction).
-pub(crate) fn utc_offset_s(tz: Option<&str>) -> Option<i32> {
-    let tz = tz?;
-    match tz {
-        "UTC" | "Etc/UTC" | "Etc/UCT" | "GMT" | "Etc/GMT" | "Etc/Universal" | "Etc/Zulu" => {
-            return Some(0);
-        }
-        _ => {}
-    }
-    // POSIX style: Etc/GMT+5 is five hours *behind* UTC.
-    let rest = tz.strip_prefix("Etc/GMT")?;
-    let (sign, hours) = match rest.split_at_checked(1)? {
-        ("+", h) => (-1, h),
-        ("-", h) => (1, h),
-        _ => return None,
-    };
-    let hours: i32 = hours.parse().ok().filter(|h| (0..=14).contains(h))?;
-    Some(sign * hours * 3600)
+/// The UTC offset of an IANA time zone at `now` (daylight saving included),
+/// from the bundled time-zone database. An unknown or missing name is
+/// `None`: the policy then refuses starts inside a schedule or quiet hours,
+/// and allowed hours cannot hold (the safe direction).
+pub(crate) fn utc_offset_s(tz: Option<&str>, now: Timestamp) -> Option<i32> {
+    let tz = jiff::tz::TimeZone::get(tz?).ok()?;
+    let at = jiff::Timestamp::from_second(now.unix_seconds()).ok()?;
+    Some(tz.to_offset(at).seconds())
 }
 
 /// The install facts at `now`.
-pub(crate) async fn install_facts(tx: &mut Tx) -> Result<InstallFacts, ServiceError> {
+pub(crate) async fn install_facts(
+    tx: &mut Tx,
+    now: Timestamp,
+) -> Result<InstallFacts, ServiceError> {
     let settings = install_settings(tx).await?;
     Ok(InstallFacts {
         kill_switch: crate::kill_switch::engaged(tx).await?,
-        utc_offset_s: utc_offset_s(settings.time_zone.as_deref()),
+        utc_offset_s: utc_offset_s(settings.time_zone.as_deref(), now),
     })
 }
 
@@ -287,12 +277,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn utc_offsets_known_without_a_database() {
-        assert_eq!(utc_offset_s(Some("UTC")), Some(0));
-        assert_eq!(utc_offset_s(Some("Etc/GMT+5")), Some(-5 * 3600));
-        assert_eq!(utc_offset_s(Some("Etc/GMT-2")), Some(2 * 3600));
-        assert_eq!(utc_offset_s(Some("Europe/Berlin")), None);
-        assert_eq!(utc_offset_s(Some("Etc/GMT+99")), None);
-        assert_eq!(utc_offset_s(None), None);
+    fn utc_offsets_from_the_bundled_database() {
+        let winter: Timestamp = "2026-01-15T12:00:00Z".parse().unwrap();
+        let summer: Timestamp = "2026-07-15T12:00:00Z".parse().unwrap();
+        assert_eq!(utc_offset_s(Some("UTC"), winter), Some(0));
+        assert_eq!(utc_offset_s(Some("Etc/GMT+5"), winter), Some(-5 * 3600));
+        assert_eq!(utc_offset_s(Some("Etc/GMT-2"), winter), Some(2 * 3600));
+        // Daylight saving follows the date asked about.
+        assert_eq!(utc_offset_s(Some("Europe/Berlin"), winter), Some(3600));
+        assert_eq!(utc_offset_s(Some("Europe/Berlin"), summer), Some(2 * 3600));
+        assert_eq!(
+            utc_offset_s(Some("America/New_York"), winter),
+            Some(-5 * 3600)
+        );
+        assert_eq!(
+            utc_offset_s(Some("America/New_York"), summer),
+            Some(-4 * 3600)
+        );
+        assert_eq!(utc_offset_s(Some("Asia/Kolkata"), summer), Some(19800));
+        // Unknown names stay unknown (the safe direction).
+        assert_eq!(utc_offset_s(Some("Mars/Olympus_Mons"), winter), None);
+        assert_eq!(utc_offset_s(Some("Etc/GMT+99"), winter), None);
+        assert_eq!(utc_offset_s(Some(""), winter), None);
+        assert_eq!(utc_offset_s(None, winter), None);
     }
 }

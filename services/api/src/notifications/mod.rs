@@ -296,7 +296,10 @@ async fn windows_allowed(
     };
     let facts = refab_policy::InstallFacts {
         kill_switch: false,
-        utc_offset_s: crate::jobs::facts::utc_offset_s(install.time_zone.as_deref()),
+        utc_offset_s: crate::jobs::facts::utc_offset_s(
+            install.time_zone.as_deref(),
+            app.clock.now(),
+        ),
     };
     let Some(local) = facts.local_time(app.clock.now()) else {
         return Ok(true);

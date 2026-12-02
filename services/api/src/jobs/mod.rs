@@ -226,7 +226,7 @@ pub(crate) async fn decide(
     action: &Action,
 ) -> Result<refab_policy::Decision, ServiceError> {
     let mut tx = app.db.read().await?;
-    let install = facts::install_facts(&mut tx).await?;
+    let install = facts::install_facts(&mut tx, app.clock.now()).await?;
     tx.rollback().await?;
     let printer = match (ctx, printer) {
         (Some(c), _) => PrinterRef::OnInstall(PrinterFacts {
