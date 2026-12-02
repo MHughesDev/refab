@@ -39,6 +39,10 @@ test-py:
 # Run every test
 test: test-rust test-ts test-py
 
+# The bridge crates' tests (CI runs these on Windows as well as Linux)
+test-bridge:
+    cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
+
 # Check the crate boundaries of ADR-0018 against `cargo metadata`
 deps:
     python3 tools/check_boundaries.py --self-test

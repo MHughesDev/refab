@@ -1,0 +1,186 @@
+# Refab CI (M0-02). Every job runs `just` recipes, so each one can be run
+# locally with the same command (ADR-0017). Toolchains come from the repo's own
+# pins: rust-toolchain.toml, package.json "packageManager", .nvmrc,
+# .python-version. Third-party actions are pinned to a full commit SHA.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Developer tools, never shipped. Versions pinned; licences in docs/licensing.md item 6.
+  JUST_VERSION: "1.59.0"        # rust-just on PyPI, CC0-1.0
+  UV_VERSION: "0.11.32"         # MIT OR Apache-2.0
+  CARGO_DENY_VERSION: "0.22.2"  # MIT OR Apache-2.0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests, crate boundaries)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just lint
+      - run: just test-rust
+      - run: just deps
+
+  bridge-windows:
+    name: Bridge crates on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-bridge
+
+  typescript:
+    name: TypeScript (apps/mobile, apps/bridge/ui, packages/protocol/ts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-ts
+
+  python:
+    name: Python (services/workers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-py
+
+  licenses:
+    name: Licences (cargo-deny, npm, pip-licenses)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-deny
+        run: |
+          if ! cargo deny --version 2>/dev/null | grep -qx "cargo-deny ${CARGO_DENY_VERSION}"; then
+            cargo install cargo-deny --locked --version "${CARGO_DENY_VERSION}"
+          fi
+          cargo deny --version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just licenses
+
+  drift:
+    name: Protocol schema drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just schema
+      - name: Generated files match the committed ones
+        run: |
+          git add --intent-to-add .
+          git diff --exit-code
+
+  page:
+    name: Architecture page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just page-check
