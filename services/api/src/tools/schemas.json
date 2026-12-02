@@ -239,6 +239,102 @@
         "additionalProperties": false
       }
     },
+    "pause_job": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["job_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"}
+        },
+        "required": ["job"],
+        "additionalProperties": false
+      }
+    },
+    "resume_job": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["job_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"}
+        },
+        "required": ["job"],
+        "additionalProperties": false
+      }
+    },
+    "set_temperature": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
+          "heater": {"enum": ["nozzle", "bed"], "description": "The heater; there is no chamber control in v1."},
+          "index": {"type": "integer", "minimum": 0, "maximum": 7, "description": "Which nozzle on a printer with several (default 0)."},
+          "target_c": {"type": "number", "minimum": 0, "description": "Target in °C; 0 turns the heater off. A target above 0 must be within the printer's cap."}
+        },
+        "required": ["printer_id", "heater", "target_c"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "object",
+            "description": "The command sent to the printer's bridge, once.",
+            "properties": {
+              "type": {"const": "printer.set_temperature"},
+              "heater": {"enum": ["nozzle", "bed"]},
+              "index": {"type": "integer", "minimum": 0},
+              "target_c": {"type": "number", "minimum": 0}
+            },
+            "required": ["type", "heater", "index", "target_c"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["sent"],
+        "additionalProperties": false
+      }
+    },
+    "home": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
+          "axes": {"type": "array", "items": {"enum": ["x", "y", "z"]}, "minItems": 1, "maxItems": 3, "description": "Axes to home, each at most once, e.g. [\"x\", \"y\", \"z\"] for all."}
+        },
+        "required": ["printer_id", "axes"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "object",
+            "description": "The command sent to the printer's bridge, once.",
+            "properties": {
+              "type": {"const": "printer.home"},
+              "axes": {"type": "array", "items": {"enum": ["x", "y", "z"]}, "minItems": 1, "maxItems": 3}
+            },
+            "required": ["type", "axes"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["sent"],
+        "additionalProperties": false
+      }
+    },
     "get_settings": {
       "input": {
         "type": "object",

@@ -112,6 +112,15 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/kill-switch", get(kill_switch_status).post(kill_switch))
         .route("/v1/kill-switch/release", post(kill_switch_release))
         .route("/v1/notifications", get(list_notifications))
+        // Manual controls (M1-18, jobs-api spec "Pause" and "Printer
+        // controls"): the person's own buttons. Not human-only actions,
+        // but the routes take a [`Person`]; agents use the tools.
+        .route("/v1/jobs/{job_id}/pause", post(job_pause))
+        .route(
+            "/v1/printers/{printer_id}/temperature",
+            post(printer_temperature),
+        )
+        .route("/v1/printers/{printer_id}/home", post(printer_home))
         .merge(uploads)
         // Phone pairing and agent grant tokens (M1-16).
         .merge(crate::pairing::http::routes())
@@ -712,6 +721,40 @@ async fn job_resume(
     let who = Principal::Person(person);
     let view = jobs::resume(&app, &who, &parse_job(&job)?).await?;
     Ok((StatusCode::ACCEPTED, job_json(&app, view).await?))
+}
+
+async fn job_pause(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let who = Principal::Person(person);
+    let view = jobs::pause(&app, &who, &parse_job(&job)?).await?;
+    Ok((StatusCode::ACCEPTED, job_json(&app, view).await?))
+}
+
+async fn printer_temperature(
+    State(app): State<AppState>,
+    person: Person,
+    Path(printer_id): Path<String>,
+    body: JsonBody<fleet::SetTemperatureRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let printer = parse_printer(&printer_id)?;
+    let Json(req) = body?;
+    let sent = fleet::set_temperature(&app, &Principal::Person(person), &printer, req).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "sent": sent }))))
+}
+
+async fn printer_home(
+    State(app): State<AppState>,
+    person: Person,
+    Path(printer_id): Path<String>,
+    body: JsonBody<fleet::HomeRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let printer = parse_printer(&printer_id)?;
+    let Json(req) = body?;
+    let sent = fleet::home(&app, &Principal::Person(person), &printer, req).await?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "sent": sent }))))
 }
 
 async fn get_approval(

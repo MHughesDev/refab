@@ -72,6 +72,10 @@ pub struct Runtime {
     app: AppState,
     hub: Arc<Hub>,
     runners: Mutex<HashMap<PrinterId, mpsc::UnboundedSender<Msg>>>,
+    /// The `job.pause` last sent for each job, so a repeat while it is still
+    /// open sends nothing more (jobs-api spec, "Pause"). Held across the
+    /// check and the send, so two pauses at once send one command.
+    pauses: tokio::sync::Mutex<HashMap<JobId, MessageId>>,
     me: std::sync::Weak<Runtime>,
 }
 
@@ -171,6 +175,7 @@ impl Runtime {
             app: app.clone(),
             hub: hub.clone(),
             runners: Mutex::new(HashMap::new()),
+            pauses: tokio::sync::Mutex::new(HashMap::new()),
             me: me.clone(),
         });
         rt.recover().await.map_err(|e| e.to_string())?;
@@ -653,6 +658,8 @@ impl Runtime {
             None => None,
         };
         let has_token = token.is_some();
+        // A resume ends whatever pause was asked for before it.
+        self.pauses.lock().await.remove(&job.job_id);
         let body = CommandBody::JobResume(JobResume {
             job_id: job.job_id.clone(),
             token,
@@ -682,6 +689,71 @@ impl Runtime {
         )
         .await?;
         Ok(d.command_id)
+    }
+
+    /// Send `job.pause` for a printing job (stop direction), once: while the
+    /// last `job.pause` sent for this job is still open (not expired, not
+    /// acked as not run, not failed), nothing more is sent and the answer is
+    /// `None`. Otherwise a new command with its own ID and the printer's
+    /// command lifetime, logged as `job.pause_sent` by `by`.
+    pub(crate) async fn send_pause(
+        &self,
+        ctx: &PrinterCtx,
+        job: &JobRow,
+        by: ActorRef,
+    ) -> Result<Option<MessageId>, ServiceError> {
+        let mut pauses = self.pauses.lock().await;
+        if let Some(open) = pauses.get(&job.job_id)
+            && self.command_open(open).await?
+        {
+            return Ok(None);
+        }
+        let body = CommandBody::JobPause(JobRef {
+            job_id: job.job_id.clone(),
+        });
+        let d = self
+            .hub
+            .dispatch(
+                &ctx.device_id,
+                Some(&ctx.printer_id),
+                body,
+                Some(ctx.settings.command_lifetime()),
+            )
+            .await
+            .map_err(|e| match e {
+                DispatchError::NotConnected => ServiceError::Conflict {
+                    code: "bridge_offline",
+                    message: "the bridge is not connected".into(),
+                },
+                other => ServiceError::Unavailable(other.to_string()),
+            })?;
+        pauses.insert(job.job_id.clone(), d.command_id.clone());
+        drop(pauses);
+        activity::record_alone(
+            &self.app.db,
+            Entry::new(by, "job.pause_sent", ActOutcome::Ok)
+                .printer(&ctx.printer_id)
+                .subject(job.job_id.as_str())
+                .detail(json!({"command_id": d.command_id})),
+        )
+        .await?;
+        Ok(Some(d.command_id))
+    }
+
+    /// Is this command still open: sent or accepted, not failed, and not
+    /// expired?
+    async fn command_open(&self, command: &MessageId) -> Result<bool, ServiceError> {
+        let row: Option<(String, Option<String>, i64)> = sqlx::query_as(
+            "SELECT status, result, expires_at FROM hub_commands WHERE command_id = ?",
+        )
+        .bind(command.as_str())
+        .fetch_optional(self.app.db.pool())
+        .await?;
+        Ok(row.is_some_and(|(status, result, expires_at)| {
+            matches!(status.as_str(), "sent" | "accepted")
+                && result.as_deref() != Some("error")
+                && expires_at > self.now()
+        }))
     }
 
     /// Send `job.cancel` (stop direction), once; best effort.
@@ -902,6 +974,8 @@ impl Runtime {
         };
         match (row.state, state) {
             (JobState::Printing, PrinterState::Paused { reason }) => {
+                // Paused: whatever pause was asked for has happened.
+                self.pauses.lock().await.remove(&row.job_id);
                 self.change(
                     &row.job_id,
                     Change::new(Event::Pause, bridge(&ctx)).pause_reason(pause_text(*reason)),

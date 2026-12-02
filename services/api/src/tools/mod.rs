@@ -41,6 +41,7 @@ use std::sync::OnceLock;
 
 use refab_config::{GrantScope, Owner};
 use refab_policy::{Reason, SettingsLink};
+use refab_protocol::commands::Axis;
 use refab_protocol::{AgentId, JobId, PrinterId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -49,6 +50,7 @@ use crate::activity::{self, ActorRef, Entry, Outcome};
 use crate::config::Target;
 use crate::error::ServiceError;
 use crate::files::{FileKind, MAX_BYTES, NewFile};
+use crate::fleet::{HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
 use crate::grants::GrantRecord;
 use crate::jobs::{JobState, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
@@ -155,6 +157,26 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
         "cancel_job",
         GrantScope::Control,
         "Cancel a print job in any active state. Stopping is always allowed; the printer then runs its after-print behaviour.",
+    ),
+    (
+        "pause_job",
+        GrantScope::Control,
+        "Pause a printing job. Pausing is always allowed (the stop direction): one pause command goes to the printer, and the job shows paused once the printer reports it. Poll get_job.",
+    ),
+    (
+        "resume_job",
+        GrantScope::Control,
+        "Resume a job after a plain pause (pause_reason command). After a fault pause (filament runout, a printer error, a pause on the printer itself) only a person can resume it, in the Refab app or the tray: this answers needs_human.",
+    ),
+    (
+        "set_temperature",
+        GrantScope::Control,
+        "Set a nozzle or bed target temperature in °C (0 turns it off) on an idle or paused printer. The printer's safety settings decide: within its temperature caps and only if heating is allowed on it; a refusal says why.",
+    ),
+    (
+        "home",
+        GrantScope::Control,
+        "Home a printer's axes (x, y, z) on an idle or paused printer, if moving is allowed on it; a refusal says why.",
     ),
     (
         "get_settings",
@@ -388,6 +410,23 @@ struct JobInput {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetTemperatureInput {
+    printer_id: PrinterId,
+    heater: ManualHeater,
+    #[serde(default)]
+    index: u8,
+    target_c: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HomeInput {
+    printer_id: PrinterId,
+    axes: Vec<Axis>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum UploadKind {
     Mesh,
@@ -489,6 +528,36 @@ fn job_summary(job: &JobView) -> String {
         }
     }
     s
+}
+
+/// What a manual control sent, in one sentence.
+fn sent_summary(sent: &SentCommand, printer: &PrinterId) -> String {
+    match sent {
+        SentCommand::SetTemperature {
+            heater,
+            index,
+            target_c,
+        } => {
+            let name = match (heater, index) {
+                (ManualHeater::Nozzle, 0) => "nozzle".to_owned(),
+                (ManualHeater::Nozzle, i) => format!("nozzle {i}"),
+                (ManualHeater::Bed, _) => "bed".to_owned(),
+            };
+            if *target_c == 0.0 {
+                format!("Sent to printer {printer}: {name} heater off.")
+            } else {
+                format!("Sent to printer {printer}: {name} target {target_c} °C.")
+            }
+        }
+        SentCommand::Home { axes } => {
+            let names: Vec<String> = axes
+                .iter()
+                .filter_map(|a| serde_json::to_value(a).ok())
+                .filter_map(|v| v.as_str().map(str::to_uppercase))
+                .collect();
+            format!("Sent to printer {printer}: home {}.", names.join(", "))
+        }
+    }
 }
 
 /// `request_print`'s status (mcp-tools spec): what the job's state means for
@@ -654,6 +723,49 @@ async fn run(
             let i: JobInput = parse(input)?;
             let job = b.cancel_job(who, &i.job_id).await.map_err(service_error)?;
             output(json!({ "job": to_json(&job)? }), job_summary(&job))
+        }
+        "pause_job" => {
+            let i: JobInput = parse(input)?;
+            let job = b.pause_job(who, &i.job_id).await.map_err(service_error)?;
+            let mut summary = job_summary(&job);
+            if job.state == JobState::Printing {
+                summary.push_str(" A pause was sent; it shows paused once the printer reports it.");
+            }
+            output(json!({ "job": to_json(&job)? }), summary)
+        }
+        "resume_job" => {
+            let i: JobInput = parse(input)?;
+            let job = b.resume_job(who, &i.job_id).await.map_err(service_error)?;
+            let mut summary = job_summary(&job);
+            summary.push_str(" A resume was sent; it shows printing once the printer reports it.");
+            output(json!({ "job": to_json(&job)? }), summary)
+        }
+        "set_temperature" => {
+            let i: SetTemperatureInput = parse(input)?;
+            let req = SetTemperatureRequest {
+                heater: i.heater,
+                index: i.index,
+                target_c: i.target_c,
+            };
+            let sent = b
+                .set_temperature(who, &i.printer_id, req)
+                .await
+                .map_err(service_error)?;
+            output(
+                json!({ "sent": to_json(&sent)? }),
+                sent_summary(&sent, &i.printer_id),
+            )
+        }
+        "home" => {
+            let i: HomeInput = parse(input)?;
+            let sent = b
+                .home(who, &i.printer_id, HomeRequest { axes: i.axes })
+                .await
+                .map_err(service_error)?;
+            output(
+                json!({ "sent": to_json(&sent)? }),
+                sent_summary(&sent, &i.printer_id),
+            )
         }
         "get_settings" => {
             let i: SettingsInput = parse(input)?;

@@ -15,7 +15,7 @@ use crate::activity::{self, Record};
 use crate::config::{self, SettingsDoc, Target};
 use crate::error::ServiceError;
 use crate::files::{self, NewFile, UploadUrl};
-use crate::fleet::{self, PrinterRecord};
+use crate::fleet::{self, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
 use crate::grants;
 use crate::jobs::{self, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
@@ -72,6 +72,24 @@ pub(crate) trait Backend: Send + Sync {
     ) -> Result<Vec<JobView>, ServiceError>;
     /// `jobs::cancel`.
     async fn cancel_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
+    /// `jobs::pause`.
+    async fn pause_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
+    /// `jobs::resume`.
+    async fn resume_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
+    /// `fleet::set_temperature`.
+    async fn set_temperature(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: SetTemperatureRequest,
+    ) -> Result<SentCommand, ServiceError>;
+    /// `fleet::home`.
+    async fn home(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: HomeRequest,
+    ) -> Result<SentCommand, ServiceError>;
     /// `config::get`.
     async fn get_settings(
         &self,
@@ -145,6 +163,32 @@ impl Backend for AppBackend<'_> {
 
     async fn cancel_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
         jobs::cancel(self.0, who, job).await
+    }
+
+    async fn pause_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        jobs::pause(self.0, who, job).await
+    }
+
+    async fn resume_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        jobs::resume(self.0, who, job).await
+    }
+
+    async fn set_temperature(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: SetTemperatureRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        fleet::set_temperature(self.0, who, printer, req).await
+    }
+
+    async fn home(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: HomeRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        fleet::home(self.0, who, printer, req).await
     }
 
     async fn get_settings(
