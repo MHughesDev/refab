@@ -1,0 +1,17 @@
+[project]
+name = "refab-workers"
+version = "0.0.0"
+description = "Refab Python workers: photogrammetry, mesh cleanup, CAD generation, slicing, renders"
+requires-python = ">=3.13"
+license = "LicenseRef-Proprietary"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest>=8.4"]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
