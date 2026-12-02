@@ -1,0 +1,302 @@
+//! Payloads of the messages the bridge sends to the cloud (B → C).
+//!
+//! Field tables: `docs/specs/bridge-hub-protocol.md`, "Payloads (v0)".
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{DriverName, JobId, MessageId, PrinterId, Sha256Hex};
+use crate::time::Timestamp;
+
+#[cfg(test)]
+use proptest_derive::Arbitrary;
+
+/// `hello`: sent first on every connection.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct Hello {
+    /// Bridge application version.
+    pub bridge_version: String,
+    /// Operating system and version.
+    pub os: String,
+    /// What this bridge can do, e.g. `usb`, `network`, `camera`.
+    pub capabilities: Vec<String>,
+}
+
+/// `ping`: heartbeat, every 20 s. The hub answers with `pong`.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct Ping {}
+
+/// Why a print is paused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    /// Paused by a `job.pause` command.
+    Command,
+    /// Fault: filament runout.
+    Runout,
+    /// Fault: thermal warning.
+    Thermal,
+    /// Fault: printer error.
+    Error,
+    /// Fault: failed-print detection.
+    FailedPrint,
+    /// Fault: a USB print interrupted by a bridge restart or sleep.
+    Interrupted,
+}
+
+impl PauseReason {
+    /// A fault pause: resuming needs a `human` approval token (gate rule 8).
+    pub fn is_fault(self) -> bool {
+        !matches!(self, PauseReason::Command)
+    }
+}
+
+/// Normalized printer state (printer driver interface `PrinterState`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PrinterState {
+    /// Not reachable.
+    Offline,
+    /// Ready for a job.
+    Idle,
+    /// Getting a job ready (upload, heating before the first layer).
+    Preparing,
+    /// Printing.
+    Printing,
+    /// Paused.
+    Paused {
+        /// Why it is paused.
+        reason: PauseReason,
+    },
+    /// Finishing (cool-down, end G-code).
+    Finishing,
+    /// In an error state.
+    Error {
+        /// Driver error code.
+        code: String,
+        /// Human-readable message.
+        message: String,
+    },
+    /// Busy with something else (e.g. homing, cooling).
+    Busy,
+}
+
+/// A heater.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum Heater {
+    /// A hot end; `index` picks which one.
+    Nozzle,
+    /// The heated bed.
+    Bed,
+    /// The heated chamber.
+    Chamber,
+}
+
+pub(crate) fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
+/// One temperature reading.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct TempReading {
+    /// Which heater.
+    pub heater: Heater,
+    /// Heater index for printers with several (default 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub index: u8,
+    /// Measured temperature, °C.
+    pub actual_c: f64,
+    /// Target temperature, °C.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_c: Option<f64>,
+}
+
+/// `printer.telemetry`: temperatures and progress (about once a second while printing).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct Telemetry {
+    /// Current temperatures.
+    pub temps: Vec<TempReading>,
+    /// Job progress, 0 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress_pct: Option<f64>,
+    /// Current layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u32>,
+    /// Estimated seconds remaining.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_s: Option<u32>,
+    /// The running job, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<JobId>,
+}
+
+/// `printer.state`: a state change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct PrinterStateChanged {
+    /// The new state.
+    pub state: PrinterState,
+    /// The job on the printer, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<JobId>,
+}
+
+/// How a printer is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum TransportKind {
+    /// USB serial.
+    Usb,
+    /// The local network.
+    Network,
+}
+
+/// `printer.discovered`: a printer found on USB or the network.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct PrinterDiscovered {
+    /// Stable key for this physical printer on this bridge.
+    pub discovery_key: String,
+    /// USB or network.
+    pub transport: TransportKind,
+    /// The driver that would handle it, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<DriverName>,
+    /// Name the printer reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Model the printer reports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// COM port or host:port.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+/// `printer.local_settings`: the read-only report of `local`-owned settings
+/// (ADR-0023). Set only in the bridge tray; never written by `config.sync`.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct LocalSettings {
+    /// The local "Allow auto-approve" tick for this printer (default off).
+    pub allow_auto_approve: bool,
+}
+
+/// One printer in a `state.snapshot`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct PrinterSnapshot {
+    /// The printer.
+    pub printer_id: PrinterId,
+    /// Its state.
+    pub state: PrinterState,
+    /// Its `local`-owned settings.
+    pub local_settings: LocalSettings,
+    /// The job on it, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<JobId>,
+    /// Latest telemetry, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<Telemetry>,
+}
+
+/// `state.snapshot`: full state of every printer; replaces the cloud's shadow copy.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct StateSnapshot {
+    /// Every printer configured on this bridge.
+    #[cfg_attr(
+        test,
+        proptest(
+            strategy = "proptest::collection::vec(proptest::arbitrary::any::<PrinterSnapshot>(), 0..4)"
+        )
+    )]
+    pub printers: Vec<PrinterSnapshot>,
+}
+
+/// `job.progress`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct JobProgress {
+    /// The job.
+    pub job_id: JobId,
+    /// Progress, 0 to 100.
+    pub progress_pct: f64,
+    /// Current layer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u32>,
+    /// Estimated seconds remaining.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_s: Option<u32>,
+}
+
+/// `job.finished`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct JobFinished {
+    /// The job.
+    pub job_id: JobId,
+}
+
+/// `job.failed`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct JobFailed {
+    /// The job.
+    pub job_id: JobId,
+    /// Machine-readable code.
+    pub code: String,
+    /// Human-readable message.
+    pub message: String,
+}
+
+/// `camera.snapshot`: a JPEG was uploaded to the URL in the request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct CameraSnapshot {
+    /// The `camera.request_snapshot` command this answers.
+    pub command_id: MessageId,
+    /// When the picture was taken.
+    pub taken_at: Timestamp,
+    /// Size of the uploaded JPEG.
+    pub size_bytes: u64,
+    /// SHA-256 of the uploaded JPEG.
+    pub sha256: Sha256Hex,
+}
+
+/// Log level of a `log` message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    /// Debug.
+    Debug,
+    /// Info.
+    Info,
+    /// Warning.
+    Warn,
+    /// Error.
+    Error,
+}
+
+/// `log`: diagnostics, at the level the user opted in to. Never holds a secret.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct Log {
+    /// Level.
+    pub level: LogLevel,
+    /// Message.
+    pub message: String,
+    /// Component that logged it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}

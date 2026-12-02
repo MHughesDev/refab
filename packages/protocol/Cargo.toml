@@ -10,4 +10,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# Exact versions are pinned in Cargo.lock. Licences (docs/licensing.md):
+# serde, serde_json, zeroize, proptest, proptest-derive: MIT OR Apache-2.0;
+# schemars: MIT; ed25519-dalek: BSD-3-Clause.
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+schemars = "1.2.3"
+ed25519-dalek = "2.2.0"
+zeroize = "1.9.2"
+
+[dev-dependencies]
+proptest = "1.12.0"
+proptest-derive = "0.9.0"
