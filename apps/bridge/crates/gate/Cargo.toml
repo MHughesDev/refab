@@ -10,6 +10,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# Pure (ADR-0018): no async, no network, no serial, no clock reads. The only
+# file I/O is `FileStore`, the file-backed dedupe store. Exact versions are
+# pinned in Cargo.lock (both already in the workspace through
+# refab-protocol). Licences (docs/licensing.md): sha2, proptest: MIT OR
+# Apache-2.0.
 [dependencies]
 refab-protocol.workspace = true
 refab-config.workspace = true
+sha2 = "0.10.9"
+
+[dev-dependencies]
+proptest = "1.12.0"

@@ -673,8 +673,10 @@ dependencies = [
 name = "refab-gate"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "refab-config",
  "refab-protocol",
+ "sha2",
 ]
 
 [[package]]
