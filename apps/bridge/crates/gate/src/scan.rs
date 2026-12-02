@@ -22,10 +22,12 @@ pub const ALWAYS_REFUSED: &[u16] = &[997, 28, 29, 30, 928, 23, 24, 32];
 
 /// M-codes refused unless the user turned on raw G-code for the printer:
 /// EEPROM, firmware settings, autotune, emergency stop inside a file, restart
-/// after a stop, and codes that change safety behaviour.
+/// after a stop, and codes that change safety behaviour. The motion limits
+/// `M201`, `M203`, `M204` and `M205` are not here: they change runtime limits
+/// only, and saving them needs `M500`.
 pub const NEEDS_OPT_IN: &[u16] = &[
     500, 501, 502, // EEPROM save, load, factory reset
-    92, 201, 203, 204, 205, 206, 301, 304, 306, 851, // firmware settings
+    92, 206, 301, 304, 306, 851, // firmware settings
     303, // PID autotune
     112, // emergency stop inside a file
     999, // restart after a stop
