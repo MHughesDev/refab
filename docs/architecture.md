@@ -110,7 +110,8 @@ In v1 a print job starts from an uploaded file: ready G-code, or a model the ser
 **Network.**
 - The server listens on 127.0.0.1 for the bridge, the tray and agents on the PC.
 - For phones it also listens on the PC's private local network, over HTTPS with its own certificate, behind a Windows Firewall rule for private networks only.
-- It never listens on a public interface, never uses UPnP and never opens a router port. The hub and the MCP server are served on 127.0.0.1 only.
+- It never listens on a public interface, never uses UPnP and never opens a router port. The hub, the MCP server and the bridge's file downloads are served on 127.0.0.1 only.
+- Two listeners: loopback (plain HTTP, `127.0.0.1` at `REFAB_LISTEN_ADDR`'s port) accepts only the tray's credential and agent grant tokens, from a loopback peer; the local-network listener (HTTPS on `REFAB_LAN_ADDR`, off until the tray first pairs a phone) accepts only phone credentials and the pairing request, and serves only `/healthz` and the `/v1/…` API. The tray starts the server and reads its `ready` message, with the tray's per-start credential, over the supervision channel (`specs/supervision-channel.md`).
 - The phone works on the same network as the PC. Anything further is the user's own VPN.
 - The only outbound traffic is to the model API (when the Assistant is used) and the update check.
 
@@ -124,7 +125,7 @@ In v1 a print job starts from an uploaded file: ready G-code, or a model the ser
 
 **Data.** One SQLite database and a files folder on the PC, in the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`): `refab.db`, `files/` and `secrets/` (DPAPI blobs). The job state machine lives in SQLite. Back-up and export are the user's files.
 
-**Server process.** `refab-api` listens on `REFAB_LISTEN_ADDR` (default `127.0.0.1:47100`). It refuses any address that is not loopback or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7), so never `0.0.0.0`, `::` or a public address. Every route needs a credential, `/healthz` included; until phone pairing is built (M1-16) every request is refused.
+**Server process.** `refab-api serve --supervised` listens on 127.0.0.1 at `REFAB_LISTEN_ADDR`'s port (default `127.0.0.1:47100`) and, when `REFAB_LAN_ADDR` is set, on that private-network address over HTTPS. It refuses any address that is not loopback or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7), so never `0.0.0.0`, `::`, link-local, shared (100.64/10) or a public address; the local-network listener also refuses loopback. Every route needs a credential, `/healthz` included; the phone's pairing request is the only exception. The server's TLS certificate is self-signed, made at first start, its key held with DPAPI; phones pin its SHA-256 fingerprint from the pairing QR code.
 
 **Notifications.** The app shows events while it is open, and the PC shows Windows notifications. There is no push.
 
