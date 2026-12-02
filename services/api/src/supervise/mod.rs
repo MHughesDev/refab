@@ -40,6 +40,70 @@ pub trait TokenKeySource: Send + Sync + 'static {
 pub trait BridgePairingCodes: Send + Sync + 'static {
     /// A new code and when it expires.
     async fn new_code(&self) -> Result<(PairingCode, Timestamp), String>;
+
+    /// The Windows notifications to send the tray as `notification`
+    /// messages (supervision-channel spec), if this source has them.
+    fn tray_notifications(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<crate::notifications::TrayNotification>> {
+        None
+    }
+}
+
+/// The Device Hub's pairing codes with the server's Windows notifications
+/// (M1-10): what `main` hands the supervision channel.
+pub struct HubWithNotifications {
+    /// The Device Hub.
+    pub hub: Arc<crate::hub::Hub>,
+    /// The server's event stream.
+    pub notifier: Arc<crate::notifications::Notifier>,
+}
+
+#[async_trait]
+impl BridgePairingCodes for HubWithNotifications {
+    async fn new_code(&self) -> Result<(PairingCode, Timestamp), String> {
+        BridgePairingCodes::new_code(&*self.hub).await
+    }
+
+    fn tray_notifications(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<crate::notifications::TrayNotification>> {
+        Some(self.notifier.subscribe_tray())
+    }
+}
+
+/// Aborts the notification forwarder when `serve` ends.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Send each Windows notification to the tray as it comes.
+fn forward_notifications(
+    channel: &Arc<Channel>,
+    codes: &Arc<dyn BridgePairingCodes>,
+) -> Option<AbortOnDrop> {
+    let mut rx = codes.tray_notifications()?;
+    let channel = channel.clone();
+    Some(AbortOnDrop(tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match rx.recv().await {
+                Ok(n) => {
+                    if channel.send(&n.message()).await.is_err() {
+                        return;
+                    }
+                }
+                Err(RecvError::Lagged(missed)) => {
+                    tracing::warn!(missed, "the tray missed some Windows notifications");
+                }
+                Err(RecvError::Closed) => return,
+            }
+        }
+    })))
 }
 
 /// The Device Hub (M1-08) is the key set's and the codes' source.
@@ -212,6 +276,7 @@ pub async fn serve<I: AsyncBufRead + Unpin>(
     channel: Arc<Channel>,
     codes: Arc<dyn BridgePairingCodes>,
 ) -> End {
+    let _notifications = forward_notifications(&channel, &codes);
     loop {
         let line = match read_line(&mut input).await {
             Ok(Line::Eof) | Err(_) => return End::Closed,

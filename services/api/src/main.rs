@@ -50,7 +50,10 @@ async fn run(supervised: bool) -> Result<(), String> {
         lan_addr: listen::lan_addr_from_env()?,
         supervised,
         token_keys: hub.clone(),
-        bridge_codes: hub.clone(),
+        bridge_codes: std::sync::Arc::new(refab_api::supervise::HubWithNotifications {
+            hub: hub.clone(),
+            notifier: state.notifier.clone(),
+        }),
     };
     tracing::info!(data = %config.data_dir.display(), supervised, "refab-api starting");
     listen::run(
