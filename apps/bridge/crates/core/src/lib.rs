@@ -5,9 +5,11 @@
 //!
 //! Being built by M1-05.
 
+pub mod keep_awake;
 pub mod local;
 mod persist;
 pub mod secrets;
 
+pub use keep_awake::{KeepAwake, PowerControl};
 pub use local::LocalSettingsStore;
 pub use secrets::{AccessCodeStore, ProtectedAccessCodeStore, ProtectedKeyStore};
