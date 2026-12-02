@@ -21,7 +21,7 @@
    "name": "Pair With the PC",
    "group": "Plain screen",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Scans the QR code the tray shows: the PC's local-network address, a one-time code valid 10 minutes, and the fingerprint of the server's certificate, which the phone pins. The phone then holds a device credential. No sign-up, no password, no account. Plain UI.",
    "specs": [
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)",
@@ -37,7 +37,7 @@
    "name": "Assistant Chat",
    "group": "Chat",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "p",
    "text": "The main screen: a conversation with the Refab Assistant. The user says what they need; the Assistant asks for what is missing and shows cards.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)"
@@ -104,7 +104,7 @@
    "name": "Uploads",
    "group": "App plumbing",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Sends files (a model, ready G-code, later photos) to the PC's files folder over the paired connection, for the upload_file tool or the API.",
    "specs": [
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
@@ -115,7 +115,7 @@
    "name": "Approval Card",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "p",
    "text": "Approve or Deny a start, with printer, preview, duration, material and temperatures read from the API. Under always_ask, it asks \"Is the bed clear?\" when the printer is free.",
    "specs": [
     "specs/safety-policy.md#Human-only actions",
@@ -135,7 +135,7 @@
    "name": "Secure Input Card",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Takes a printer access code, the user's model API key or another secret and sends it straight to the API on the PC, which keeps it with DPAPI. The model never sees it.",
    "specs": [
     "specs/safety-policy.md#Human-only actions",
@@ -150,7 +150,7 @@
    "name": "Settings Cards",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Safety limits, the approval mode with its limits and the bed-clear acknowledgment, and agent grants. The Assistant may place the card; only the user's taps change anything. The same settings are in the tray on the PC.",
    "specs": [
     "specs/configuration.md#Printer",
@@ -166,7 +166,7 @@
    "name": "Cancel, Stop and Kill Switch",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "p",
    "text": "Cancel a job, Stop Printer (emergency stop) and the kill switch. Always available, with or without the model.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections",
@@ -178,7 +178,7 @@
    "name": "Printer Status Strip",
    "group": "Plain screen",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "A glanceable strip of every printer: state, temperatures, progress, last seen, and both auto-approve switches.",
    "specs": [
     "specs/safety-policy.md#Human-only actions"
@@ -192,7 +192,7 @@
    "name": "Connection to the PC",
    "group": "Plain screen",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Which PC the app is paired with, and whether it can reach it now. The phone needs the same network as the PC; away from home it reaches nothing, unless the user runs their own VPN. Plain UI.",
    "specs": [
     "specs/bridge-hub-protocol.md#Authentication and pairing"
@@ -203,7 +203,7 @@
    "name": "API Client",
    "group": "App plumbing",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Typed HTTPS calls for human actions, and one WebSocket carrying live state, chat text and A2UI envelopes, to the server on the PC over the local network: pinned to its certificate, with the device credential on every call.",
    "specs": [
     "architecture.md#3. Components"
@@ -217,7 +217,7 @@
    "name": "Notifications in the App",
    "group": "App plumbing",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "p",
    "text": "While the app is open: approvals, bed-clear, faults (\"Paused, filament runout at layer 63\"), done and failed; each opens the chat at the right card. On the PC the same arrive as Windows notifications. No push (ADR-0028).",
    "specs": [
     "specs/configuration.md#Install"
@@ -228,7 +228,7 @@
    "name": "Android App",
    "group": "App",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "p",
    "text": "A chat with the Refab Assistant, with A2UI cards for printer choice and progress (capture and 3D preview come later). Human-only cards (approve, cancel, stop, kill switch, settings, secrets) and a status strip are plain UI whose taps go straight to the server's API on the PC. It pairs with the PC by a QR code; there is no account.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)",
@@ -468,7 +468,7 @@
    "name": "View Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "list_printers, get_printer_status, get_fleet_status, list_jobs, get_job (every job on this install, with who queued it), get_activity_log, get_settings. Needs the view scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -480,7 +480,7 @@
    "name": "Design Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "upload_file, create_design (description, scan or model), get_design, answer_intake, update_design, measure_model, render_preview. Needs the design scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -492,7 +492,7 @@
    "name": "Prepare Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "slice, pick_best_printer (can split a batch), queue_job, save_calibration (agent_bounded fit values), scan_for_printers, add_printer. Needs the prepare scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -504,7 +504,7 @@
    "name": "Print Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "p",
    "text": "request_print: returns awaiting_approval with the reason, queued or started, as the policy decides. Needs the print scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -516,7 +516,7 @@
    "name": "Control Tools",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "p",
    "text": "pause_job, resume_job (a fault resume always waits for a person), cancel_job, set_temperature, home. Needs the control scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -540,7 +540,7 @@
    "name": "Settings Refusal",
    "group": "Tool group",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "request_settings_change: always answers settings_change_refused for user-owned fields, pointing the user to the settings card in the app or the tray. Nothing changes. Needs the view scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
@@ -555,7 +555,7 @@
    "name": "Grant and Scope Check",
    "group": "Tool layer",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "Finds the calling agent's grant, refuses tools outside its scopes or suspended by the kill switch, and runs the tool with the agent as actor.",
    "specs": [
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
@@ -570,7 +570,7 @@
    "name": "Tool Layer",
    "group": "Shared tools",
    "where": "services/api › tools",
-   "state": "t",
+   "state": "b",
    "text": "The one set of agent tools: name, schema, scope and the service call each makes. The in-app Assistant and agents on the PC through MCP call exactly these, with the same grants and the same rules.",
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)",

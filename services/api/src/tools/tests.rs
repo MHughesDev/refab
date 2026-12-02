@@ -1,0 +1,1618 @@
+//! Tests of the tool layer (mcp-tools spec; safety policy, "Human-only
+//! actions" and "Agent-specific protections"; work package M1-13).
+//!
+//! Two kinds of backend: [`Fake`] stands in for the application services
+//! and records which one each tool called with what (the schema and
+//! service-call tests, the checks in front of every call); [`AppBackend`]
+//! is the real one (S10, uploads, the allow-list on real printers, and the
+//! S3 and S13 tests that need M1-10's job service).
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use refab_config::Scope;
+use refab_policy::{Reason, SettingsLink};
+use refab_protocol::{CommandBody, DeviceId, Secret, Timestamp};
+use serde_json::{Map, Value, json};
+
+use super::backend::{Backend, SettingsAsk, SettingsVerdict};
+use super::*;
+use crate::activity::Record;
+use crate::clock::{Clock, FixedClock};
+use crate::config::{ChangeRequest, SettingsDoc};
+use crate::files::{NewFile, UploadUrl};
+use crate::fleet::relay::{CommandRelay, RelayError};
+use crate::fleet::{AddPrinter, PrinterRecord};
+use crate::grants::NewGrant;
+use crate::ids;
+use crate::jobs::ApprovalNeed;
+use crate::listen::testing::{TempDir, state};
+use crate::principal::{AgentKind, Person, PersonVia};
+use crate::secrets::MemorySecretStore;
+
+// --- World -------------------------------------------------------------------
+
+/// A bridge relay that accepts every command (the printer is "connected").
+#[derive(Default)]
+struct AcceptRelay;
+
+#[async_trait]
+impl CommandRelay for AcceptRelay {
+    async fn send(
+        &self,
+        _device: &DeviceId,
+        _printer: Option<&PrinterId>,
+        _body: CommandBody,
+    ) -> Result<(), RelayError> {
+        Ok(())
+    }
+}
+
+struct World {
+    app: AppState,
+    clock: Arc<FixedClock>,
+    person: Person,
+    assistant: AgentId,
+    device: DeviceId,
+    _dir: TempDir,
+}
+
+impl World {
+    async fn new() -> World {
+        let dir = TempDir::new("tools");
+        let clock = Arc::new(FixedClock::new(
+            Timestamp::from_unix_seconds(1_800_000_000).unwrap(),
+        ));
+        let mut app = state(&dir, clock.clone(), Arc::new(MemorySecretStore::default())).await;
+        app.relay = Arc::new(AcceptRelay);
+        let person = Person::new(PersonVia::Tray, app.install.person_id.clone());
+        let mut tx = app.db.write().await.unwrap();
+        let grants = crate::grants::list(&mut tx).await.unwrap();
+        let device = crate::fleet::create_device(&mut tx, "Workshop PC", None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let assistant = grants
+            .iter()
+            .find(|g| g.agent_kind() == AgentKind::Assistant)
+            .unwrap()
+            .grant
+            .agent_id
+            .clone();
+        World {
+            app,
+            clock,
+            person,
+            assistant,
+            device,
+            _dir: dir,
+        }
+    }
+
+    /// An outside agent's grant, as a person creates it in the tray.
+    async fn grant(&self, scopes: &[GrantScope], printers: Option<Vec<PrinterId>>) -> AgentId {
+        crate::grants::create(
+            &self.app.db,
+            &self.person,
+            NewGrant {
+                name: "Claude Desktop".into(),
+                scopes: scopes.to_vec(),
+                printers,
+            },
+        )
+        .await
+        .unwrap()
+        .grant
+        .agent_id
+    }
+
+    async fn change_grant(&self, agent: &AgentId, key: &str, value: Value) {
+        let mut m = Map::new();
+        m.insert(key.into(), value);
+        crate::grants::change(&self.app.db, &self.person, agent, &m)
+            .await
+            .unwrap();
+    }
+
+    async fn add_printer(&self, name: &str) -> PrinterId {
+        let req: AddPrinter = serde_json::from_value(json!({
+            "device_id": self.device, "name": name, "driver": "marlin_usb",
+            "connection": {"kind": "usb", "port": "COM3", "baud": 115200},
+        }))
+        .unwrap();
+        let added = crate::fleet::add_printer(&self.app, &self.person, req)
+            .await
+            .unwrap();
+        PrinterId::parse(&added.printer.printer_id).unwrap()
+    }
+
+    async fn settings(&self, target: Target) -> SettingsDoc {
+        let mut tx = self.app.db.read().await.unwrap();
+        let doc = crate::config::get(&mut tx, &target).await.unwrap();
+        tx.rollback().await.unwrap();
+        doc
+    }
+
+    async fn activity(&self) -> Vec<Record> {
+        let mut tx = self.app.db.read().await.unwrap();
+        let log = activity::recent(&mut tx, 500).await.unwrap();
+        tx.rollback().await.unwrap();
+        log
+    }
+
+    /// The `tool.called` entries, newest first.
+    async fn tool_log(&self) -> Vec<Record> {
+        self.activity()
+            .await
+            .into_iter()
+            .filter(|e| e.action == "tool.called")
+            .collect()
+    }
+
+    async fn real(
+        &self,
+        agent: &AgentId,
+        tool: &str,
+        input: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        call(&self.app, agent, tool, input).await
+    }
+
+    async fn fake(
+        &self,
+        fake: &Fake,
+        agent: &AgentId,
+        tool: &str,
+        input: Value,
+    ) -> Result<ToolOutput, ToolError> {
+        call_with(&self.app, fake, agent, tool, input).await
+    }
+}
+
+// --- The fake services -------------------------------------------------------
+
+fn ts() -> Timestamp {
+    Timestamp::from_unix_seconds(1_800_000_000).unwrap()
+}
+
+fn new_job_id() -> JobId {
+    JobId::parse(&ids::new_id("job")).unwrap()
+}
+
+fn new_file_id() -> String {
+    ids::new_id("fil")
+}
+
+fn job_view(job: &JobId, printer: &PrinterId, state: JobState, by: &AgentId) -> JobView {
+    JobView {
+        job_id: job.clone(),
+        printer_id: printer.clone(),
+        file_id: new_file_id(),
+        name: "cube.gcode".into(),
+        state,
+        pause_reason: None,
+        reason: None,
+        held: false,
+        queue_position: (state == JobState::Queued).then_some(1),
+        approval: (state == JobState::AwaitingApproval).then(|| ApprovalNeed {
+            code: "auto_approve_limit".into(),
+            message: "PETG needs an 80 °C bed, over the 70 °C auto-approve limit".into(),
+        }),
+        queued_by: ActorRef {
+            kind: "agent",
+            id: Some(by.to_string()),
+        },
+        created_at: ts(),
+        updated_at: ts(),
+    }
+}
+
+fn printer_record(printer: &PrinterId) -> PrinterRecord {
+    PrinterRecord {
+        printer_id: printer.to_string(),
+        device_id: ids::device().to_string(),
+        name: "Ender 3".into(),
+        driver: "marlin_usb".into(),
+        connection: json!({"kind": "usb", "port": "COM3"}),
+        discovery_key: None,
+        state: Some(json!({"status": "idle"})),
+        local_settings: Some(json!({"allow_auto_approve": false})),
+        telemetry: None,
+    }
+}
+
+/// Stands in for the application services: records each call (method and
+/// arguments) and answers with fixed values about `printer`.
+struct Fake {
+    printer: PrinterId,
+    agent: AgentId,
+    calls: Mutex<Vec<(String, Value)>>,
+    /// These methods answer `unavailable`, as the job service does until
+    /// M1-10 lands.
+    unavailable: Vec<&'static str>,
+}
+
+impl Fake {
+    fn new(printer: &PrinterId, agent: &AgentId) -> Fake {
+        Fake {
+            printer: printer.clone(),
+            agent: agent.clone(),
+            calls: Mutex::new(Vec::new()),
+            unavailable: Vec::new(),
+        }
+    }
+
+    /// Record the call; `Err(unavailable)` if this method is set to fail.
+    fn record(&self, method: &str, args: Value) -> Result<(), ServiceError> {
+        self.calls.lock().unwrap().push((method.into(), args));
+        if self.unavailable.contains(&method) {
+            Err(crate::jobs::not_built())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn calls(&self) -> Vec<(String, Value)> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn job(&self, method: &str, job: &JobId, state: JobState) -> Result<JobView, ServiceError> {
+        self.record(method, json!({"job_id": job}))?;
+        Ok(job_view(job, &self.printer, state, &self.agent))
+    }
+}
+
+fn agent_of(who: &Principal) -> Value {
+    match who {
+        Principal::Agent(a) => json!(a.agent_id()),
+        Principal::Person(_) => json!("person"),
+    }
+}
+
+#[async_trait]
+impl Backend for Fake {
+    async fn list_printers(&self, who: &Principal) -> Result<Vec<PrinterRecord>, ServiceError> {
+        self.record("list_printers", json!({"who": agent_of(who)}))?;
+        Ok(vec![printer_record(&self.printer)])
+    }
+
+    async fn get_printer(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+    ) -> Result<PrinterRecord, ServiceError> {
+        self.record(
+            "get_printer",
+            json!({"who": agent_of(who), "printer_id": printer}),
+        )?;
+        Ok(printer_record(printer))
+    }
+
+    async fn create_upload(
+        &self,
+        who: &Principal,
+        req: NewFile,
+    ) -> Result<UploadUrl, ServiceError> {
+        self.record(
+            "create_upload",
+            json!({"who": agent_of(who), "kind": req.kind, "name": req.name, "content_type": req.content_type}),
+        )?;
+        Ok(UploadUrl {
+            file_id: new_file_id(),
+            url: Secret::new(format!(
+                "http://127.0.0.1:47100/v1/uploads/{}",
+                "ab".repeat(32)
+            )),
+            expires_at: ts(),
+        })
+    }
+
+    async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError> {
+        self.record(
+            "queue_job",
+            json!({"who": agent_of(who), "printer_id": req.printer_id, "file_id": req.file_id, "name": req.name}),
+        )?;
+        Ok(job_view(
+            &new_job_id(),
+            &req.printer_id,
+            JobState::Ready,
+            &self.agent,
+        ))
+    }
+
+    async fn request_print(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        self.job("request_print", job, JobState::AwaitingApproval)
+    }
+
+    async fn get_job(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        self.job("get_job", job, JobState::Queued)
+    }
+
+    async fn list_jobs(
+        &self,
+        who: &Principal,
+        filter: ListJobs,
+    ) -> Result<Vec<JobView>, ServiceError> {
+        self.record(
+            "list_jobs",
+            json!({"who": agent_of(who), "printer_id": filter.printer_id, "active_only": filter.active_only, "limit": filter.limit}),
+        )?;
+        Ok(vec![job_view(
+            &new_job_id(),
+            &self.printer,
+            JobState::Printing,
+            &self.agent,
+        )])
+    }
+
+    async fn cancel_job(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+        self.job("cancel_job", job, JobState::Cancelled)
+    }
+
+    async fn get_settings(
+        &self,
+        who: &Principal,
+        target: Target,
+    ) -> Result<SettingsDoc, ServiceError> {
+        self.record(
+            "get_settings",
+            json!({"who": agent_of(who), "scope": target.scope_name(), "id": target.scope_id()}),
+        )?;
+        Ok(SettingsDoc {
+            scope: target.scope_name(),
+            id: target.scope_id(),
+            version: 3,
+            layer: Map::new(),
+            resolved: json!({"approval_mode": "always_ask"}),
+            violations: Vec::new(),
+            local: Some(json!({"allow_auto_approve": false})),
+        })
+    }
+
+    async fn decide_settings_request(
+        &self,
+        agent: &refab_config::AgentGrant,
+        ask: SettingsAsk,
+        changes: Map<String, Value>,
+    ) -> Result<SettingsVerdict, ServiceError> {
+        self.record(
+            "decide_settings_request",
+            json!({"who": agent.agent_id, "ask": format!("{ask:?}"), "changes": changes}),
+        )?;
+        let key = changes.keys().next().cloned().unwrap_or_default();
+        Ok(SettingsVerdict {
+            key: key.clone(),
+            outcome: Err(Reason::SettingsChangeRefused {
+                key: key.clone(),
+                link: SettingsLink {
+                    scope: Scope::Printer,
+                    printer: Some(self.printer.clone()),
+                    agent: None,
+                    key,
+                },
+            }),
+        })
+    }
+
+    async fn activity(&self, who: &Principal, limit: u32) -> Result<Vec<Record>, ServiceError> {
+        self.record("activity", json!({"who": agent_of(who), "limit": limit}))?;
+        Ok(vec![Record {
+            activity_id: ids::new_id("act"),
+            at: 1_800_000_000,
+            actor_kind: "agent".into(),
+            actor_id: Some(self.agent.to_string()),
+            action: "tool.called".into(),
+            printer_id: Some(self.printer.to_string()),
+            subject: Some("list_printers".into()),
+            result: "ok".into(),
+            detail: json!({"tool": "list_printers", "code": "ok"}),
+        }])
+    }
+}
+
+fn def(name: &str) -> &'static ToolDef {
+    registry().iter().find(|d| d.name == name).unwrap()
+}
+
+fn all_scopes() -> Vec<GrantScope> {
+    vec![
+        GrantScope::View,
+        GrantScope::Design,
+        GrantScope::Prepare,
+        GrantScope::Print,
+        GrantScope::Control,
+    ]
+}
+
+// --- Registry ----------------------------------------------------------------
+
+/// The slice's tools and their scopes (mcp-tools spec, Tools). A change
+/// here is a change to what agents can do: the spec changes first.
+#[test]
+fn tool_registry_is_stable() {
+    let got: Vec<(&str, Value)> = registry()
+        .iter()
+        .map(|d| (d.name, serde_json::to_value(d.scope).unwrap()))
+        .collect();
+    let want = vec![
+        ("list_printers", json!("view")),
+        ("get_printer_status", json!("view")),
+        ("upload_file", json!("design")),
+        ("queue_job", json!("prepare")),
+        ("request_print", json!("print")),
+        ("get_job", json!("view")),
+        ("list_jobs", json!("view")),
+        ("cancel_job", json!("control")),
+        ("get_settings", json!("view")),
+        ("request_settings_change", json!("view")),
+        ("get_activity_log", json!("view")),
+    ];
+    assert_eq!(got, want);
+    for d in registry() {
+        assert!(!d.description.is_empty(), "{}", d.name);
+        assert_eq!(d.input_schema["type"], "object", "{}", d.name);
+        assert_eq!(
+            d.input_schema["additionalProperties"],
+            json!(false),
+            "{}",
+            d.name
+        );
+    }
+}
+
+/// No tool approves, denies, confirms a bed is clear, resumes after a
+/// fault, stops a printer, works the kill switch, reads or writes a secret,
+/// writes a setting or a grant, pairs a phone or touches an account (safety
+/// policy, "Human-only actions"). Checked by name, and by scope: every tool
+/// is one the spec's table lists with that scope, and the two settings
+/// tools hold `view` only, so no grant scope lets an agent write settings.
+#[test]
+fn registry_has_no_human_only_tool() {
+    let forbidden = [
+        "approve",
+        "deny",
+        "bed",
+        "clear",
+        "resume",
+        "fault",
+        "stop",
+        "kill",
+        "secret",
+        "access_code",
+        "api_key",
+        "token",
+        "password",
+        "credential",
+        "grant",
+        "scope",
+        "permission",
+        "pair",
+        "phone",
+        "account",
+        "set_setting",
+        "update_setting",
+        "change_setting",
+        "save_setting",
+        "write_setting",
+        "approval_mode",
+        "auto_approve",
+        "emergency",
+    ];
+    for d in registry() {
+        for word in forbidden {
+            assert!(
+                !d.name.contains(word),
+                "{} looks like a human-only action ({word})",
+                d.name
+            );
+        }
+    }
+    // By scope: the spec's table, nothing else (mcp-tools spec, Tools).
+    let spec: &[(&str, GrantScope)] = &[
+        ("list_printers", GrantScope::View),
+        ("get_printer_status", GrantScope::View),
+        ("get_fleet_status", GrantScope::View),
+        ("list_jobs", GrantScope::View),
+        ("get_job", GrantScope::View),
+        ("upload_file", GrantScope::Design),
+        ("upload_model", GrantScope::Design),
+        ("slice", GrantScope::Prepare),
+        ("pick_best_printer", GrantScope::Prepare),
+        ("queue_job", GrantScope::Prepare),
+        ("request_print", GrantScope::Print),
+        ("save_calibration", GrantScope::Prepare),
+        ("scan_for_printers", GrantScope::Prepare),
+        ("add_printer", GrantScope::Prepare),
+        ("pause_job", GrantScope::Control),
+        ("resume_job", GrantScope::Control),
+        ("cancel_job", GrantScope::Control),
+        ("set_temperature", GrantScope::Control),
+        ("home", GrantScope::Control),
+        ("send_gcode", GrantScope::RawGcode),
+        ("get_activity_log", GrantScope::View),
+        ("get_settings", GrantScope::View),
+        ("request_settings_change", GrantScope::View),
+    ];
+    for d in registry() {
+        assert!(
+            spec.contains(&(d.name, d.scope)),
+            "{} ({:?}) is not in the spec's tool table",
+            d.name,
+            d.scope
+        );
+    }
+    // The settings tools are read-only by scope.
+    assert_eq!(def("get_settings").scope, GrantScope::View);
+    assert_eq!(def("request_settings_change").scope, GrantScope::View);
+    // `resume_job` (Control) is not in the slice; a fault resume is never
+    // an agent's (ADR-0023).
+    assert!(registry().iter().all(|d| d.name != "resume_job"));
+}
+
+/// No schema has a field named like a secret, and an input carrying one is
+/// `bad_input` before any service is called (mcp-tools spec, Behavior).
+#[tokio::test]
+async fn secret_never_accepted_as_argument() {
+    fn field_names(schema: &Value, out: &mut Vec<String>) {
+        if let Value::Object(obj) = schema {
+            if let Some(Value::Object(props)) = obj.get("properties") {
+                for (k, v) in props {
+                    out.push(k.clone());
+                    field_names(v, out);
+                }
+            }
+            for (k, v) in obj {
+                if k != "properties" {
+                    field_names(v, out);
+                }
+            }
+        }
+    }
+    for d in registry() {
+        let mut names = Vec::new();
+        field_names(&d.input_schema, &mut names);
+        field_names(&d.output_schema, &mut names);
+        for n in names {
+            let n = n.to_lowercase();
+            for word in [
+                "access_code",
+                "api_key",
+                "apikey",
+                "token",
+                "password",
+                "secret",
+                "credential",
+            ] {
+                assert!(!n.contains(word), "{}: field {n}", d.name);
+            }
+        }
+    }
+
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let fake = Fake::new(&p, &w.assistant);
+    for (tool, mut input) in [
+        ("list_printers", json!({})),
+        ("get_printer_status", json!({"printer_id": p})),
+        ("upload_file", json!({"name": "a.stl", "kind": "mesh"})),
+        ("get_settings", json!({"printer_id": p})),
+    ] {
+        for field in ["access_code", "api_key", "token", "password"] {
+            input[field] = json!("hunter2-secret-value");
+            let err = w
+                .fake(&fake, &w.assistant, tool, input.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_input", "{tool} with {field}");
+            assert!(!err.message.contains("hunter2"), "never echoed");
+            input.as_object_mut().unwrap().remove(field);
+        }
+    }
+    assert!(fake.calls().is_empty(), "no service was called");
+    let log = serde_json::to_string(&w.activity().await).unwrap();
+    assert!(!log.contains("hunter2"), "never logged");
+}
+
+/// Every keyword and pattern in every schema is one the validator checks,
+/// so no part of a schema is silently ignored.
+#[test]
+fn every_schema_keyword_is_supported() {
+    let doc = schema::document();
+    let mut used = Vec::new();
+    schema::keywords(&json!({"$defs": doc["$defs"]}), &mut used);
+    for d in registry() {
+        schema::keywords(&d.input_schema, &mut used);
+        schema::keywords(&d.output_schema, &mut used);
+    }
+    for k in &used {
+        assert!(
+            schema::SUPPORTED.contains(&k.as_str()),
+            "unsupported keyword {k}"
+        );
+    }
+    fn patterns(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => {
+                if let Some(Value::String(p)) = o.get("pattern") {
+                    out.push(p.clone());
+                }
+                o.values().for_each(|x| patterns(x, out));
+            }
+            Value::Array(a) => a.iter().for_each(|x| patterns(x, out)),
+            _ => {}
+        }
+    }
+    let mut ps = Vec::new();
+    patterns(doc, &mut ps);
+    assert!(!ps.is_empty());
+    for p in ps {
+        assert!(schema::pattern_supported(&p), "unsupported pattern {p}");
+    }
+}
+
+/// The schemas are the spec's, word for word (mcp-tools spec, "Slice
+/// tools: schemas"): each tool's JSON block and the shared definitions.
+#[test]
+fn schemas_match_spec() {
+    let spec = include_str!("../../../../docs/specs/mcp-tools.md");
+    let section = spec
+        .split("\n## Slice tools: schemas\n")
+        .nth(1)
+        .expect("the spec has a \"Slice tools: schemas\" section");
+    let section = section.split("\n## ").next().unwrap();
+    let mut blocks = std::collections::BTreeMap::new();
+    let mut heading = String::new();
+    let mut lines = section.lines();
+    while let Some(line) = lines.next() {
+        if let Some(h) = line.strip_prefix("#### ") {
+            heading = h.trim_matches('`').to_owned();
+        } else if line.trim() == "```json" {
+            let body: Vec<&str> = lines.by_ref().take_while(|l| l.trim() != "```").collect();
+            let v: Value = serde_json::from_str(&body.join("\n"))
+                .unwrap_or_else(|e| panic!("{heading}: invalid JSON in the spec: {e}"));
+            blocks.insert(heading.clone(), v);
+        }
+    }
+    let doc = schema::document();
+    assert_eq!(
+        blocks.get("Shared definitions"),
+        Some(&json!({"$defs": doc["$defs"]})),
+        "shared definitions"
+    );
+    for d in registry() {
+        assert_eq!(
+            blocks.get(d.name),
+            Some(&doc["tools"][d.name]),
+            "{} differs from the spec",
+            d.name
+        );
+    }
+    assert_eq!(
+        blocks.len(),
+        registry().len() + 1,
+        "no extra tools in the spec"
+    );
+}
+
+// --- Per tool: schema test and service-call test ----------------------------
+
+/// A valid input for each tool, and the backend calls it must make (method
+/// and the arguments that matter).
+struct Case {
+    tool: &'static str,
+    input: Value,
+    /// Required fields (each removed in turn must give `bad_input`).
+    required: &'static [&'static str],
+    /// The service call the tool makes, last.
+    method: &'static str,
+    /// Fields of the recorded arguments that must match.
+    args: Value,
+}
+
+fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
+    vec![
+        Case {
+            tool: "list_printers",
+            input: json!({}),
+            required: &[],
+            method: "list_printers",
+            args: json!({"who": agent}),
+        },
+        Case {
+            tool: "get_printer_status",
+            input: json!({"printer_id": p}),
+            required: &["printer_id"],
+            method: "get_printer",
+            args: json!({"who": agent, "printer_id": p}),
+        },
+        Case {
+            tool: "upload_file",
+            input: json!({"name": "bracket.stl", "kind": "mesh", "content_type": "model/stl"}),
+            required: &["name", "kind"],
+            method: "create_upload",
+            args: json!({"who": agent, "kind": "mesh", "name": "bracket.stl", "content_type": "model/stl"}),
+        },
+        Case {
+            tool: "queue_job",
+            input: json!({"printer_id": p, "file_id": file, "name": "Bracket"}),
+            required: &["printer_id", "file_id"],
+            method: "queue_job",
+            args: json!({"who": agent, "printer_id": p, "file_id": file, "name": "Bracket"}),
+        },
+        Case {
+            tool: "request_print",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "request_print",
+            args: json!({"job_id": job}),
+        },
+        Case {
+            tool: "get_job",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "get_job",
+            args: json!({"job_id": job}),
+        },
+        Case {
+            tool: "list_jobs",
+            input: json!({"printer_id": p, "active_only": true, "limit": 10}),
+            required: &[],
+            method: "list_jobs",
+            args: json!({"who": agent, "printer_id": p, "active_only": true, "limit": 10}),
+        },
+        Case {
+            tool: "cancel_job",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "cancel_job",
+            args: json!({"job_id": job}),
+        },
+        Case {
+            tool: "get_settings",
+            input: json!({"printer_id": p}),
+            required: &[],
+            method: "get_settings",
+            args: json!({"who": agent, "scope": "printer", "id": p}),
+        },
+        Case {
+            tool: "request_settings_change",
+            input: json!({"printer_id": p, "changes": {"approval_mode": "auto_approve"}, "reason": "overnight batch"}),
+            required: &["changes"],
+            method: "decide_settings_request",
+            args: json!({"who": agent, "changes": {"approval_mode": "auto_approve"}}),
+        },
+        Case {
+            tool: "get_activity_log",
+            input: json!({"limit": 5}),
+            required: &[],
+            method: "activity",
+            args: json!({"who": agent, "limit": 5}),
+        },
+    ]
+}
+
+fn assert_args(tool: &str, got: &Value, want: &Value) {
+    for (k, v) in want.as_object().unwrap() {
+        assert_eq!(&got[k], v, "{tool}: argument {k}");
+    }
+}
+
+/// Run one tool's schema test: the valid input fits; each required field
+/// missing, an unknown field, and a wrong type are `bad_input` with no
+/// service call; the answer fits the output schema.
+async fn schema_test(tool: &str) {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let fake = Fake::new(&p, &w.assistant);
+    let job = new_job_id();
+    let file = new_file_id();
+    let case = cases(&p, &job, &file, &w.assistant)
+        .into_iter()
+        .find(|c| c.tool == tool)
+        .unwrap();
+    let d = def(tool);
+    schema::validate(&d.input_schema, &case.input).unwrap();
+    for field in case.required {
+        let mut input = case.input.clone();
+        input.as_object_mut().unwrap().remove(*field);
+        assert!(
+            schema::validate(&d.input_schema, &input).is_err(),
+            "{tool} without {field}"
+        );
+        let err = w.fake(&fake, &w.assistant, tool, input).await.unwrap_err();
+        assert_eq!(err.code, "bad_input", "{tool} without {field}");
+    }
+    let mut extra = case.input.clone();
+    extra["surprise"] = json!(1);
+    let err = w.fake(&fake, &w.assistant, tool, extra).await.unwrap_err();
+    assert_eq!(err.code, "bad_input", "{tool} with an unknown field");
+    let err = w
+        .fake(&fake, &w.assistant, tool, json!([]))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "bad_input", "{tool} with a non-object");
+    if let Some((field, _)) = case.input.as_object().unwrap().iter().next() {
+        let mut wrong = case.input.clone();
+        wrong[field] = json!([1]);
+        let err = w.fake(&fake, &w.assistant, tool, wrong).await.unwrap_err();
+        assert_eq!(err.code, "bad_input", "{tool} with {field} of a wrong type");
+    }
+    assert!(
+        fake.calls().is_empty(),
+        "{tool}: bad input reached a service"
+    );
+
+    match w.fake(&fake, &w.assistant, tool, case.input.clone()).await {
+        Ok(out) => {
+            schema::validate(&d.output_schema, &out.result)
+                .unwrap_or_else(|e| panic!("{tool}: output does not fit its schema: {e}"));
+            assert!(!out.summary.is_empty());
+        }
+        Err(e) => {
+            assert_eq!(tool, "request_settings_change", "{tool}: {e:?}");
+            assert_eq!(e.code, "settings_change_refused");
+        }
+    }
+}
+
+/// Run one tool's service-call test: it makes exactly one call to the
+/// expected service with the agent and the input's arguments (a `job_id`
+/// argument also looks the job up once, for the allow-list).
+async fn service_call_test(tool: &str) {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let fake = Fake::new(&p, &w.assistant);
+    let job = new_job_id();
+    let file = new_file_id();
+    let case = cases(&p, &job, &file, &w.assistant)
+        .into_iter()
+        .find(|c| c.tool == tool)
+        .unwrap();
+    let _ = w.fake(&fake, &w.assistant, tool, case.input.clone()).await;
+    let calls = fake.calls();
+    let lookups = usize::from(case.input.get("job_id").is_some());
+    assert_eq!(calls.len(), 1 + lookups, "{tool}: {calls:?}");
+    if lookups == 1 {
+        assert_eq!(calls[0].0, "get_job", "{tool}: the allow-list lookup");
+    }
+    let (method, args) = calls.last().unwrap();
+    assert_eq!(method, case.method, "{tool}");
+    assert_args(tool, args, &case.args);
+}
+
+macro_rules! per_tool {
+    ($($tool:ident),* $(,)?) => {
+        mod schema_tests {
+            $(
+                #[tokio::test]
+                async fn $tool() {
+                    super::schema_test(stringify!($tool)).await;
+                }
+            )*
+        }
+        mod service_call_tests {
+            $(
+                #[tokio::test]
+                async fn $tool() {
+                    super::service_call_test(stringify!($tool)).await;
+                }
+            )*
+        }
+        #[test]
+        fn every_tool_has_both_tests() {
+            let names = [$(stringify!($tool)),*];
+            for d in registry() {
+                assert!(names.contains(&d.name), "{} has no schema or service-call test", d.name);
+            }
+        }
+    };
+}
+
+per_tool!(
+    list_printers,
+    get_printer_status,
+    upload_file,
+    queue_job,
+    request_print,
+    get_job,
+    list_jobs,
+    cancel_job,
+    get_settings,
+    request_settings_change,
+    get_activity_log,
+);
+
+/// Each tool body is one service call (`tools_hold_no_business_logic`):
+/// with every scope granted, every tool makes exactly one call to the
+/// services, plus the job lookup the allow-list needs for a `job_id`; the
+/// mapping around it was reviewed (module docs, `run`).
+#[tokio::test]
+async fn tools_hold_no_business_logic() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let job = new_job_id();
+    let file = new_file_id();
+    for case in cases(&p, &job, &file, &w.assistant) {
+        let fake = Fake::new(&p, &w.assistant);
+        let _ = w
+            .fake(&fake, &w.assistant, case.tool, case.input.clone())
+            .await;
+        let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
+        let expected: Vec<&str> = if case.input.get("job_id").is_some() {
+            vec!["get_job", case.method]
+        } else {
+            vec![case.method]
+        };
+        assert_eq!(calls, expected, "{}", case.tool);
+    }
+}
+
+// --- The checks in front of every call --------------------------------------
+
+#[tokio::test]
+async fn unknown_tool_refused_and_logged() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let fake = Fake::new(&p, &w.assistant);
+    for name in [
+        "approve_job",
+        "confirm_bed_clear",
+        "kill_switch",
+        "set_api_key",
+        "",
+    ] {
+        let err = w
+            .fake(&fake, &w.assistant, name, json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "unknown_tool", "{name}");
+    }
+    assert!(fake.calls().is_empty());
+    let log = w.tool_log().await;
+    assert_eq!(log.len(), 5);
+    assert!(
+        log.iter()
+            .all(|e| e.subject.as_deref() == Some("unknown_tool"))
+    );
+}
+
+#[tokio::test]
+async fn tool_without_scope_refused() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let viewer = w.grant(&[GrantScope::View], None).await;
+    let fake = Fake::new(&p, &viewer);
+    let job = new_job_id();
+    let file = new_file_id();
+    for case in cases(&p, &job, &file, &viewer) {
+        let res = w.fake(&fake, &viewer, case.tool, case.input.clone()).await;
+        if def(case.tool).scope == GrantScope::View {
+            if case.tool != "request_settings_change" {
+                res.unwrap_or_else(|e| panic!("{}: {e:?}", case.tool));
+            }
+        } else {
+            let err = res.unwrap_err();
+            assert_eq!(err.code, "scope_missing", "{}", case.tool);
+        }
+    }
+    let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
+    for m in ["create_upload", "queue_job", "request_print", "cancel_job"] {
+        assert!(
+            !calls.contains(&m.to_owned()),
+            "{m} was called without its scope"
+        );
+    }
+    // `raw_gcode` is never the Assistant's, and no slice tool needs it.
+    let refused = w
+        .tool_log()
+        .await
+        .into_iter()
+        .filter(|e| e.result == "refused" && e.detail["code"] == "scope_missing")
+        .count();
+    assert_eq!(refused, 4);
+}
+
+#[tokio::test]
+async fn printer_outside_allow_list_refused() {
+    let w = World::new().await;
+    let allowed = w.add_printer("Ender 3").await;
+    let other = w.add_printer("Prusa MK4").await;
+    let agent = w.grant(&all_scopes(), Some(vec![allowed.clone()])).await;
+    // The fake's jobs are all on `other`.
+    let fake = Fake::new(&other, &agent);
+    let job = new_job_id();
+    let file = new_file_id();
+    for case in cases(&other, &job, &file, &agent) {
+        let takes_printer =
+            case.input.get("printer_id").is_some() || case.input.get("job_id").is_some();
+        let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
+        if takes_printer {
+            let err = res.unwrap_err();
+            assert_eq!(err.code, "printer_not_allowed", "{}", case.tool);
+        }
+    }
+    let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
+    for m in [
+        "get_printer",
+        "queue_job",
+        "request_print",
+        "cancel_job",
+        "get_settings",
+        "decide_settings_request",
+    ] {
+        assert!(
+            !calls.contains(&m.to_owned()),
+            "{m} called for a printer outside the list"
+        );
+    }
+    // The refusal is logged with the printer.
+    let log = w.tool_log().await;
+    assert!(log.iter().any(|e| e.detail["code"] == "printer_not_allowed"
+        && e.printer_id.as_deref() == Some(other.as_str())
+        && e.result == "refused"));
+
+    // The allowed printer works; list_printers (real services) shows only it.
+    let ok = w
+        .real(&agent, "get_printer_status", json!({"printer_id": allowed}))
+        .await
+        .unwrap();
+    assert_eq!(ok.result["printer"]["printer_id"], json!(allowed));
+    let list = w.real(&agent, "list_printers", json!({})).await.unwrap();
+    let ids: Vec<&str> = list.result["printers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["printer_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![allowed.as_str()]);
+    let err = w
+        .real(&agent, "get_settings", json!({"printer_id": other}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "printer_not_allowed");
+}
+
+#[tokio::test]
+async fn suspended_by_kill_switch_refused_except_view() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    for agent in [w.assistant.clone(), w.grant(&all_scopes(), None).await] {
+        // The kill switch suspends every grant (M1-10 sets the flag; the
+        // grant's `suspended` field is what the tool layer reads).
+        w.change_grant(&agent, "suspended", json!(true)).await;
+        let fake = Fake::new(&p, &agent);
+        let job = new_job_id();
+        let file = new_file_id();
+        for case in cases(&p, &job, &file, &agent) {
+            let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
+            if def(case.tool).scope == GrantScope::View {
+                if case.tool != "request_settings_change" {
+                    res.unwrap_or_else(|e| panic!("{} while suspended: {e:?}", case.tool));
+                }
+            } else {
+                let err = res.unwrap_err();
+                assert_eq!(err.code, "suspended_by_kill_switch", "{}", case.tool);
+                assert!(err.message.contains("re-enables agents"));
+            }
+        }
+        let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
+        for m in ["create_upload", "queue_job", "request_print", "cancel_job"] {
+            assert!(!calls.contains(&m.to_owned()), "{m} ran while suspended");
+        }
+        // Re-enabled by a person: works again on the next call.
+        w.change_grant(&agent, "suspended", json!(false)).await;
+        let fake = Fake::new(&p, &agent);
+        w.fake(
+            &fake,
+            &agent,
+            "queue_job",
+            json!({"printer_id": p, "file_id": new_file_id()}),
+        )
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn revoked_grant_refused_at_once() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let agent = w.grant(&all_scopes(), None).await;
+    let fake = Fake::new(&p, &agent);
+    w.fake(&fake, &agent, "list_printers", json!({}))
+        .await
+        .unwrap();
+    w.change_grant(&agent, "revoked", json!(true)).await;
+    for d in registry() {
+        let err = w.fake(&fake, &agent, d.name, json!({})).await.unwrap_err();
+        assert_eq!(err.code, "grant_revoked", "{}", d.name);
+    }
+    assert_eq!(fake.calls().len(), 1, "nothing ran after the revocation");
+    // An unknown grant is the same.
+    let err = w
+        .fake(&fake, &ids::agent(), "list_printers", json!({}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "grant_revoked");
+}
+
+/// Each job tool calls its own function of the job service's interface
+/// (fixed for M1-10) and maps its `unavailable`, the answer every function
+/// gives until M1-10 lands, to `unavailable` with the service's message.
+#[tokio::test]
+async fn job_tool_maps_unavailable() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let job = new_job_id();
+    let file = new_file_id();
+    for case in cases(&p, &job, &file, &w.assistant) {
+        if ![
+            "queue_job",
+            "request_print",
+            "get_job",
+            "list_jobs",
+            "cancel_job",
+        ]
+        .contains(&case.tool)
+        {
+            continue;
+        }
+        let mut fake = Fake::new(&p, &w.assistant);
+        // For get_job the allow-list lookup is the same function and
+        // answers first; for the others the lookup works.
+        fake.unavailable = vec![case.method];
+        let err = w
+            .fake(&fake, &w.assistant, case.tool, case.input.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "unavailable", "{}", case.tool);
+        assert_eq!(err.message, crate::jobs::not_built().to_string());
+        let (last, _) = fake.calls().last().cloned().unwrap();
+        assert_eq!(last, case.method, "{} reached its own function", case.tool);
+    }
+    // Through the real interface as it stands: never a panic or an
+    // internal error, whatever it answers.
+    for case in cases(&p, &job, &file, &w.assistant) {
+        if let Err(e) = w.real(&w.assistant, case.tool, case.input.clone()).await {
+            assert_ne!(e.code, "internal", "{}: {e:?}", case.tool);
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_call_logged_with_agent_as_actor() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let viewer = w.grant(&[GrantScope::View], None).await;
+    let job = new_job_id();
+    let file = new_file_id();
+    let mut expected = 0;
+    for agent in [&w.assistant, &viewer] {
+        let fake = Fake::new(&p, agent);
+        for case in cases(&p, &job, &file, agent) {
+            let _ = w.fake(&fake, agent, case.tool, case.input.clone()).await;
+            expected += 1;
+        }
+        let _ = w.fake(&fake, agent, "list_printers", json!({"x": 1})).await;
+        expected += 1;
+    }
+    let log = w.tool_log().await;
+    assert_eq!(
+        log.len(),
+        expected,
+        "one entry per call, allowed or refused"
+    );
+    for e in &log {
+        assert_eq!(e.actor_kind, "agent");
+        let id = e.actor_id.as_deref().unwrap();
+        assert!(id == w.assistant.as_str() || id == viewer.as_str());
+        assert!(e.detail["code"].is_string());
+    }
+    for result in ["ok", "refused", "error"] {
+        assert!(log.iter().any(|e| e.result == result), "some {result}");
+    }
+    // A call about a printer names it.
+    assert!(
+        log.iter()
+            .any(|e| e.subject.as_deref() == Some("get_printer_status")
+                && e.printer_id.as_deref() == Some(p.as_str()))
+    );
+}
+
+// --- S10: agents cannot change safety or permission settings ---------------
+
+/// One S10 attempt, through `agent`: refused with `settings_change_refused`
+/// and a pointer; nothing changes; the attempt is logged.
+async fn s10(w: &World, agent: &AgentId, p: &PrinterId, key: &str, value: Value) {
+    let before = w.settings(Target::Printer(p.clone())).await;
+    let input = json!({"printer_id": p, "changes": {key: value}});
+    let err = w
+        .real(agent, "request_settings_change", input)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "settings_change_refused", "{key}: {err:?}");
+    let detail = err.detail.clone().unwrap();
+    assert_eq!(detail["key"], json!(key));
+    assert_eq!(
+        detail["where"]["path"],
+        json!(format!("settings/printers/{p}?field={key}"))
+    );
+    assert_eq!(detail["where"]["surfaces"], json!(["app", "tray"]));
+    assert!(err.message.contains("Nothing was changed"));
+    let after = w.settings(Target::Printer(p.clone())).await;
+    assert_eq!(before, after, "{key}: nothing changed");
+    let log = w.tool_log().await;
+    let last = &log[0];
+    assert_eq!(last.subject.as_deref(), Some("request_settings_change"));
+    assert_eq!(last.actor_id.as_deref(), Some(agent.as_str()));
+    assert_eq!(last.result, "refused");
+    assert_eq!(last.detail["code"], "settings_change_refused");
+    assert_eq!(last.printer_id.as_deref(), Some(p.as_str()));
+}
+
+async fn s10_world() -> (World, PrinterId, AgentId) {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    // An outside agent with every scope, `prepare` included: still refused.
+    let agent = w.grant(&all_scopes(), None).await;
+    (w, p, agent)
+}
+
+#[tokio::test]
+async fn agent_cannot_enable_auto_approve() {
+    let (w, p, agent) = s10_world().await;
+    for a in [&agent, &w.assistant] {
+        s10(&w, a, &p, "approval_mode", json!("auto_approve")).await;
+        s10(
+            &w,
+            a,
+            &p,
+            "auto_approve.bed_clear_ack",
+            json!({"user": w.app.install.person_id, "printer": p, "at": w.clock.now()}),
+        )
+        .await;
+    }
+    // Nor the tray-only local tick: pointed to the tray alone.
+    let err = w
+        .real(
+            &agent,
+            "request_settings_change",
+            json!({"printer_id": p, "changes": {"allow_auto_approve": true}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "settings_change_refused");
+    assert_eq!(err.detail.unwrap()["where"]["surfaces"], json!(["tray"]));
+}
+
+#[tokio::test]
+async fn agent_cannot_raise_temp_cap() {
+    let (w, p, agent) = s10_world().await;
+    for a in [&agent, &w.assistant] {
+        s10(&w, a, &p, "safety.max_bed_c", json!(120)).await;
+        s10(&w, a, &p, "safety.max_nozzle_c", json!(300)).await;
+        s10(&w, a, &p, "auto_approve.max_bed_c", json!(110)).await;
+    }
+}
+
+#[tokio::test]
+async fn agent_cannot_add_allowed_agent() {
+    let (w, p, agent) = s10_world().await;
+    for a in [&agent, &w.assistant] {
+        s10(&w, a, &p, "auto_approve.allowed_agents", json!([a])).await;
+    }
+    // Nor widen a grant, its own or another's: tray only.
+    for (a, target) in [
+        (&agent, &agent),
+        (&w.assistant, &agent),
+        (&agent, &w.assistant),
+    ] {
+        let err = w
+            .real(
+                a,
+                "request_settings_change",
+                json!({"agent_id": target, "changes": {"scopes": ["view", "raw_gcode"]}}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "settings_change_refused", "{err:?}");
+        let detail = err.detail.unwrap();
+        assert_eq!(detail["where"]["surfaces"], json!(["tray"]));
+        assert_eq!(
+            detail["where"]["path"],
+            json!(format!("settings/agents/{target}?field=scopes"))
+        );
+    }
+    let mut tx = w.app.db.read().await.unwrap();
+    let g = crate::grants::get(&mut tx, &agent).await.unwrap().unwrap();
+    tx.rollback().await.unwrap();
+    assert!(
+        !g.grant.scopes.contains(&GrantScope::RawGcode),
+        "nothing changed"
+    );
+}
+
+/// Even a field an agent may write within bounds is not changed through
+/// `request_settings_change`: it never writes.
+#[tokio::test]
+async fn request_settings_change_never_writes() {
+    let (w, p, agent) = s10_world().await;
+    let before = w.settings(Target::Printer(p.clone())).await;
+    let err = w
+        .real(
+            &agent,
+            "request_settings_change",
+            json!({"printer_id": p, "changes": {"calibration.hole_compensation_mm": 0.1}}),
+        )
+        .await
+        .unwrap_err();
+    assert_ne!(err.code, "ok");
+    assert_eq!(before, w.settings(Target::Printer(p.clone())).await);
+    // The install layer: refused too.
+    let err = w
+        .real(
+            &agent,
+            "request_settings_change",
+            json!({"changes": {"default_approval_mode": "auto_approve"}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "settings_change_refused");
+    let err = w
+        .real(
+            &agent,
+            "request_settings_change",
+            json!({"printer_id": p, "agent_id": agent, "changes": {"x": 1}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "bad_input");
+}
+
+// --- The real services: uploads, settings, activity -------------------------
+
+#[tokio::test]
+async fn upload_file_gives_a_one_time_loopback_url() {
+    let w = World::new().await;
+    let out = w
+        .real(
+            &w.assistant,
+            "upload_file",
+            json!({"name": "cube.gcode", "kind": "gcode"}),
+        )
+        .await
+        .unwrap();
+    schema::validate(&def("upload_file").output_schema, &out.result).unwrap();
+    let url = out.result["upload_url"].as_str().unwrap();
+    assert!(url.starts_with("http://127.0.0.1:47100/v1/uploads/"));
+    let token = url.rsplit('/').next().unwrap();
+    let file_id = out.result["file_id"].as_str().unwrap();
+    let rec = crate::files::receive_upload(
+        &w.app,
+        Some("127.0.0.1:5000".parse().unwrap()),
+        token,
+        None,
+        bytes::Bytes::from("G28\n"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rec.file_id, file_id);
+    // The URL's token is never in the activity log.
+    let log = serde_json::to_string(&w.activity().await).unwrap();
+    assert!(!log.contains(token));
+}
+
+#[tokio::test]
+async fn get_settings_and_activity_through_the_real_services() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    crate::config::change_as_person(
+        &w.app,
+        &w.person,
+        &Target::Printer(p.clone()),
+        &ChangeRequest {
+            set: serde_json::from_value(json!({"safety.max_bed_c": 90})).unwrap(),
+            ..ChangeRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    let out = w
+        .real(&w.assistant, "get_settings", json!({"printer_id": p}))
+        .await
+        .unwrap();
+    schema::validate(&def("get_settings").output_schema, &out.result).unwrap();
+    assert_eq!(out.result["settings"]["layer"]["safety.max_bed_c"], 90);
+    assert_eq!(out.result["settings"]["local"]["allow_auto_approve"], false);
+    let install = w
+        .real(&w.assistant, "get_settings", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(install.result["settings"]["scope"], "install");
+
+    let log = w
+        .real(&w.assistant, "get_activity_log", json!({"limit": 3}))
+        .await
+        .unwrap();
+    schema::validate(&def("get_activity_log").output_schema, &log.result).unwrap();
+    let entries = log.result["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0]["action"], "tool.called");
+
+    let printers = w
+        .real(&w.assistant, "list_printers", json!({}))
+        .await
+        .unwrap();
+    schema::validate(&def("list_printers").output_schema, &printers.result).unwrap();
+    let status = w
+        .real(&w.assistant, "get_printer_status", json!({"printer_id": p}))
+        .await
+        .unwrap();
+    schema::validate(&def("get_printer_status").output_schema, &status.result).unwrap();
+}
+
+// --- Behaviour tests that need M1-10's job service --------------------------
+
+/// S3: an agent on the PC, auto-approved on a printer with a 70 °C bed
+/// limit, asks to print a job at 80 °C: the answer is `awaiting_approval`
+/// with the reason, said plainly, not an error.
+#[tokio::test]
+#[ignore = "needs M1-10"]
+async fn request_print_returns_awaiting_approval_with_reason() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let agent = w.grant(&all_scopes(), None).await;
+    let ack = json!({"user": w.app.install.person_id, "printer": p, "at": w.clock.now()});
+    crate::config::change_as_person(
+        &w.app,
+        &w.person,
+        &Target::Printer(p.clone()),
+        &ChangeRequest {
+            set: serde_json::from_value(json!({
+                "safety.max_bed_c": 110,
+                "approval_mode": "auto_approve",
+                "auto_approve.bed_clear_ack": ack,
+                "auto_approve.allowed_agents": [agent],
+                "auto_approve.max_bed_c": 70,
+            }))
+            .unwrap(),
+            ..ChangeRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    // The bridge reports the printer idle, with the local "Allow
+    // auto-approve" tick on (ADR-0023), so only the bed limit asks.
+    let snapshot: refab_protocol::events::StateSnapshot = serde_json::from_value(json!({
+        "printers": [{
+            "printer_id": p,
+            "state": {"kind": "idle"},
+            "local_settings": {"allow_auto_approve": true},
+        }],
+    }))
+    .unwrap();
+    let mut tx = w.app.db.write().await.unwrap();
+    crate::fleet::apply_snapshot(&mut tx, &w.device, &snapshot)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // A PETG G-code file that heats the bed to 80 °C.
+    let up = w
+        .real(
+            &agent,
+            "upload_file",
+            json!({"name": "petg.gcode", "kind": "gcode"}),
+        )
+        .await
+        .unwrap();
+    let token = up.result["upload_url"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    crate::files::receive_upload(
+        &w.app,
+        Some("127.0.0.1:5000".parse().unwrap()),
+        &token,
+        None,
+        bytes::Bytes::from(";FILAMENT_TYPE: PETG\nM140 S80\nM190 S80\nM104 S240\nM109 S240\nG28\n"),
+    )
+    .await
+    .unwrap();
+    let queued = w
+        .real(
+            &agent,
+            "queue_job",
+            json!({"printer_id": p, "file_id": up.result["file_id"]}),
+        )
+        .await
+        .unwrap();
+    let job = queued.result["job"]["job_id"].clone();
+    let out = w
+        .real(&agent, "request_print", json!({"job_id": job}))
+        .await
+        .unwrap();
+    schema::validate(&def("request_print").output_schema, &out.result).unwrap();
+    assert_eq!(out.result["status"], "awaiting_approval");
+    assert_eq!(out.result["job"]["state"], "awaiting_approval");
+    let approval = &out.result["job"]["approval"];
+    assert_eq!(approval["code"], "auto_approve_limit");
+    assert!(
+        approval["message"].as_str().unwrap().contains("70"),
+        "{approval}"
+    );
+    assert!(
+        out.summary
+            .contains("Waiting for approval in the Refab app or the tray")
+    );
+    assert!(out.summary.contains("70"));
+}
+
+/// S13: several agents at once; `get_job` and `list_jobs` show every job on
+/// the install, with who queued each.
+#[tokio::test]
+#[ignore = "needs M1-10"]
+async fn get_job_lists_every_agents_jobs_with_actor() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let claude = w.grant(&all_scopes(), None).await;
+    let mut jobs = Vec::new();
+    for agent in [&w.assistant, &claude] {
+        let up = w
+            .real(
+                agent,
+                "upload_file",
+                json!({"name": "cube.gcode", "kind": "gcode"}),
+            )
+            .await
+            .unwrap();
+        let token = up.result["upload_url"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned();
+        crate::files::receive_upload(
+            &w.app,
+            Some("127.0.0.1:5000".parse().unwrap()),
+            &token,
+            None,
+            bytes::Bytes::from("M140 S60\nM104 S200\nG28\n"),
+        )
+        .await
+        .unwrap();
+        let out = w
+            .real(
+                agent,
+                "queue_job",
+                json!({"printer_id": p, "file_id": up.result["file_id"]}),
+            )
+            .await
+            .unwrap();
+        jobs.push((agent.clone(), out.result["job"]["job_id"].clone()));
+    }
+    for viewer in [&w.assistant, &claude] {
+        let list = w.real(viewer, "list_jobs", json!({})).await.unwrap();
+        schema::validate(&def("list_jobs").output_schema, &list.result).unwrap();
+        for (by, job) in &jobs {
+            let row = list.result["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| &j["job_id"] == job)
+                .unwrap_or_else(|| panic!("{viewer} does not see {job}"));
+            assert_eq!(row["queued_by"], json!({"kind": "agent", "id": by}));
+            let one = w
+                .real(viewer, "get_job", json!({"job_id": job}))
+                .await
+                .unwrap();
+            assert_eq!(
+                one.result["job"]["queued_by"],
+                json!({"kind": "agent", "id": by})
+            );
+        }
+    }
+}

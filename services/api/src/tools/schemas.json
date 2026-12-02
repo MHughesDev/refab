@@ -1,0 +1,294 @@
+{
+  "$defs": {
+    "Printer": {
+      "type": "object",
+      "description": "A printer and the last state its bridge reported. Never holds an access code.",
+      "properties": {
+        "printer_id": {"type": "string"},
+        "device_id": {"type": "string", "description": "The bridge it is on."},
+        "name": {"type": "string"},
+        "driver": {"type": "string"},
+        "connection": {"type": "object", "description": "How the bridge reaches it (never a credential)."},
+        "discovery_key": {"type": ["string", "null"]},
+        "state": {"type": ["object", "null"], "description": "Last reported state; null until the bridge reports."},
+        "local_settings": {"type": ["object", "null"], "description": "Bridge-local settings as last reported, read-only (allow_auto_approve)."},
+        "telemetry": {"type": ["object", "null"], "description": "Last telemetry (temperatures, progress)."}
+      },
+      "required": ["printer_id", "device_id", "name", "driver", "connection", "discovery_key", "state", "local_settings", "telemetry"],
+      "additionalProperties": false
+    },
+    "Job": {
+      "type": "object",
+      "description": "A print job. Every job on this install, with who queued it.",
+      "properties": {
+        "job_id": {"type": "string"},
+        "printer_id": {"type": "string"},
+        "file_id": {"type": "string"},
+        "name": {"type": "string"},
+        "state": {"enum": ["draft", "slicing", "ready", "awaiting_approval", "queued", "delivering", "awaiting_bed_clear", "starting", "printing", "paused", "completed", "failed", "cancelled", "not_delivered"]},
+        "pause_reason": {"type": ["string", "null"], "description": "For paused: user, agent, command or fault:<kind>."},
+        "reason": {"type": ["string", "null"], "description": "Why it failed, was cancelled, was not delivered or was refused."},
+        "held": {"type": "boolean", "description": "Held by the kill switch until a person releases the queue."},
+        "queue_position": {"type": ["integer", "null"], "minimum": 1, "description": "1 = next on its printer; null when not queued."},
+        "approval": {
+          "type": ["object", "null"],
+          "description": "The approval it needs on its printer, and why.",
+          "properties": {
+            "code": {"type": "string"},
+            "message": {"type": "string"}
+          },
+          "required": ["code", "message"],
+          "additionalProperties": false
+        },
+        "queued_by": {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["person", "agent", "bridge", "system"]},
+            "id": {"type": ["string", "null"]}
+          },
+          "required": ["kind", "id"],
+          "additionalProperties": false
+        },
+        "created_at": {"type": "string"},
+        "updated_at": {"type": "string"}
+      },
+      "required": ["job_id", "printer_id", "file_id", "name", "state", "pause_reason", "reason", "held", "queue_position", "approval", "queued_by", "created_at", "updated_at"],
+      "additionalProperties": false
+    },
+    "Settings": {
+      "type": "object",
+      "description": "A settings layer and what it resolves to.",
+      "properties": {
+        "scope": {"enum": ["install", "bridge", "printer"]},
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 0},
+        "layer": {"type": "object", "description": "The keys this layer sets."},
+        "resolved": {"type": "object", "description": "Every field with inherited values: approval mode, auto-approve limits, caps."},
+        "violations": {"type": "array", "items": {"type": "string"}},
+        "local": {"type": ["object", "null"], "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."}
+      },
+      "required": ["scope", "id", "version", "layer", "resolved", "violations"],
+      "additionalProperties": false
+    },
+    "ActivityEntry": {
+      "type": "object",
+      "properties": {
+        "activity_id": {"type": "string"},
+        "at": {"type": "integer", "description": "Unix seconds."},
+        "actor_kind": {"type": "string"},
+        "actor_id": {"type": ["string", "null"]},
+        "action": {"type": "string"},
+        "printer_id": {"type": ["string", "null"]},
+        "subject": {"type": ["string", "null"]},
+        "result": {"enum": ["ok", "refused", "error"]},
+        "detail": {}
+      },
+      "required": ["activity_id", "at", "actor_kind", "actor_id", "action", "printer_id", "subject", "result", "detail"],
+      "additionalProperties": false
+    }
+  },
+  "tools": {
+    "list_printers": {
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "printers": {"type": "array", "items": {"$ref": "#/$defs/Printer"}}
+        },
+        "required": ["printers"],
+        "additionalProperties": false
+      }
+    },
+    "get_printer_status": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["printer_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "printer": {"$ref": "#/$defs/Printer"}
+        },
+        "required": ["printer"],
+        "additionalProperties": false
+      }
+    },
+    "upload_file": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 255, "description": "File name, e.g. bracket.stl."},
+          "kind": {"enum": ["mesh", "gcode"], "description": "mesh for STL or 3MF, gcode for ready G-code."},
+          "content_type": {"type": "string", "maxLength": 127}
+        },
+        "required": ["name", "kind"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "file_id": {"type": "string", "description": "The file the bytes become; usable once they arrive."},
+          "upload_url": {"type": "string", "description": "PUT the bytes here once, from this PC (127.0.0.1), before expires_at."},
+          "method": {"const": "PUT"},
+          "expires_at": {"type": "string"},
+          "max_bytes": {"type": "integer"}
+        },
+        "required": ["file_id", "upload_url", "method", "expires_at", "max_bytes"],
+        "additionalProperties": false
+      }
+    },
+    "queue_job": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
+          "file_id": {"type": "string", "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "An uploaded G-code file."},
+          "name": {"type": "string", "minLength": 1, "maxLength": 255, "description": "Display name; defaults to the file's name."}
+        },
+        "required": ["printer_id", "file_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"}
+        },
+        "required": ["job"],
+        "additionalProperties": false
+      }
+    },
+    "request_print": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["job_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"},
+          "status": {"enum": ["awaiting_approval", "queued", "started", "not_started"], "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved, waiting for the printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."}
+        },
+        "required": ["job", "status"],
+        "additionalProperties": false
+      }
+    },
+    "get_job": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["job_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"}
+        },
+        "required": ["job"],
+        "additionalProperties": false
+      }
+    },
+    "list_jobs": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
+          "active_only": {"type": "boolean", "description": "Only jobs not yet completed, failed, cancelled or not delivered."},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many, newest first (default 50)."}
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "jobs": {"type": "array", "items": {"$ref": "#/$defs/Job"}}
+        },
+        "required": ["jobs"],
+        "additionalProperties": false
+      }
+    },
+    "cancel_job": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["job_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {"$ref": "#/$defs/Job"}
+        },
+        "required": ["job"],
+        "additionalProperties": false
+      }
+    },
+    "get_settings": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "The printer; leave out for the install's settings."}
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "settings": {"$ref": "#/$defs/Settings"}
+        },
+        "required": ["settings"],
+        "additionalProperties": false
+      }
+    },
+    "request_settings_change": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "A printer's setting."},
+          "agent_id": {"type": "string", "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "An agent grant's field (scopes, printers). Give at most one of printer_id and agent_id; neither means the install's settings."},
+          "changes": {"type": "object", "minProperties": 1, "maxProperties": 32, "description": "Field keys and the values asked for, e.g. {\"approval_mode\": \"auto_approve\"}."},
+          "reason": {"type": "string", "maxLength": 500, "description": "Why, for the person."}
+        },
+        "required": ["changes"],
+        "additionalProperties": false
+      },
+      "output": {
+        "description": "Never returned: the tool always answers an error, settings_change_refused for a user-owned field, with detail.where.",
+        "not": {}
+      }
+    },
+    "get_activity_log": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many, newest first (default 50)."}
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "entries": {"type": "array", "items": {"$ref": "#/$defs/ActivityEntry"}}
+        },
+        "required": ["entries"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

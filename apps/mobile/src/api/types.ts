@@ -1,0 +1,173 @@
+// REST request and response types of the Refab server (services/api), as
+// the phone sees them on the local-network listener.
+//
+// These mirror the Rust handlers in services/api/src/http/mod.rs and
+// services/api/src/pairing/http.rs by hand. They will be generated from the
+// server later, like the protocol types. Types the server takes from the
+// protocol (printer state, telemetry, local settings, connection) come from
+// the generated @refab/protocol package, so `tsc --noEmit` fails when they
+// drift. Routes that do not exist yet are in ./pending.ts, not here.
+
+import type { Connection, DeviceId, LocalSettings, PrinterId, PrinterState, Telemetry } from '@refab/protocol';
+
+/** Every error: `{"error": {"code", "message", …}}` (services/api/src/http/error.rs). */
+export interface ApiErrorBody {
+  error: { code: string; message: string; [extra: string]: unknown };
+}
+
+// --- Pairing (safety-policy.md "Pairing a phone") ----------------------------
+
+/** `POST /v1/pairing/claim`, on the local-network listener, without a credential. */
+export interface ClaimRequest {
+  /** The one-time code from the QR payload: 32 lower-case hex characters. */
+  code: string;
+  /** How the tray lists this phone: 1 to 64 characters. */
+  name: string;
+}
+
+/** `201` answer to the claim. The credential is `rfp.<phone_id>.<64 hex>`. */
+export interface ClaimResponse {
+  phone_id: string;
+  credential: string;
+}
+
+/** `GET /v1/me` for a paired phone. */
+export interface MeResponse {
+  kind: 'person';
+  via: 'phone';
+  phone_id: string;
+  install_id: string;
+}
+
+// --- Fleet (services/api/src/fleet) -------------------------------------------
+
+/** A paired bridge: the tray's bridge core on the PC. */
+export interface DeviceRecord {
+  device_id: DeviceId;
+  name: string;
+  /** A live session right now, as the hub last reported. */
+  online: boolean;
+  /** Last traffic from the bridge, Unix seconds. */
+  last_seen_at: number | null;
+  revoked: boolean;
+  config_version: number;
+}
+
+/** `GET /v1/devices`. */
+export interface DevicesResponse {
+  devices: DeviceRecord[];
+}
+
+/** A printer with its shadow state. */
+export interface PrinterRecord {
+  printer_id: PrinterId;
+  device_id: DeviceId;
+  name: string;
+  driver: string;
+  connection: Connection;
+  discovery_key: string | null;
+  /** Last reported state, `null` until the bridge reports. */
+  state: PrinterState | null;
+  /** Last reported bridge-local settings (the tray's "Allow auto-approve" tick). */
+  local_settings: LocalSettings | null;
+  telemetry: Telemetry | null;
+}
+
+/** `GET /v1/printers`. */
+export interface PrintersResponse {
+  printers: PrinterRecord[];
+}
+
+/** `GET /v1/printers/{printer_id}`. */
+export interface PrinterResponse {
+  printer: PrinterRecord;
+}
+
+/** `202` answer to `POST /v1/printers/{printer_id}/stop` (human-only). */
+export interface StopResponse {
+  sent: 'printer.emergency_stop';
+}
+
+// --- Settings (configuration.md; services/api/src/config) ---------------------
+
+export type ApprovalModeValue = 'always_ask' | 'auto_approve';
+
+/** `auto_approve.bed_clear_ack`: `{user, printer, at}`. */
+export interface BedClearAck {
+  user: string;
+  printer: PrinterId;
+  at: string;
+}
+
+/**
+ * The parts of a printer's resolved settings the app reads. The resolved view
+ * is nested by the dotted key (`safety.max_nozzle_c` is
+ * `resolved.safety.max_nozzle_c`) and always complete.
+ */
+export interface ResolvedPrinterSettings {
+  approval_mode: ApprovalModeValue;
+  safety: {
+    max_nozzle_c: number | null;
+    max_bed_c: number | null;
+    require_bed_clear: boolean;
+    [key: string]: unknown;
+  };
+  auto_approve: {
+    bed_clear_ack: BedClearAck | null;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+/** `GET /v1/settings/printer/{printer_id}`. */
+export interface PrinterSettingsDoc {
+  scope: 'printer';
+  id: PrinterId;
+  version: number;
+  layer: Record<string, unknown>;
+  resolved: ResolvedPrinterSettings;
+  violations: string[];
+  /** The bridge-local settings as last reported (read-only). */
+  local?: LocalSettings | null;
+}
+
+/** `PATCH /v1/settings/printer/{printer_id}` (human-only): flat dotted keys. */
+export interface ChangeRequest {
+  set?: Record<string, unknown>;
+  unset?: string[];
+  base_version?: number;
+}
+
+/** The answer to a settings change. */
+export interface ChangeResponse {
+  settings: PrinterSettingsDoc;
+  [extra: string]: unknown;
+}
+
+// --- Secrets (human-only; written, never read back) ---------------------------
+
+/** The secrets a person may set: `PUT /v1/secrets/{name}`. */
+export type SecretName = 'model-api-key';
+
+/** `PUT /v1/secrets/{name}` → `204`. */
+export interface SecretBody {
+  value: string;
+}
+
+// --- Files --------------------------------------------------------------------
+
+export type FileKind = 'photo' | 'scan' | 'mesh' | 'cad' | 'gcode';
+
+/** `POST /v1/files?kind=…&name=…` with the bytes as the body → `201`. */
+export interface FileRecord {
+  file_id: string;
+  kind: FileKind;
+  name: string;
+  content_type: string | null;
+  size_bytes: number;
+  sha256: string;
+}
+
+export interface FileResponse {
+  file: FileRecord;
+}

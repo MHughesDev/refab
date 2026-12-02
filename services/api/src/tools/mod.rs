@@ -6,21 +6,54 @@
 //! work packages M1-13 (which owns this module and fills it in) and M1-14
 //! (the Assistant, which only reads [`registry`] and calls [`call`]) can be
 //! built at the same time. Changing or removing anything here needs the
-//! orchestrator. Until M1-13 lands, the registry is empty and every call
-//! answers `unknown_tool`.
+//! orchestrator.
 //!
 //! [`call`] loads the agent's grant afresh on every call, so a revoked
 //! grant or the kill switch takes effect at once, and checks the scope, the
 //! printer allow-list and the kill switch before the tool's one service
 //! call. No tool can approve, confirm a bed is clear, read or write a
 //! secret, or change a safety or permission setting.
+//!
+//! The order of the checks (mcp-tools spec, "Slice tools: schemas"):
+//! 1. the tool exists (`unknown_tool`);
+//! 2. the grant exists and is not revoked (`grant_revoked`);
+//! 3. the grant holds the tool's scope (`scope_missing`);
+//! 4. the kill switch has not suspended that scope; `view` is never
+//!    suspended (`suspended_by_kill_switch`);
+//! 5. the input fits the tool's input schema (`bad_input`);
+//! 6. a `printer_id` argument, or the printer of a `job_id` argument, is in
+//!    the grant's printer allow-list (`printer_not_allowed`);
+//! 7. exactly one application-service call ([`backend`]), as
+//!    `Principal::Agent`, so the service applies the policy too.
+//!
+//! Every call, allowed or refused, is written to the activity log as
+//! `tool.called`, with the agent as the actor, the tool as the subject, the
+//! printer if there is one, and the result code. A tool body maps the
+//! service's answer to [`ToolOutput`] or [`ToolError`]; it holds no rule.
 
-use refab_config::GrantScope;
-use refab_protocol::AgentId;
-use serde::Serialize;
-use serde_json::Value;
+mod backend;
+mod schema;
 
+#[cfg(test)]
+mod tests;
+
+use std::sync::OnceLock;
+
+use refab_config::{GrantScope, Owner};
+use refab_policy::{Reason, SettingsLink};
+use refab_protocol::{AgentId, JobId, PrinterId};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+
+use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::config::Target;
+use crate::error::ServiceError;
+use crate::files::{FileKind, MAX_BYTES, NewFile};
+use crate::grants::GrantRecord;
+use crate::jobs::{JobState, JobView, ListJobs, QueueJob};
+use crate::principal::Principal;
 use crate::state::AppState;
+use backend::{AppBackend, Backend, SettingsAsk, SettingsVerdict};
 
 /// One tool, as both adapters present it to a model or an MCP client.
 #[derive(Clone, Debug, Serialize)]
@@ -73,11 +106,88 @@ impl ToolError {
             detail: None,
         }
     }
+
+    fn with_detail(mut self, detail: Value) -> Self {
+        self.detail = Some(detail);
+        self
+    }
 }
+
+/// The slice's tools: name, scope and description. Their schemas are in
+/// `schemas.json` (mcp-tools spec, "Slice tools: schemas").
+const TOOLS: &[(&str, GrantScope, &str)] = &[
+    (
+        "list_printers",
+        GrantScope::View,
+        "List the printers you may use, with the state, temperatures and settings their bridge last reported.",
+    ),
+    (
+        "get_printer_status",
+        GrantScope::View,
+        "Get one printer's detailed state: status, temperatures, progress and bridge-local settings.",
+    ),
+    (
+        "upload_file",
+        GrantScope::Design,
+        "Get a one-time upload URL on this PC for an STL/3MF (kind mesh) or a G-code file (kind gcode). PUT the bytes to it once, before it expires; the returned file_id is then usable. Never pass a file path.",
+    ),
+    (
+        "queue_job",
+        GrantScope::Prepare,
+        "Create a print job for an uploaded G-code file on a printer. It does not start; it returns the job, its queue position and the approval it will need. Then call request_print.",
+    ),
+    (
+        "request_print",
+        GrantScope::Print,
+        "Ask to start a queued job. Answers awaiting_approval (a person approves in the Refab app or the tray; the reason is given), queued or started, per the printer's approval policy. Poll get_job for progress.",
+    ),
+    (
+        "get_job",
+        GrantScope::View,
+        "Get one print job: its state, why it waits or failed, its queue position and who queued it.",
+    ),
+    (
+        "list_jobs",
+        GrantScope::View,
+        "List print jobs on this install, newest first, including other agents' and people's jobs, with who queued each.",
+    ),
+    (
+        "cancel_job",
+        GrantScope::Control,
+        "Cancel a print job in any active state. Stopping is always allowed; the printer then runs its after-print behaviour.",
+    ),
+    (
+        "get_settings",
+        GrantScope::View,
+        "Read a printer's settings (or the install's), including its approval mode, auto-approve limits, temperature caps and both auto-approve switches.",
+    ),
+    (
+        "request_settings_change",
+        GrantScope::View,
+        "Ask for a settings change. Agents cannot change safety or permission settings: this always answers settings_change_refused with where a person can change it in the Refab app or the tray. Nothing changes.",
+    ),
+    (
+        "get_activity_log",
+        GrantScope::View,
+        "Recent actions on this install, newest first: who did what, on which printer, and the result.",
+    ),
+];
 
 /// Every tool served in this version, in a fixed order.
 pub fn registry() -> &'static [ToolDef] {
-    &[]
+    static REGISTRY: OnceLock<Vec<ToolDef>> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        TOOLS
+            .iter()
+            .map(|&(name, scope, description)| ToolDef {
+                name,
+                description,
+                scope,
+                input_schema: schema::input(name),
+                output_schema: schema::output(name),
+            })
+            .collect()
+    })
 }
 
 /// Run tool `name` for `agent`, which acts under its own grant (the
@@ -89,9 +199,507 @@ pub async fn call(
     name: &str,
     input: Value,
 ) -> Result<ToolOutput, ToolError> {
-    let _ = (app, agent, input);
-    Err(ToolError::new(
-        "unknown_tool",
-        format!("no tool named {name} (the tool layer is work package M1-13)"),
-    ))
+    call_with(app, &AppBackend(app), agent, name, input).await
+}
+
+/// [`call`] with the application services behind `backend` (tests stand
+/// in for them).
+async fn call_with(
+    app: &AppState,
+    backend: &dyn Backend,
+    agent: &AgentId,
+    name: &str,
+    input: Value,
+) -> Result<ToolOutput, ToolError> {
+    let mut printer = None;
+    let result = dispatch(app, backend, agent, name, input, &mut printer).await;
+    log_call(app, agent, name, printer.as_ref(), &result).await;
+    result
+}
+
+/// Checks 1 to 7 (module docs). `printer` is set to the printer the call is
+/// about, once known, for the activity log.
+async fn dispatch(
+    app: &AppState,
+    backend: &dyn Backend,
+    agent: &AgentId,
+    name: &str,
+    input: Value,
+    printer: &mut Option<PrinterId>,
+) -> Result<ToolOutput, ToolError> {
+    let def = registry()
+        .iter()
+        .find(|d| d.name == name)
+        .ok_or_else(|| ToolError::new("unknown_tool", "there is no tool with this name"))?;
+
+    let grant = load_grant(app, agent).await?;
+    if !grant.grant.scopes.contains(&def.scope) {
+        return Err(ToolError::new(
+            "scope_missing",
+            format!(
+                "this agent's grant does not include the {} scope; a person can add it in the tray on the PC",
+                scope_name(def.scope)
+            ),
+        ));
+    }
+    let agent_principal = grant.principal();
+    if !agent_principal.has_scope(def.scope) {
+        return Err(ToolError::new(
+            "suspended_by_kill_switch",
+            "agents are suspended by the kill switch: only viewing works until a person re-enables agents in the Refab app or the tray",
+        ));
+    }
+
+    schema::validate(&def.input_schema, &input).map_err(|why| ToolError::new("bad_input", why))?;
+
+    let who = Principal::Agent(agent_principal);
+    *printer = input
+        .get("printer_id")
+        .and_then(Value::as_str)
+        .and_then(|p| PrinterId::parse(p).ok());
+    if printer.is_none()
+        && let Some(job) = input
+            .get("job_id")
+            .and_then(Value::as_str)
+            .and_then(|j| JobId::parse(j).ok())
+    {
+        let view = backend.get_job(&who, &job).await.map_err(service_error)?;
+        *printer = Some(view.printer_id);
+    }
+    if let Some(p) = printer.as_ref()
+        && !who.reaches(p)
+    {
+        return Err(ToolError::new(
+            "printer_not_allowed",
+            format!(
+                "printer {p} is not in this agent's printer allow-list; a person can change it in the tray on the PC"
+            ),
+        ));
+    }
+
+    run(def.name, backend, &who, &grant, input).await
+}
+
+async fn load_grant(app: &AppState, agent: &AgentId) -> Result<GrantRecord, ToolError> {
+    let revoked = || {
+        ToolError::new(
+            "grant_revoked",
+            "this agent's grant is unknown or was revoked; a person can create a new one in the tray on the PC",
+        )
+    };
+    let mut tx = app.db.read().await.map_err(internal)?;
+    let record = crate::grants::get(&mut tx, agent)
+        .await
+        .map_err(service_error)?;
+    tx.rollback().await.map_err(internal)?;
+    match record {
+        Some(r) if !r.grant.revoked => Ok(r),
+        _ => Err(revoked()),
+    }
+}
+
+fn scope_name(scope: GrantScope) -> String {
+    serde_json::to_value(scope)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn internal(e: impl std::fmt::Display) -> ToolError {
+    tracing::error!(error = %e, "tool call failed");
+    ToolError::new("internal", "something went wrong on the server")
+}
+
+/// A service's error as the agent sees it. Database and internal errors
+/// are not described to the agent.
+fn service_error(e: ServiceError) -> ToolError {
+    match e {
+        ServiceError::Sql(_) | ServiceError::Internal(_) => internal(e),
+        ServiceError::BadRequest(message) => ToolError::new("bad_input", message),
+        ServiceError::Refused(ref r) => {
+            let key = r.key.clone();
+            ToolError::new(e.code(), e.to_string()).with_detail(json!({ "key": key }))
+        }
+        other => ToolError::new(other.code(), other.to_string()),
+    }
+}
+
+/// Codes that are a rule saying no (logged as `refused`); the rest of the
+/// errors are logged as `error`.
+fn outcome_of(result: &Result<ToolOutput, ToolError>) -> Outcome {
+    match result {
+        Ok(_) => Outcome::Ok,
+        Err(e) => match e.code.as_str() {
+            "unknown_tool" | "bad_input" | "not_found" | "unavailable" | "internal" => {
+                Outcome::Error
+            }
+            _ => Outcome::Refused,
+        },
+    }
+}
+
+async fn log_call(
+    app: &AppState,
+    agent: &AgentId,
+    name: &str,
+    printer: Option<&PrinterId>,
+    result: &Result<ToolOutput, ToolError>,
+) {
+    let known = registry().iter().find(|d| d.name == name).map(|d| d.name);
+    let code = match result {
+        Ok(_) => "ok",
+        Err(e) => e.code.as_str(),
+    };
+    let mut entry = Entry::new(
+        ActorRef {
+            kind: "agent",
+            id: Some(agent.to_string()),
+        },
+        "tool.called",
+        outcome_of(result),
+    )
+    .subject(known.unwrap_or("unknown_tool"))
+    .detail(json!({ "tool": known, "code": code }));
+    if let Some(p) = printer {
+        entry = entry.printer(p);
+    }
+    if let Err(e) = activity::record_alone(&app.db, entry).await {
+        tracing::error!(error = %e, tool = known.unwrap_or("unknown_tool"), "activity log write failed");
+    }
+}
+
+// --- Tool bodies: parse, one service call, map the answer -------------------
+
+/// No input.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoInput {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrinterInput {
+    printer_id: PrinterId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JobInput {
+    job_id: JobId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum UploadKind {
+    Mesh,
+    Gcode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UploadInput {
+    name: String,
+    kind: UploadKind,
+    #[serde(default)]
+    content_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsInput {
+    #[serde(default)]
+    printer_id: Option<PrinterId>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsChangeInput {
+    #[serde(default)]
+    printer_id: Option<PrinterId>,
+    #[serde(default)]
+    agent_id: Option<AgentId>,
+    changes: Map<String, Value>,
+    #[serde(default)]
+    #[allow(dead_code)] // For the person reading the log; not used by any rule.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivityInput {
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolError> {
+    serde_json::from_value(input).map_err(|e| {
+        // serde's message names the field and what it expected, never the
+        // whole input.
+        let why = e.to_string();
+        ToolError::new("bad_input", why.chars().take(200).collect::<String>())
+    })
+}
+
+fn output(result: Value, summary: String) -> Result<ToolOutput, ToolError> {
+    Ok(ToolOutput { result, summary })
+}
+
+fn to_json<T: Serialize>(v: &T) -> Result<Value, ToolError> {
+    serde_json::to_value(v).map_err(internal)
+}
+
+fn state_name(state: JobState) -> String {
+    serde_json::to_value(state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The job in one sentence, with the approval it waits for and why.
+fn job_summary(job: &JobView) -> String {
+    let mut s = format!(
+        "Job {} ({}) is {}.",
+        job.job_id,
+        job.name,
+        state_name(job.state).replace('_', " ")
+    );
+    match job.state {
+        JobState::AwaitingApproval => {
+            s.push_str(" Waiting for approval in the Refab app or the tray on the PC");
+            match &job.approval {
+                Some(a) => s.push_str(&format!(": {}.", a.message.trim_end_matches('.'))),
+                None => s.push('.'),
+            }
+        }
+        JobState::AwaitingBedClear => s.push_str(
+            " Waiting for a person to confirm the bed is clear in the Refab app or the tray on the PC.",
+        ),
+        _ => {
+            if let Some(n) = job.queue_position {
+                s.push_str(&format!(" Position {n} in its printer's queue."));
+            }
+            if let Some(a) = &job.approval {
+                s.push_str(&format!(
+                    " It will need approval: {}.",
+                    a.message.trim_end_matches('.')
+                ));
+            }
+            if let Some(r) = &job.reason {
+                s.push_str(&format!(" {}", r));
+            }
+        }
+    }
+    s
+}
+
+/// `request_print`'s status (mcp-tools spec): what the job's state means for
+/// the agent asking to start it.
+fn start_status(state: JobState) -> &'static str {
+    match state {
+        JobState::AwaitingApproval | JobState::AwaitingBedClear => "awaiting_approval",
+        JobState::Queued => "queued",
+        JobState::Delivering
+        | JobState::Starting
+        | JobState::Printing
+        | JobState::Paused
+        | JobState::Completed => "started",
+        _ => "not_started",
+    }
+}
+
+/// Where a person changes a setting: the path of the settings screen, in
+/// the app and the tray, or the tray only (grants, "Allow auto-approve").
+fn where_to_change(ask: &SettingsAsk, key: &str, link: Option<&SettingsLink>) -> Value {
+    let tray_only = matches!(ask, SettingsAsk::Grant(_))
+        || refab_config::field(key).is_some_and(|f| f.owner == Owner::Local);
+    let path = match link {
+        Some(l) => l.path(),
+        None => SettingsLink {
+            scope: match ask {
+                SettingsAsk::Printer(_) => refab_config::Scope::Printer,
+                _ => refab_config::Scope::Install,
+            },
+            printer: match ask {
+                SettingsAsk::Printer(p) => Some(p.clone()),
+                _ => None,
+            },
+            agent: match ask {
+                SettingsAsk::Grant(a) => Some(a.clone()),
+                _ => None,
+            },
+            key: key.to_owned(),
+        }
+        .path(),
+    };
+    let surfaces: &[&str] = if tray_only {
+        &["tray"]
+    } else {
+        &["app", "tray"]
+    };
+    json!({ "path": path, "surfaces": surfaces })
+}
+
+/// `request_settings_change`'s answer: always a refusal, nothing changed.
+fn settings_refusal(ask: &SettingsAsk, verdict: SettingsVerdict) -> ToolError {
+    let SettingsVerdict { key, outcome } = verdict;
+    match outcome {
+        Err(Reason::SettingsChangeRefused { key, link }) => {
+            let reason = Reason::SettingsChangeRefused {
+                key: key.clone(),
+                link: link.clone(),
+            };
+            ToolError::new(
+                "settings_change_refused",
+                format!("{reason}. Nothing was changed."),
+            )
+            .with_detail(json!({ "key": key, "where": where_to_change(ask, &key, Some(&link)) }))
+        }
+        Err(reason) => ToolError::new(reason.code(), format!("{reason}. Nothing was changed."))
+            .with_detail(json!({ "key": key, "where": where_to_change(ask, &key, None) })),
+        Ok(()) => ToolError::new(
+            "settings_change_refused",
+            format!(
+                "{key} is not changed through request_settings_change; nothing was changed. A person can change it in the Refab app or the tray."
+            ),
+        )
+        .with_detail(json!({ "key": key, "where": where_to_change(ask, &key, None) })),
+    }
+}
+
+/// The tool bodies. Each parses its input, makes one service call and maps
+/// the answer; none holds a rule.
+async fn run(
+    tool: &str,
+    b: &dyn Backend,
+    who: &Principal,
+    grant: &GrantRecord,
+    input: Value,
+) -> Result<ToolOutput, ToolError> {
+    match tool {
+        "list_printers" => {
+            let NoInput {} = parse(input)?;
+            let printers = b.list_printers(who).await.map_err(service_error)?;
+            let names: Vec<&str> = printers.iter().map(|p| p.name.as_str()).collect();
+            output(
+                json!({ "printers": to_json(&printers)? }),
+                format!("{} printer(s): {}.", printers.len(), names.join(", ")),
+            )
+        }
+        "get_printer_status" => {
+            let i: PrinterInput = parse(input)?;
+            let printer = b
+                .get_printer(who, &i.printer_id)
+                .await
+                .map_err(service_error)?;
+            let summary = match &printer.state {
+                Some(_) => format!("{}: state as its bridge last reported it.", printer.name),
+                None => format!("{}: its bridge has not reported a state yet.", printer.name),
+            };
+            output(json!({ "printer": to_json(&printer)? }), summary)
+        }
+        "upload_file" => {
+            let i: UploadInput = parse(input)?;
+            let req = NewFile {
+                kind: match i.kind {
+                    UploadKind::Mesh => FileKind::Mesh,
+                    UploadKind::Gcode => FileKind::Gcode,
+                },
+                name: i.name,
+                content_type: i.content_type,
+            };
+            let up = b.create_upload(who, req).await.map_err(service_error)?;
+            output(
+                json!({
+                    "file_id": up.file_id,
+                    "upload_url": up.url.expose(),
+                    "method": "PUT",
+                    "expires_at": up.expires_at,
+                    "max_bytes": MAX_BYTES,
+                }),
+                format!(
+                    "PUT the file's bytes to the upload URL once, from this PC, before {}; it then becomes file {}.",
+                    up.expires_at, up.file_id
+                ),
+            )
+        }
+        "queue_job" => {
+            let req: QueueJob = parse(input)?;
+            let job = b.queue_job(who, req).await.map_err(service_error)?;
+            output(json!({ "job": to_json(&job)? }), job_summary(&job))
+        }
+        "request_print" => {
+            let i: JobInput = parse(input)?;
+            let job = b
+                .request_print(who, &i.job_id)
+                .await
+                .map_err(service_error)?;
+            output(
+                json!({ "job": to_json(&job)?, "status": start_status(job.state) }),
+                job_summary(&job),
+            )
+        }
+        "get_job" => {
+            let i: JobInput = parse(input)?;
+            let job = b.get_job(who, &i.job_id).await.map_err(service_error)?;
+            output(json!({ "job": to_json(&job)? }), job_summary(&job))
+        }
+        "list_jobs" => {
+            let filter: ListJobs = parse(input)?;
+            let jobs = b.list_jobs(who, filter).await.map_err(service_error)?;
+            output(
+                json!({ "jobs": to_json(&jobs)? }),
+                format!("{} job(s), newest first.", jobs.len()),
+            )
+        }
+        "cancel_job" => {
+            let i: JobInput = parse(input)?;
+            let job = b.cancel_job(who, &i.job_id).await.map_err(service_error)?;
+            output(json!({ "job": to_json(&job)? }), job_summary(&job))
+        }
+        "get_settings" => {
+            let i: SettingsInput = parse(input)?;
+            let target = i.printer_id.map_or(Target::Install, Target::Printer);
+            let doc = b.get_settings(who, target).await.map_err(service_error)?;
+            output(
+                json!({ "settings": to_json(&doc)? }),
+                format!(
+                    "Settings of the {} {} (version {}).",
+                    doc.scope, doc.id, doc.version
+                ),
+            )
+        }
+        "request_settings_change" => {
+            let i: SettingsChangeInput = parse(input)?;
+            let ask = match (i.printer_id, i.agent_id) {
+                (Some(_), Some(_)) => {
+                    return Err(ToolError::new(
+                        "bad_input",
+                        "give at most one of printer_id and agent_id",
+                    ));
+                }
+                (Some(p), None) => SettingsAsk::Printer(p),
+                (None, Some(a)) => SettingsAsk::Grant(a),
+                (None, None) => SettingsAsk::Install,
+            };
+            let verdict = b
+                .decide_settings_request(&grant.grant, ask.clone(), i.changes)
+                .await
+                .map_err(service_error)?;
+            Err(settings_refusal(&ask, verdict))
+        }
+        "get_activity_log" => {
+            let i: ActivityInput = parse(input)?;
+            let entries = b
+                .activity(who, i.limit.unwrap_or(50))
+                .await
+                .map_err(service_error)?;
+            output(
+                json!({ "entries": to_json(&entries)? }),
+                format!("{} entries, newest first.", entries.len()),
+            )
+        }
+        other => Err(ToolError::new(
+            "unknown_tool",
+            format!("{other} has no body (a bug)"),
+        )),
+    }
 }

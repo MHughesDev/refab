@@ -39,6 +39,14 @@ test-py:
 # Run every test
 test: test-rust test-ts test-py
 
+# Build the Android debug APK (apps/mobile; Linux or macOS, JDK 17+, ANDROID_HOME)
+mobile-apk:
+    pnpm install --frozen-lockfile
+    pnpm --filter @refab/mobile bundle-modules
+    pnpm --filter @refab/mobile expo:prebuild
+    apps/mobile/android/gradlew -p apps/mobile/modules/refab-pinned-http/jvm-test test
+    apps/mobile/android/gradlew -p apps/mobile/android assembleDebug
+
 # The bridge crates' tests (CI runs these on Windows as well as Linux)
 test-bridge:
     cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
