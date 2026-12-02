@@ -135,10 +135,22 @@ async fn lan_paths_only(req: Request, next: Next) -> Response {
 /// The router one listener serves: every route of `http::router`, with
 /// that listener's verifier, the pairing service and the [`Side`]; on the
 /// local network, only the paths [`served_on_lan`] allows.
-pub fn app(side: Side, state: &AppState, creds: Arc<Credentials>, pairing: Arc<Pairing>) -> Router {
+pub fn app(
+    side: Side,
+    state: &AppState,
+    hub: Option<&Arc<crate::hub::Hub>>,
+    creds: Arc<Credentials>,
+    pairing: Arc<Pairing>,
+) -> Router {
     let mut state = state.clone();
     state.verifier = Arc::new(ListenerVerifier::new(side, creds));
-    for_side(side, crate::http::router(state), pairing)
+    let router = match hub {
+        // The hub's routes sit under the same LAN path filter, and the hub
+        // also refuses any peer that is not loopback itself.
+        Some(hub) => crate::router_with_hub(state, hub.clone()),
+        None => crate::http::router(state),
+    };
+    for_side(side, router, pairing)
 }
 
 /// Serve `router` on the `side` listener: add the pairing service and the
@@ -198,6 +210,8 @@ pub(crate) struct Bound {
     pub loopback: TcpListener,
     pub lan: Option<LanListener>,
     pub pairing: Arc<Pairing>,
+    /// The Device Hub, served on loopback only (none in some tests).
+    pub hub: Option<Arc<crate::hub::Hub>>,
 }
 
 pub(crate) async fn bind_all(
@@ -236,6 +250,7 @@ pub(crate) async fn bind_all(
         loopback,
         lan,
         pairing,
+        hub: None,
     })
 }
 
@@ -249,6 +264,8 @@ async fn stopped(mut rx: watch::Receiver<bool>) {
 /// are not touched.
 pub async fn run<I, O>(
     config: &AppConfig,
+    state: AppState,
+    hub: Arc<crate::hub::Hub>,
     opts: ServerOptions,
     input: I,
     output: O,
@@ -258,8 +275,8 @@ where
     I: AsyncBufRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin + Send + 'static,
 {
-    let state = crate::build_state(config).await?;
-    let bound = bind_all(config, state, opts.lan_addr, true).await?;
+    let mut bound = bind_all(config, state, opts.lan_addr, true).await?;
+    bound.hub = Some(hub);
     serve_bound(bound, opts, input, output, stop).await
 }
 
@@ -280,6 +297,7 @@ where
         loopback,
         lan,
         pairing,
+        hub,
     } = bound;
     let phones = pairing.phones().clone();
     let (creds, tray) = if opts.supervised {
@@ -317,7 +335,13 @@ where
     }
 
     let mut servers = Vec::new();
-    let loopback_app = app(Side::Loopback, &state, creds.clone(), pairing.clone());
+    let loopback_app = app(
+        Side::Loopback,
+        &state,
+        hub.as_ref(),
+        creds.clone(),
+        pairing.clone(),
+    );
     servers.push(tokio::spawn(
         axum::serve(
             loopback,
@@ -328,7 +352,7 @@ where
     ));
     tracing::info!(addr = %loopback_local, "refab-api listening on loopback");
     if let Some(lan) = lan {
-        let lan_app = app(Side::Lan, &state, creds, pairing.clone());
+        let lan_app = app(Side::Lan, &state, hub.as_ref(), creds, pairing.clone());
         tracing::info!(addr = ?pairing.lan_addr(), "refab-api listening for phones");
         servers.push(tokio::spawn(
             axum::serve(

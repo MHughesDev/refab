@@ -22,11 +22,18 @@ pub struct Migration {
 }
 
 /// Every migration, in order. A package that adds tables adds its file here.
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "local",
-    sql: include_str!("../../migrations/0001_local.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "local",
+        sql: include_str!("../../migrations/0001_local.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "hub",
+        sql: include_str!("../../migrations/0002_hub.sql"),
+    },
+];
 
 fn checksum(sql: &str) -> String {
     Sha256::digest(sql.as_bytes())

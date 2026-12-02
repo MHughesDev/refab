@@ -1,0 +1,194 @@
+//! Event ingest: dedupe, the snapshot replacing the shadow, fan-out.
+
+use std::time::Duration;
+
+use refab_protocol::events::{LocalSettings, PauseReason, PrinterState, PrinterStateChanged};
+use refab_protocol::{BridgeBody, BridgeMessage, PrinterId};
+use tokio::sync::broadcast;
+
+use super::{H, evt_id, snapshot_of, t0};
+use crate::hub::LiveEvent;
+
+fn state(s: PrinterState) -> BridgeBody {
+    BridgeBody::PrinterState(PrinterStateChanged {
+        state: s,
+        job_id: None,
+    })
+}
+
+/// Printer state changes that reached the fan-out, for `printer`.
+async fn states_seen(
+    rx: &mut broadcast::Receiver<LiveEvent>,
+    printer: &PrinterId,
+) -> Vec<PrinterState> {
+    let mut out = Vec::new();
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+        if let LiveEvent::Bridge {
+            printer_id: Some(p),
+            body: BridgeBody::PrinterState(c),
+            ..
+        } = event
+            && &p == printer
+        {
+            out.push(c.state);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn events_deduplicated_by_id() {
+    let h = H::new().await;
+    let a = h.pair().await;
+    let p = h.add_printer(&a.device_id).await;
+    let mut client = h.online(&a, std::slice::from_ref(&p)).await;
+    let mut live = h.hub.subscribe();
+
+    let printing = BridgeMessage::new(
+        evt_id(),
+        t0(),
+        Some(p.clone()),
+        state(PrinterState::Printing),
+    )
+    .unwrap();
+    client.send_message(&printing).await;
+    client.send_message(&printing).await;
+    // Another message that reuses the ID is the same message: dropped.
+    let impostor = BridgeMessage::new(
+        printing.id().clone(),
+        t0(),
+        Some(p.clone()),
+        state(PrinterState::Error {
+            code: "x".into(),
+            message: "x".into(),
+        }),
+    )
+    .unwrap();
+    client.send_message(&impostor).await;
+    let idle = client
+        .send(Some(p.clone()), state(PrinterState::Idle))
+        .await;
+
+    assert_eq!(
+        states_seen(&mut live, &p).await,
+        vec![PrinterState::Printing, PrinterState::Idle]
+    );
+    assert_eq!(h.shadow_kind(&p).await.as_deref(), Some("idle"));
+
+    // Across a reconnect, too.
+    drop(client);
+    h.until(async || !h.hub.is_online(&a.device_id)).await;
+    let mut client = h.online(&a, std::slice::from_ref(&p)).await;
+    let mut live = h.hub.subscribe();
+    let replay = BridgeMessage::new(
+        idle.id().clone(),
+        t0(),
+        Some(p.clone()),
+        state(PrinterState::Paused {
+            reason: PauseReason::Panel,
+        }),
+    )
+    .unwrap();
+    client.send_message(&replay).await;
+    assert_eq!(states_seen(&mut live, &p).await, vec![]);
+    assert_eq!(h.shadow_kind(&p).await.as_deref(), Some("idle"));
+
+    let (n,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM hub_events WHERE device_id = ? AND event_id = ?")
+            .bind(a.device_id.as_str())
+            .bind(printing.id().as_str())
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(n, 1);
+
+    // Dedupe records older than 24 h are pruned on the next hello.
+    drop(client);
+    h.until(async || !h.hub.is_online(&a.device_id)).await;
+    h.clock.advance(24 * 3600 + 1);
+    let _client = h.online(&a, std::slice::from_ref(&p)).await;
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM hub_events WHERE event_id = ?")
+        .bind(printing.id().as_str())
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn snapshot_replaces_shadow() {
+    let h = H::new().await;
+    let a = h.pair().await;
+    let other = h.pair().await;
+    let p1 = h.add_printer(&a.device_id).await;
+    let p2 = h.add_printer(&a.device_id).await;
+    let foreign = h.add_printer(&other.device_id).await;
+
+    let mut client = h.connect(&a).await;
+    client.hello().await;
+    let mut both = snapshot_of(&[p1.clone(), p2.clone()], PrinterState::Printing);
+    both.printers[0].local_settings = LocalSettings {
+        allow_auto_approve: true,
+    };
+    client.send(None, BridgeBody::StateSnapshot(both)).await;
+    let _sync = client.command().await;
+    assert_eq!(h.shadow_kind(&p1).await.as_deref(), Some("printing"));
+    assert_eq!(h.shadow_kind(&p2).await.as_deref(), Some("printing"));
+    let (local,): (String,) =
+        sqlx::query_as("SELECT local_settings FROM printer_shadow WHERE printer_id = ?")
+            .bind(p1.as_str())
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&local).unwrap(),
+        serde_json::json!({"allow_auto_approve": true})
+    );
+
+    // Reconnect: the new snapshot is the whole truth. p2 is not in it, and a
+    // printer of another bridge in it is ignored.
+    drop(client);
+    h.until(async || !h.hub.is_online(&a.device_id)).await;
+    h.clock.advance(10);
+    let mut client = h.connect(&a).await;
+    client.hello().await;
+    let snap = client
+        .send(
+            None,
+            BridgeBody::StateSnapshot(snapshot_of(
+                &[p1.clone(), foreign.clone()],
+                PrinterState::Idle,
+            )),
+        )
+        .await;
+    let _sync = client.command().await;
+    assert_eq!(h.shadow_kind(&p1).await.as_deref(), Some("idle"));
+    assert_eq!(
+        h.shadow_kind(&p2).await,
+        None,
+        "not in the snapshot: no state"
+    );
+    assert_eq!(
+        h.shadow_kind(&foreign).await,
+        None,
+        "another bridge's printer"
+    );
+
+    // A buffered report older than the snapshot is history: it does not
+    // replace the snapshot's state. A newer one does.
+    let older = snap.ts().checked_add_seconds(-5).unwrap();
+    let old = BridgeMessage::new(
+        evt_id(),
+        older,
+        Some(p1.clone()),
+        state(PrinterState::Printing),
+    )
+    .unwrap();
+    client.send_message(&old).await;
+    h.clock.advance(1);
+    client
+        .send(Some(p1.clone()), state(PrinterState::Busy))
+        .await;
+    h.until(async || h.shadow_kind(&p1).await.as_deref() == Some("busy"))
+        .await;
+}

@@ -42,8 +42,24 @@ pub trait BridgePairingCodes: Send + Sync + 'static {
     async fn new_code(&self) -> Result<(PairingCode, Timestamp), String>;
 }
 
-/// Stand-ins until the Device Hub's implementations are installed, and for
-/// tests.
+/// The Device Hub (M1-08) is the key set's and the codes' source.
+#[async_trait]
+impl TokenKeySource for crate::hub::Hub {
+    async fn token_keys(&self) -> Result<TokenKeySet, String> {
+        Ok(crate::hub::keys::TokenKeySource::token_keys(self))
+    }
+}
+
+#[async_trait]
+impl BridgePairingCodes for crate::hub::Hub {
+    async fn new_code(&self) -> Result<(PairingCode, Timestamp), String> {
+        crate::hub::codes::BridgePairingCodes::issue(self)
+            .map(|c| (c.code, c.expires_at))
+            .map_err(|e| format!("no bridge pairing code: {e:?}"))
+    }
+}
+
+/// Stand-ins for tests.
 pub mod stubs {
     use super::*;
 

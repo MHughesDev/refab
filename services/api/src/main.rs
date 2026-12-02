@@ -8,12 +8,10 @@
 //! credential exists. Logs go to standard error.
 
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use refab_api::app_config::AppConfig;
 use refab_api::listen::{self, ServerOptions};
-use refab_api::supervise::stubs::NoHubYet;
-use refab_api::telemetry;
+use refab_api::{build_server, telemetry};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -45,18 +43,20 @@ async fn main() -> ExitCode {
 
 async fn run(supervised: bool) -> Result<(), String> {
     let config = AppConfig::from_env()?;
-    // The Device Hub (M1-08) provides the token key set and bridge pairing
-    // codes; until it is installed there are none.
-    let hub = Arc::new(NoHubYet);
+    // The Device Hub (M1-08) holds the approval-token key set and issues
+    // bridge pairing codes for the supervision channel.
+    let (state, hub) = build_server(&config).await?;
     let opts = ServerOptions {
         lan_addr: listen::lan_addr_from_env()?,
         supervised,
         token_keys: hub.clone(),
-        bridge_codes: hub,
+        bridge_codes: hub.clone(),
     };
     tracing::info!(data = %config.data_dir.display(), supervised, "refab-api starting");
     listen::run(
         &config,
+        state,
+        hub,
         opts,
         tokio::io::BufReader::new(tokio::io::stdin()),
         tokio::io::stdout(),

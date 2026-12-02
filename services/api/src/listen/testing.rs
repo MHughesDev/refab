@@ -128,8 +128,14 @@ impl World {
 
     /// The `side` listener's router as a client at `peer` reaches it.
     pub fn at(&self, side: Side, peer: &str) -> Router {
-        app(side, &self.app, self.creds.clone(), self.pairing.clone())
-            .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+        app(
+            side,
+            &self.app,
+            None,
+            self.creds.clone(),
+            self.pairing.clone(),
+        )
+        .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
     }
 
     pub fn tray(&self) -> &str {

@@ -573,3 +573,59 @@ async fn server_stops_when_the_tray_goes_away() {
     let done = tokio::time::timeout(Duration::from_secs(10), task).await;
     assert!(matches!(done, Ok(Ok(Ok(())))), "{done:?}");
 }
+
+/// With the real Device Hub wired in, as `run` does, the hub's routes are
+/// still not served on the local network, even to a paired phone, while on
+/// loopback they reach the hub (which then applies its own checks).
+#[tokio::test]
+async fn real_hub_routes_not_served_on_lan() {
+    let w = World::new().await;
+    let hub = crate::hub::Hub::start(&w.app).await.expect("hub starts");
+    let (_, phone) = w.pair_phone("Pixel").await;
+    let lan = app(
+        Side::Lan,
+        &w.app,
+        Some(&hub),
+        w.creds.clone(),
+        w.pairing.clone(),
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "192.168.1.50:1".parse::<SocketAddr>().unwrap(),
+    ));
+    let loopback = app(
+        Side::Loopback,
+        &w.app,
+        Some(&hub),
+        w.creds.clone(),
+        w.pairing.clone(),
+    )
+    .layer(axum::extract::connect_info::MockConnectInfo(
+        "127.0.0.1:1".parse::<SocketAddr>().unwrap(),
+    ));
+    for path in [
+        refab_protocol::pairing::PAIR_PATH,
+        refab_protocol::pairing::CHALLENGE_PATH,
+        refab_protocol::pairing::SESSION_PATH,
+        refab_protocol::pairing::HUB_PATH,
+    ] {
+        for method in [Method::GET, Method::POST] {
+            let (status, _) = call(&lan, method.clone(), path, Some(&phone), None).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path} on the LAN");
+        }
+    }
+    // On loopback the pairing route exists: an empty body is a client
+    // error from the hub, not a 404 from the listener.
+    let (status, _) = call(
+        &loopback,
+        Method::POST,
+        refab_protocol::pairing::PAIR_PATH,
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_ne!(
+        status,
+        StatusCode::NOT_FOUND,
+        "pairing is served on loopback"
+    );
+}
