@@ -6,6 +6,7 @@
 //! `docs/specs/printer-driver-interface.md`.
 
 pub mod clock;
+pub mod conformance;
 pub mod driver;
 pub mod error;
 pub mod transport;
