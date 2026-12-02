@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Refab",
+    "slug": "refab",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "platforms": ["android"],
+    "android": {
+      "package": "app.refab.mobile",
+      "versionCode": 1,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Refab uses the camera only to scan the pairing QR code shown in the Refab tray on your PC.",
+          "recordAudioAndroid": false
+        }
+      ]
+    ]
+  }
+}
