@@ -77,7 +77,9 @@ A request is created each time a job moves to `awaiting_approval`, and the app a
 
 Engaging it (`safety-policy.md`, "Agent-specific protections"; ADR-0023): every running job (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`) is cancelled and `job.cancel` is sent; every `queued` job is held, and any job queued while it is engaged is held too; auto-approve is turned off on every printer and its standing acknowledgment cleared (a settings version by the person, then `config.sync`); every agent grant, the Assistant's too, is suspended to `view`. Pressing it again changes nothing more.
 
-Releasing it is the person re-enabling things: the held jobs are released into the queue (each is checked against the policy again before it starts), and the grants the kill switch suspended get their scopes back. Auto-approve stays off: turning it back on needs the acknowledgment again.
+Everything engaging it stores (jobs cancelled, queue held, auto-approve off, grants suspended) is one database transaction, logged as the person who pressed it. The tool layer reads the kill switch only through each grant's `suspended` flag, so every grant, the Assistant's included, has `suspended` set.
+
+Releasing it is one separate, human-only action (`POST /v1/kill-switch/release`), the person re-enabling things: the held jobs are released into the queue (each is checked against the policy again before it starts), and the grants the kill switch suspended get their scopes back. Auto-approve stays off: turning it back on needs the acknowledgment again.
 
 ## Fault resume
 `POST /v1/jobs/{job_id}/resume` needs the job `paused` and the printer reported paused. After a fault pause (`runout`, `thermal`, `error`, `failed_print`, `interrupted`, `panel`) the server mints a `human` token for the person (`by_user`, now; no bed-clear) bound to the device, printer, job and G-code hash, life at most 10 minutes, and sends it in `job.resume`. After a plain pause (`command`) no token is sent. Agents resume with `resume_job` (`control`): after a fault it answers `403 needs_human`, in every approval mode.
