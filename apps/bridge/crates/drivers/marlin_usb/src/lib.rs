@@ -5,20 +5,32 @@
 //! One printer brand behind the `PrinterDriver` trait, with its simulator.
 //! Depends on `refab-driver` only (of Refab's crates).
 //!
-//! The Marlin host protocol pieces: line framing, the resend window,
-//! received-line classification, temperature reports, host actions, `M115`
-//! capabilities and the job file reader.
+//! - [`MarlinDriver`] streams a job from the local cache with line numbers
+//!   and checksums, one line per `ok`, handles `Resend:` and `busy:`, reads
+//!   capabilities (`M115`) and temperatures (`M155`, or `M105` polling),
+//!   pauses, resumes, cancels and stops (`M112` ahead of everything).
+//! - [`sim`] is the scriptable fake Marlin device the tests (and other
+//!   packages) run the driver against.
+//!
+//! Module ↔ architecture part: `framing` marlin-framing, `flow`
+//! marlin-flow, `response` (busy) marlin-busy, `temps` marlin-temps, `caps`
+//! marlin-caps, `actions` marlin-actions, `job` + `conn` marlin-streamer and
+//! marlin-estop, `driver` marlin-impl, `sim` marlin-sim.
 
 pub mod actions;
 pub mod caps;
 mod config;
+mod conn;
+mod driver;
 pub mod fixtures;
 pub mod flow;
 pub mod framing;
 pub mod job;
-#[allow(dead_code)] // used by the connection task (next commit)
 mod lines;
 pub mod response;
+pub mod sim;
 pub mod temps;
 
 pub use config::MarlinConfig;
+pub use conn::{ERROR_PRINTER_PAUSED, ERROR_PROTOCOL};
+pub use driver::MarlinDriver;

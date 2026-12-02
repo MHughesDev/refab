@@ -164,6 +164,8 @@ dependencies = [
 name = "refab-driver-marlin-usb"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
  "refab-driver",
  "tokio",
 ]
