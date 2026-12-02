@@ -1,0 +1,395 @@
+//! The tray's client for the server it supervises: plain HTTP to the
+//! loopback listener only, with the tray's per-start credential as
+//! `Authorization: Bearer` (`supervision-channel.md`). The credential lives
+//! in memory only (from `ready`), is marked sensitive in every request and is
+//! never logged. Neither are the bodies: they hold the QR payload, grant
+//! tokens and the model API key.
+
+use std::fmt;
+use std::time::Duration;
+
+use refab_bridge_core::protocol::{Secret, Timestamp};
+use reqwest::header::{AUTHORIZATION, HeaderValue};
+use reqwest::{Method, StatusCode};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+use crate::channel::Ready;
+
+/// How long one request may take.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A request the server refused or that failed. Never holds a secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ApiError {
+    /// The HTTP status, when there was an answer.
+    pub status: Option<u16>,
+    /// The server's error code (`lan_off`, `not_implemented`, …), or
+    /// `unreachable` / `bad_answer`.
+    pub code: String,
+    /// What to tell the person.
+    pub message: String,
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+impl ApiError {
+    fn network(e: reqwest::Error) -> Self {
+        ApiError {
+            status: None,
+            code: "unreachable".into(),
+            message: format!("the server did not answer: {}", e.without_url()),
+        }
+    }
+
+    fn bad_answer() -> Self {
+        ApiError {
+            status: None,
+            code: "bad_answer".into(),
+            message: "the server's answer did not parse".into(),
+        }
+    }
+}
+
+/// The QR code for pairing a phone.
+pub struct PairingQr {
+    /// `refab://pair?v=1&a=…&c=…&f=…`: holds a one-time code, a secret.
+    pub payload: Secret,
+    /// When the code expires.
+    pub expires_at: Timestamp,
+}
+
+/// A paired phone, as `GET /v1/phones` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Phone {
+    /// `phn_…`.
+    pub phone_id: String,
+    /// Its name.
+    pub name: String,
+    /// When it was paired.
+    pub paired_at: Timestamp,
+    /// When it last made a request.
+    pub last_seen: Option<Timestamp>,
+}
+
+/// An agent grant, as the server returns it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grant {
+    /// `agt_…`.
+    pub agent_id: String,
+    /// The name shown.
+    pub name: String,
+    /// Its scopes (`view`, `design`, `prepare`, `print`, `control`,
+    /// `raw_gcode`).
+    pub scopes: Vec<String>,
+    /// Printer allow-list; `None` = every printer.
+    pub printers: Option<Vec<String>>,
+    /// Revoked.
+    pub revoked: bool,
+    /// Suspended by the kill switch (`view` only).
+    pub suspended: bool,
+    /// `assistant` or `mcp`.
+    pub kind: String,
+}
+
+/// A printer as the server knows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerPrinter {
+    /// `prn_…`.
+    pub printer_id: String,
+    /// Display name.
+    pub name: String,
+    /// Driver module.
+    pub driver: String,
+}
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: ErrorFields,
+}
+
+#[derive(Deserialize)]
+struct ErrorFields {
+    code: String,
+    #[serde(default)]
+    message: String,
+}
+
+/// The tray's client for one run of the server.
+#[derive(Clone)]
+pub struct TrayClient {
+    http: reqwest::Client,
+    base: String,
+    credential: Secret,
+}
+
+impl fmt::Debug for TrayClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TrayClient")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TrayClient {
+    /// The shared HTTP client: no proxy (loopback goes direct), timeouts,
+    /// the link's TLS set-up (unused: every request is plain HTTP to
+    /// 127.0.0.1).
+    pub fn http() -> reqwest::Client {
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(REQUEST_TIMEOUT);
+        let builder = match refab_bridge_core::link::cloud::tls_config() {
+            Ok(tls) => builder.tls_backend_preconfigured(tls),
+            Err(e) => {
+                tracing::warn!(error = %e, "no TLS set-up; the tray uses plain loopback HTTP only");
+                builder
+            }
+        };
+        builder.build().expect("the tray's HTTP client builds")
+    }
+
+    /// A client for the server that sent `ready` (its loopback listener is
+    /// a loopback address: the channel checked it).
+    pub fn with_http(http: reqwest::Client, ready: &Ready) -> Self {
+        TrayClient {
+            http,
+            base: format!("http://{}", ready.loopback),
+            credential: ready.tray_credential.clone(),
+        }
+    }
+
+    /// A client for `ready` with its own HTTP client.
+    pub fn new(ready: &Ready) -> Self {
+        Self::with_http(Self::http(), ready)
+    }
+
+    fn bearer(&self) -> HeaderValue {
+        let text = Zeroizing::new(format!("Bearer {}", self.credential.expose()));
+        let mut value = HeaderValue::from_str(&text)
+            .unwrap_or_else(|_| HeaderValue::from_static("Bearer invalid"));
+        value.set_sensitive(true);
+        value
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Vec<u8>, ApiError> {
+        let mut request = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(AUTHORIZATION, self.bearer());
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(ApiError::network)?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(ApiError::network)?;
+        if status.is_success() {
+            return Ok(bytes.to_vec());
+        }
+        let fields = serde_json::from_slice::<ErrorBody>(&bytes)
+            .ok()
+            .map(|b| b.error);
+        Err(ApiError {
+            status: Some(status.as_u16()),
+            code: fields
+                .as_ref()
+                .map_or_else(|| default_code(status).to_owned(), |f| f.code.clone()),
+            message: fields
+                .map(|f| f.message)
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| format!("the server answered {status}")),
+        })
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<T, ApiError> {
+        let bytes = self.send(method, path, body).await?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_answer())
+    }
+
+    /// `GET /healthz`.
+    pub async fn health(&self) -> Result<(), ApiError> {
+        self.send(Method::GET, "/healthz", None).await.map(drop)
+    }
+
+    /// `POST /v1/pairing/qr`: a new QR code (any unused one is cancelled).
+    /// `409 lan_off` while the phones' listener is off.
+    pub async fn pairing_qr(&self) -> Result<PairingQr, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            payload: Secret,
+            expires_at: Timestamp,
+        }
+        let a: Answer = self.json(Method::POST, "/v1/pairing/qr", None).await?;
+        Ok(PairingQr {
+            payload: a.payload,
+            expires_at: a.expires_at,
+        })
+    }
+
+    /// `GET /v1/phones`.
+    pub async fn phones(&self) -> Result<Vec<Phone>, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            phones: Vec<Phone>,
+        }
+        let a: Answer = self.json(Method::GET, "/v1/phones", None).await?;
+        Ok(a.phones)
+    }
+
+    /// `DELETE /v1/phones/{phone_id}`: its credential stops working at once.
+    pub async fn remove_phone(&self, phone_id: &str) -> Result<(), ApiError> {
+        let path = format!("/v1/phones/{}", path_segment(phone_id)?);
+        self.send(Method::DELETE, &path, None).await.map(drop)
+    }
+
+    /// `PATCH /v1/phones/{phone_id}` `{name}`.
+    pub async fn rename_phone(&self, phone_id: &str, name: &str) -> Result<(), ApiError> {
+        let path = format!("/v1/phones/{}", path_segment(phone_id)?);
+        self.send(Method::PATCH, &path, Some(json!({ "name": name })))
+            .await
+            .map(drop)
+    }
+
+    /// `GET /v1/grants`.
+    pub async fn grants(&self) -> Result<Vec<Grant>, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            grants: Vec<Grant>,
+        }
+        let a: Answer = self.json(Method::GET, "/v1/grants", None).await?;
+        Ok(a.grants)
+    }
+
+    /// `POST /v1/grants`: the grant and its token, the only time the token
+    /// is shown.
+    pub async fn create_grant(
+        &self,
+        name: &str,
+        scopes: &[String],
+        printers: Option<&[String]>,
+    ) -> Result<(Grant, Secret), ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            grant: Grant,
+            token: Secret,
+        }
+        let a: Answer = self
+            .json(
+                Method::POST,
+                "/v1/grants",
+                Some(json!({ "name": name, "scopes": scopes, "printers": printers })),
+            )
+            .await?;
+        Ok((a.grant, a.token))
+    }
+
+    /// `POST /v1/grants/{agent_id}/token`: a new token; the old one is
+    /// refused at once.
+    pub async fn rotate_grant_token(&self, agent_id: &str) -> Result<Secret, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            token: Secret,
+        }
+        let path = format!("/v1/grants/{}/token", path_segment(agent_id)?);
+        let a: Answer = self.json(Method::POST, &path, None).await?;
+        Ok(a.token)
+    }
+
+    /// `PATCH /v1/grants/{agent_id}` `{"revoked": true}`.
+    pub async fn revoke_grant(&self, agent_id: &str) -> Result<Grant, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            grant: Grant,
+        }
+        let path = format!("/v1/grants/{}", path_segment(agent_id)?);
+        let a: Answer = self
+            .json(Method::PATCH, &path, Some(json!({ "revoked": true })))
+            .await?;
+        Ok(a.grant)
+    }
+
+    /// `GET /v1/printers`.
+    pub async fn printers(&self) -> Result<Vec<ServerPrinter>, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            printers: Vec<ServerPrinter>,
+        }
+        let a: Answer = self.json(Method::GET, "/v1/printers", None).await?;
+        Ok(a.printers)
+    }
+
+    /// `PUT /v1/secrets/{name}` `{value}`: the value goes to the server's
+    /// DPAPI store and is never shown again.
+    pub async fn put_secret(&self, name: &str, value: &Secret) -> Result<(), ApiError> {
+        let path = format!("/v1/secrets/{}", path_segment(name)?);
+        self.send(Method::PUT, &path, Some(json!({ "value": value.expose() })))
+            .await
+            .map(drop)
+    }
+
+    /// `POST /v1/kill-switch`. `501 not_implemented` until M1-10.
+    pub async fn kill_switch(&self) -> Result<(), ApiError> {
+        self.send(Method::POST, "/v1/kill-switch", None)
+            .await
+            .map(drop)
+    }
+}
+
+fn default_code(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::UNAUTHORIZED => "unauthenticated",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::NOT_IMPLEMENTED => "not_implemented",
+        _ => "error",
+    }
+}
+
+/// An ID or name used in a path: letters, digits, `_`, `-`, `.` only.
+fn path_segment(s: &str) -> Result<&str, ApiError> {
+    let ok = (1..=80).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if ok {
+        Ok(s)
+    } else {
+        Err(ApiError {
+            status: None,
+            code: "bad_request".into(),
+            message: "not a valid ID".into(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_segments_are_plain() {
+        assert!(path_segment("phn_01JD7X8K3M5N6P7Q8R9S0T1V2W").is_ok());
+        assert!(path_segment("model-api-key").is_ok());
+        for bad in ["", "../x", "a/b", "a?b", "a b", "a%2F"] {
+            assert!(path_segment(bad).is_err(), "{bad}");
+        }
+    }
+}
