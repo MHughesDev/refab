@@ -9,9 +9,18 @@
 //! it was given (`job.prepare`); the server checks them too before serving,
 //! so a file changed on disk is never handed out. A signed URL grants access
 //! on its own: it is a [`Secret`] and never logged.
+//!
+//! An agent on the PC uploads through a one-time upload URL instead of
+//! naming a path (mcp-tools spec, `upload_file`): [`create_upload`] reserves
+//! a file ID and returns a loopback URL holding a random token; one `PUT` of
+//! the bytes to it, from loopback, within [`UPLOAD_LIFETIME`], stores the
+//! file ([`receive_upload`]). The server never reads a path an agent names.
+//! The URL is a [`Secret`] too; only the SHA-256 of its token is kept.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -35,6 +44,24 @@ pub const URL_LIFETIME: Duration = Duration::from_secs(15 * 60);
 /// The largest file the server accepts.
 pub const MAX_BYTES: usize = 256 * 1024 * 1024;
 
+/// How long a one-time upload URL is valid.
+pub const UPLOAD_LIFETIME: Duration = Duration::from_secs(10 * 60);
+
+/// At most this many upload URLs wait for their bytes at once; the one
+/// closest to expiry is dropped to make room.
+pub const MAX_PENDING_UPLOADS: usize = 64;
+
+/// An upload URL waiting for its bytes, keyed by the SHA-256 of its token
+/// (the token itself is never kept).
+struct PendingUpload {
+    file_id: String,
+    kind: FileKind,
+    name: String,
+    content_type: Option<String>,
+    principal: Principal,
+    expires_at: Timestamp,
+}
+
 type HmacSha256 = Hmac<Sha256>;
 
 /// The files folder and the key that signs bridge download URLs.
@@ -42,6 +69,7 @@ pub struct FileStore {
     dir: PathBuf,
     loopback_url: String,
     key: [u8; 32],
+    uploads: Mutex<HashMap<String, PendingUpload>>,
 }
 
 impl std::fmt::Debug for FileStore {
@@ -88,6 +116,7 @@ impl FileStore {
             dir: dir.to_owned(),
             loopback_url: loopback_url.trim_end_matches('/').to_owned(),
             key,
+            uploads: Mutex::new(HashMap::new()),
         })
     }
 
@@ -240,6 +269,17 @@ fn require(principal: &Principal, scope: GrantScope) -> Result<(), ServiceError>
     }
 }
 
+fn check_name(name: &str) -> Result<&str, ServiceError> {
+    let name = name.trim();
+    if (1..=255).contains(&name.chars().count()) {
+        Ok(name)
+    } else {
+        Err(ServiceError::BadRequest(
+            "name must be 1 to 255 characters".into(),
+        ))
+    }
+}
+
 /// Store a new file.
 pub async fn store(
     app: &AppState,
@@ -248,13 +288,18 @@ pub async fn store(
     bytes: Bytes,
 ) -> Result<FileRecord, ServiceError> {
     require(principal, GrantScope::Design)?;
-    let name = req.name.trim();
-    if !(1..=255).contains(&name.chars().count()) {
-        return Err(ServiceError::BadRequest(
-            "name must be 1 to 255 characters".into(),
-        ));
-    }
-    let file_id = ids::new_id("fil");
+    store_as(app, principal, ids::new_id("fil"), req, bytes).await
+}
+
+/// Write the bytes and the row of file `file_id`.
+async fn store_as(
+    app: &AppState,
+    principal: &Principal,
+    file_id: String,
+    req: &NewFile,
+    bytes: Bytes,
+) -> Result<FileRecord, ServiceError> {
+    let name = check_name(&req.name)?;
     let sha256 = sha256_hex(&bytes);
     let size = bytes.len() as i64;
     app.files.write(&file_id, &bytes).await?;
@@ -299,6 +344,135 @@ pub async fn store(
         size_bytes: size,
         sha256,
     })
+}
+
+/// A one-time upload URL (`upload_file`). `Debug` never shows the URL.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UploadUrl {
+    /// The file the bytes become (`fil_…`); it exists once they arrive.
+    pub file_id: String,
+    /// `PUT` the bytes here, once, from this PC. A credential on its own.
+    pub url: Secret,
+    /// When the URL stops working.
+    pub expires_at: Timestamp,
+}
+
+/// Reserve a file ID and make a one-time loopback upload URL for it
+/// (`design`). The bytes arrive later through [`receive_upload`] and are
+/// stored with `principal` as their creator. Nothing is read from a path.
+pub async fn create_upload(
+    app: &AppState,
+    principal: &Principal,
+    req: &NewFile,
+) -> Result<UploadUrl, ServiceError> {
+    require(principal, GrantScope::Design)?;
+    let name = check_name(&req.name)?.to_owned();
+    if req.content_type.as_ref().is_some_and(|c| c.len() > 127) {
+        return Err(ServiceError::BadRequest(
+            "content_type must be at most 127 characters".into(),
+        ));
+    }
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(ServiceError::internal)?;
+    let token = hex(&raw);
+    let file_id = ids::new_id("fil");
+    let now = app.clock.now();
+    let expires_at = now
+        .checked_add_seconds(UPLOAD_LIFETIME.as_secs() as i64)
+        .ok_or_else(|| ServiceError::internal("time out of range"))?;
+    let url = Secret::new(format!("{}/v1/uploads/{token}", app.files.loopback_url));
+    {
+        let mut pending = app.files.uploads.lock().map_err(ServiceError::internal)?;
+        pending.retain(|_, p| p.expires_at > now);
+        while pending.len() >= MAX_PENDING_UPLOADS {
+            let Some(oldest) = pending
+                .iter()
+                .min_by_key(|(_, p)| p.expires_at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            pending.remove(&oldest);
+        }
+        pending.insert(
+            sha256_hex(token.as_bytes()),
+            PendingUpload {
+                file_id: file_id.clone(),
+                kind: req.kind,
+                name,
+                content_type: req.content_type.clone(),
+                principal: principal.clone(),
+                expires_at,
+            },
+        );
+    }
+    activity::record_alone(
+        &app.db,
+        Entry::new(
+            ActorRef::from(principal),
+            "file.upload_url_issued",
+            Outcome::Ok,
+        )
+        .subject(&file_id)
+        .detail(json!({"kind": req.kind, "expires_at": expires_at})),
+    )
+    .await?;
+    Ok(UploadUrl {
+        file_id,
+        url,
+        expires_at,
+    })
+}
+
+/// The `PUT` to a one-time upload URL: only from a loopback peer, only once
+/// (the first loopback attempt spends the token, whatever its outcome), and
+/// only before it expires. An agent's grant is loaded again, so a grant revoked
+/// or suspended since the URL was made stores nothing.
+pub async fn receive_upload(
+    app: &AppState,
+    peer: Option<SocketAddr>,
+    token: &str,
+    content_type: Option<String>,
+    bytes: Bytes,
+) -> Result<FileRecord, ServiceError> {
+    let forbidden = || ServiceError::Forbidden {
+        code: "invalid_upload",
+        message:
+            "the upload URL is invalid, was already used, has expired, or was not used from this PC"
+                .into(),
+    };
+    if !peer.is_some_and(|p| p.ip().is_loopback())
+        || token.len() != 64
+        || !token.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(forbidden());
+    }
+    let pending = app
+        .files
+        .uploads
+        .lock()
+        .map_err(ServiceError::internal)?
+        .remove(&sha256_hex(token.as_bytes()))
+        .ok_or_else(forbidden)?;
+    if app.clock.now() >= pending.expires_at {
+        return Err(forbidden());
+    }
+    let principal = match &pending.principal {
+        Principal::Person(_) => pending.principal.clone(),
+        Principal::Agent(a) => {
+            let mut tx = app.db.read().await?;
+            let record = crate::grants::get(&mut tx, a.agent_id()).await?;
+            tx.rollback().await?;
+            Principal::Agent(record.ok_or_else(forbidden)?.principal())
+        }
+    };
+    require(&principal, GrantScope::Design)?;
+    let req = NewFile {
+        kind: pending.kind,
+        name: pending.name,
+        content_type: pending.content_type.or(content_type),
+    };
+    store_as(app, &principal, pending.file_id, &req, bytes).await
 }
 
 type FileRow = (String, String, String, Option<String>, i64, String);
@@ -458,6 +632,222 @@ mod tests {
         assert!(!store.verify("GET", &f, exp, sig, late), "expired");
         assert!(!store.verify("GET", &f, exp, "zz", now()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    mod uploads {
+        use std::sync::Arc;
+
+        use serde_json::Map;
+
+        use super::super::*;
+        use crate::clock::FixedClock;
+        use crate::listen::testing::{TempDir, state};
+        use crate::principal::{AgentKind, Person, PersonVia};
+        use crate::secrets::MemorySecretStore;
+
+        const LOOPBACK: &str = "127.0.0.1:50999";
+
+        struct World {
+            app: AppState,
+            clock: Arc<FixedClock>,
+            _dir: TempDir,
+        }
+
+        async fn world() -> World {
+            let dir = TempDir::new("uploads");
+            let clock = Arc::new(FixedClock::new(
+                Timestamp::from_unix_seconds(1_800_000_000).unwrap(),
+            ));
+            let app = state(&dir, clock.clone(), Arc::new(MemorySecretStore::default())).await;
+            World {
+                app,
+                clock,
+                _dir: dir,
+            }
+        }
+
+        async fn assistant(app: &AppState) -> Principal {
+            let mut tx = app.db.read().await.unwrap();
+            let grants = crate::grants::list(&mut tx).await.unwrap();
+            tx.rollback().await.unwrap();
+            let g = grants
+                .into_iter()
+                .find(|g| g.agent_kind() == AgentKind::Assistant)
+                .unwrap();
+            Principal::Agent(g.principal())
+        }
+
+        fn mesh(name: &str) -> NewFile {
+            NewFile {
+                kind: FileKind::Mesh,
+                name: name.into(),
+                content_type: Some("model/stl".into()),
+            }
+        }
+
+        fn token(url: &Secret) -> String {
+            url.expose().rsplit('/').next().unwrap().to_owned()
+        }
+
+        fn peer(addr: &str) -> Option<SocketAddr> {
+            Some(addr.parse().unwrap())
+        }
+
+        #[tokio::test]
+        async fn upload_url_is_single_use_and_stores_as_the_agent() {
+            let w = world().await;
+            let agent = assistant(&w.app).await;
+            let up = create_upload(&w.app, &agent, &mesh("bracket.stl"))
+                .await
+                .unwrap();
+            assert!(
+                up.url
+                    .expose()
+                    .starts_with("http://127.0.0.1:47100/v1/uploads/")
+            );
+            assert!(
+                !format!("{up:?}").contains(&token(&up.url)),
+                "Debug hides it"
+            );
+            let t = token(&up.url);
+            // Not there before the bytes arrive.
+            assert!(matches!(
+                get_file(&w.app, &agent, &up.file_id).await,
+                Err(ServiceError::NotFound(_))
+            ));
+            let rec = receive_upload(&w.app, peer(LOOPBACK), &t, None, Bytes::from("solid x"))
+                .await
+                .unwrap();
+            assert_eq!(rec.file_id, up.file_id);
+            assert_eq!(rec.kind, "mesh");
+            assert_eq!(rec.content_type.as_deref(), Some("model/stl"));
+            assert_eq!(rec.sha256, sha256_hex(b"solid x"));
+            // Once only.
+            let again = receive_upload(&w.app, peer(LOOPBACK), &t, None, Bytes::from("x")).await;
+            assert_eq!(again.unwrap_err().code(), "invalid_upload");
+            // Stored with the agent as creator; the token is in no entry.
+            let mut tx = w.app.db.read().await.unwrap();
+            let (kind, id): (String, Option<String>) = sqlx::query_as(
+                "SELECT created_by_kind, created_by_id FROM files WHERE file_id = ?",
+            )
+            .bind(&up.file_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            let log = activity::recent(&mut tx, 50).await.unwrap();
+            tx.rollback().await.unwrap();
+            assert_eq!(kind, "agent");
+            let Principal::Agent(a) = &agent else {
+                unreachable!()
+            };
+            assert_eq!(id.as_deref(), Some(a.agent_id().as_str()));
+            assert!(log.iter().any(|e| e.action == "file.upload_url_issued"));
+            assert!(
+                !serde_json::to_string(&log).unwrap().contains(&t),
+                "the token is never logged"
+            );
+        }
+
+        #[tokio::test]
+        async fn upload_url_refused_off_loopback_expired_or_unknown() {
+            let w = world().await;
+            let agent = assistant(&w.app).await;
+            let up = create_upload(&w.app, &agent, &mesh("a.stl")).await.unwrap();
+            let t = token(&up.url);
+            let lan = receive_upload(&w.app, peer("192.168.1.50:1"), &t, None, Bytes::new()).await;
+            assert_eq!(lan.unwrap_err().code(), "invalid_upload");
+            // A refused peer never reaches the token, so it stays usable
+            // from this PC; once used, it is spent.
+            receive_upload(&w.app, peer(LOOPBACK), &t, None, Bytes::new())
+                .await
+                .unwrap();
+            let after = receive_upload(&w.app, peer(LOOPBACK), &t, None, Bytes::new()).await;
+            assert_eq!(after.unwrap_err().code(), "invalid_upload");
+
+            let up = create_upload(&w.app, &agent, &mesh("b.stl")).await.unwrap();
+            w.clock.advance(UPLOAD_LIFETIME.as_secs() as i64);
+            let late =
+                receive_upload(&w.app, peer(LOOPBACK), &token(&up.url), None, Bytes::new()).await;
+            assert_eq!(late.unwrap_err().code(), "invalid_upload");
+
+            for bad in ["", "zz", &"0".repeat(64), "../../etc/passwd"] {
+                let r = receive_upload(&w.app, peer(LOOPBACK), bad, None, Bytes::new()).await;
+                assert_eq!(r.unwrap_err().code(), "invalid_upload", "{bad}");
+            }
+            let none = receive_upload(&w.app, None, &t, None, Bytes::new()).await;
+            assert_eq!(none.unwrap_err().code(), "invalid_upload");
+        }
+
+        #[tokio::test]
+        async fn upload_needs_design_now_and_later() {
+            let w = world().await;
+            let person = Person::new(PersonVia::Tray, w.app.install.person_id.clone());
+            let view_only = crate::grants::create(
+                &w.app.db,
+                &person,
+                crate::grants::NewGrant {
+                    name: "viewer".into(),
+                    scopes: vec![GrantScope::View],
+                    printers: None,
+                },
+            )
+            .await
+            .unwrap();
+            let viewer = Principal::Agent(view_only.principal());
+            let r = create_upload(&w.app, &viewer, &mesh("a.stl")).await;
+            assert_eq!(r.unwrap_err().code(), "scope_missing");
+
+            // Revoked between the URL and the bytes: nothing is stored.
+            let agent = assistant(&w.app).await;
+            let up = create_upload(&w.app, &agent, &mesh("a.stl")).await.unwrap();
+            let Principal::Agent(a) = &agent else {
+                unreachable!()
+            };
+            let mut revoke = Map::new();
+            revoke.insert("revoked".into(), serde_json::Value::Bool(true));
+            crate::grants::change(&w.app.db, &person, a.agent_id(), &revoke)
+                .await
+                .unwrap();
+            let r = receive_upload(
+                &w.app,
+                peer(LOOPBACK),
+                &token(&up.url),
+                None,
+                Bytes::from("x"),
+            )
+            .await;
+            assert_eq!(r.unwrap_err().code(), "scope_missing");
+            let mut tx = w.app.db.read().await.unwrap();
+            let n: (i64,) = sqlx::query_as("SELECT count(*) FROM files")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.rollback().await.unwrap();
+            assert_eq!(n.0, 0);
+        }
+
+        #[tokio::test]
+        async fn pending_uploads_are_bounded() {
+            let w = world().await;
+            let agent = assistant(&w.app).await;
+            let first = create_upload(&w.app, &agent, &mesh("0.stl")).await.unwrap();
+            for i in 0..MAX_PENDING_UPLOADS {
+                w.clock.advance(1);
+                create_upload(&w.app, &agent, &mesh(&format!("{i}.stl")))
+                    .await
+                    .unwrap();
+            }
+            assert!(w.app.files.uploads.lock().unwrap().len() <= MAX_PENDING_UPLOADS);
+            let r = receive_upload(
+                &w.app,
+                peer(LOOPBACK),
+                &token(&first.url),
+                None,
+                Bytes::new(),
+            )
+            .await;
+            assert_eq!(r.unwrap_err().code(), "invalid_upload", "oldest dropped");
+        }
     }
 
     #[test]
