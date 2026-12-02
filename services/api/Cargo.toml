@@ -10,6 +10,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# `test-support`: seams for the end-to-end tests (tests/e2e, M1-12) only.
+# Off in every normal build; it adds items and changes none.
+[features]
+test-support = []
+
 [lib]
 name = "refab_api"
 path = "src/lib.rs"
