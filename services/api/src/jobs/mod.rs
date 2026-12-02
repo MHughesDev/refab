@@ -22,6 +22,9 @@ use crate::error::ServiceError;
 use crate::principal::Principal;
 use crate::state::AppState;
 
+pub mod gcode;
+pub mod machine;
+
 /// A print job's state (job-lifecycle spec). Serialized in snake_case,
 /// exactly as the spec names the states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
