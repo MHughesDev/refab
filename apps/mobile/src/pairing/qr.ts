@@ -91,7 +91,7 @@ function parseAddress(address: string): { host: string; port: number } {
 export function parsePairingQr(raw: string): PairingInvite {
   const text = raw.trim();
   if (!text.startsWith(PREFIX)) {
-    throw new QrError('not_refab', 'This is not a Refab pairing code. Open the Refab tray on your PC and choose "Pair a phone".');
+    throw new QrError('not_refab', 'This is not a Refab pairing code. Scan the code under Phones in the Refab tray on your PC.');
   }
   const version = /^refab:\/\/pair\?v=([^&]*)(&|$)/.exec(text);
   if (!version || version[1] !== '1') {

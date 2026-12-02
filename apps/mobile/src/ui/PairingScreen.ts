@@ -38,7 +38,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
     h(
       P.Text as never,
       { style: styles.body },
-      'On the PC next to your printers, open the Refab tray and choose "Pair a phone". Then scan the code it shows. Your phone must be on the same network as the PC.',
+      'On the PC next to your printers, open the Refab tray. Under Phones, choose "Turn on phone access" if it is off, then scan the code it shows. Your phone must be on the same network as the PC.',
     ),
     notice ? h(Notice, { testID: 'pairing:notice', text: notice }) : null,
     h(P.Text as never, { style: styles.detail }, 'Name this phone (the tray lists it by this name)'),
