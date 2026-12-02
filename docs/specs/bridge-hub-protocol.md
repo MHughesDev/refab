@@ -7,7 +7,7 @@ The **hub** is the Device Hub inside the server (`refab-api`) on the same PC. Th
 2. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the server's approval-token public key set (ADR-0015). It pins that key set only if it equals the one the tray read from the server; otherwise it stores nothing. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
 3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`. `account_id` is a fixed ID for this install: there are no accounts, but the field and its encoding are kept.
 4. Removing the bridge's pairing in the tray closes the session and invalidates the credential.
-5. Every request and the WebSocket go to a loopback address (`127.0.0.1`). Plain `ws://` and `http://` are allowed only to a loopback address. The hub's endpoints (`/devices/…`, `/hub`) are served only on 127.0.0.1, never on the local-network listener the phones use.
+5. Every request and the WebSocket go to a loopback address (`127.0.0.1`). Plain `ws://` and `http://` are allowed only to a loopback address. The hub's endpoints (`/devices/…`, `/hub`) are served only on 127.0.0.1, never on the local-network listener the phones use. The hub checks the peer address of every request itself and answers `404` to any peer that is not loopback, and to any request carrying an `Origin` header (a web page in a browser on the PC), whatever listener it came in on.
 
 ### Requests
 Every request is made by the bridge (outbound only), to the server's base URL on the loopback address, `http://127.0.0.1:<port>` (the port the tray got from the server it started), with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address.
@@ -29,6 +29,8 @@ Every request is made by the bridge (outbound only), to the server's base URL on
 | `challenge` | string | 32 random bytes as 64 lower-case hex characters. Single use, valid 60 s, bound to the `device_id` that asked for it. |
 | `signature` | string | Ed25519 signature, 128 lower-case hex characters, over `str("refab.device_auth.v0") ‖ str(device_id) ‖ str(challenge)` (`str` as in "Canonical encoding"). The hub verifies it strictly against the paired public key. |
 | `session_token` | secret string | Single use, valid 60 s, good for one WebSocket upgrade. The hub binds that connection to the device's `account_id` and `device_id`. Redacted in every log. |
+
+Pairing codes, challenges and session tokens live only in the hub's memory (a server restart voids them) and are never logged. Removing a pairing (step 4) also voids the device's outstanding challenges and session tokens. `rate_limited` is answered after 10 refused pairing attempts within a minute, until that minute has passed.
 
 A refused request is answered `4xx` with `{error, message?}`. An upgrade with a missing, used or expired session token is refused `401`. `error` is one of:
 
@@ -73,10 +75,13 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
   3. runs the local safety gate (`docs/specs/safety-policy.md`) → `ack {status: "rejected", reason}` on failure;
   4. otherwise executes → `ack {status: "accepted"}`, then `result {status: "ok" | "error"}`.
 - The server **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
-- **Events** (bridge → server) are at-least-once with IDs; the server deduplicates.
+- **Events** (bridge → server) are at-least-once with IDs; the server deduplicates: it keeps each bridge message `id` it has handled, per device, for 24 h and drops a message whose `id` it already holds.
+- **Ack tracking.** The hub records every command it wrote to a session with its ID and expiry, and matches each `ack` and `result` to it by `command_id` and device, whichever session of that device carries it (acks buffered over a reconnect still count). A command with no ack by `expires_at` is `not_delivered`, reported once to the service that asked for it. An ack that arrives after that is still recorded and reported, since the bridge may have acted on it; nothing is ever sent again.
+- A command the hub cannot write to a live session at once (the device has none) is refused to the caller then and there; it is never stored for later.
 
 ## Connection lifecycle
-- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The server replaces its shadow copy (ADR-0004).
+- On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The server replaces its shadow copy (ADR-0004): every printer of that bridge takes the state in the snapshot, and one missing from it has no state until the bridge reports one. The hub closes a connection whose first message is not `hello`. After the snapshot it sends the bridge its current `config.sync`.
+- One session per bridge: a new connection for a device closes the device's earlier one. Commands written to the earlier session are not moved to the new one.
 - Heartbeat: `ping`/`pong` every 20 s; the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016). The server runs on the same PC, so the offset is normally 0, but the rule is unchanged.
 - Clock offset = `server_time` − the midpoint of the `ping`'s send and the `pong`'s arrival on the bridge's clock, in whole seconds. The bridge anchors it to its monotonic clock, so a change of the PC clock after the measurement shows at once. It stays known across reconnects; it is unknown until the first `pong`.
 - Reconnect with exponential backoff (1 s → 60 s, jittered): retry `n` (from 0) waits a random time between `d/2` and `d`, where `d = min(60 s, 2ⁿ s)`, and never less than 1 s. The count resets once a connection has received a `pong`.
