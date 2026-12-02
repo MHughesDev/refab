@@ -1105,8 +1105,11 @@ dependencies = [
 name = "refab-gate"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "refab-config",
  "refab-protocol",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
