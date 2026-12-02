@@ -1,18 +1,19 @@
 # Refab
 
-**refab.ai** · Take photos of something you own, let an AI agent design the part, and print it on your own 3D printer from anywhere.
+Run your own 3D printers from your phone, with an AI agent doing the work and you deciding what starts.
 
-The product has four parts:
+Refab is local only (ADR-0028). It is one install on the Windows PC next to the printers: no Refab cloud, no accounts, no sign-up. The user's data stays on that PC. The phone pairs with the PC by a QR code and works on the same local network.
+
+The product has three parts:
 
 | Part | What it does | Platform (v1) |
 |---|---|---|
-| **Mobile app** | A chat with the Refab Assistant plus A2UI cards (capture, 3D preview, printer picker, approval, progress, secure input); plain UI for approvals, stop, settings and secrets | Android (Google Play), React Native / Expo (TypeScript) |
-| **Bridge** | Runs on the user's PC next to the printers. Controls USB printers and Wi-Fi printers on the home network, and keeps an outbound connection to the cloud | Windows, Rust core + Tauri with a React (TypeScript) tray UI |
-| **Cloud backend** | Accounts, fleets, settings, jobs, queue and routing, approvals, files, notifications, billing, and the photo → CAD → G-code pipeline | Rust API + Python workers |
-| **Refab Assistant + hosted MCP server** | One tool layer, two ways in: the in-app Assistant, and Claude, ChatGPT or any MCP agent; same tools, same rules | Part of the cloud backend; Claude API; MCP over OAuth 2.1 |
+| **Mobile app** | A chat with the Refab Assistant plus A2UI cards (printer picker, approval, bed-clear, progress, secure input, settings); plain UI for approvals, stop, settings and secrets. Paired with the PC by QR | Android (Google Play), React Native / Expo (TypeScript) |
+| **Windows install** | The tray app hosting the **bridge** (controls USB printers and Wi-Fi printers on the home network) and supervising the **server** (`refab-api`: settings, jobs, queue and routing, approvals, files, slicing with the user's own slicer, notifications). The bridge connects to the server over 127.0.0.1. Data in SQLite and a files folder; secrets with DPAPI | Windows, Rust core + Tauri with a React (TypeScript) tray UI |
+| **Refab Assistant + local MCP server** | One tool layer, two ways in: the Assistant in the app, on the user's own model API key, and agents on the PC (Claude Desktop, Claude Code, any MCP client) with a grant created in the tray; same tools, same rules | Part of the server |
 
 ## What makes it different
-Existing tools already let agents control printers remotely. This product goes further: **photos → measured model → editable CAD → printed part**, with the user only taking photos, answering one round of design questions and approving the print.
+Agents get real printers with safety built in: every physical action passes the server's policy, the bridge's own local gate and the printer's firmware, and the user stays in control of every approval. Nothing is reachable from the internet. Later, Refab goes further: **photos → measured model → editable CAD → printed part** (roadmap, "Later").
 
 ## Documentation
 - [Product overview](docs/product-overview.md): vision, users, v1 scope
@@ -41,15 +42,15 @@ apps/
       driver/              refab-driver: PrinterDriver and Transport traits, conformance kit
       drivers/
         marlin_usb/        refab-driver-marlin-usb: Marlin over USB serial, with its simulator
-      link/                refab-link: outbound cloud link (identity, socket, backoff, clock)
+      link/                refab-link: outbound link to the server on 127.0.0.1 (identity, socket, backoff, clock)
       core/                refab-bridge-core: printer manager, job runner, settings, secret store
     ui/                    @refab/bridge-ui: tray UI front end (React)
-    src-tauri/             refab-bridge: Tauri tray app hosting the core (added in M1-06)
+    src-tauri/             refab-bridge: Tauri tray app hosting the core and supervising the server (added in M1-06)
 services/
-  api/                     refab-api: cloud binary: REST/WebSocket API, MCP server, Device Hub
+  api/                     refab-api: the server, run on the PC by the tray app: REST/WebSocket API, MCP server, Device Hub
     crates/
-      policy/              refab-policy: layer-1 cloud policy checks (pure)
-  workers/                 refab-workers: Python workers: photogrammetry, mesh cleanup, CAD, slicing
+      policy/              refab-policy: layer-1 server policy checks (pure)
+  workers/                 refab-workers: Python workers (not in v1, ADR-0028)
 packages/
   protocol/                refab-protocol: shared message types (Rust → JSON Schema → TypeScript)
     ts/                    @refab/protocol: generated TypeScript types
