@@ -1928,7 +1928,7 @@
    "name": "Marlin Driver",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Implements PrinterDriver for Marlin over serial and turns trait calls into streaming, control and stop.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -1940,7 +1940,7 @@
    "name": "M115 Capability Detection",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Reads firmware name and version and the capability flags Marlin reports.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -1952,7 +1952,7 @@
    "name": "M155 Temperature Reports",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Asks for automatic temperature reports, or polls M105 where the firmware lacks them.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -1964,7 +1964,7 @@
    "name": "Line Numbers and Checksums",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Writes N<line> <gcode>*<checksum>, where the checksum is the XOR of every character before *.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -1976,7 +1976,7 @@
    "name": "ok and Resend",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Sends the next line only after ok. On Resend: n it rewinds to line n and sends again.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -1988,7 +1988,7 @@
    "name": "busy: Keepalive and Timeouts",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "busy: processing extends the wait during long moves such as G29; silence past the timeout is an error.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2000,7 +2000,7 @@
    "name": "Serial Port",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "serialport-rs at 115200 or 250000 baud. Windows needs the CH340 driver for most Ender 3 boards.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2016,7 +2016,7 @@
    "name": "Cache Streamer",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Reads the cached G-code file and feeds it line by line, with progress, pause and resume.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2028,7 +2028,7 @@
    "name": "Host Action Commands",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "//action: pause, resume and cancel sent by the printer (for example from its own screen or a runout sensor).",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2040,7 +2040,7 @@
    "name": "M112 Emergency Stop",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "Sends M112 ahead of anything queued, then treats the printer as stopped until it is reset.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2052,7 +2052,7 @@
    "name": "Fake Marlin Serial Device",
    "group": "Marlin USB",
    "where": "apps/bridge › drivers/marlin_usb › sim",
-   "state": "t",
+   "state": "b",
    "text": "A simulated Marlin on a virtual serial port: ok, Resend, busy, temperature reports, checksum errors and dropped lines, configurable per test.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
@@ -2076,7 +2076,7 @@
    "name": "marlin_usb",
    "group": "Driver",
    "where": "apps/bridge › drivers/marlin_usb",
-   "state": "t",
+   "state": "b",
    "text": "USB printers running Marlin, the Ender 3 first. Streams the job from the bridge's cache with line numbers and checksums, handles Resend and busy, reads temperatures, and stops with M112. Built in M1.",
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",

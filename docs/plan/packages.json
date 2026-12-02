@@ -128,7 +128,7 @@
    "id": "M1-03",
    "title": "marlin_usb driver and fake Marlin serial device",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-03-marlin-usb-driver-and-fake-marlin.md",
    "depends": [
     "M1-02"

@@ -1,6 +1,6 @@
 # M1-03 · marlin_usb driver and fake Marlin serial device
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-02](m1-02-printerdriver-interface-transports-conformance-kit.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-02](m1-02-printerdriver-interface-transports-conformance-kit.md)
 
 ## Goal
 Drive a Marlin printer over USB serial: stream a cached G-code file with line numbers and checksums, handle ok/Resend/busy, read temperatures and capabilities, pause, resume, cancel and emergency stop. Ship a scriptable fake Marlin device and pass the conformance suite.
