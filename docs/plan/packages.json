@@ -413,6 +413,19 @@
     "M1-09"
    ],
    "parts": []
+  },
+  {
+   "id": "M1-18",
+   "title": "Manual controls: pause, heat and home",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-18-manual-controls-pause-heat-and-home.md",
+   "depends": [
+    "M1-10",
+    "M1-11",
+    "M1-13"
+   ],
+   "parts": []
   }
  ]
 }
