@@ -2,7 +2,7 @@
 //!
 //! It proves the conformance suite can be passed and shows how a driver
 //! crate wires a simulator: a driver talking a protocol over a
-//! [`StreamTransport`], with time from an injected [`Clock`], and a simulated
+//! [`StreamTransport`], with time from an injected [`Clock`](crate::Clock), and a simulated
 //! device on the other end of an in-memory [`stream_link`].
 //!
 //! The protocol is one text line each way (not Marlin):
