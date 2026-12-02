@@ -55,6 +55,7 @@ check: fmt-check lint test deps
 # Rust types in packages/protocol. Idempotent: a second run changes nothing.
 schema:
     cargo run -q -p refab-protocol --bin refab-protocol-schema -- packages/protocol/schema
+    cargo run -q -p refab-config --bin refab-config-schema -- packages/config-schema/schema
     pnpm install --frozen-lockfile
     pnpm --filter @refab/protocol run generate
     uvx --from datamodel-code-generator==0.107.0 datamodel-codegen \

@@ -1,14 +1,42 @@
-//! Settings schema and resolver for Refab (ADR-0018).
+//! Settings schema and resolver for Refab (ADR-0010, ADR-0018).
 //!
-//! Settings fields, their owners and defaults, and the layered resolver
-//! shared by the cloud and the bridge (ADR-0010).
+//! The configuration model of `docs/specs/configuration.md` as typed fields:
+//! - [`FIELDS`]: every field's key, owner (`user`, `agent_bounded`,
+//!   `detected`, `system`, `local`), the layers that may set it and what it
+//!   inherits; types and defaults are the typed views' ([`views`]);
+//! - [`LayerStack::resolve`]: account → location → bridge → printer → job,
+//!   the latest layer wins and an unset field inherits;
+//! - [`apply_change`]: the ownership rule (no agent changes a user field:
+//!   `settings_change_refused`), agent bounds, the auto-approve
+//!   acknowledgment (ADR-0023) and the cross-field limits;
+//! - [`sync`]: the serde form of resolved views inside `config.sync`;
+//! - [`schema`]: the JSON Schema export for the app (`just schema`).
 //!
-//! Skeleton only (M0-01). The v0 fields are added by M0-04.
+//! Pure: no I/O, no clock (the caller passes `now`), no async. The cloud
+//! policy (`refab-policy`) and the bridge gate (`refab-gate`) both use it.
+
+pub mod change;
+pub mod error;
+pub mod fields;
+pub mod grant;
+pub mod layer;
+pub mod owner;
+pub mod schema;
+pub mod sync;
+pub mod values;
+pub mod views;
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn smoke() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "refab-config");
-    }
-}
+mod tests;
+
+pub use change::{APPROVAL_MODE_KEY, Applied, BED_CLEAR_ACK_KEY, Write, apply_change};
+pub use error::{Refusal, RefusalReason};
+pub use fields::{FIELDS, FieldSpec, field, local_fields};
+pub use grant::{AgentGrant, GRANT_FIELDS, GrantScope};
+pub use layer::{Layer, LayerStack, Resolved, StackError};
+pub use owner::{Actor, AgentBounds, Owner, Scope, View};
+pub use values::*;
+pub use views::{
+    LocalPrinterSettings, ResolvedAccount, ResolvedBridge, ResolvedJob, ResolvedLocation,
+    ResolvedPrinter, SettingsView,
+};

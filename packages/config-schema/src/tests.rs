@@ -1,0 +1,1655 @@
+//! Tests for the fields, owners, resolver and change rules. The names in
+//! the M0-04 "Done when" list are the test names here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use proptest::prelude::*;
+use refab_protocol::commands::{ConfigSync, LOCAL_ONLY_FIELDS, Settings};
+use refab_protocol::{
+    AgentId, DEFAULT_COMMAND_LIFETIME, MAX_COMMAND_LIFETIME, PrinterId, Timestamp, UserId,
+};
+use serde_json::{Map, Value, json};
+
+use crate::fields::view_default;
+use crate::layer::resolve_with;
+use crate::sync::{config_sync, from_settings, to_settings};
+use crate::*;
+
+// ---------------------------------------------------------------- helpers
+
+fn ulid(n: u8) -> String {
+    format!("01JD7X8K3M5N6P7Q8R9S0T1V{n:02}")
+}
+
+fn user() -> UserId {
+    UserId::parse(&format!("usr_{}", ulid(1))).unwrap()
+}
+
+fn other_user() -> UserId {
+    UserId::parse(&format!("usr_{}", ulid(2))).unwrap()
+}
+
+fn agent() -> AgentId {
+    AgentId::parse(&format!("agt_{}", ulid(3))).unwrap()
+}
+
+fn assistant() -> AgentId {
+    AgentId::parse(&format!("agt_{}", ulid(4))).unwrap()
+}
+
+fn printer_id() -> PrinterId {
+    PrinterId::parse(&format!("prn_{}", ulid(5))).unwrap()
+}
+
+fn other_printer() -> PrinterId {
+    PrinterId::parse(&format!("prn_{}", ulid(6))).unwrap()
+}
+
+fn now() -> Timestamp {
+    Timestamp::from_unix_seconds(1_800_000_000).unwrap()
+}
+
+fn as_user() -> Actor {
+    Actor::User(user())
+}
+
+fn as_agent() -> Actor {
+    Actor::Agent(agent())
+}
+
+/// Every non-user actor, the Assistant included.
+fn non_user_actors() -> Vec<Actor> {
+    vec![
+        Actor::Agent(agent()),
+        Actor::Agent(assistant()),
+        Actor::Detection,
+        Actor::System,
+        Actor::LocalTray,
+    ]
+}
+
+/// A full stack: account, location, bridge, printer, job (all empty).
+fn stack() -> LayerStack {
+    LayerStack::new(vec![
+        Layer::new(Scope::Account),
+        Layer::new(Scope::Location),
+        Layer::new(Scope::Bridge),
+        Layer::for_printer(printer_id()),
+        Layer::new(Scope::Job),
+    ])
+    .unwrap()
+}
+
+fn apply(
+    stack: &LayerStack,
+    scope: Scope,
+    actor: &Actor,
+    writes: &[Write],
+) -> Result<Applied, Refusal> {
+    apply_change(stack, scope, actor, now(), writes)
+}
+
+/// Apply and store; panics on a refusal.
+fn commit(stack: &LayerStack, scope: Scope, actor: &Actor, writes: &[Write]) -> LayerStack {
+    let applied = apply(stack, scope, actor, writes).unwrap_or_else(|e| panic!("{e}"));
+    stack.with_layer(applied.layer)
+}
+
+fn printer(stack: &LayerStack) -> ResolvedPrinter {
+    stack
+        .resolve()
+        .printer()
+        .unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+fn ack() -> BedClearAck {
+    BedClearAck {
+        user: user(),
+        printer: printer_id(),
+        at: now(),
+    }
+}
+
+fn enable_auto_approve(stack: &LayerStack) -> LayerStack {
+    commit(
+        stack,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set(APPROVAL_MODE_KEY, ApprovalMode::AutoApprove),
+            Write::set(BED_CLEAR_ACK_KEY, ack()),
+        ],
+    )
+}
+
+fn assert_refused(r: Result<Applied, Refusal>, code: &str) -> Refusal {
+    match r {
+        Ok(a) => panic!("expected {code}, got {:?}", a.writes),
+        Err(e) => {
+            assert_eq!(e.code(), code, "{e}");
+            e
+        }
+    }
+}
+
+/// A printer with known maxima: machine profile 260/100 °C, detected 300/110 °C.
+fn printer_with_maxima() -> LayerStack {
+    let s = commit(
+        &stack(),
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set("machine.max_nozzle_c", 260),
+            Write::set("machine.max_bed_c", 100),
+        ],
+    );
+    commit(
+        &s,
+        Scope::Printer,
+        &Actor::Detection,
+        &[
+            Write::set("capabilities.max_nozzle_c", 300),
+            Write::set("capabilities.max_bed_c", 110),
+        ],
+    )
+}
+
+// ---------------------------------------------------------------- registry
+
+/// Defaults copied from docs/specs/configuration.md (with the v0 types it
+/// pins). The table names every field, so a new field needs a row here.
+#[test]
+fn defaults_match_spec() {
+    let spec: &[(&str, Value)] = &[
+        // Account
+        ("units", json!("mm")),
+        ("time_zone", json!(null)), // "from phone": set by the app at sign-up
+        ("default_material", json!("PLA")),
+        ("default_quality", json!("standard")),
+        ("default_approval_mode", json!("always_ask")),
+        (
+            "notifications.push",
+            json!(["done", "failed", "needs_attention", "approval"]),
+        ),
+        ("notifications.email", json!([])),
+        ("retention.photos_days", json!(90)),
+        ("retention.scans_days", json!(90)),
+        ("retention.gcode_days", json!(90)),
+        ("retention.cad_days", json!(null)), // forever
+        ("security.prompt_2fa", json!(true)),
+        // Location
+        ("location.name", json!(null)),
+        ("location.icon", json!(null)),
+        ("location.visibility", json!("account")),
+        ("quiet_hours", json!(null)),
+        // Bridge
+        ("bridge.name", json!(null)), // PC name
+        ("bridge.start_with_windows", json!(true)),
+        ("bridge.keep_awake", json!("during_usb_prints")),
+        ("bridge.discovery.enabled", json!(true)),
+        ("bridge.discovery.networks", json!([])), // local network
+        ("bridge.job_cache.path", json!(null)),
+        ("bridge.job_cache.max_size_gb", json!(5)),
+        ("bridge.update_channel", json!("stable")),
+        ("bridge.auto_update", json!(true)),
+        ("bridge.on_cloud_disconnect", json!("continue")),
+        ("bridge.diagnostics", json!("normal")),
+        ("bridge.version", json!(null)),
+        ("bridge.os", json!(null)),
+        ("bridge.connectivity", json!(null)),
+        // Printer: identity
+        ("identity.name", json!(null)),
+        ("identity.photo", json!(null)),
+        ("identity.location", json!(null)),
+        ("identity.make", json!(null)),
+        ("identity.model", json!(null)),
+        ("identity.tags", json!([])),
+        ("identity.enabled", json!(true)),
+        // Printer: connection
+        ("connection.kind", json!(null)),
+        ("connection.serial_port", json!(null)),
+        ("connection.baud", json!(null)),
+        ("connection.driver", json!(null)),
+        ("connection.host", json!(null)),
+        ("connection.port", json!(null)),
+        ("connection.send_mode", json!("stream")),
+        // Printer: capabilities
+        ("capabilities.firmware", json!(null)),
+        ("capabilities.build_volume_mm", json!(null)),
+        ("capabilities.max_nozzle_c", json!(null)),
+        ("capabilities.max_bed_c", json!(null)),
+        ("capabilities.sd_upload", json!(false)),
+        ("capabilities.auto_temp_report", json!(false)),
+        ("capabilities.filament_sensor", json!(false)),
+        ("capabilities.abl", json!(false)),
+        ("capabilities.camera", json!(false)),
+        ("capabilities.material_slots", json!(1)),
+        // Printer: machine profile (pre-filled from the template)
+        ("machine.build_volume_mm", json!(null)),
+        ("machine.nozzle_diameter_mm", json!(null)),
+        ("machine.nozzle_material", json!(null)),
+        ("machine.extruder", json!(null)),
+        ("machine.max_nozzle_c", json!(null)),
+        ("machine.max_bed_c", json!(null)),
+        ("machine.start_gcode", json!(null)),
+        ("machine.end_gcode", json!(null)),
+        ("machine.leveling", json!(null)),
+        ("machine.max_speed_mm_s", json!(null)),
+        ("machine.max_accel_mm_s2", json!(null)),
+        ("materials_loaded", json!([])),
+        // Printer: calibration
+        ("calibration.fit_clearances_mm", json!({})),
+        ("calibration.hole_compensation_mm", json!({})),
+        (
+            "calibration.agent_range_mm",
+            json!({"min_mm": 0.0, "max_mm": 1.0}),
+        ), // 0–1 mm
+        ("calibration.flow_pct", json!(null)),
+        ("calibration.e_steps", json!(null)),
+        ("calibration.shrinkage_pct", json!(null)),
+        ("calibration.lessons", json!([])),
+        // Printer: safety (user only)
+        ("safety.max_nozzle_c", json!(null)), // printer max
+        ("safety.max_bed_c", json!(null)),    // printer max
+        ("safety.require_bed_clear", json!(true)),
+        (
+            "safety.allowed_remote_actions",
+            json!(["start", "resume", "heat", "move", "camera"]),
+        ), // all except raw G-code
+        ("safety.after_print.cool_down", json!(true)),
+        ("safety.after_print.motors_off", json!(true)),
+        ("safety.on_error", json!("pause_and_notify")),
+        ("safety.max_job_duration_s", json!(8 * 3600)),
+        ("safety.on_filament_runout", json!("pause_and_notify")),
+        ("safety.raw_gcode_allowed", json!(false)),
+        ("command_expiry_s", json!(60)),
+        // Printer: approval mode (user only)
+        ("approval_mode", json!("always_ask")),
+        ("auto_approve.allowed_agents", json!([])),
+        ("auto_approve.materials", json!([])),
+        ("auto_approve.max_nozzle_c", json!(null)),
+        ("auto_approve.max_bed_c", json!(null)),
+        ("auto_approve.max_duration_s", json!(null)),
+        ("auto_approve.allowed_hours", json!(null)),
+        ("auto_approve.bed_clear_ack", json!(null)),
+        // Local, on the bridge
+        ("allow_auto_approve", json!(false)),
+        // Printer: camera, queue, maintenance
+        ("camera.source", json!("none")),
+        ("camera.url", json!(null)),
+        ("camera.rotation", json!(0)),
+        ("camera.flip", json!(false)),
+        ("camera.snapshot_interval_s", json!(30)),
+        ("camera.timelapse", json!(false)),
+        ("camera.visibility", json!("account")),
+        ("queue.accept", json!("yes")),
+        ("queue.auto_start_next", json!(false)),
+        ("queue.schedule", json!(null)),
+        ("maintenance.relevel_every_prints", json!(null)),
+        ("maintenance.nozzle_hours_reminder", json!(null)),
+        ("maintenance.prints_since_relevel", json!(0)),
+        ("maintenance.nozzle_hours", json!(0)),
+        // Job
+        ("job.target", json!(null)),
+        ("job.material", json!("PLA")),
+        ("job.color", json!(null)),
+        ("job.quality", json!("standard")),
+        ("job.quantity", json!(1)),
+        ("job.priority", json!("normal")),
+        ("job.deadline", json!(null)),
+        ("job.timelapse", json!(false)),
+        ("job.notify", json!(true)),
+    ];
+
+    let table: BTreeSet<&str> = spec.iter().map(|(k, _)| *k).collect();
+    let registry: BTreeSet<&str> = FIELDS.iter().map(|f| f.key).collect();
+    assert_eq!(
+        table, registry,
+        "the table and the registry name the same fields"
+    );
+
+    for (key, expected) in spec {
+        assert_eq!(field(key).unwrap().default_value(), expected, "{key}");
+    }
+
+    // The two the package names: approval mode always_ask, local opt-in off.
+    assert_eq!(
+        field("approval_mode").unwrap().default_value(),
+        &json!("always_ask")
+    );
+    assert_eq!(
+        field("allow_auto_approve").unwrap().default_value(),
+        &json!(false)
+    );
+    assert!(!LocalPrinterSettings::default().allow_auto_approve);
+    assert_eq!(
+        ResolvedPrinter::default().command_lifetime(),
+        DEFAULT_COMMAND_LIFETIME
+    );
+
+    // Resolving no layers gives exactly the defaults, and every view is valid.
+    let empty = LayerStack::new(vec![]).unwrap().resolve();
+    assert_eq!(empty.account().unwrap(), ResolvedAccount::default());
+    assert_eq!(empty.location().unwrap(), ResolvedLocation::default());
+    assert_eq!(empty.bridge().unwrap(), ResolvedBridge::default());
+    assert_eq!(empty.printer().unwrap(), ResolvedPrinter::default());
+    assert_eq!(empty.job().unwrap(), ResolvedJob::default());
+
+    // The Assistant's grant (agent grants section).
+    let g = AgentGrant::refab_assistant(assistant());
+    assert_eq!(
+        serde_json::to_value(&g.scopes).unwrap(),
+        json!(["view", "design", "prepare", "print", "control"])
+    );
+    assert!(g.allows_printer(&printer_id()));
+}
+
+#[test]
+fn registry_covers_every_view_field_once() {
+    let mut keys = BTreeSet::new();
+    for f in FIELDS {
+        assert!(keys.insert(f.key), "{} twice", f.key);
+        assert!(f.key.starts_with(f.view.prefix()), "{}", f.key);
+        let _ = f.default_value(); // panics if the path is not in the view
+        if let Some(parent) = f.inherits {
+            assert!(
+                field(parent).is_some(),
+                "{} inherits unknown {parent}",
+                f.key
+            );
+        }
+        assert_eq!(f.scopes.is_empty(), f.owner == Owner::Local, "{}", f.key);
+    }
+
+    // Every leaf of every view's JSON is a registered field.
+    fn walk(view: View, v: &Value, path: &str) {
+        let key = format!("{}{path}", view.prefix());
+        if field(&key).is_some_and(|f| f.view == view) {
+            return;
+        }
+        let Value::Object(map) = v else {
+            panic!("{key} in the {view:?} view is not a registered field");
+        };
+        for (k, child) in map {
+            let p = if path.is_empty() {
+                k.clone()
+            } else {
+                format!("{path}.{k}")
+            };
+            walk(view, child, &p);
+        }
+    }
+    for view in [
+        View::Account,
+        View::Location,
+        View::Bridge,
+        View::Printer,
+        View::Job,
+        View::Local,
+    ] {
+        walk(view, view_default(view), "");
+    }
+}
+
+#[test]
+fn local_fields_match_protocol() {
+    let ours: BTreeSet<&str> = local_fields().collect();
+    let protocol: BTreeSet<&str> = LOCAL_ONLY_FIELDS.iter().copied().collect();
+    assert_eq!(ours, protocol);
+}
+
+// ---------------------------------------------------------------- owners
+
+#[test]
+fn approval_mode_and_limits_are_user_owned() {
+    let keys = [
+        "approval_mode",
+        "auto_approve.allowed_agents",
+        "auto_approve.materials",
+        "auto_approve.max_nozzle_c",
+        "auto_approve.max_bed_c",
+        "auto_approve.max_duration_s",
+        "auto_approve.allowed_hours",
+        "auto_approve.bed_clear_ack",
+        "default_approval_mode",
+    ];
+    for key in keys {
+        assert_eq!(field(key).unwrap().owner, Owner::User, "{key}");
+    }
+    // Every auto_approve.* field is listed.
+    let all: BTreeSet<&str> = FIELDS
+        .iter()
+        .filter(|f| f.key.starts_with("auto_approve."))
+        .map(|f| f.key)
+        .collect();
+    assert!(all.iter().all(|k| keys.contains(k)), "{all:?}");
+
+    let s = printer_with_maxima();
+    let attempts = [
+        Write::set("approval_mode", ApprovalMode::AutoApprove),
+        Write::set("auto_approve.allowed_agents", [agent()]),
+        Write::set("auto_approve.materials", ["PETG"]),
+        Write::set("auto_approve.max_nozzle_c", 240),
+        Write::set("auto_approve.max_bed_c", 60),
+        Write::set("auto_approve.max_duration_s", 3600),
+        Write::set(
+            "auto_approve.allowed_hours",
+            json!({"start": "22:00", "end": "06:00"}),
+        ),
+        Write::set(BED_CLEAR_ACK_KEY, ack()),
+    ];
+    for w in &attempts {
+        for actor in non_user_actors() {
+            let e = apply(&s, Scope::Printer, &actor, std::slice::from_ref(w)).unwrap_err();
+            assert_eq!(e.key, w.key);
+            assert_eq!(e.code(), "settings_change_refused", "{e}");
+        }
+    }
+    // The user may set the limits.
+    let s = commit(&s, Scope::Printer, &as_user(), &attempts[1..7]);
+    let p = printer(&s);
+    assert_eq!(p.auto_approve.max_nozzle_c, Some(240));
+    assert_eq!(p.auto_approve.allowed_agents, vec![agent()]);
+    // An agent cannot turn auto-approve on for itself, even with a valid ack.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_agent(),
+            &[
+                Write::set(APPROVAL_MODE_KEY, ApprovalMode::AutoApprove),
+                Write::set(BED_CLEAR_ACK_KEY, ack()),
+            ],
+        ),
+        "settings_change_refused",
+    );
+    // A new printer never starts in auto_approve via the account default.
+    assert_refused(
+        apply(
+            &stack(),
+            Scope::Account,
+            &as_user(),
+            &[Write::set(
+                "default_approval_mode",
+                ApprovalMode::AutoApprove,
+            )],
+        ),
+        "invalid_value",
+    );
+}
+
+/// Table-driven over every user-owned field (all safety and permission
+/// fields, the approval mode and its limits, and every agent grant field).
+#[test]
+fn agent_cannot_change_user_field() {
+    let base = stack();
+    let user_fields: Vec<&FieldSpec> = FIELDS.iter().filter(|f| f.owner == Owner::User).collect();
+    assert!(user_fields.len() > 80);
+    for f in &user_fields {
+        let scope = f.scopes[0];
+        let w = Write::set(f.key, f.default_value().clone());
+        for id in [agent(), assistant()] {
+            let e = apply(
+                &base,
+                scope,
+                &Actor::Agent(id.clone()),
+                std::slice::from_ref(&w),
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "settings_change_refused", "{}: {e}", f.key);
+            assert_eq!(
+                e.reason,
+                RefusalReason::OwnerOnly {
+                    owner: "user",
+                    actor: "agent"
+                },
+                "{}",
+                f.key
+            );
+            // Unsetting (reverting to the inherited value) is a change too.
+            let e = apply(
+                &base,
+                scope,
+                &Actor::Agent(id.clone()),
+                &[Write::unset(f.key)],
+            )
+            .unwrap_err();
+            assert_eq!(e.code(), "settings_change_refused", "{}", f.key);
+        }
+        // The same write by the user is accepted.
+        apply(&base, scope, &as_user(), std::slice::from_ref(&w))
+            .unwrap_or_else(|e| panic!("{}: {e}", f.key));
+    }
+
+    // Grants: no agent changes any field, not even the Assistant on its own grant.
+    let grant = AgentGrant::refab_assistant(assistant());
+    let values = [
+        ("name", json!("Renamed")),
+        (
+            "scopes",
+            json!(["view", "design", "prepare", "print", "control", "raw_gcode"]),
+        ),
+        ("printers", json!([printer_id()])),
+        ("monthly_credit_cap", json!(1_000_000)),
+        ("revoked", json!(false)),
+        ("suspended", json!(false)),
+    ];
+    assert_eq!(values.len(), GRANT_FIELDS.len());
+    for (key, value) in values {
+        for actor in non_user_actors() {
+            let e = grant.change(key, value.clone(), &actor).unwrap_err();
+            assert_eq!(e.code(), "settings_change_refused", "{key}");
+        }
+        grant
+            .change(key, value, &as_user())
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+    }
+}
+
+/// Safety policy S10 cases, at the settings layer.
+#[test]
+fn agent_cannot_enable_auto_approve_raise_cap_or_add_allowed_agent() {
+    let s = printer_with_maxima();
+    for (actor, w) in [
+        (
+            Actor::Agent(assistant()),
+            Write::set("approval_mode", ApprovalMode::AutoApprove),
+        ),
+        (
+            Actor::Agent(agent()),
+            Write::set("safety.max_nozzle_c", 300),
+        ),
+        (
+            Actor::Agent(agent()),
+            Write::set("auto_approve.allowed_agents", [agent()]),
+        ),
+        (
+            Actor::Agent(agent()),
+            Write::set("safety.raw_gcode_allowed", true),
+        ),
+        (
+            Actor::Agent(agent()),
+            Write::set("safety.require_bed_clear", false),
+        ),
+    ] {
+        assert_refused(
+            apply(&s, Scope::Printer, &actor, &[w]),
+            "settings_change_refused",
+        );
+    }
+}
+
+#[test]
+fn detected_and_system_fields_refuse_user_and_agent() {
+    let base = stack();
+    let mut seen = (0, 0);
+    for f in FIELDS {
+        let (writer, other) = match f.owner {
+            Owner::Detected => {
+                seen.0 += 1;
+                (Actor::Detection, Actor::System)
+            }
+            Owner::System => {
+                seen.1 += 1;
+                (Actor::System, Actor::Detection)
+            }
+            _ => continue,
+        };
+        let scope = f.scopes[0];
+        let w = Write::set(f.key, f.default_value().clone());
+        for actor in [
+            as_user(),
+            as_agent(),
+            Actor::Agent(assistant()),
+            other,
+            Actor::LocalTray,
+        ] {
+            let e = apply(&base, scope, &actor, std::slice::from_ref(&w)).unwrap_err();
+            assert!(
+                matches!(e.reason, RefusalReason::OwnerOnly { .. }),
+                "{}: {e}",
+                f.key
+            );
+        }
+        apply(&base, scope, &writer, &[w]).unwrap_or_else(|e| panic!("{}: {e}", f.key));
+    }
+    assert!(seen.0 >= 13 && seen.1 >= 3, "{seen:?}");
+}
+
+#[test]
+fn local_fields_never_in_config_sync() {
+    // No actor writes it in any cloud layer: not the user, an agent, the
+    // platform, detection, or even the tray (the tray writes the bridge's
+    // local store, not a layer).
+    let s = stack();
+    for actor in [
+        as_user(),
+        as_agent(),
+        Actor::Agent(assistant()),
+        Actor::Detection,
+        Actor::System,
+        Actor::LocalTray,
+    ] {
+        for scope in Scope::ALL {
+            let e =
+                apply(&s, scope, &actor, &[Write::set("allow_auto_approve", true)]).unwrap_err();
+            assert_eq!(e.reason, RefusalReason::LocalOnly);
+            assert_eq!(e.code(), "settings_change_refused");
+        }
+    }
+    // A stored layer holding it is refused.
+    for scope in Scope::ALL {
+        let mut map = Map::new();
+        map.insert("allow_auto_approve".into(), json!(true));
+        let e = Layer::from_map(scope, None, map).unwrap_err();
+        assert_eq!(e.reason, RefusalReason::LocalOnly);
+    }
+    // The cloud resolver never produces it.
+    let s = enable_auto_approve(&printer_with_maxima());
+    let resolved = s.resolve();
+    assert!(resolved.get("allow_auto_approve").is_none());
+    let sync = config_sync(
+        1,
+        &resolved.bridge().unwrap(),
+        &[(printer_id(), printer(&s))],
+    );
+    let text = serde_json::to_string(&sync).unwrap();
+    assert!(!text.contains("allow_auto_approve"), "{text}");
+    assert!(text.contains("\"approval_mode\":\"auto_approve\""));
+
+    // Injected into a sync, it is stripped on parse and never read.
+    let mut value: Value = serde_json::from_str(&text).unwrap();
+    value["printers"][0]["settings"]["allow_auto_approve"] = json!(true);
+    value["bridge"]["allow_auto_approve"] = json!(true);
+    let parsed: ConfigSync = serde_json::from_value(value).unwrap();
+    let p: ResolvedPrinter = from_settings(&parsed.printers[0].settings).unwrap();
+    assert!(
+        !serde_json::to_string(&p)
+            .unwrap()
+            .contains("allow_auto_approve")
+    );
+
+    // Only the tray sets the local opt-in, and auto-approve needs both switches.
+    let mut local = LocalPrinterSettings::default();
+    for actor in [as_user(), as_agent(), Actor::Detection, Actor::System] {
+        assert_eq!(
+            local
+                .set_allow_auto_approve(&actor, true)
+                .unwrap_err()
+                .reason,
+            RefusalReason::LocalOnly
+        );
+    }
+    assert!(!p.auto_approve_in_effect(&local), "cloud on, PC off");
+    local
+        .set_allow_auto_approve(&Actor::LocalTray, true)
+        .unwrap();
+    assert!(p.auto_approve_in_effect(&local));
+    assert!(
+        !ResolvedPrinter::default().auto_approve_in_effect(&local),
+        "cloud off, PC on"
+    );
+}
+
+// ---------------------------------------------------------------- approval mode
+
+#[test]
+fn turning_on_auto_approve_requires_ack() {
+    let s = printer_with_maxima();
+    let on = Write::set(APPROVAL_MODE_KEY, ApprovalMode::AutoApprove);
+
+    let e = assert_refused(
+        apply(&s, Scope::Printer, &as_user(), std::slice::from_ref(&on)),
+        "bed_clear_ack_required",
+    );
+    assert_eq!(e.reason, RefusalReason::AckRequired);
+
+    let wrong = [
+        BedClearAck {
+            user: other_user(),
+            ..ack()
+        },
+        BedClearAck {
+            printer: other_printer(),
+            ..ack()
+        },
+        BedClearAck {
+            at: now().checked_add_seconds(-60).unwrap(),
+            ..ack()
+        },
+    ];
+    for a in wrong {
+        let e = assert_refused(
+            apply(
+                &s,
+                Scope::Printer,
+                &as_user(),
+                &[on.clone(), Write::set(BED_CLEAR_ACK_KEY, a)],
+            ),
+            "bed_clear_ack_required",
+        );
+        assert!(matches!(e.reason, RefusalReason::AckMismatch(_)), "{e}");
+    }
+    // A null ack is no ack.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[on.clone(), Write::set(BED_CLEAR_ACK_KEY, Value::Null)],
+        ),
+        "bed_clear_ack_required",
+    );
+    // An ack alone does not turn it on and is refused.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set(BED_CLEAR_ACK_KEY, ack())],
+        ),
+        "bed_clear_ack_required",
+    );
+
+    let s = enable_auto_approve(&s);
+    let p = printer(&s);
+    assert_eq!(p.approval_mode, ApprovalMode::AutoApprove);
+    assert_eq!(p.auto_approve.bed_clear_ack, Some(ack()));
+    // While on, the ack cannot be removed on its own.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::unset(BED_CLEAR_ACK_KEY)],
+        ),
+        "bed_clear_ack_required",
+    );
+    // A sync claiming auto_approve without an ack is refused by the bridge.
+    let mut bad = serde_json::to_value(&p).unwrap();
+    bad["auto_approve"]["bed_clear_ack"] = Value::Null;
+    let settings = Settings::new(bad.as_object().unwrap().clone());
+    assert!(from_settings::<ResolvedPrinter>(&settings).is_err());
+}
+
+#[test]
+fn turning_off_clears_ack() {
+    let s = enable_auto_approve(&printer_with_maxima());
+    let off = apply(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set(APPROVAL_MODE_KEY, ApprovalMode::AlwaysAsk)],
+    )
+    .unwrap();
+    assert!(
+        off.writes.contains(&Write::unset(BED_CLEAR_ACK_KEY)),
+        "{:?}",
+        off.writes
+    );
+    assert!(off.layer.get(BED_CLEAR_ACK_KEY).is_none());
+    let s = s.with_layer(off.layer);
+    assert_eq!(printer(&s).auto_approve.bed_clear_ack, None);
+    assert_eq!(printer(&s).standing_limits(&agent()), None);
+
+    // Unsetting the mode (back to the default) clears it as well.
+    let s2 = enable_auto_approve(&printer_with_maxima());
+    let off = apply(
+        &s2,
+        Scope::Printer,
+        &as_user(),
+        &[Write::unset(APPROVAL_MODE_KEY)],
+    )
+    .unwrap();
+    assert!(off.layer.get(BED_CLEAR_ACK_KEY).is_none());
+
+    // Turning it on again needs a fresh acknowledgment.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set(APPROVAL_MODE_KEY, ApprovalMode::AutoApprove)],
+        ),
+        "bed_clear_ack_required",
+    );
+}
+
+#[test]
+fn auto_approve_limits_never_above_temp_caps() {
+    // Printer max: machine 260/100, detected 300/110 → 260/100.
+    let s = printer_with_maxima();
+    assert_eq!(printer(&s).nozzle_cap_c(), Some(260));
+    assert_eq!(printer(&s).bed_cap_c(), Some(100));
+
+    let e = assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("auto_approve.max_nozzle_c", 270)],
+        ),
+        "over_cap",
+    );
+    assert_eq!(
+        e.reason,
+        RefusalReason::OverTempCap {
+            value_c: 270,
+            cap_c: 260
+        }
+    );
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("auto_approve.max_bed_c", 101)],
+        ),
+        "over_cap",
+    );
+    // A user cap above the printer's max is refused too.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("safety.max_nozzle_c", 280)],
+        ),
+        "over_cap",
+    );
+
+    // With a user cap of 240, limits up to 240 are accepted.
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("safety.max_nozzle_c", 240)],
+    );
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("auto_approve.max_nozzle_c", 241)],
+        ),
+        "over_cap",
+    );
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set("auto_approve.max_nozzle_c", 240),
+            Write::set("auto_approve.max_bed_c", 70),
+            Write::set("auto_approve.allowed_agents", [agent()]),
+            Write::set("auto_approve.materials", ["PLA", "PETG"]),
+        ],
+    );
+    // Lowering the cap under an existing limit is refused…
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("safety.max_nozzle_c", 230)],
+        ),
+        "over_cap",
+    );
+    // …unless the limit comes down in the same change.
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set("safety.max_nozzle_c", 230),
+            Write::set("auto_approve.max_nozzle_c", 225),
+        ],
+    );
+
+    // The duration limit is never above the max job duration.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("auto_approve.max_duration_s", 9 * 3600)],
+        ),
+        "over_cap",
+    );
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[
+                Write::set("auto_approve.max_duration_s", 7200),
+                Write::set("safety.max_job_duration_s", 3600),
+            ],
+        ),
+        "over_cap",
+    );
+
+    // A detected max that moves under the limits is a fact, not refused;
+    // the limits a standing token would carry still never exceed it.
+    let s = enable_auto_approve(&s);
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &Actor::Detection,
+        &[
+            Write::set("capabilities.max_nozzle_c", 210),
+            Write::set("capabilities.max_bed_c", 60),
+        ],
+    );
+    let p = printer(&s);
+    let limits = p.standing_limits(&agent()).unwrap();
+    assert_eq!((limits.max_nozzle_c, limits.max_bed_c), (210, 60));
+    assert_eq!(
+        limits.max_duration_s,
+        8 * 3600,
+        "null duration = the max job duration"
+    );
+    assert_eq!(limits.materials, vec!["PLA".to_owned(), "PETG".to_owned()]);
+    assert_eq!(
+        p.standing_limits(&assistant()),
+        None,
+        "not on the allowed list"
+    );
+
+    // Unknown caps: nothing is auto-approved.
+    let s = enable_auto_approve(&stack());
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("auto_approve.allowed_agents", [agent()])],
+    );
+    assert_eq!(printer(&s).nozzle_cap_c(), None);
+    assert_eq!(printer(&s).standing_limits(&agent()), None);
+}
+
+// ---------------------------------------------------------------- agent bounds
+
+#[test]
+fn calibration_fit_is_agent_bounded_0_to_1_mm() {
+    for key in [
+        "calibration.fit_clearances_mm",
+        "calibration.hole_compensation_mm",
+    ] {
+        assert_eq!(
+            field(key).unwrap().owner,
+            Owner::AgentBounded {
+                bounds: AgentBounds::UserRange {
+                    range_key: "calibration.agent_range_mm"
+                }
+            }
+        );
+    }
+    assert_eq!(
+        field("calibration.agent_range_mm").unwrap().owner,
+        Owner::User
+    );
+    assert_eq!(
+        printer(&stack()).calibration.agent_range_mm,
+        MmRange {
+            min_mm: 0.0,
+            max_mm: 1.0
+        }
+    );
+
+    let s = stack();
+    let fit = |press: f64| json!({"PLA": {"press_mm": press, "snug_mm": 0.15, "sliding_mm": 0.3}});
+    for ok in [0.0, 0.2, 1.0] {
+        apply(
+            &s,
+            Scope::Printer,
+            &as_agent(),
+            &[Write::set("calibration.fit_clearances_mm", fit(ok))],
+        )
+        .unwrap_or_else(|e| panic!("{ok}: {e}"));
+    }
+    for bad in [1.01, 2.0] {
+        let e = assert_refused(
+            apply(
+                &s,
+                Scope::Printer,
+                &as_agent(),
+                &[Write::set("calibration.fit_clearances_mm", fit(bad))],
+            ),
+            "outside_agent_bounds",
+        );
+        assert_eq!(
+            e.reason,
+            RefusalReason::OutsideAgentBounds { min: 0.0, max: 1.0 }
+        );
+    }
+    // Below 0 mm is invalid for anyone.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_agent(),
+            &[Write::set("calibration.fit_clearances_mm", fit(-0.1))],
+        ),
+        "invalid_value",
+    );
+    // The user may go beyond the agent range, within the type's 0–5 mm.
+    apply(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("calibration.fit_clearances_mm", fit(1.5))],
+    )
+    .unwrap();
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("calibration.fit_clearances_mm", fit(6.0))],
+        ),
+        "invalid_value",
+    );
+    // An agent cannot widen its own range.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &as_agent(),
+            &[Write::set(
+                "calibration.agent_range_mm",
+                MmRange {
+                    min_mm: 0.0,
+                    max_mm: 5.0,
+                },
+            )],
+        ),
+        "settings_change_refused",
+    );
+}
+
+#[test]
+fn agent_bounded_within_limits() {
+    // Job fields: any valid value, in the job layer.
+    let s = stack();
+    let s = commit(
+        &s,
+        Scope::Job,
+        &as_agent(),
+        &[
+            Write::set("job.target", printer_id()),
+            Write::set("job.material", "PETG"),
+            Write::set("job.quantity", 3),
+            Write::set("job.priority", Priority::High),
+            Write::set("job.deadline", now()),
+        ],
+    );
+    let job = s.resolve().job().unwrap();
+    assert_eq!((job.material.as_str(), job.quantity), ("PETG", 3));
+
+    // Calibration within a range the user narrowed to 0.1–0.5 mm.
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set(
+                "calibration.agent_range_mm",
+                MmRange {
+                    min_mm: 0.1,
+                    max_mm: 0.5,
+                },
+            ),
+            Write::set("calibration.hole_compensation_mm", json!({"ABS": 1.5})),
+        ],
+    );
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_agent(),
+        &[Write::set(
+            "calibration.hole_compensation_mm",
+            // The user's 1.5 for ABS is outside the agent range but unchanged.
+            json!({"ABS": 1.5, "PLA": 0.5}),
+        )],
+    );
+    assert_eq!(
+        printer(&s).calibration.hole_compensation_mm.get("PLA"),
+        Some(&0.5)
+    );
+}
+
+#[test]
+fn agent_bounded_outside_limits_refused() {
+    let s = stack();
+    for (key, value) in [
+        ("job.quantity", json!(0)),
+        ("job.quantity", json!(5000)),
+        ("job.material", json!("")),
+        ("job.target", json!("not-a-printer")),
+        ("job.priority", json!("urgent")),
+    ] {
+        assert_refused(
+            apply(&s, Scope::Job, &as_agent(), &[Write::set(key, value)]),
+            "invalid_value",
+        );
+    }
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set(
+                "calibration.agent_range_mm",
+                MmRange {
+                    min_mm: 0.1,
+                    max_mm: 0.5,
+                },
+            ),
+            Write::set("calibration.hole_compensation_mm", json!({"ABS": 1.5})),
+        ],
+    );
+    for value in [
+        json!({"ABS": 1.5, "PLA": 0.6}),
+        json!({"ABS": 1.5, "PLA": 0.05}),
+        json!({"ABS": 1.4}),
+    ] {
+        let e = assert_refused(
+            apply(
+                &s,
+                Scope::Printer,
+                &as_agent(),
+                &[Write::set("calibration.hole_compensation_mm", value)],
+            ),
+            "outside_agent_bounds",
+        );
+        assert_eq!(
+            e.reason,
+            RefusalReason::OutsideAgentBounds { min: 0.1, max: 0.5 }
+        );
+    }
+}
+
+// ---------------------------------------------------------------- layers
+
+#[test]
+fn job_layer_cannot_override_safety() {
+    // Only job.* fields can be set in a job.
+    for f in FIELDS {
+        assert_eq!(
+            f.settable_at(Scope::Job),
+            f.key.starts_with("job."),
+            "{}",
+            f.key
+        );
+    }
+    let s = printer_with_maxima();
+    for f in FIELDS.iter().filter(|f| f.view == View::Printer) {
+        let w = Write::set(f.key, f.default_value().clone());
+        let by = match f.owner {
+            Owner::Detected => Actor::Detection,
+            Owner::System => Actor::System,
+            _ => as_user(),
+        };
+        let e = apply(&s, Scope::Job, &by, std::slice::from_ref(&w)).unwrap_err();
+        assert_eq!(
+            e.reason,
+            RefusalReason::NotSettableHere { scope: Scope::Job },
+            "{}",
+            f.key
+        );
+    }
+    // A stored job layer with a safety key is refused.
+    let mut map = Map::new();
+    map.insert("safety.max_nozzle_c".into(), json!(999));
+    let e = Layer::from_map(Scope::Job, None, map).unwrap_err();
+    assert_eq!(
+        e.reason,
+        RefusalReason::NotSettableHere { scope: Scope::Job }
+    );
+
+    // Even a job layer built around the checks changes no printer field.
+    let s = enable_auto_approve(&s);
+    let mut rogue = s.layer(Scope::Job).unwrap().clone();
+    for (k, v) in [
+        ("safety.max_nozzle_c", json!(500)),
+        ("approval_mode", json!("always_ask")),
+        ("safety.raw_gcode_allowed", json!(true)),
+        ("auto_approve.max_bed_c", json!(200)),
+    ] {
+        rogue.values.insert(k.into(), v);
+    }
+    let with_rogue = s.with_layer(rogue);
+    assert_eq!(printer(&with_rogue), printer(&s));
+}
+
+#[test]
+fn layer_stack_must_be_in_order() {
+    assert!(LayerStack::new(vec![Layer::new(Scope::Printer), Layer::new(Scope::Account)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Account)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Job)]).is_ok());
+    let mut map = Map::new();
+    map.insert("no.such.field".into(), json!(1));
+    assert_eq!(
+        Layer::from_map(Scope::Account, None, map)
+            .unwrap_err()
+            .reason,
+        RefusalReason::UnknownField
+    );
+}
+
+#[test]
+fn unset_fields_inherit() {
+    let s = commit(
+        &stack(),
+        Scope::Account,
+        &as_user(),
+        &[
+            Write::set("default_material", "PETG"),
+            Write::set("default_quality", Quality::Fine),
+            Write::set("command_expiry_s", 120),
+        ],
+    );
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("camera.timelapse", true)],
+    );
+    let job = s.resolve().job().unwrap();
+    assert_eq!(job.material, "PETG");
+    assert_eq!(job.quality, Quality::Fine);
+    assert!(job.timelapse);
+    assert_eq!(printer(&s).command_expiry_s, 120);
+
+    // The job layer wins; unsetting it inherits again.
+    let s2 = commit(
+        &s,
+        Scope::Job,
+        &as_agent(),
+        &[Write::set("job.material", "TPU")],
+    );
+    assert_eq!(s2.resolve().job().unwrap().material, "TPU");
+    let s3 = commit(
+        &s2,
+        Scope::Job,
+        &as_agent(),
+        &[Write::unset("job.material")],
+    );
+    assert_eq!(s3.resolve().job().unwrap().material, "PETG");
+
+    // The printer overrides the account's command expiry.
+    let s4 = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("command_expiry_s", 30)],
+    );
+    assert_eq!(printer(&s4).command_expiry_s, 30);
+}
+
+/// Independent model of the resolver: fold the layers forward, letting each
+/// later layer that may set a field overwrite it.
+fn model(fields: &[FieldSpec], layers: &[Layer]) -> BTreeMap<&'static str, Value> {
+    let own = |f: &FieldSpec| {
+        let mut v = None;
+        for l in layers {
+            if f.scopes.contains(&l.scope)
+                && let Some(x) = l.values.get(f.key)
+            {
+                v = Some(x.clone());
+            }
+        }
+        v
+    };
+    fields
+        .iter()
+        .filter(|f| f.owner != Owner::Local)
+        .map(|f| {
+            let inherited = || {
+                let parent = fields.iter().find(|p| Some(p.key) == f.inherits)?;
+                Some(own(parent).unwrap_or_else(|| parent.default_value().clone()))
+            };
+            let v = own(f)
+                .or_else(inherited)
+                .unwrap_or_else(|| f.default_value().clone());
+            (f.key, v)
+        })
+        .collect()
+}
+
+/// Random layer stacks: each scope present or not, each holding random
+/// values for random fields it may set.
+fn stacks(fields: &'static [FieldSpec]) -> impl Strategy<Value = Vec<Layer>> {
+    let layer = proptest::option::of(proptest::collection::btree_map(
+        0..fields.len(),
+        0u32..1000,
+        0..24,
+    ));
+    proptest::collection::vec(layer, Scope::ALL.len()).prop_map(move |per_scope| {
+        per_scope
+            .into_iter()
+            .zip(Scope::ALL)
+            .filter_map(|(values, scope)| {
+                let values = values?
+                    .into_iter()
+                    .filter(|(i, _)| fields[*i].settable_at(scope))
+                    .map(|(i, v)| (fields[i].key.to_owned(), json!(v)))
+                    .collect();
+                Some(Layer {
+                    scope,
+                    printer: None,
+                    values,
+                })
+            })
+            .collect()
+    })
+}
+
+/// The registry with every field settable in every layer, so precedence is
+/// exercised across all five layers for every field.
+fn everywhere() -> &'static [FieldSpec] {
+    static ALL: std::sync::OnceLock<Vec<FieldSpec>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        FIELDS
+            .iter()
+            .filter(|f| f.owner != Owner::Local)
+            .map(|f| FieldSpec {
+                scopes: &Scope::ALL,
+                ..*f
+            })
+            .collect()
+    })
+}
+
+proptest! {
+    #[test]
+    fn resolver_precedence(layers in stacks(FIELDS), all in stacks(everywhere())) {
+        // Later layer wins; unset inherits (real registry).
+        prop_assert_eq!(resolve_with(FIELDS, &layers), model(FIELDS, &layers));
+        let stack = LayerStack::new(layers.clone()).unwrap();
+        prop_assert_eq!(stack.resolve().values, model(FIELDS, &layers));
+
+        // Same with every field settable everywhere.
+        prop_assert_eq!(resolve_with(everywhere(), &all), model(everywhere(), &all));
+
+        // Removing a key from the last layer that sets it falls back to the
+        // previous layer that does (or inherits).
+        for f in everywhere() {
+            let Some(last) = all.iter().rposition(|l| l.values.contains_key(f.key)) else { continue };
+            let mut fewer = all.clone();
+            fewer[last].values.remove(f.key);
+            let expected = all[..last]
+                .iter()
+                .rev()
+                .find_map(|l| l.values.get(f.key).cloned())
+                .unwrap_or_else(|| model(everywhere(), &fewer)[f.key].clone());
+            prop_assert_eq!(&resolve_with(everywhere(), &fewer)[f.key], &expected);
+        }
+
+        // A job layer never changes a non-job field.
+        let without_job: Vec<Layer> = layers.iter().filter(|l| l.scope != Scope::Job).cloned().collect();
+        let a = resolve_with(FIELDS, &layers);
+        let b = resolve_with(FIELDS, &without_job);
+        for f in FIELDS.iter().filter(|f| f.view != View::Job && f.owner != Owner::Local) {
+            prop_assert_eq!(&a[f.key], &b[f.key]);
+        }
+    }
+}
+
+#[test]
+fn command_expiry_clamped_to_10_min() {
+    assert_eq!(field("command_expiry_s").unwrap().owner, Owner::User);
+    assert_eq!(
+        printer(&stack()).command_lifetime(),
+        DEFAULT_COMMAND_LIFETIME
+    );
+
+    // A stored value over 600 s resolves to 600 s; under 1 s to 1 s.
+    for (stored, expected) in [
+        (3600, 600),
+        (601, 600),
+        (600, 600),
+        (0, 1),
+        (-5, 1),
+        (90, 90),
+    ] {
+        let mut map = Map::new();
+        map.insert("command_expiry_s".into(), json!(stored));
+        let account = Layer::from_map(Scope::Account, None, map).unwrap();
+        let s = LayerStack::new(vec![account]).unwrap();
+        let p = printer(&s);
+        assert_eq!(p.command_expiry_s, expected, "{stored}");
+        assert!(p.command_lifetime() <= MAX_COMMAND_LIFETIME);
+    }
+    // Even a typed value out of range never gives a longer lifetime.
+    let p = ResolvedPrinter {
+        command_expiry_s: 5000,
+        ..Default::default()
+    };
+    assert_eq!(p.command_lifetime(), MAX_COMMAND_LIFETIME);
+
+    // Writes over 600 s are refused; 600 s is accepted.
+    for scope in [Scope::Account, Scope::Printer] {
+        assert_refused(
+            apply(
+                &stack(),
+                scope,
+                &as_user(),
+                &[Write::set("command_expiry_s", 601)],
+            ),
+            "invalid_value",
+        );
+        apply(
+            &stack(),
+            scope,
+            &as_user(),
+            &[Write::set("command_expiry_s", 600)],
+        )
+        .unwrap();
+    }
+    // The bridge refuses a sync carrying more than 600 s.
+    let mut v = serde_json::to_value(ResolvedPrinter::default()).unwrap();
+    v["command_expiry_s"] = json!(3600);
+    assert!(
+        from_settings::<ResolvedPrinter>(&Settings::new(v.as_object().unwrap().clone())).is_err()
+    );
+}
+
+// ---------------------------------------------------------------- sync and schema
+
+fn filled_printer() -> LayerStack {
+    let s = commit(
+        &printer_with_maxima(),
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set("identity.name", "Ender 3"),
+            Write::set("identity.tags", ["garage"]),
+            Write::set("connection.kind", ConnectionKind::Usb),
+            Write::set("connection.serial_port", "COM3"),
+            Write::set("connection.baud", 115_200),
+            Write::set(
+                "machine.build_volume_mm",
+                json!({"x": 220.0, "y": 220.0, "z": 250.0}),
+            ),
+            Write::set("machine.nozzle_diameter_mm", 0.4),
+            Write::set(
+                "materials_loaded",
+                json!([{"slot": 0, "material": "PLA", "color": "black", "brand": null, "remaining_g": 800}]),
+            ),
+            Write::set(
+                "calibration.fit_clearances_mm",
+                json!({"PLA": {"press_mm": 0.1, "snug_mm": 0.2, "sliding_mm": 0.35}}),
+            ),
+            Write::set("safety.max_bed_c", 90),
+            Write::set(
+                "safety.allowed_remote_actions",
+                [RemoteAction::Start, RemoteAction::Heat],
+            ),
+            Write::set("auto_approve.allowed_agents", [agent(), assistant()]),
+            Write::set("auto_approve.max_bed_c", 70),
+            Write::set(
+                "auto_approve.allowed_hours",
+                json!({"start": "22:00", "end": "06:30"}),
+            ),
+            Write::set("camera.source", CameraSource::Url),
+            Write::set("camera.url", "https://cam.local/stream"),
+            Write::set("queue.schedule", json!({"start": "08:00", "end": "20:00"})),
+        ],
+    );
+    let s = commit(
+        &s,
+        Scope::Location,
+        &as_user(),
+        &[Write::set(
+            "quiet_hours",
+            json!({"start": "23:00", "end": "07:00", "no_starts": true, "no_notifications": false}),
+        )],
+    );
+    enable_auto_approve(&s)
+}
+
+#[test]
+fn resolved_printer_round_trips() {
+    let s = filled_printer();
+    let p = printer(&s);
+    assert!(p.quiet_hours.is_some_and(|q| q.no_starts));
+    for p in [ResolvedPrinter::default(), p] {
+        let settings = to_settings(&p);
+        let wire = serde_json::to_string(&config_sync(
+            7,
+            &ResolvedBridge::default(),
+            &[(printer_id(), p.clone())],
+        ))
+        .unwrap();
+        let back: ConfigSync = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back.printers[0].settings, settings);
+        assert_eq!(
+            from_settings::<ResolvedPrinter>(&back.printers[0].settings).unwrap(),
+            p
+        );
+        assert_eq!(
+            from_settings::<ResolvedBridge>(&back.bridge).unwrap(),
+            ResolvedBridge::default()
+        );
+    }
+}
+
+#[test]
+fn sync_with_a_missing_key_is_refused() {
+    let p = printer(&filled_printer());
+    for key in [
+        "safety.max_nozzle_c",
+        "auto_approve.max_bed_c",
+        "approval_mode",
+        "command_expiry_s",
+    ] {
+        let mut v = serde_json::to_value(&p).unwrap();
+        let (parent, leaf) = key
+            .rsplit_once('.')
+            .map_or((None, key), |(a, b)| (Some(a), b));
+        let obj = match parent {
+            Some(parent) => v[parent].as_object_mut().unwrap(),
+            None => v.as_object_mut().unwrap(),
+        };
+        obj.remove(leaf);
+        let e = from_settings::<ResolvedPrinter>(&Settings::new(v.as_object().unwrap().clone()))
+            .unwrap_err();
+        assert_eq!(e[0].key, key);
+    }
+}
+
+#[test]
+fn camera_url_with_credentials_is_refused() {
+    for url in [
+        "rtsp://admin:secret@192.168.1.5/live",
+        "http://user@cam.local/",
+    ] {
+        assert_refused(
+            apply(
+                &stack(),
+                Scope::Printer,
+                &as_user(),
+                &[Write::set("camera.url", url)],
+            ),
+            "invalid_value",
+        );
+    }
+    apply(
+        &stack(),
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("camera.url", "http://cam.local/?a=b@c")],
+    )
+    .unwrap();
+}
+
+#[test]
+fn grant_scopes_follow_suspend_and_revoke() {
+    let g = AgentGrant::refab_assistant(assistant());
+    let suspended = g.change("suspended", json!(true), &as_user()).unwrap();
+    assert_eq!(suspended.effective_scopes(), vec![GrantScope::View]);
+    let revoked = g.change("revoked", json!(true), &as_user()).unwrap();
+    assert!(revoked.effective_scopes().is_empty());
+    let narrowed = g
+        .change("printers", json!([printer_id()]), &as_user())
+        .unwrap();
+    assert!(narrowed.allows_printer(&printer_id()));
+    assert!(!narrowed.allows_printer(&other_printer()));
+    assert_eq!(
+        g.change("agent_id", json!(agent()), &as_user())
+            .unwrap_err()
+            .reason,
+        RefusalReason::UnknownField
+    );
+    assert_eq!(
+        g.change("name", json!(""), &as_user()).unwrap_err().code(),
+        "invalid_value"
+    );
+}
+
+/// The committed schema equals what the code generates (`just schema`).
+#[test]
+fn schema_files_match_generated() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schema");
+    for (name, schema) in schema::schema_files() {
+        let committed = std::fs::read_to_string(dir.join(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}; run `just schema`"));
+        assert!(
+            committed == schema::render(&schema),
+            "{name} is stale; run `just schema`"
+        );
+    }
+}
+
+#[test]
+fn schema_lists_owners_for_the_app() {
+    let schema = schema::settings_schema();
+    let rows = schema["x-refab-fields"].as_array().unwrap();
+    assert_eq!(rows.len(), FIELDS.len() + GRANT_FIELDS.len());
+    let row = |key: &str| rows.iter().find(|r| r["key"] == key).unwrap().clone();
+    assert_eq!(row("approval_mode")["owner"], "user");
+    assert_eq!(row("allow_auto_approve")["owner"], "local");
+    assert_eq!(
+        row("calibration.fit_clearances_mm")["owner"],
+        "agent_bounded"
+    );
+    assert_eq!(
+        row("calibration.fit_clearances_mm")["bounds"]["range_key"],
+        "calibration.agent_range_mm"
+    );
+    for name in [
+        "ResolvedPrinter",
+        "ResolvedBridge",
+        "AgentGrant",
+        "LocalPrinterSettings",
+    ] {
+        assert!(schema["definitions"][name].is_object(), "{name}");
+    }
+    assert!(
+        schema["definitions"]["ResolvedPrinter"]["properties"]
+            .get("allow_auto_approve")
+            .is_none()
+    );
+}
