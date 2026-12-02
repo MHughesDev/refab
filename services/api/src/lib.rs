@@ -1,69 +1,103 @@
-//! The Refab cloud service (ADR-0001, ADR-0018): one deployable holding the
-//! modules `http`, `accounts`, `fleet`, `config`, `files` and `activity`
-//! (M1-07), with `hub`, `jobs`, `approvals`, `notifications` and `mcp` added
-//! by later work packages.
+//! The Refab server on the control PC (ADR-0001, ADR-0018, ADR-0028): one
+//! process the tray app supervises, holding the modules `http`, `install`,
+//! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), with `hub`,
+//! `jobs`, `approvals`, `notifications`, `mcp`, and `auth`, `pairing` and
+//! `listen` (M1-16) added by later work packages.
 //!
-//! Tenancy (ADR-0009): every table carries `account_id` under forced
-//! row-level security, and the API connects as a role that cannot bypass it
-//! (`db`). Identity (ADR-0008): OIDC access tokens, a person's session told
-//! apart from an agent's token (`auth`). Human-only actions accept only a
-//! person's session (`http::extract`).
+//! One install, one data set: SQLite and a files folder in the data folder
+//! (`db`, `files`), no accounts. A request comes from a person (the tray or
+//! a paired phone) or an agent under its grant (`principal`); human-only
+//! actions accept only a person (`http::extract`). Secrets are kept with
+//! DPAPI on Windows (`secrets`).
 
-pub mod accounts;
 pub mod activity;
 pub mod app_config;
-pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod files;
 pub mod fleet;
+pub mod grants;
 pub mod http;
 pub mod ids;
+pub mod install;
+pub mod principal;
 pub mod secrets;
 pub mod state;
 pub mod telemetry;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use app_config::{AppConfig, ObjectStoreConfig};
-use auth::oidc::{OidcKeys, OidcVerifier};
+use app_config::{AppConfig, check_listen_addr};
 use clock::SystemClock;
 use db::Db;
 use files::FileStore;
 use fleet::relay::NoHub;
-use secrets::EnvSecretStore;
+use principal::NoVerifier;
+use secrets::SecretStore;
 use state::AppState;
 
-/// Use the ring provider for TLS (rustls), process-wide. Never aws-lc-rs.
-pub fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+/// The secret store for this platform: DPAPI files on Windows; in memory
+/// elsewhere (development only, nothing survives a restart).
+pub fn platform_secret_store(config: &AppConfig) -> Result<Arc<dyn SecretStore>, String> {
+    #[cfg(windows)]
+    {
+        Ok(Arc::new(
+            secrets::DpapiSecretStore::new(&config.secrets_dir()).map_err(|e| e.to_string())?,
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = config;
+        tracing::warn!("not on Windows: secrets are kept in memory only");
+        Ok(Arc::new(secrets::MemorySecretStore::default()))
+    }
 }
 
-/// Build the application state from configuration.
+/// Build the application state: open (and migrate) the database, create the
+/// install on first start, and open the files folder. The credential
+/// verifier and the bridge relay are the safe defaults (nothing is accepted,
+/// every bridge is offline) until M1-16 and M1-08 install theirs.
 pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
-    install_crypto_provider();
-    let db = Db::connect(&config.database_url, 16)
+    let db = Db::open(&config.database_path())
         .await
         .map_err(|e| e.to_string())?;
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let keys = OidcKeys::new(&config.oidc_issuer, http)?;
-    let verifier = OidcVerifier::new(&config.oidc_issuer, &config.oidc_audience, Arc::new(keys));
-    let files = match &config.object_store {
-        ObjectStoreConfig::Local { dir } => FileStore::local(dir, &config.public_url)?,
-        ObjectStoreConfig::S3 => FileStore::s3_from_env()?,
-    };
+    let install = install::bootstrap(&db).await.map_err(|e| e.to_string())?;
+    let files = FileStore::new(&config.files_dir(), &config.loopback_url())?;
     Ok(AppState {
+        install: Arc::new(install),
         db,
-        verifier: Arc::new(verifier),
+        verifier: Arc::new(NoVerifier),
         files: Arc::new(files),
         relay: Arc::new(NoHub),
-        secrets: Arc::new(EnvSecretStore),
+        secrets: platform_secret_store(config)?,
         clock: Arc::new(SystemClock),
-        web_url: config.web_url.as_str().into(),
     })
+}
+
+/// Bind the listener, refusing any address but loopback or a private
+/// network one (CLAUDE.md rule 4).
+pub async fn listen(addr: SocketAddr) -> Result<tokio::net::TcpListener, String> {
+    let addr = check_listen_addr(addr)?;
+    tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("cannot listen on {addr}: {e}"))
+}
+
+/// Serve `state` on `listener` until `shutdown` completes. Each request
+/// carries its peer address (loopback checks, `files::serve_bridge`).
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: AppState,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
+    axum::serve(
+        listener,
+        http::router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await
+    .map_err(|e| e.to_string())
 }

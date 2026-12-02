@@ -2,28 +2,29 @@
 
 use std::sync::Arc;
 
-use crate::auth::TokenVerifier;
 use crate::clock::Clock;
 use crate::db::Db;
 use crate::files::FileStore;
 use crate::fleet::relay::CommandRelay;
+use crate::install::Install;
+use crate::principal::CredentialVerifier;
 use crate::secrets::SecretStore;
 
 /// The application's shared state.
 #[derive(Clone)]
 pub struct AppState {
-    /// The database, as the API's non-owner role.
+    /// The install's fixed IDs.
+    pub install: Arc<Install>,
+    /// The SQLite database.
     pub db: Db,
-    /// Access-token verification.
-    pub verifier: Arc<dyn TokenVerifier>,
-    /// Object storage.
+    /// Turns a presented credential into a person or an agent (M1-16).
+    pub verifier: Arc<dyn CredentialVerifier>,
+    /// The files folder.
     pub files: Arc<FileStore>,
     /// The way to bridges (the Device Hub, M1-08).
     pub relay: Arc<dyn CommandRelay>,
-    /// Server-side secrets.
+    /// Server-side secrets (DPAPI on Windows).
     pub secrets: Arc<dyn SecretStore>,
     /// The time source.
     pub clock: Arc<dyn Clock>,
-    /// refab.ai, for settings links.
-    pub web_url: Arc<str>,
 }

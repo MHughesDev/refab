@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 pub enum ServiceError {
     /// The database failed.
     Sql(sqlx::Error),
-    /// No such object on this account.
+    /// No such object.
     NotFound(&'static str),
     /// A settings or grant rule refused the change; nothing changed.
     Refused(Refusal),
@@ -29,7 +29,7 @@ pub enum ServiceError {
     },
     /// The request is malformed.
     BadRequest(String),
-    /// A dependency (object storage, the bridge link) is unavailable.
+    /// A dependency (the files folder, the bridge link) is unavailable.
     Unavailable(String),
     /// A bug or an unexpected state.
     Internal(String),
