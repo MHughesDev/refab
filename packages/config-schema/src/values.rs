@@ -94,8 +94,9 @@ string_enum! {
 }
 
 string_enum! {
-    /// What a print does when the bridge loses the cloud.
-    OnCloudDisconnect {
+    /// What a print does when the bridge loses its connection to the server
+    /// on the PC (stopped, crashed, restarting or updating).
+    OnServerDisconnect {
         /// The print continues.
         Continue,
         /// The print pauses.
@@ -219,7 +220,7 @@ string_enum! {
         Yes,
         /// Not at all.
         No,
-        /// Only jobs the account owner queued.
+        /// Only jobs a person queued, not an agent's.
         OnlyMine,
     }
 }
@@ -301,7 +302,7 @@ impl JsonSchema for ClockTime {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "Local time of day, HH:MM (24-hour), in the account's time zone.",
+            "description": "Local time of day, HH:MM (24-hour), in the install's time zone.",
             "type": "string",
             "pattern": CLOCK_TIME_PATTERN,
         })

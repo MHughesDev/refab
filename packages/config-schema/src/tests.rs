@@ -163,7 +163,7 @@ fn defaults_match_spec() {
     let spec: &[(&str, Value)] = &[
         // Install
         ("units", json!("mm")),
-        ("time_zone", json!(null)), // "from phone": set by the app at sign-up
+        ("time_zone", json!(null)), // the server sets the PC's zone at first start
         ("default_material", json!("PLA")),
         ("default_quality", json!("standard")),
         ("default_approval_mode", json!("always_ask")),
@@ -187,7 +187,7 @@ fn defaults_match_spec() {
         ("bridge.job_cache.max_size_gb", json!(5)),
         ("bridge.update_channel", json!("stable")),
         ("bridge.auto_update", json!(true)),
-        ("bridge.on_cloud_disconnect", json!("continue")),
+        ("bridge.on_server_disconnect", json!("continue")),
         ("bridge.diagnostics", json!("normal")),
         ("bridge.version", json!(null)),
         ("bridge.os", json!(null)),
@@ -611,8 +611,8 @@ fn detected_and_system_fields_refuse_user_and_agent() {
 
 #[test]
 fn local_fields_never_in_config_sync() {
-    // No actor writes it in any cloud layer: not the user, an agent, the
-    // platform, detection, or even the tray (the tray writes the bridge's
+    // No actor writes it in any server layer: not the user, an agent, the
+    // system, detection, or even the tray (the tray writes the bridge's
     // local store, not a layer).
     let s = stack();
     for actor in [
@@ -637,7 +637,7 @@ fn local_fields_never_in_config_sync() {
         let e = Layer::from_map(scope, None, map).unwrap_err();
         assert_eq!(e.reason, RefusalReason::LocalOnly);
     }
-    // The cloud resolver never produces it.
+    // The server's resolver never produces it.
     let s = enable_auto_approve(&printer_with_maxima());
     let resolved = s.resolve();
     assert!(resolved.get("allow_auto_approve").is_none());
@@ -673,14 +673,14 @@ fn local_fields_never_in_config_sync() {
             RefusalReason::LocalOnly
         );
     }
-    assert!(!p.auto_approve_in_effect(&local), "cloud on, PC off");
+    assert!(!p.auto_approve_in_effect(&local), "server on, PC off");
     local
         .set_allow_auto_approve(&Actor::LocalTray, true)
         .unwrap();
     assert!(p.auto_approve_in_effect(&local));
     assert!(
         !ResolvedPrinter::default().auto_approve_in_effect(&local),
-        "cloud off, PC on"
+        "server off, PC on"
     );
 }
 
@@ -1846,4 +1846,46 @@ fn notifications_windows_user_owned_default_all_four() {
             .windows
             .is_empty()
     );
+}
+
+/// `bridge.on_cloud_disconnect` is now `bridge.on_server_disconnect`: the
+/// bridge loses the server on the PC, not a cloud. Same values, same
+/// default (continue), still user-owned.
+#[test]
+fn on_server_disconnect_replaces_on_cloud_disconnect() {
+    let f = field("bridge.on_server_disconnect").unwrap();
+    assert_eq!((f.owner, f.view), (Owner::User, View::Bridge));
+    assert_eq!(f.default_value(), &json!("continue"));
+    assert!(field("bridge.on_cloud_disconnect").is_none());
+
+    let s = stack();
+    let old = Write::set("bridge.on_cloud_disconnect", "pause");
+    let e = apply(&s, Scope::Bridge, &as_user(), &[old]).unwrap_err();
+    assert_eq!(e.reason, RefusalReason::UnknownField);
+    let new = Write::set("bridge.on_server_disconnect", "pause");
+    for actor in non_user_actors() {
+        let e = apply(&s, Scope::Bridge, &actor, std::slice::from_ref(&new)).unwrap_err();
+        assert_eq!(e.code(), "settings_change_refused");
+    }
+    let s = commit(&s, Scope::Bridge, &as_user(), &[new]);
+    let bridge = s.resolve().bridge().unwrap();
+    assert_eq!(bridge.on_server_disconnect, OnServerDisconnect::Pause);
+    assert_refused(
+        apply(
+            &s,
+            Scope::Bridge,
+            &as_user(),
+            &[Write::set("bridge.on_server_disconnect", "stop")],
+        ),
+        "invalid_value",
+    );
+
+    // A `config.sync` bridge object with only the old key is incomplete and
+    // refused, so the bridge never guesses the setting.
+    let mut v = serde_json::to_value(&bridge).unwrap();
+    let map = v.as_object_mut().unwrap();
+    let value = map.remove("on_server_disconnect").unwrap();
+    map.insert("on_cloud_disconnect".into(), value);
+    let e = from_settings::<ResolvedBridge>(&Settings::new(map.clone())).unwrap_err();
+    assert_eq!(e[0].key, "bridge.on_server_disconnect");
 }

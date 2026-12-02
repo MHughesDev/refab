@@ -263,7 +263,7 @@ impl Resolved {
         self.view()
     }
 
-    /// The rules a change must not newly break, for every cloud view.
+    /// The rules a change must not newly break, for every server view.
     /// `with_cap_rules` adds the cross-field cap rules.
     pub(crate) fn all_violations(&self, with_cap_rules: bool) -> Vec<Refusal> {
         fn of<T: SettingsView>(r: &Resolved, with_cap_rules: bool) -> Vec<Refusal> {

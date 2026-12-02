@@ -22,7 +22,7 @@ pub struct FieldSpec {
     /// The view it belongs to.
     pub view: View,
     /// Layers that may set it, in resolver order. Empty for `local` fields,
-    /// which are never in a cloud layer.
+    /// which are never in a server layer.
     pub scopes: &'static [Scope],
     /// Who may change it.
     pub owner: Owner,
@@ -130,7 +130,7 @@ pub static FIELDS: &[FieldSpec] = &[
     bridge("bridge.job_cache.max_size_gb", USER),
     bridge("bridge.update_channel", USER),
     bridge("bridge.auto_update", USER),
-    bridge("bridge.on_cloud_disconnect", USER),
+    bridge("bridge.on_server_disconnect", USER),
     bridge("bridge.diagnostics", USER),
     bridge("bridge.version", DETECTED),
     bridge("bridge.os", DETECTED),
@@ -240,7 +240,7 @@ pub fn field(key: &str) -> Option<&'static FieldSpec> {
     FIELDS.iter().find(|f| f.key == key)
 }
 
-/// Keys of the `local` fields: never in a cloud layer or `config.sync`.
+/// Keys of the `local` fields: never in a server layer or `config.sync`.
 pub fn local_fields() -> impl Iterator<Item = &'static str> {
     FIELDS
         .iter()

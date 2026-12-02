@@ -1,7 +1,7 @@
 //! The resolved views: one typed object per view, with the spec's defaults
 //! (`Default`) and range and cross-field checks (`violations`).
 //!
-//! A view's JSON form is what the cloud stores after resolving and what
+//! A view's JSON form is what the server stores after resolving and what
 //! `config.sync` carries (`bridge` and each printer's `settings`). Every key
 //! is always present; unset optionals are `null`.
 
@@ -331,8 +331,8 @@ pub struct ResolvedBridge {
     pub update_channel: UpdateChannel,
     /// Auto-update (never mid-print).
     pub auto_update: bool,
-    /// What prints do when the cloud is unreachable.
-    pub on_cloud_disconnect: OnCloudDisconnect,
+    /// What prints do when the bridge loses the server on the PC.
+    pub on_server_disconnect: OnServerDisconnect,
     /// Diagnostics level.
     pub diagnostics: Diagnostics,
     /// Bridge version (detected).
@@ -359,7 +359,7 @@ impl Default for ResolvedBridge {
             },
             update_channel: UpdateChannel::Stable,
             auto_update: true,
-            on_cloud_disconnect: OnCloudDisconnect::Continue,
+            on_server_disconnect: OnServerDisconnect::Continue,
             diagnostics: Diagnostics::Normal,
             version: None,
             os: None,
@@ -772,7 +772,7 @@ impl ResolvedPrinter {
         ))
     }
 
-    /// Auto-approve is in effect only when the cloud mode and the bridge's
+    /// Auto-approve is in effect only when the server's mode and the bridge's
     /// local opt-in are both on (ADR-0023).
     pub fn auto_approve_in_effect(&self, local: &LocalPrinterSettings) -> bool {
         self.approval_mode == ApprovalMode::AutoApprove
@@ -1135,8 +1135,8 @@ impl SettingsView for ResolvedJob {
 // ---------------------------------------------------------------- local
 
 /// Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on
-/// the bridge, set only in its tray UI, reported to the cloud read-only and
-/// never part of a cloud layer or `config.sync`.
+/// the bridge, set only in the tray on the PC, reported to the server
+/// read-only and never part of a server layer or `config.sync`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct LocalPrinterSettings {
     /// "Allow auto-approve" ticked on this PC (default off).

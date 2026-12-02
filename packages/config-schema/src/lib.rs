@@ -12,7 +12,7 @@
 //! - [`sync`]: the serde form of resolved views inside `config.sync`;
 //! - [`schema`]: the JSON Schema export for the app (`just schema`).
 //!
-//! Pure: no I/O, no clock (the caller passes `now`), no async. The cloud
+//! Pure: no I/O, no clock (the caller passes `now`), no async. The server
 //! policy (`refab-policy`) and the bridge gate (`refab-gate`) both use it.
 
 pub mod change;

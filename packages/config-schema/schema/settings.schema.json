@@ -470,7 +470,7 @@
       "type": "object"
     },
     "ClockTime": {
-      "description": "Local time of day, HH:MM (24-hour), in the account's time zone.",
+      "description": "Local time of day, HH:MM (24-hour), in the install's time zone.",
       "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
       "type": "string"
     },
@@ -867,7 +867,7 @@
       "type": "object"
     },
     "LocalPrinterSettings": {
-      "description": "Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on\nthe bridge, set only in its tray UI, reported to the cloud read-only and\nnever part of a cloud layer or `config.sync`.",
+      "description": "Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on\nthe bridge, set only in the tray on the PC, reported to the server\nread-only and never part of a server layer or `config.sync`.",
       "properties": {
         "allow_auto_approve": {
           "description": "\"Allow auto-approve\" ticked on this PC (default off).",
@@ -1087,8 +1087,8 @@
         }
       ]
     },
-    "OnCloudDisconnect": {
-      "description": "What a print does when the bridge loses the cloud.",
+    "OnServerDisconnect": {
+      "description": "What a print does when the bridge loses its connection to the server\non the PC (stopped, crashed, restarting or updating).",
       "oneOf": [
         {
           "const": "continue",
@@ -1200,7 +1200,7 @@
         },
         {
           "const": "only_mine",
-          "description": "Only jobs the account owner queued.",
+          "description": "Only jobs a person queued, not an agent's.",
           "type": "string"
         }
       ]
@@ -1324,13 +1324,13 @@
             "null"
           ]
         },
-        "on_cloud_disconnect": {
+        "on_server_disconnect": {
           "allOf": [
             {
-              "$ref": "#/definitions/OnCloudDisconnect"
+              "$ref": "#/definitions/OnServerDisconnect"
             }
           ],
-          "description": "What prints do when the cloud is unreachable."
+          "description": "What prints do when the bridge loses the server on the PC."
         },
         "os": {
           "description": "Operating system (detected).",
@@ -1366,7 +1366,7 @@
         "job_cache",
         "update_channel",
         "auto_update",
-        "on_cloud_disconnect",
+        "on_server_disconnect",
         "diagnostics"
       ],
       "type": "object"
@@ -2043,7 +2043,7 @@
     },
     {
       "default": "continue",
-      "key": "bridge.on_cloud_disconnect",
+      "key": "bridge.on_server_disconnect",
       "owner": "user",
       "scopes": [
         "bridge"
