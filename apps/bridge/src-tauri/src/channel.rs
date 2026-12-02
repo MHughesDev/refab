@@ -465,13 +465,13 @@ mod tests {
             assert_eq!(n.detail, None);
         }
         // A later kind is still shown; a later version is ignored.
-        let later = br#"{"type":"notification","v":1,"event_id":"evt_2","kind":"queued","title":"Queued"}"#;
+        let later =
+            br#"{"type":"notification","v":1,"event_id":"evt_2","kind":"queued","title":"Queued"}"#;
         assert!(matches!(
             parse_line(later).unwrap(),
             ServerLine::Notification(Notification { kind: NotificationKind::Other(k), .. }) if k == "queued"
         ));
-        let v2 =
-            br#"{"type":"notification","v":2,"event_id":"evt_3","kind":"done","title":"x"}"#;
+        let v2 = br#"{"type":"notification","v":2,"event_id":"evt_3","kind":"done","title":"x"}"#;
         assert!(matches!(parse_line(v2).unwrap(), ServerLine::Unknown(_)));
         // Without the fields it needs: unreadable, never shown.
         for bad in [
