@@ -1,6 +1,6 @@
 # M1-11 · Android app: pairing, Assistant chat, human-only cards, status strip
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-15](m1-15-a2ui-react-native-renderer-and-refab.md), [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-15](m1-15-a2ui-react-native-renderer-and-refab.md), [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md)
 
 ## Goal
 The Expo app for the slice, agent-first and local (ADR-0028): pair with the PC by scanning the tray QR code and pin its certificate, the Assistant chat using the A2UI renderer and Refab catalog from M1-15, the human-only cards (approval with bed-clear, secure input, settings, Cancel, Stop Printer, kill switch) whose taps go straight to the PC's API, the printer status strip, uploads, and in-app notifications while open.

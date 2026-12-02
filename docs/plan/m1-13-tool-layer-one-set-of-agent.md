@@ -1,6 +1,6 @@
 # M1-13 · Tool layer: one set of agent tools
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md)
 
 ## Goal
 Define every agent tool once (name, input and output schema, scope, and the one application-service call it makes), with the grant, scope, allow-list and kill-switch check in front, for the slice's tools; and a registry both adapters read, so the Assistant and the MCP server can never differ.

@@ -293,7 +293,7 @@
    "id": "M1-11",
    "title": "Android app: pairing, Assistant chat, human-only cards, status strip",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-11-android-app-pairing-assistant-chat-human.md",
    "depends": [
     "M0-03",
@@ -338,7 +338,7 @@
    "id": "M1-13",
    "title": "Tool layer: one set of agent tools",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-13-tool-layer-one-set-of-agent.md",
    "depends": [
     "M1-07",
