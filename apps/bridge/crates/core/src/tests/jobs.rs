@@ -260,3 +260,62 @@ async fn update_never_applied_while_printing() {
     h.wait_state(PrinterState::Idle).await;
     assert_eq!(h.core.update_ready().unwrap().version, "1.2.3");
 }
+
+#[tokio::test(start_paused = true)]
+async fn start_runs_only_the_gated_file() {
+    let drivers = super::spy::SpyDrivers::default();
+    let spy = drivers.0.clone();
+    let mut h = Harness::ready(Arc::new(drivers)).await;
+    let file_a = gcode(10);
+    let file_b = gcode(11);
+    let job = h.prepare(&file_a).await;
+    let cache = h.dir.path().join("job_cache");
+    let path_b = cache
+        .join(format!("{job}-{}.gcode", sha(&file_b)))
+        .display()
+        .to_string();
+
+    // The same job ID is prepared again with another file. Its download
+    // is done and the printer task is having the driver check it, so the
+    // core still holds file A as prepared ...
+    spy.hold_prepare(true);
+    let reprepare = h.prepare_as(&job, &file_b, &file_b).await;
+    h.wait_until("the second prepare at the driver", |_| {
+        spy.calls()
+            .iter()
+            .filter(|c| c.starts_with("prepare_job"))
+            .count()
+            == 2
+    })
+    .await;
+    // ... when a start for file A passes the gate, which scans file A.
+    let start = h.start_cmd(&job, &file_a);
+    let start_id = start.id().clone();
+    Harness::accepted(&h.send(start).await);
+    // File B becomes the prepared one before the task gets to the start.
+    spy.hold_prepare(false);
+    assert_eq!(h.result(&reprepare).await, Outcome::Ok);
+    match h.result(&start_id).await {
+        Outcome::Error { code, .. } => assert_eq!(code, "not_prepared"),
+        other => panic!("expected not_prepared, got {other:?}"),
+    }
+    // Nothing was started: not B, which the gate never scanned.
+    assert!(
+        !spy.calls().iter().any(|c| c.starts_with("start_job")),
+        "{:?}",
+        spy.calls()
+    );
+    assert_eq!(h.state(), PrinterState::Idle);
+
+    // A start gated against file B runs exactly file B.
+    let start = h.start_cmd(&job, &file_b);
+    let id = start.id().clone();
+    Harness::accepted(&h.send(start).await);
+    assert_eq!(h.result(&id).await, Outcome::Ok);
+    let started: Vec<String> = spy
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("start_job"))
+        .collect();
+    assert_eq!(started, vec![format!("start_job {job} {path_b}")]);
+}

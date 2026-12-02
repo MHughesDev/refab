@@ -11,7 +11,7 @@ use refab_driver::{
 };
 use refab_protocol::events::PrinterDiscovered;
 use refab_protocol::{DriverName, PrinterId, Secret};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::drivers::DriverFactory;
 use crate::registry::PrinterConfig;
@@ -22,6 +22,8 @@ pub(crate) struct Spy {
     calls: Arc<Mutex<Vec<String>>>,
     state: Arc<Mutex<PrinterState>>,
     events: broadcast::Sender<PrinterEvent>,
+    /// While `true`, `prepare_job` waits.
+    hold_prepare: Arc<watch::Sender<bool>>,
 }
 
 impl Default for Spy {
@@ -30,6 +32,7 @@ impl Default for Spy {
             calls: Arc::default(),
             state: Arc::new(Mutex::new(PrinterState::Offline)),
             events: broadcast::channel(256).0,
+            hold_prepare: Arc::new(watch::channel(false).0),
         }
     }
 }
@@ -53,6 +56,11 @@ impl Spy {
     /// The printer changes state on its own.
     pub(crate) fn push_state(&self, state: PrinterState) {
         self.set(state);
+    }
+
+    /// Make `prepare_job` wait (`true`) or let it finish (`false`).
+    pub(crate) fn hold_prepare(&self, hold: bool) {
+        self.hold_prepare.send_replace(hold);
     }
 
     /// The printer reports an event.
@@ -127,6 +135,8 @@ impl PrinterDriver for SpyDriver {
 
     async fn prepare_job(&mut self, job: &LocalJob) -> refab_driver::Result<PreparedJob> {
         self.0.record(format!("prepare_job {}", job.job_id));
+        let mut held = self.0.hold_prepare.subscribe();
+        let _ = held.wait_for(|hold| !*hold).await;
         Ok(PreparedJob {
             job_id: job.job_id.clone(),
             location: JobLocation::Local(job.path.clone()),
@@ -135,7 +145,11 @@ impl PrinterDriver for SpyDriver {
     }
 
     async fn start_job(&mut self, job: &PreparedJob) -> refab_driver::Result<()> {
-        self.0.record(format!("start_job {}", job.job_id));
+        let file = match &job.location {
+            JobLocation::Local(path) => path.display().to_string(),
+            JobLocation::Remote(name) => name.clone(),
+        };
+        self.0.record(format!("start_job {} {file}", job.job_id));
         self.0.set(PrinterState::Printing);
         Ok(())
     }

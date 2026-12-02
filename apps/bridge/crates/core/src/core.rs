@@ -459,7 +459,13 @@ impl BridgeCore {
                 self.prepare(command_id, printer, prepare, tx);
                 return Ok(());
             }
-            CommandBody::JobStart(start) => Action::Start(start.job_id),
+            // The prepared job the gate checked (view taken before the gate).
+            CommandBody::JobStart(start) => Action::Start(
+                view.prepared
+                    .clone()
+                    .filter(|p| p.job_id == start.job_id)
+                    .ok_or("the job is not prepared on this printer")?,
+            ),
             CommandBody::JobPause(r) | CommandBody::JobCancel(r) if running != Some(&r.job_id) => {
                 return Err("the job is not the one running on this printer".into());
             }

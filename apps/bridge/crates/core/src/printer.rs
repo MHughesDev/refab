@@ -149,7 +149,9 @@ impl Default for PrinterView {
 /// A command the gate accepted, for the printer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Action {
-    Start(JobId),
+    /// Start the prepared job the gate checked: its ID, and the file (hash
+    /// and cached path) the gate scanned.
+    Start(PreparedInfo),
     Pause,
     Resume,
     Cancel,
@@ -966,17 +968,21 @@ impl Actor {
         let ok = |st: &St, id: MessageId| st.result(id, Outcome::Ok);
         match action {
             Action::EmergencyStop => self.emergency_stop(command_id).await,
-            Action::Start(job_id) => {
-                let Some(prepared) = self.st.prepared.clone().filter(|p| p.job_id == job_id) else {
+            Action::Start(gated) => {
+                // Exactly the file the gate scanned: a re-prepare of the same
+                // job ID that landed after the gate is refused, never started.
+                let Some(prepared) = self.st.prepared.clone().filter(|p| *p == gated) else {
                     self.st.result(
                         command_id,
                         Outcome::Error {
                             code: "not_prepared".into(),
-                            message: "the job is not prepared on this printer".into(),
+                            message: "the file the gate checked is no longer the one prepared"
+                                .into(),
                         },
                     );
                     return;
                 };
+                let job_id = prepared.job_id.clone();
                 let local = LocalJob {
                     job_id: job_id.as_str().to_owned(),
                     name: format!("{}.gcode", job_id.as_str()),
