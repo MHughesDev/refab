@@ -117,7 +117,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | message ID | string `<prefix>_<ULID>` | `prefix` is three lower-case letters; the ULID is 26 Crockford base-32 characters, upper case, first character `0`–`7`. |
 | entity ID | string `<prefix>_<ULID>` | Fixed prefix per kind: `acc` the install (one fixed ID; there are no accounts), `usr` a person (the tray, or one paired phone), `dev` device (bridge), `prn` printer, `job` print job, `tok` approval token, `agt` agent grant. A wrong prefix fails to parse. |
 | sha256 | string | 64 lower-case hex characters. |
-| secret | string | Travels in clear inside the TLS connection, but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and one-time file URLs. |
+| secret | string | Travels in clear inside the connection (127.0.0.1 for the bridge, so it never leaves the PC), but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and one-time file URLs. |
 | °C | number | Degrees Celsius. |
 | heater | string | `nozzle`, `bed` or `chamber`, with an integer `index` (default `0`, omitted when `0`) for printers with several nozzles. |
 
