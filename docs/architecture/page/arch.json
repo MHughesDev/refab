@@ -2805,7 +2805,7 @@
    "name": "Expiry and Lifetime",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Rejects a command past expires_at, or one whose lifetime is over 10 minutes.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)",
@@ -2820,7 +2820,7 @@
    "name": "Persistent Dedupe",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Rejects a command ID already seen. IDs are kept on disk for 24 h and loaded before connecting.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)",
@@ -2835,7 +2835,7 @@
    "name": "Clock Skew Guard",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Refuses heat, move, start and resume while the offset from hub time is unknown or over 30 s.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2849,7 +2849,7 @@
    "name": "Synced Settings Guard",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Before the first config.sync, refuses everything that heats, moves, starts or resumes. Never loosens a limit from unsynced data.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2860,7 +2860,7 @@
    "name": "Allowed Command Set",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "The command is one of the printer's allowed remote actions. Raw G-code only if the user enabled it.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2871,7 +2871,7 @@
    "name": "Approval Token",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "job.start, and job.resume after a fault, carry a token signed by a pinned key, bound to this device, printer, job and file hash, unexpired and unused.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2885,7 +2885,7 @@
    "name": "Bed-Clear and Auto-Approve",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Bed-clear comes from a person for this print, or from a standing token where the user ticked Allow auto-approve for this printer on this PC. A standing token needs that local opt-in and the synced cloud mode both on.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2899,7 +2899,7 @@
    "name": "Printer State and Fault Resume",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Idle for a start; idle or paused for heat and move. After a fault pause (runout, error, interrupted USB print), resume needs a human token.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2913,7 +2913,7 @@
    "name": "Temperature Caps",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "Requested temperatures are at or below the user's caps and the printer's maximum.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2924,7 +2924,7 @@
    "name": "G-code Scan",
    "group": "Bridge gate rule",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "The cached file's hash matches job.prepare; its temperatures are within caps, and within the token's limits for a standing token; no EEPROM writes, firmware settings, M303 or stray M112 unless the user allowed them.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
@@ -2935,7 +2935,7 @@
    "name": "Verdict and Ack",
    "group": "Bridge gate",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "accepted, expired, duplicate, or rejected with a reason that says retry with a fresh command (printer_not_idle, clock_skew, settings_not_synced) or failed (gcode_scan, token_invalid, auto_approve_not_allowed_locally, not_allowed, over_cap). The ID is recorded either way.",
    "specs": [
     "specs/bridge-hub-protocol.md#Delivery rules (ADR-0003)"
@@ -2949,7 +2949,7 @@
    "name": "Layer 2 · Bridge Local Gate",
    "group": "Safety layer",
    "where": "apps/bridge › gate",
-   "state": "t",
+   "state": "b",
    "text": "The second safety layer, on the user's PC. Every command from the cloud passes it before any driver is touched. It trusts nothing the cloud says about safety unless it can check it locally. Each rule has its own unit test.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)",
@@ -4008,7 +4008,7 @@
    "group": "",
    "where": "MHughesDev/refab",
    "state": "t",
-   "text": "The Safety Layers sit above the line because every step on it passes them. The Assistant and outside agents have the same powers; neither can press a human-only card. Nothing is built yet: every part on this page is designed, not built. Select a box to read about it; open a box marked with a number to see inside it.",
+   "text": "The Safety Layers sit above the line because every step on it passes them. The Assistant and outside agents have the same powers; neither can press a human-only card. Each box shows whether it is built, in progress or still to build. The same server can also run on the user's PC instead of our cloud (Local Server Mode, walk S14). Select a box to read about it; open a box marked with a number to see inside it.",
    "decided": [
     "A modular monolith with async workers and an edge bridge (0001). Not: microservices, or all-serverless.",
     "Rust core, Python workers where needed, TypeScript and React for UIs (0014).",
@@ -4086,7 +4086,8 @@
         "keep-awake",
         "tray-ui",
         "updater",
-        "webcam"
+        "webcam",
+        "local-mode"
        ]
       },
       {
@@ -5520,6 +5521,72 @@
      "postgres",
      "the log",
      "store"
+    ],
+    [
+     "tray-ui",
+     "local-mode",
+     "server mode: cloud or local, set by a person only",
+     "use",
+     {
+      "local-mode": "lm-host"
+     }
+    ],
+    [
+     "mobile-app",
+     "local-mode",
+     "in local mode: HTTPS on the home Wi-Fi, pinned certificate",
+     "use",
+     {
+      "local-mode": "lm-lan",
+      "mobile-app": "app-client"
+     }
+    ],
+    [
+     "cloud-link",
+     "local-mode",
+     "in local mode: the same pairing and protocol, on 127.0.0.1",
+     "use",
+     {
+      "cloud-link": "cl-socket",
+      "local-mode": "lm-host"
+     }
+    ],
+    [
+     "local-mode",
+     "policy-engine",
+     "in local mode: runs the same policy, tools, hub and Assistant",
+     "use",
+     {
+      "local-mode": "lm-host",
+      "policy-engine": "pol-actor"
+     }
+    ],
+    [
+     "local-mode",
+     "postgres",
+     "in local mode: bundled, on 127.0.0.1, same RLS",
+     "use",
+     {
+      "local-mode": "lm-postgres"
+     }
+    ],
+    [
+     "local-mode",
+     "dpapi",
+     "in local mode: token signing key, model API key",
+     "use",
+     {
+      "local-mode": "lm-secrets"
+     }
+    ],
+    [
+     "local-mode",
+     "slicer",
+     "in local mode: the slicer the user installed",
+     "use",
+     {
+      "local-mode": "lm-slicer"
+     }
     ]
    ],
    "walks": [
@@ -7240,6 +7307,147 @@
      ]
     },
     {
+     "name": "S14 · No Refab Cloud: Local Server Mode (Assistant, Always Ask)",
+     "steps": [
+      {
+       "text": "The PC is in local server mode. The phone on the home Wi-Fi talks to the server on the PC, whose certificate it pinned when it scanned the tray's QR code.",
+       "at": [
+        "user",
+        "tray-ui",
+        "mobile-app",
+        "local-mode"
+       ],
+       "edges": [
+        [
+         "tray-ui",
+         "local-mode"
+        ],
+        [
+         "mobile-app",
+         "local-mode"
+        ]
+       ]
+      },
+      {
+       "text": "\"Print the cube.\" The Assistant runs in the PC's server and calls the same tools; the only thing that leaves the house is the conversation, to the model API.",
+       "at": [
+        "mobile-app",
+        "assistant",
+        "tools",
+        "jobs",
+        "llm",
+        "local-mode"
+       ],
+       "edges": [
+        [
+         "mobile-app",
+         "assistant"
+        ],
+        [
+         "assistant",
+         "tools"
+        ],
+        [
+         "tools",
+         "jobs"
+        ],
+        [
+         "assistant",
+         "llm"
+        ]
+       ]
+      },
+      {
+       "text": "The same policy engine says a person must approve. The tap goes to the PC's API, and the token is signed with a key DPAPI holds.",
+       "at": [
+        "jobs",
+        "policy-engine",
+        "approvals",
+        "rest-api",
+        "local-mode",
+        "dpapi"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "policy-engine"
+        ],
+        [
+         "policy-engine",
+         "approvals"
+        ],
+        [
+         "mobile-app",
+         "rest-api"
+        ],
+        [
+         "rest-api",
+         "approvals"
+        ],
+        [
+         "local-mode",
+         "dpapi"
+        ]
+       ]
+      },
+      {
+       "text": "The bridge is connected to 127.0.0.1 instead of the cloud. The command arrives once, with its ID and expiry, and the gate checks it exactly as before.",
+       "at": [
+        "dispatcher",
+        "cloud-link",
+        "bridge-gate",
+        "local-mode"
+       ],
+       "edges": [
+        [
+         "jobs",
+         "dispatcher"
+        ],
+        [
+         "cloud-link",
+         "local-mode"
+        ],
+        [
+         "cloud-link",
+         "bridge-gate"
+        ]
+       ]
+      },
+      {
+       "text": "The Ender 3 prints. Nothing on the PC listens beyond the home network. With no internet at all the Assistant waits for the model, but approval cards, Cancel, Stop and the kill switch keep working.",
+       "at": [
+        "bridge-gate",
+        "printer-manager",
+        "job-runner",
+        "marlin-usb",
+        "p-ender3"
+       ],
+       "edges": [
+        [
+         "bridge-gate",
+         "printer-manager"
+        ],
+        [
+         "printer-manager",
+         "job-runner"
+        ],
+        [
+         "job-runner",
+         "driver-iface"
+        ],
+        [
+         "driver-iface",
+         "marlin-usb"
+        ],
+        [
+         "marlin-usb",
+         "p-ender3"
+        ]
+       ]
+      }
+     ]
+    },
+    {
      "name": "Three Safety Layers",
      "steps": [
       {
@@ -7427,6 +7635,219 @@
      ]
     }
    ]
+  },
+  "lm-host": {
+   "name": "Server Supervisor",
+   "group": "Local server mode",
+   "where": "apps/bridge › local-host",
+   "state": "t",
+   "text": "Starts the same refab-api server and the bundled PostgreSQL on the PC, restarts them if they stop, and runs migrations at start-up, never mid-print.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)"
+   ],
+   "decided": [
+    "One server binary for cloud and local (0027)."
+   ],
+   "package": "ML-01"
+  },
+  "lm-postgres": {
+   "name": "Bundled PostgreSQL",
+   "group": "Local server mode",
+   "where": "apps/bridge › local-host",
+   "state": "t",
+   "text": "PostgreSQL 16 shipped in the installer, listening on 127.0.0.1 only, with the same migrations, row-level security and non-owner app role as the cloud.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)"
+   ],
+   "decided": [
+    "Same database engine and RLS in both modes (0027)."
+   ],
+   "never": [
+    "Never listens on anything but 127.0.0.1."
+   ],
+   "package": "ML-01"
+  },
+  "lm-identity": {
+   "name": "Local Token Issuer",
+   "group": "Local server mode",
+   "where": "services/api › auth",
+   "state": "t",
+   "text": "In local mode the server issues its own sign-in tokens. A phone joins by scanning a QR code in the tray: the PC's LAN address, a one-time code and the server certificate's fingerprint.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)"
+   ],
+   "decided": [
+    "Behind the same verifier trait as OIDC (0027)."
+   ],
+   "package": "ML-02"
+  },
+  "lm-secrets": {
+   "name": "DPAPI Secret Store",
+   "group": "Local server mode",
+   "where": "apps/bridge › local-host",
+   "state": "t",
+   "text": "Holds the local server's approval-token signing key, the database password, and the user's model API key for the Assistant, encrypted with Windows DPAPI.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)"
+   ],
+   "decided": [
+    "Same SecretStore trait as the cloud secrets manager (0027)."
+   ],
+   "never": [
+    "Never logs or exports a secret."
+   ],
+   "package": "ML-01"
+  },
+  "lm-lan": {
+   "name": "LAN Listener",
+   "group": "Local server mode",
+   "where": "services/api",
+   "state": "t",
+   "text": "HTTPS on the home network only, with the server's own certificate, which the phone pins. A Windows Firewall rule allows private networks only.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)"
+   ],
+   "decided": [
+    "No public listener, no UPnP, no router port (0027)."
+   ],
+   "never": [
+    "Never reachable from the internet; away from home the user brings their own VPN."
+   ],
+   "package": "ML-02"
+  },
+  "lm-slicer": {
+   "name": "Installed Slicer",
+   "group": "Local server mode",
+   "where": "the user's own OrcaSlicer or PrusaSlicer",
+   "state": "t",
+   "text": "In local mode slicing uses the slicer the user already installed, called unmodified through its command line. Ready G-code needs no slicer.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)",
+    "licensing.md#Planned dependencies"
+   ],
+   "decided": [
+    "Never bundled or downloaded by Refab (0027)."
+   ],
+   "package": "ML-04"
+  },
+  "local-mode": {
+   "name": "Local Server Mode",
+   "group": "Bridge",
+   "where": "apps/bridge › local-host",
+   "state": "t",
+   "text": "The whole server on the user's PC instead of our cloud: the same refab-api code, policy, tools, hub and Assistant adapter, supervised by the bridge. The bridge connects to it on 127.0.0.1 exactly as it would to the cloud, and its gate still checks every command.",
+   "specs": [
+    "architecture.md#Local server mode (ADR-0027)",
+    "specs/configuration.md#Bridge (control device)"
+   ],
+   "decided": [
+    "Same server and rules in both modes; a person picks the mode in the tray (0027).",
+    "Both safety layers still run: the local server's policy and the bridge gate (0005, 0027)."
+   ],
+   "never": [
+    "Never listens on a public interface.",
+    "Never changes mode from an agent or from config.sync."
+   ],
+   "rows": [
+    {
+     "title": "Runs",
+     "cols": [
+      {
+       "ids": [
+        "lm-host",
+        "lm-postgres",
+        "lm-secrets"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Reaches",
+     "cols": [
+      {
+       "ids": [
+        "lm-lan",
+        "lm-identity",
+        "lm-slicer"
+       ]
+      }
+     ]
+    }
+   ],
+   "edges": [
+    [
+     "lm-host",
+     "lm-postgres",
+     "start, health check, migrations",
+     "use"
+    ],
+    [
+     "lm-secrets",
+     "lm-host",
+     "database password, token signing key",
+     "use"
+    ],
+    [
+     "lm-lan",
+     "lm-identity",
+     "a QR join: one-time code, pinned certificate",
+     "path",
+     1
+    ],
+    [
+     "lm-identity",
+     "lm-host",
+     "signed-in phone sessions",
+     "path",
+     2
+    ],
+    [
+     "lm-host",
+     "lm-slicer",
+     "slice this model with this profile",
+     "use"
+    ]
+   ],
+   "stepsTitle": "Joining a phone",
+   "steps": [
+    {
+     "text": "The user switches the PC to local mode in the tray. The bridge starts PostgreSQL and the server, and pairs with it on 127.0.0.1.",
+     "at": [
+      "lm-host",
+      "lm-postgres",
+      "lm-secrets"
+     ],
+     "edges": [
+      [
+       "lm-host",
+       "lm-postgres"
+      ],
+      [
+       "lm-secrets",
+       "lm-host"
+      ]
+     ]
+    },
+    {
+     "text": "The tray shows a QR code. The phone scans it on the home Wi-Fi, pins the certificate and signs in to the PC.",
+     "at": [
+      "lm-lan",
+      "lm-identity",
+      "lm-host"
+     ],
+     "edges": [
+      [
+       "lm-lan",
+       "lm-identity"
+      ],
+      [
+       "lm-identity",
+       "lm-host"
+      ]
+     ]
+    }
+   ],
+   "package": "ML-01"
   }
  }
 }

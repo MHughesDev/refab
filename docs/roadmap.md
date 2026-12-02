@@ -24,7 +24,12 @@ Right after M1, because it reuses everything M1 builds.
 - Local identity: the server issues its own tokens; the phone joins by QR code on the LAN and pins the server's certificate.
 - The app connects to either the cloud or a local server.
 - Slicing through the slicer the user already installed.
-- **Exit criteria:** with the PC's internet cable pulled, the M1 cube prints from the phone on the same Wi-Fi through the Assistant and the approval card; the bridge gate still rejects an expired start and a standing token without the local opt-in; nothing listens on a public interface; the Assistant still cannot approve, change a safety setting or see a secret (with the internet back for the model API).
+- **Exit criteria:**
+  - With every Refab cloud host blocked, the M1 cube prints from the phone on the same Wi-Fi, through the Assistant and the approval card. Only the model API is reachable.
+  - With no internet at all, a queued print is approved from its card and runs, and Cancel, Stop and the kill switch work.
+  - The bridge gate still rejects an expired start and a standing token without the local opt-in.
+  - Nothing listens on a public interface.
+  - The Assistant still cannot approve, change a safety setting or see a secret.
 
 ## M2 — Wi-Fi printers + multi-printer
 - `moonraker` and `octoprint` drivers, network discovery.

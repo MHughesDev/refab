@@ -16,9 +16,10 @@ A package starts when every package it depends on is merged. Packages in the sam
 | 4 | [M1-01](m1-01-bridge-local-safety-gate-layer-2.md) Bridge local safety gate (layer 2), [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md) API foundation: accounts, fleet, settings, files, tenancy, [M1-09](m1-09-cloud-policy-engine-layer-1.md) Cloud policy engine (layer 1) |
 | 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake, [M1-08](m1-08-device-hub.md) Device Hub, [M1-11](m1-11-android-app-assistant-chat-human-only.md) Android app: Assistant chat, human-only cards, status strip |
 | 6 | [M1-06](m1-06-bridge-tray-ui-tauri.md) Bridge tray UI (Tauri), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications |
-| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools |
-| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) |
-| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria |
+| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools, [ML-01](ml-01-local-server-host-in-the-bridge.md) Local server host in the bridge, [ML-04](ml-04-slicing-with-the-slicer-the-user.md) Slicing with the slicer the user installed |
+| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API), [ML-02](ml-02-local-identity-lan-listener-and-qr.md) Local identity, LAN listener and QR join |
+| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria, [ML-03](ml-03-app-connect-to-the-cloud-or.md) App: connect to the cloud or a local server |
+| 10 | [ML-05](ml-05-local-mode-end-to-end-and.md) Local mode end to end and exit (ADR-0027) |
 
 Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, cloud link → bridge core → tray. In the cloud: protocol → config schema → API foundation, policy → Device Hub → jobs and approvals → tool layer → Assistant. The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
 

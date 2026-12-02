@@ -1,6 +1,6 @@
 # M1-01 · Bridge local safety gate (layer 2)
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
 
 ## Goal
 Implement every rule of the bridge local gate as pure functions over a command, the local context and `now`, with a persistent dedupe store and the G-code scanner, so no command reaches a driver without passing all of them.

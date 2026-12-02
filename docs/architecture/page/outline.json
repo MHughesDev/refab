@@ -105,7 +105,8 @@
       "keep-awake",
       "tray-ui",
       "updater",
-      "webcam"
+      "webcam",
+      "local-mode"
      ]
     }
    ]
