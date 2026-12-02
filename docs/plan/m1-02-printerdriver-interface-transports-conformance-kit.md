@@ -1,6 +1,6 @@
 # M1-02 · PrinterDriver interface, transports, conformance kit
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
 
 ## Goal
 Define the PrinterDriver trait, the normalized types, the Transport trait and the conformance suite every driver's simulator must pass.

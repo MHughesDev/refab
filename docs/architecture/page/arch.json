@@ -1682,7 +1682,7 @@
    "name": "connect and disconnect",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Opens the printer and returns its Capabilities, re-detected on every connect.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1693,7 +1693,7 @@
    "name": "events and state",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "A stream of normalized PrinterEvent, and the current PrinterState.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1704,7 +1704,7 @@
    "name": "prepare_job and start_job",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Makes the file available (upload for Wi-Fi, local cache for USB) and starts it.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1715,7 +1715,7 @@
    "name": "pause, resume, cancel",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Job control. Always allowed by the gate after the delivery checks.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1726,7 +1726,7 @@
    "name": "emergency_stop",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Halts the printer at once: M112 on Marlin, the firmware's stop elsewhere.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1737,7 +1737,7 @@
    "name": "set_temperature, home, move_axes",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Manual control, each gated by capabilities and the local gate.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1748,7 +1748,7 @@
    "name": "send_gcode",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "One raw line, only where the user allowed raw G-code for that printer.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1759,7 +1759,7 @@
    "name": "snapshot",
    "group": "Extension point",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "A JPEG, if the printer has a camera.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
@@ -1770,7 +1770,7 @@
    "name": "Capabilities",
    "group": "Normalized type",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Firmware, build volume, heaters and their max temperatures, SD upload, auto temperature reports, sensors, camera, slots, raw G-code support.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
@@ -1781,7 +1781,7 @@
    "name": "PrinterState",
    "group": "Normalized type",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "Offline, Idle, Preparing, Printing, Paused, Finishing, Error {code, message}, Busy.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
@@ -1792,7 +1792,7 @@
    "name": "PrinterEvent",
    "group": "Normalized type",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "State, Telemetry {temps, progress, layer, eta}, JobFinished, JobFailed, FilamentRunout, Log.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
@@ -1803,8 +1803,8 @@
    "name": "Simulator Contract",
    "group": "Testing",
    "where": "apps/bridge › drivers",
-   "state": "t",
-   "text": "Every driver ships with a simulator: a fake Marlin serial device, recorded HTTP fixtures, an MQTT broker fixture. The same conformance tests run against each.",
+   "state": "b",
+   "text": "Every driver ships with a simulator: a fake Marlin serial device, recorded HTTP fixtures, an MQTT broker fixture. The same conformance tests run against each. Built: refab_driver::conformance::run, eight scenarios, with the NullPrinter simulator passing it.",
    "specs": [
     "specs/printer-driver-interface.md#Testing"
    ],
@@ -1814,7 +1814,7 @@
    "name": "PrinterDriver Interface",
    "group": "Bridge",
    "where": "apps/bridge › drivers",
-   "state": "t",
+   "state": "b",
    "text": "The seam. The one interface between the bridge and printer brands. The gate, the job runner and the cloud link see only this trait and its normalized types; every brand plugs in beneath it.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)",

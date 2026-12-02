@@ -103,7 +103,7 @@
    "id": "M1-02",
    "title": "PrinterDriver interface, transports, conformance kit",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-02-printerdriver-interface-transports-conformance-kit.md",
    "depends": [
     "M0-01"
