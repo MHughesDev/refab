@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "Refab Python workers: photogrammetry, mesh cleanup, CAD generation, slicing, renders"
 requires-python = ">=3.13"
 license = "LicenseRef-Proprietary"
-dependencies = []
+dependencies = ["pydantic>=2.14.4,<3"]
 
 [dependency-groups]
 dev = ["pytest>=8.4"]
