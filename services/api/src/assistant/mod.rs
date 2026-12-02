@@ -130,6 +130,47 @@ pub struct Assistant {
     model_down: Mutex<Option<Status>>,
     /// Surfaces placed and the actions each may send back.
     surfaces: Mutex<VecDeque<(String, Vec<&'static str>)>>,
+    /// Approvals not yet shown as a card: the jobs the Assistant's
+    /// `request_print` left awaiting approval, and the approval requests the
+    /// server's events named. A card is placed once both are known.
+    approvals: Mutex<PendingApprovals>,
+}
+
+#[derive(Default)]
+struct PendingApprovals {
+    /// Job IDs.
+    asked: VecDeque<String>,
+    /// (job ID, approval request ID).
+    announced: VecDeque<(String, String)>,
+}
+
+impl PendingApprovals {
+    const KEPT: usize = 64;
+
+    /// The approval request to show, once a job is both asked for and
+    /// announced.
+    fn asked(&mut self, job: String) -> Option<String> {
+        if let Some(i) = self.announced.iter().position(|(j, _)| *j == job) {
+            return self.announced.remove(i).map(|(_, a)| a);
+        }
+        self.asked.push_back(job);
+        if self.asked.len() > Self::KEPT {
+            self.asked.pop_front();
+        }
+        None
+    }
+
+    fn announced(&mut self, job: String, approval: String) -> Option<String> {
+        if let Some(i) = self.asked.iter().position(|j| *j == job) {
+            self.asked.remove(i);
+            return Some(approval);
+        }
+        self.announced.push_back((job, approval));
+        if self.announced.len() > Self::KEPT {
+            self.announced.pop_front();
+        }
+        None
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -225,6 +266,12 @@ async fn follow_events(weak: Weak<Assistant>, mut rx: broadcast::Receiver<AppEve
         let Some(assistant) = weak.upgrade() else {
             return;
         };
+        if event.kind == EventKind::JobAwaitingApproval
+            && let (Some(job), Some(approval)) = (&event.job_id, &event.approval_request_id)
+        {
+            let ready = lock(&assistant.approvals).announced(job.to_string(), approval.clone());
+            assistant.place_approval(ready);
+        }
         if let Some(note) = note_for(&event)
             && let Err(e) = assistant.add_note(&note).await
         {
@@ -263,6 +310,7 @@ impl Assistant {
             status: Mutex::new(Status::up()),
             model_down: Mutex::new(None),
             surfaces: Mutex::new(VecDeque::new()),
+            approvals: Mutex::default(),
             app,
             model,
             tools,
@@ -536,6 +584,12 @@ impl Assistant {
         });
     }
 
+    fn place_approval(&self, approval_request_id: Option<String>) {
+        if let Some(card) = approval_request_id.as_deref().and_then(cards::approval) {
+            self.place(card);
+        }
+    }
+
     async fn say(&self, text: &str) -> Result<(), ServiceError> {
         let id = crate::ids::new_id("asm");
         self.store(NewMessage {
@@ -707,8 +761,12 @@ impl Assistant {
                     .tools
                     .call(&self.app, &ready.agent, &call.name, call.input.clone())
                     .await;
-                for card in cards::for_tool(&call.name, &result) {
+                for card in cards::for_tool(&call.name, &call.input, &result) {
                     self.place(card);
+                }
+                if let Some(job) = cards::awaiting_approval(&call.name, &result) {
+                    let ready = lock(&self.approvals).asked(job);
+                    self.place_approval(ready);
                 }
                 results.push(tool_result_block(
                     &call.id,

@@ -210,12 +210,33 @@ fn picker_card(result: &Value) -> Option<Card> {
     Some(surface(root, vec![PRINTER_PICKED]))
 }
 
-/// The cards for one tool result (app-socket.md, "Cards").
-pub fn for_tool(tool: &str, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
+/// An approval card for `approval_request_id`, if it is a well-formed ID.
+pub fn approval(approval_request_id: &str) -> Option<Card> {
+    human_only(
+        "ApprovalCard",
+        &[("approvalRequestId", approval_request_id)],
+    )
+}
+
+/// The job a `request_print` result left waiting for a person's approval.
+/// Its approval card is placed when the server's `job.awaiting_approval`
+/// event names the approval request (the tool result does not).
+pub fn awaiting_approval(tool: &str, result: &Result<ToolOutput, ToolError>) -> Option<String> {
+    match (tool, result) {
+        ("request_print", Ok(out)) if out.result["status"] == "awaiting_approval" => {
+            entity(field(&out.result, "job_id"))
+        }
+        _ => None,
+    }
+}
+
+/// The cards for one tool call: its name, its input and its result
+/// (app-socket.md, "Cards").
+pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
     match (tool, result) {
         ("request_print", Ok(out)) => match out.result["status"].as_str() {
-            Some("awaiting_approval") => entity(&out.result["approval_request_id"])
-                .and_then(|id| human_only("ApprovalCard", &[("approvalRequestId", &id)]))
+            Some("awaiting_approval") => entity(field(&out.result, "approval_request_id"))
+                .and_then(|id| approval(&id))
                 .into_iter()
                 .collect(),
             Some("started") => progress_cards(&out.result),
@@ -223,7 +244,7 @@ pub fn for_tool(tool: &str, result: &Result<ToolOutput, ToolError>) -> Vec<Card>
         },
         ("get_job", Ok(out)) => {
             let state = field(&out.result, "state").as_str().unwrap_or("");
-            if matches!(state, "printing" | "started" | "running") {
+            if matches!(state, "starting" | "printing" | "paused") {
                 progress_cards(&out.result)
             } else {
                 Vec::new()
@@ -247,13 +268,16 @@ pub fn for_tool(tool: &str, result: &Result<ToolOutput, ToolError>) -> Vec<Card>
             .collect(),
             None => Vec::new(),
         },
+        // Only a person changes settings: show them that printer's own
+        // settings card (the printer the call named).
         ("request_settings_change", Err(e)) if e.code == "settings_change_refused" => {
             let detail = e.detail.clone().unwrap_or(Value::Null);
-            let Some(p) = entity(&detail["printer_id"]) else {
+            let Some(p) = entity(&detail["printer_id"]).or_else(|| entity(&input["printer_id"]))
+            else {
                 return Vec::new();
             };
             let key = detail["key"].as_str().unwrap_or("");
-            let section = if key.starts_with("approval_mode") || key.starts_with("auto_approve") {
+            let section = if key.contains("approval_mode") || key.starts_with("auto_approve") {
                 "approval_mode"
             } else {
                 "safety_limits"

@@ -13,7 +13,7 @@ The socket **never carries a human-only action or a secret** (`safety-policy.md`
 
 ## Framing and limits
 - One JSON object per WebSocket **text** message, UTF-8. Every object has a `type`. Binary messages are refused.
-- App → server: a message is at most **64 KiB**; a larger one closes the socket (close code 1009). `user.text` text is 1–8000 characters; `message_id` is 1–64 of `A-Z a-z 0-9 _ -`.
+- App → server: a message is at most **64 KiB**; a larger one gets an `error` frame with code `too_large`, and the server then ends the socket. `user.text` text is 1–8000 characters; `message_id` is 1–64 of `A-Z a-z 0-9 _ -`.
 - Server → app: a message is at most **1 MiB**.
 - A frame that does not parse, has an unknown `type`, or breaks a limit gets an `error` frame and is otherwise ignored: it never reaches the conversation or the model. The socket stays open.
 
@@ -84,14 +84,14 @@ The status strip, the approval cards, Cancel, Stop and the kill switch work with
 ## Cards
 The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2ui/catalogs/refab-catalog.ts`, catalog ID `https://refab.ai/a2ui/catalogs/refab/v1/catalog.json`). The model never writes A2UI: the server's card builder makes each card from a tool result. Each card is one `createSurface` message with a fresh `surfaceId` (`srf_…`), the Refab catalog, and a component list whose root is the card.
 
-| Tool result | Card |
+| Tool call and result | Card |
 |---|---|
-| `request_print` with `status: "awaiting_approval"` and `approval_request_id` | `ApprovalCard` |
-| `request_print` with `status: "started"`, or `get_job` with a job printing, and its `job_id` | `PrintProgress` (the app pins the human-only Cancel to it); with the `printer_id`, also `StopPrinterButton` |
-| `slice` with `print_time_s` and `filament_g` | `SliceSummary` |
-| `pick_best_printer` with `candidates: [{printer_id, name, status?, detail?}]` | `PrinterPicker` (action `printer_picked`, context `printerId`) |
-| `add_printer` with `printer_id` | `SecureInput` (`access_code`) and `SettingsCard` (`safety_limits`) |
-| `request_settings_change` refused (`settings_change_refused`) with `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or its limits, else `safety_limits`) |
+| `request_print` with `status: "awaiting_approval"`: the job (`job.job_id`) is remembered; once the server's `job.awaiting_approval` event for that job names its `approval_request_id` (in either order), the card is placed, once. A result that itself carries `approval_request_id` places it at once. | `ApprovalCard` |
+| `request_print` with `status: "started"`, or `get_job` with a job `starting`, `printing` or `paused`, and its `job_id` (top level or in `job`) | `PrintProgress` (the app pins the human-only Cancel to it); with the `printer_id`, also `StopPrinterButton` |
+| `slice` with `print_time_s` and `filament_g` (no such tool in v0) | `SliceSummary` |
+| `pick_best_printer` with `candidates: [{printer_id, name, status?, detail?}]` (no such tool in v0) | `PrinterPicker` (action `printer_picked`, context `printerId`) |
+| `add_printer` with `printer_id` (no such tool in v0) | `SecureInput` (`access_code`) and `SettingsCard` (`safety_limits`) |
+| `request_settings_change` refused (`settings_change_refused`), for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, else `safety_limits`) |
 
 **Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
 
