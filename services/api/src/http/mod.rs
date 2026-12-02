@@ -13,6 +13,7 @@
 //! Human-only endpoints take a [`Person`]: approve, deny, bed-clear, cancel,
 //! Stop Printer, the kill switch, settings changes, grants, adding a printer
 //! (its access code) and secrets. An agent credential gets `403 human_only`.
+//! So do the app socket and the Assistant's routes (`crate::assistant::http`).
 
 pub mod error;
 pub mod extract;
@@ -102,6 +103,8 @@ pub fn router(state: AppState) -> Router {
         // Phone pairing and agent grant tokens (M1-16).
         .merge(crate::pairing::http::routes())
         .merge(crate::auth::tokens::routes())
+        // The Refab Assistant and the app socket (M1-14), for a person only.
+        .merge(crate::assistant::http::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
