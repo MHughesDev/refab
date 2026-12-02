@@ -1,176 +1,219 @@
-//! Files: presigned upload and download through the local object store
-//! (the S3 backend's signing is unit-tested in `files`).
+//! Files in the local files folder: uploads through the API, and the
+//! bridge's download over loopback with a signed URL and a sha256 check.
 
 mod common;
 
 use std::sync::Arc;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Method, Request, StatusCode};
-use common::Harness;
-use http_body_util::BodyExt;
+use axum::http::{Method, StatusCode};
+use common::{Harness, LAN_PEER, call_raw, http_get};
 use refab_api::clock::FixedClock;
+use refab_api::files::sha256_hex;
 use refab_protocol::Timestamp;
-use serde_json::json;
-use tower::ServiceExt;
+use serde_json::{Value, json};
 
-const PUBLIC_URL: &str = "http://api.refab.test";
+const GCODE: &[u8] = b"; refab test\nG28\nG1 X10 Y10 F3000\nM104 S0\n";
 
-/// Send raw bytes to a presigned URL served by the router.
-async fn fetch(router: &Router, method: Method, url: &str, body: &[u8]) -> (StatusCode, Vec<u8>) {
-    let path = url.strip_prefix(PUBLIC_URL).expect("a URL on the API");
-    let req = Request::builder()
-        .method(method)
-        .uri(path)
-        .body(Body::from(body.to_vec()))
-        .unwrap();
-    let res = router.clone().oneshot(req).await.unwrap();
-    let status = res.status();
-    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
-    (status, bytes)
+async fn upload(
+    h: &Harness,
+    token: &str,
+    kind: &str,
+    name: &str,
+    bytes: &[u8],
+) -> (StatusCode, Value) {
+    let (status, body) = call_raw(
+        &h.router,
+        Method::POST,
+        &format!("/v1/files?kind={kind}&name={name}"),
+        Some(token),
+        Some(("text/x-gcode", bytes.to_vec())),
+    )
+    .await;
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-/// Change one character of the `sig` parameter.
-fn tamper(url: &str) -> String {
-    let mut s = url.to_owned();
-    let last = s.pop().unwrap();
-    s.push(if last == '0' { '1' } else { '0' });
-    s
+/// The path and query of a signed URL on this server.
+fn path_of(h: &Harness, url: &str) -> String {
+    url.strip_prefix(&format!("http://{}", h.addr))
+        .expect("a URL on this server's loopback address")
+        .to_owned()
 }
 
 #[tokio::test]
-async fn presigned_upload_and_download() {
-    let Some(mut h) = Harness::new().await else {
-        return;
-    };
+async fn bridge_downloads_file_over_loopback_with_hash() {
     let clock = FixedClock::new(Timestamp::from_unix_seconds(1_900_000_000).unwrap());
-    h.app.clock = Arc::new(clock.clone());
-    h.router = refab_api::http::router(h.app.clone());
-    let (token, account, _) = h.sign_up("files").await;
-    let (other, _, _) = h.sign_up("files_other").await;
-
-    let (status, upload) = h
-        .call(
-            Method::POST,
-            "/v1/files",
-            Some(&token),
-            Some(json!({"kind": "mesh", "name": "bracket.stl", "content_type": "model/stl"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{upload}");
-    let file_id = upload["file_id"].as_str().unwrap().to_owned();
-    let put_url = upload["url"].as_str().unwrap().to_owned();
-    assert_eq!(upload["method"], "PUT");
-    assert_eq!(upload["expires_at"], 1_900_000_000 + 15 * 60);
-    assert!(
-        put_url.contains(account.as_str()),
-        "keys are per account: {put_url}"
+    let h = Harness::with_clock(Arc::new(clock.clone())).await;
+    let (status, stored) = upload(&h, &h.tray, "gcode", "part.gcode", GCODE).await;
+    assert_eq!(status, StatusCode::CREATED, "{stored}");
+    let file_id = stored["file"]["file_id"].as_str().unwrap().to_owned();
+    assert_eq!(stored["file"]["sha256"], sha256_hex(GCODE));
+    assert_eq!(stored["file"]["size_bytes"], GCODE.len());
+    // The bytes are in the files folder next to the database.
+    assert_eq!(
+        std::fs::read(h.data.0.join("files").join(&file_id)).unwrap(),
+        GCODE
     );
 
-    // Nothing to download or complete yet.
+    // What `job.prepare` carries: a signed loopback URL, the hash, the size.
+    let dl = refab_api::files::bridge_download(&h.app, &file_id)
+        .await
+        .unwrap();
+    assert_eq!(dl.sha256.as_str(), sha256_hex(GCODE));
+    assert_eq!(dl.size_bytes, GCODE.len() as u64);
+    assert_eq!(dl.expires_at.unix_seconds(), 1_900_000_000 + 15 * 60);
+    let url = dl.url.expose().to_owned();
+    assert!(
+        url.starts_with(&format!(
+            "http://127.0.0.1:{}/v1/bridge-files/{file_id}?",
+            h.addr.port()
+        )),
+        "{url}"
+    );
+    assert!(!format!("{dl:?}").contains("sig="), "Debug shows the URL");
+    let path = path_of(&h, &url);
+
+    // The bridge fetches it over a real loopback connection, with no other
+    // credential, and checks the hash.
+    let (status, headers, body) = http_get(h.addr, &path, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, GCODE);
+    assert_eq!(sha256_hex(&body), dl.sha256.as_str());
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "x-content-sha256" && v == dl.sha256.as_str()),
+        "{headers:?}"
+    );
+
+    // From the local network, the same URL is refused.
+    let (status, body) = call_raw(&h.router_at(LAN_PEER), Method::GET, &path, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_ne!(body, GCODE);
+    // Without a known peer too.
+    let bare = refab_api::http::router(h.app.clone());
+    let (status, _) = call_raw(&bare, Method::GET, &path, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // A changed signature, another file under the same signature, or a
+    // later expiry are refused.
+    let mut tampered = path.clone();
+    let last = tampered.pop().unwrap();
+    tampered.push(if last == '0' { '1' } else { '0' });
+    let (other_status, other) = upload(&h, &h.tray, "gcode", "other.gcode", b"G28\n").await;
+    assert_eq!(other_status, StatusCode::CREATED);
+    let other_id = other["file"]["file_id"].as_str().unwrap();
+    let moved = path.replacen(&file_id, other_id, 1);
+    let exp = 1_900_000_000 + 15 * 60;
+    let later = path.replacen(&format!("exp={exp}"), &format!("exp={}", exp + 3600), 1);
+    assert_ne!(later, path);
+    for bad in [&tampered, &moved, &later] {
+        let (status, _, body) = http_get(h.addr, bad, None).await;
+        assert_eq!(status, 403, "{bad}");
+        assert_ne!(body, GCODE);
+    }
+
+    // If the bytes on disk no longer match the recorded hash, nothing is
+    // served.
+    let on_disk = h.data.0.join("files").join(&file_id);
+    std::fs::write(&on_disk, b"G28\nM104 S300\n").unwrap();
+    let (status, _, body) = http_get(h.addr, &path, None).await;
+    assert_eq!(status, 409);
+    let err: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(err["error"]["code"], "file_corrupt");
+    std::fs::write(&on_disk, GCODE).unwrap();
+
+    // The URL stops working when it expires.
+    clock.advance(15 * 60 + 1);
+    let (status, _, _) = http_get(h.addr, &path, None).await;
+    assert_eq!(status, 403);
+
+    // Issuing a URL is logged, the URL itself is not.
+    let log = h.activity().await;
+    let issued = log
+        .iter()
+        .find(|e| e["action"] == "file.bridge_url_issued")
+        .expect("logged");
+    assert_eq!(issued["subject"], file_id.as_str());
+    assert!(!Value::Array(log).to_string().contains("sig="));
+}
+
+#[tokio::test]
+async fn file_content_for_people_and_agents_with_view() {
+    let h = Harness::new().await;
+    let (status, stored) = upload(&h, &h.assistant, "gcode", "agent.gcode", GCODE).await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "the Assistant has design: {stored}"
+    );
+    let file_id = stored["file"]["file_id"].as_str().unwrap().to_owned();
+    for token in [&h.tray, &h.phone, &h.assistant] {
+        let (status, body) = call_raw(
+            &h.router,
+            Method::GET,
+            &format!("/v1/files/{file_id}/content"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, GCODE);
+        let (status, meta) = h
+            .call(
+                Method::GET,
+                &format!("/v1/files/{file_id}"),
+                Some(token),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(meta["file"]["sha256"], sha256_hex(GCODE));
+    }
     let (status, _) = h
         .call(
             Method::GET,
-            &format!("/v1/files/{file_id}/download"),
-            Some(&token),
+            &format!("/v1/files/{}", refab_api::ids::new_id("fil")),
+            Some(&h.tray),
             None,
         )
         .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    let complete = format!("/v1/files/{file_id}/complete");
-    let (status, _) = h.call(Method::POST, &complete, Some(&token), None).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-
-    // The signature binds method, key and expiry.
-    let data = b"solid bracket\nendsolid bracket\n";
-    let (status, _) = h_fetch(&h, Method::PUT, &tamper(&put_url), data).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = h_fetch(&h, Method::GET, &put_url, b"").await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "a PUT URL does not download");
-    let moved = put_url.replacen(&file_id, &refab_api::ids::new_id("fil"), 1);
-    let (status, _) = h_fetch(&h, Method::PUT, &moved, data).await;
-    assert_eq!(
-        status,
-        StatusCode::FORBIDDEN,
-        "the signature is for one key"
-    );
-
-    let (status, _) = h_fetch(&h, Method::PUT, &put_url, data).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, done) = h.call(Method::POST, &complete, Some(&token), None).await;
-    assert_eq!(status, StatusCode::OK, "{done}");
-    assert_eq!(done["file"]["status"], "uploaded");
-    assert_eq!(done["file"]["size_bytes"], data.len());
-
-    let (status, download) = h
-        .call(
-            Method::GET,
-            &format!("/v1/files/{file_id}/download"),
-            Some(&token),
-            None,
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{download}");
-    assert_eq!(download["method"], "GET");
-    let get_url = download["url"].as_str().unwrap().to_owned();
-    let (status, bytes) = h_fetch(&h, Method::GET, &get_url, b"").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(bytes, data);
-    let (status, _) = h_fetch(&h, Method::PUT, &get_url, b"overwrite").await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "a GET URL does not upload");
-
-    // Another account sees no such file.
-    for path in [
-        format!("/v1/files/{file_id}"),
-        format!("/v1/files/{file_id}/download"),
-    ] {
-        let (status, _) = h.call(Method::GET, &path, Some(&other), None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for bad in ["../refab.db", "fil_..%2Frefab.db", "nope"] {
+        let (status, _) = h
+            .call(
+                Method::GET,
+                &format!("/v1/files/{bad}/content"),
+                Some(&h.tray),
+                None,
+            )
+            .await;
+        assert!(
+            status == StatusCode::NOT_FOUND || status == StatusCode::BAD_REQUEST,
+            "{bad}: {status}"
+        );
     }
-
-    // URLs stop working when they expire.
-    clock.advance(15 * 60 + 1);
-    let (status, _) = h_fetch(&h, Method::GET, &get_url, b"").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = h_fetch(&h, Method::PUT, &put_url, data).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-}
-
-async fn h_fetch(h: &Harness, method: Method, url: &str, body: &[u8]) -> (StatusCode, Vec<u8>) {
-    fetch(&h.router, method, url, body).await
 }
 
 #[tokio::test]
 async fn upload_needs_design_scope() {
-    let Some(h) = Harness::new().await else {
-        return;
-    };
-    let user = common::subject("files_scope");
-    let human = h.keys.human(&user);
-    let (status, _) = h.call(Method::GET, "/v1/me", Some(&human), None).await;
-    assert_eq!(status, StatusCode::OK);
+    let h = Harness::new().await;
     // The person narrows the Assistant to `view`.
-    let (_, grants) = h.call(Method::GET, "/v1/grants", Some(&human), None).await;
-    let agent = grants["grants"][0]["agent_id"].as_str().unwrap().to_owned();
     let (status, body) = h
         .call(
             Method::PATCH,
-            &format!("/v1/grants/{agent}"),
-            Some(&human),
+            &format!("/v1/grants/{}", h.assistant_id),
+            Some(&h.tray),
             Some(json!({"scopes": ["view"]})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let assistant = h.keys.agent(&user, refab_api::auth::ASSISTANT_CLIENT_ID);
-    let (status, body) = h
-        .call(
-            Method::POST,
-            "/v1/files",
-            Some(&assistant),
-            Some(json!({"kind": "mesh", "name": "a.stl"})),
-        )
-        .await;
+    let (status, body) = upload(&h, &h.assistant, "mesh", "a.stl", b"solid a\nendsolid a\n").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], "scope_missing");
+    assert!(
+        std::fs::read_dir(h.data.0.join("files"))
+            .map(|d| d.count() == 0)
+            .unwrap_or(true),
+        "nothing written"
+    );
 }
