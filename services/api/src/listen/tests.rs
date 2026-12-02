@@ -116,6 +116,7 @@ async fn mcp_and_hub_not_served_on_lan() {
         ("/v1/mcp", false),
         ("/v1/mcp/x", false),
         ("/v1/bridge-files/fil_1", false),
+        ("/v1/uploads/00ff", false),
         ("/", false),
         ("/v1", false),
         ("/healthz/x", false),
@@ -170,6 +171,42 @@ async fn mcp_and_hub_not_served_on_lan() {
         StatusCode::FORBIDDEN,
         "on loopback the signature decides"
     );
+}
+
+/// An agent's one-time upload URL (`upload_file`) is served on loopback
+/// only, once: never on the local network, even with a phone credential.
+#[tokio::test]
+async fn upload_url_served_on_loopback_only() {
+    let w = World::new().await;
+    let (agent, _token) = w.grant(json!(["view", "design"])).await;
+    let mut tx = w.app.db.read().await.unwrap();
+    let grant = crate::grants::get(&mut tx, &agent).await.unwrap().unwrap();
+    tx.rollback().await.unwrap();
+    let who = crate::principal::Principal::Agent(grant.principal());
+    let req = crate::files::NewFile {
+        kind: crate::files::FileKind::Gcode,
+        name: "cube.gcode".into(),
+        content_type: None,
+    };
+    let up = crate::files::create_upload(&w.app, &who, &req)
+        .await
+        .unwrap();
+    let path = up
+        .url
+        .expose()
+        .trim_start_matches("http://127.0.0.1:47100")
+        .to_owned();
+    assert!(path.starts_with("/v1/uploads/"), "{path}");
+    let (_, phone) = w.pair_phone("Pixel").await;
+    let body = Some(json!("G28"));
+    let (status, _) = call(&w.lan, Method::PUT, &path, Some(&phone), body.clone()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "never on the LAN");
+    let (status, res) = call(&w.loopback, Method::PUT, &path, None, body.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    assert_eq!(res["file"]["file_id"], json!(up.file_id));
+    let (status, res) = call(&w.loopback, Method::PUT, &path, None, body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+    assert_eq!(res["error"]["code"], "invalid_upload");
 }
 
 /// On the local network, a client without a phone credential gets `401`
