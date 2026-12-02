@@ -8,7 +8,7 @@
 // the generated @refab/protocol package, so `tsc --noEmit` fails when they
 // drift. Routes that do not exist yet are in ./pending.ts, not here.
 
-import type { Connection, DeviceId, LocalSettings, PrinterId, PrinterState, Telemetry } from '@refab/protocol';
+import type { Connection, DeviceId, LocalSettings, PrinterId, PrinterState, Telemetry, TransportKind } from '@refab/protocol';
 
 /** Every error: `{"error": {"code", "message", …}}` (services/api/src/http/error.rs). */
 export interface ApiErrorBody {
@@ -102,6 +102,49 @@ export interface ControlSentResponse {
   sent:
     | { type: 'printer.set_temperature'; heater: 'nozzle' | 'bed'; index: number; target_c: number }
     | { type: 'printer.home'; axes: HomeAxis[] };
+}
+
+/**
+ * A printer a bridge sees, from `POST /v1/printers/scan` (printers-api.md,
+ * "Finding printers").
+ */
+export interface FoundPrinter {
+  device_id: DeviceId;
+  /** Stable per physical printer on that bridge (`usb:COM3`). */
+  discovery_key: string;
+  transport: TransportKind;
+  /** The driver that would handle it (`marlin_usb`), if the bridge knows. */
+  driver: string | null;
+  /** The name the port or printer reports (a USB product name). */
+  name: string | null;
+  model: string | null;
+  /** The COM port, or `host:port`. */
+  address: string | null;
+  /** A printer on this install already uses it. */
+  added_printer_id: PrinterId | null;
+}
+
+/** `200` answer to `POST /v1/printers/scan` (human-only). */
+export interface ScanResponse {
+  found: FoundPrinter[];
+  /** Why something is missing, in plain words (no bridge, or a slow one). */
+  note?: string;
+}
+
+/** `POST /v1/printers` (human-only). Never carries an access code from this screen. */
+export interface AddPrinterRequest {
+  device_id: DeviceId;
+  /** 1 to 64 characters. */
+  name: string;
+  driver: string;
+  connection: Connection;
+  discovery_key?: string;
+}
+
+/** `201` answer to `POST /v1/printers`. */
+export interface AddPrinterResponse {
+  printer: PrinterRecord;
+  access_code_relayed: boolean;
 }
 
 /** `202` answer to `POST /v1/printers/{printer_id}/stop` (human-only). */

@@ -1,0 +1,125 @@
+# Bridges, printers and settings: HTTP API (draft v0)
+
+The routes the app and the tray use to see the PC's bridge, add, list, remove and stop printers, find printers on USB, and read and change settings (M1-07, M1-08, M1-19). They call the same application services as the agent tools (`services/api › fleet`, `› config`; ADR-0012, ADR-0021); a route holds no rule of its own. Printer state comes from the bridge, the server keeps a shadow copy (ADR-0004). Settings, owners and the resolver are in `configuration.md`; the bridge messages are in `bridge-hub-protocol.md`.
+
+Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone pairing and agent credentials") and is served on both listeners. Errors are `{"error": {"code", "message", …}}`; a request without a valid credential gets `401` (`unauthenticated`, `invalid_credential` or `credential_expired`) and nothing else. **Human-only** routes answer an agent credential `403 human_only` before reading the body, and log the attempt (`human_only.refused`). "`view`" means a person, or an agent whose grant holds `view`; an agent without it gets `403 scope_missing`. A body that does not parse, or has a field the route does not know, is `400 bad_request`.
+
+## Objects
+
+**Device** (`{device}`): a paired bridge, the tray's bridge core on the PC.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `device_id` | `dev_…` | |
+| `name` | string | The PC's name, as the tray paired it. |
+| `online` | bool | A live hub session right now. |
+| `last_seen_at` | int? | Last traffic, Unix seconds. |
+| `revoked` | bool | The pairing was removed in the tray; it cannot connect. |
+| `config_version` | int | The settings version last built for it. |
+
+**Printer** (`{printer}`): a printer and its shadow state. It never holds an access code.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `printer_id` | `prn_…` | |
+| `device_id` | `dev_…` | The bridge it is on. |
+| `name` | string | 1–64 characters. |
+| `driver` | string | The driver module (`marlin_usb`, …). |
+| `connection` | connection | As in `printer.add`: `{kind: "usb", port, baud?}` or `{kind: "network", host, port?}`. |
+| `discovery_key` | string? | The `printer.discovered` key it was added from. |
+| `state` | printer state? | Last reported by the bridge; `null` until it reports. |
+| `local_settings` | `{allow_auto_approve}`? | Last reported bridge-local settings (read-only). |
+| `telemetry` | telemetry? | Last telemetry. |
+
+**Settings document** (`SettingsDoc`): `{scope, id, version, layer, resolved, violations, local?}`. `scope` is `install`, `bridge` or `printer`; `id` is `install` or the bridge's or printer's ID; `version` the layer's version (`0` before its first change); `layer` the keys this layer sets (flat dotted keys); `resolved` the complete resolved view, nested by the dotted key (`safety.max_nozzle_c` is `resolved.safety.max_nozzle_c`); `violations` the rules the resolved view breaks (normally none); `local` (printers only) the bridge-local settings as last reported, `{"allow_auto_approve": false}` until a report.
+
+**Change** (`Changed`): `{version, writes, settings}`: the layer's new version, every write applied (`{key, value}` or `{key, unset: true}`, including writes the rules added, such as clearing the acknowledgment), and the settings document after it.
+
+## Bridges
+| Route | Who | Answer |
+|---|---|---|
+| `GET /v1/devices` | `view` | `200 {devices: [device]}`, oldest first |
+
+Pairing and removing a bridge happen only in the tray, over the hub's loopback endpoints (`bridge-hub-protocol.md`).
+
+## Printers
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `GET /v1/printers` | `view` | | `200 {printers: [printer]}`, oldest first; an agent sees only the printers in its grant's allow-list |
+| `GET /v1/printers/{printer_id}` | `view` | | `200 {printer}`; `404 not_found` if unknown, removed, or outside an agent's allow-list |
+| `POST /v1/printers/scan` | human-only | `{}` or none | `200 {found: [found printer], note?}` (see "Finding printers") |
+| `POST /v1/printers` | human-only | add printer | `201 {printer, access_code_relayed}` |
+| `DELETE /v1/printers/{printer_id}` | human-only | | `200 {removed: true, relayed}` |
+| `POST /v1/printers/{printer_id}/stop` | human-only | | `202 {sent: "printer.emergency_stop"}` |
+
+**Adding a printer.** Body: `{device_id, name, driver, connection, access_code?, discovery_key?}`. `name` is trimmed and must be 1–64 characters (`400 bad_request`); `driver` is `[a-z0-9_]{1,32}`; `connection` as in `printer.add`. The bridge must be paired and not revoked (`404 not_found`). The server stores the printer, with an empty printer settings layer, only if `printer.add` reached the bridge's live session; otherwise nothing is stored and the answer is `409 bridge_offline`. Then it sends the bridge a fresh `config.sync`. The access code is relayed once inside `printer.add` and never stored, logged or answered; `access_code_relayed` says whether one was sent. The activity log records `printer.added` (or `printer.add_failed`) with the person, never the code.
+- A new printer starts in `always_ask`: its layer sets nothing, the field's default is `always_ask`, and `approval_mode` never inherits the install's `default_approval_mode` (`configuration.md`).
+- Its machine profile is unset (`machine.*` `null`), so its temperature caps are unknown and the policy and the bridge refuse heating and starts until a person fills the profile or the caps. The app does this right after adding, as an ordinary settings change by the person (see "Machine profiles").
+
+**Removing a printer** marks it removed, sends `printer.remove` when the bridge is connected (`relayed`), and a fresh `config.sync` without it. `404 not_found` if it is unknown or already removed.
+
+**Stop Printer** sends `printer.emergency_stop` at once (Control class, always allowed). `404 not_found` if the printer is unknown; `503 unavailable` if the bridge is not connected (the message says to use the printer's power switch). The tray's own Stop reaches the bridge directly and works without the server (`safety-policy.md`).
+
+## Finding printers
+`POST /v1/printers/scan` asks every connected bridge to list the printers it can see, and answers with what they found. It is a Prepare-class action: the bridge lists its USB serial ports and opens none of them, so nothing on a printer moves, heats or resets.
+
+1. The server subscribes to the hub's fan-out of bridge reports **before** it sends anything, so no report is missed.
+2. It sends `discovery.scan` (device-scoped, a fresh command ID and the default 60 s expiry, once, never re-sent) to every bridge with a live session.
+3. It collects the `printer.discovered` reports of those bridges until each has finished, with its `result` for the scan or an ack other than `accepted` (`rejected`, `expired`, `duplicate`), or until **3 s** have passed, whichever is first. A bridge that has not finished by then is answered with what it reported so far.
+4. It answers `200 {found, note?}` and writes `printer.scan` to the activity log: the person, the number of bridges asked, ports found and bridges that did not finish.
+
+**Found printer** (one per bridge and `discovery_key`; a later report of the same key replaces an earlier one; ordered by bridge, then by `address`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `device_id` | `dev_…` | The bridge that sees it. |
+| `discovery_key` | string | Stable per physical printer on that bridge (`usb:COM3`). |
+| `transport` | `usb` \| `network` | |
+| `driver` | string? | The driver that would handle it (`marlin_usb`), if the bridge knows. |
+| `name` | string? | The name the port or printer reports (a USB product name). |
+| `model` | string? | The model the printer reports. |
+| `address` | string? | The COM port, or `host:port`. |
+| `added_printer_id` | `prn_…`? | A printer on this install already uses it: same bridge, and the same `discovery_key` or a USB connection on the same port (compared without case). `null` otherwise. |
+
+`note` is a plain sentence for the person, present only when something is missing: no bridge is connected (`found` is then empty: "The Refab tray on your PC is not connected…"), or a bridge did not finish within 3 s. A scan never fails because a bridge is offline or slow.
+
+Agents do not get this route in M1: an agent credential gets `403 human_only`. The `scan_for_printers` tool (`mcp-tools.md`, scope `prepare`) comes in M2 and calls the same service, which already takes a person or a grant holding `prepare` (`403 scope_missing` without it).
+
+**Adding a found printer.** The app adds the chosen entry with `POST /v1/printers`: its `device_id`, `driver` and `discovery_key`, the name the person gives, and for a USB port `connection: {kind: "usb", port: <address>, baud: 115200}`. An entry with `added_printer_id` is shown as already added and is not offered.
+
+## Machine profiles
+A machine profile is a set of printer settings the app fills in for a known printer, so the temperature caps and the facts the policy checks (build volume, nozzle) are known from the start. Profiles live in the app, not the server: the app applies one right after adding the printer, as one ordinary settings change by the person (`PATCH /v1/settings/printer/{printer_id}`), which the person can change later like any other setting. v0 has one:
+
+| Profile | Settings |
+|---|---|
+| Creality Ender 3 (stock firmware) | `machine.build_volume_mm` `{x: 220, y: 220, z: 250}` · `machine.nozzle_diameter_mm` `0.4` · `machine.max_nozzle_c` `260` · `machine.max_bed_c` `110` · `identity.make` `"Creality"` · `identity.model` `"Ender 3"` |
+
+With it, the effective caps are 260 °C (nozzle) and 110 °C (bed) until a person lowers them with `safety.max_nozzle_c` / `safety.max_bed_c`. If the change is refused, the printer stays added without a profile and the app shows the server's error.
+
+## Settings
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `GET /v1/settings/install` | `view` | | `200` settings document |
+| `PATCH /v1/settings/install` | human-only | change | `200` change |
+| `GET /v1/settings/install/versions` | `view` | | `200 {versions: [version]}`, newest first |
+| `POST /v1/settings/install/revert` | human-only | `{to_version, base_version?}` | `200` change |
+| `GET /v1/settings/{scope}/{id}` | `view` | | `200` settings document |
+| `PATCH /v1/settings/{scope}/{id}` | human-only | change | `200` change |
+| `GET /v1/settings/{scope}/{id}/versions` | `view` | | `200 {versions: [version]}` |
+| `POST /v1/settings/{scope}/{id}/revert` | human-only | `{to_version, base_version?}` | `200` change |
+
+`{scope}/{id}` is `bridge/{device_id}` or `printer/{printer_id}`; anything else is `400 bad_request`. An unknown or removed bridge or printer is `404 not_found`, and so is a printer outside an agent's allow-list. A **change** is `{set?: {key: value}, unset?: [key], base_version?}` with flat dotted keys (`configuration.md`, "Keys, layers and the resolver"). A **version** is `{version, layer, writes, actor_kind, actor_id, reverts_version, at}`.
+
+Refusals change nothing; the `409`, `403` and `422` ones are written to the activity log (`settings.change_refused`):
+| Status | `code` | When |
+|---|---|---|
+| `400` | `bad_request` | The change is empty |
+| `409` | `version_conflict` | `base_version` is not the layer's version |
+| `403` | `settings_change_refused` | The field is not the person's to write here (a `local` field such as `allow_auto_approve`, or a `detected`/`system` field) |
+| `422` | `not_settable` | Unknown key, or a key this layer cannot set |
+| `422` | `invalid_value` | The value breaks the field's type or range |
+| `422` | `over_cap` | A cap above the printer's known max, or an auto-approve limit above the cap |
+| `422` | `bed_clear_ack_required` | `auto_approve` without the person's standing acknowledgment, or one that does not match |
+| `404` | `not_found` | A revert to a version that does not exist |
+
+`422` refusals carry the setting's `key`. Each accepted change to a bridge or printer layer sends the affected bridge a fresh `config.sync`.

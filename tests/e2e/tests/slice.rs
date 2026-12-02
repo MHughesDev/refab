@@ -953,7 +953,6 @@ async fn e2e_bed_clear_required() {
 /// Stop Printer on the phone reaches the fake Marlin as `M112` at once;
 /// nothing more is printed, and nothing resumes without a person.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "bug: fleet holds db write across relay.send (fixed in M1-19)"]
 async fn e2e_emergency_stop() {
     let w = World::start(fake_ender3(3)).await;
     let printer = w.add_printer(ender3(false)).await;
@@ -1105,7 +1104,6 @@ async fn e2e_emergency_stop_from_hub_reaches_printer() {
 /// Adding a printer from the phone reaches the bridge (`printer.add`) and
 /// the bridge reports it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "bug: fleet holds db write across relay.send (fixed in M1-19)"]
 async fn e2e_phone_adds_printer() {
     let w = World::start(fake_ender3(2)).await;
     let started = Instant::now();

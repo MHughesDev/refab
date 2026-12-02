@@ -24,6 +24,8 @@ import type {
 import { TransportError } from './transport.ts';
 import type { HttpMethod, PinnedSocket, PinnedTransport, SocketHandlers } from './transport.ts';
 import type {
+  AddPrinterRequest,
+  AddPrinterResponse,
   ApiErrorBody,
   ChangeRequest,
   ChangeResponse,
@@ -41,6 +43,7 @@ import type {
   PrinterResponse,
   PrintersResponse,
   PrinterSettingsDoc,
+  ScanResponse,
   SecretBody,
   SecretName,
   StopResponse,
@@ -269,6 +272,16 @@ export class RefabClient {
   cancelJob(jobId: JobId): Promise<unknown> {
     const body: CancelRequest = {};
     return this.call('POST', `/v1/jobs/${seg(jobId)}/cancel`, body);
+  }
+
+  /** Human-only: ask every connected bridge which printers it sees (up to about 3 s). */
+  scanPrinters(): Promise<ScanResponse> {
+    return this.call('POST', '/v1/printers/scan', {});
+  }
+
+  /** Human-only: add a printer to a bridge. */
+  addPrinter(request: AddPrinterRequest): Promise<AddPrinterResponse> {
+    return this.call('POST', '/v1/printers', request);
   }
 
   /** Human-only: `printer.emergency_stop`. */

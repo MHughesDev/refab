@@ -39,7 +39,7 @@ export function StatusStrip({ items, loaded }: { items: readonly StripItem[]; lo
     { testID: 'strip', horizontal: true, contentContainerStyle: { gap: 8 }, accessibilityLabel: 'Printers' },
     items.length > 0
       ? items.map(item => h(StripCard, { key: item.printerId, item }))
-      : h(P.Text as never, { style: styles.detail }, loaded ? 'No printers yet. Add one from the Refab tray on your PC.' : 'Loading printers…'),
+      : h(P.Text as never, { style: styles.detail }, loaded ? 'No printers yet. Add one in Settings: Add printer.' : 'Loading printers…'),
   );
 }
 

@@ -71,6 +71,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/devices", get(list_devices))
         .route("/v1/printers", get(list_printers).post(add_printer))
+        // Finding printers (M1-19, printers-api spec): a person only.
+        .route("/v1/printers/scan", post(scan_printers))
         .route(
             "/v1/printers/{printer_id}",
             get(get_printer).delete(remove_printer),
@@ -232,6 +234,14 @@ async fn get_printer(
     let record = fleet::get_printer(&mut tx, &printer).await?;
     tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "printer": record })))
+}
+
+/// `POST /v1/printers/scan`: ask every connected bridge for the printers it
+/// sees (printers-api spec, "Finding printers"). Agents get `403
+/// human_only` in M1; their `scan_for_printers` tool comes in M2.
+async fn scan_printers(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
+    let found = fleet::discovery::scan(&app, &Principal::Person(person)).await?;
+    Ok(Json(json!(found)))
 }
 
 async fn add_printer(
