@@ -9,6 +9,8 @@
 //! worker to hand them to, so the work runs inline: the files there are a few
 //! kilobytes.
 
+use std::future::Future;
+
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 fn multi_thread() -> Option<Handle> {
@@ -25,6 +27,14 @@ pub(crate) fn blocking<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// Await `fut`, which may block on file I/O while it is polled.
+pub(crate) async fn blocking_async<F: Future>(fut: F) -> F::Output {
+    match multi_thread() {
+        Some(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
+        None => fut.await,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -32,10 +42,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn runs_on_a_multi_thread_runtime() {
         assert_eq!(blocking(|| 1 + 1), 2);
+        assert_eq!(blocking_async(async { 3 }).await, 3);
     }
 
     #[tokio::test]
     async fn runs_inline_on_a_current_thread_runtime() {
         assert_eq!(blocking(|| 1 + 1), 2);
+        assert_eq!(blocking_async(async { 3 }).await, 3);
     }
 }
