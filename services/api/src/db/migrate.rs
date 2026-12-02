@@ -1,16 +1,14 @@
-//! Schema migrations, run as the owner (`DATABASE_URL_DIRECT`).
+//! Schema migrations, applied when the server opens its database.
 //!
 //! Plain SQL files under `services/api/migrations`, embedded at build time
-//! and applied in order, each in its own transaction. Applied versions are
-//! recorded in `refab_internal.schema_migrations` with a checksum; a changed
-//! file that was already applied stops the run. The bookkeeping schema is
-//! the owner's alone: the API's role cannot read it, and it holds no tenant
-//! data, so it is the one table outside the account_id rule.
+//! and applied in order, each in its own `BEGIN IMMEDIATE` transaction (so
+//! two processes never apply the same one). Applied versions are recorded in
+//! `schema_migrations` with a checksum; a file that changed after it was
+//! applied stops the server, and an existing database is never re-created.
 
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection};
 
-use super::options;
+use super::{Db, DbError};
 
 /// One migration.
 #[derive(Clone, Copy, Debug)]
@@ -26,12 +24,9 @@ pub struct Migration {
 /// Every migration, in order. A package that adds tables adds its file here.
 pub const MIGRATIONS: &[Migration] = &[Migration {
     version: 1,
-    name: "foundation",
-    sql: include_str!("../../migrations/0001_foundation.sql"),
+    name: "local",
+    sql: include_str!("../../migrations/0001_local.sql"),
 }];
-
-/// Lock key so two runners never migrate at once.
-const LOCK_KEY: i64 = 0x7265_6661_625f_6d69; // "refab_mi"
 
 fn checksum(sql: &str) -> String {
     Sha256::digest(sql.as_bytes())
@@ -40,68 +35,58 @@ fn checksum(sql: &str) -> String {
         .collect()
 }
 
-/// Apply every pending migration. Returns the versions applied now.
-pub async fn run(owner_url: &str) -> Result<Vec<i64>, sqlx::Error> {
-    let mut conn = PgConnection::connect_with(&options(owner_url)?).await?;
-    let result = run_on(&mut conn).await;
-    let _ = conn.close().await;
-    result
+/// Apply every pending migration in [`MIGRATIONS`]. Returns the versions
+/// applied now (empty when the database is up to date).
+pub async fn run(db: &Db) -> Result<Vec<i64>, DbError> {
+    run_list(db, MIGRATIONS).await
 }
 
-async fn run_on(conn: &mut PgConnection) -> Result<Vec<i64>, sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(LOCK_KEY)
-        .execute(&mut *conn)
-        .await?;
-    let out = apply_pending(conn).await;
-    sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(LOCK_KEY)
-        .execute(&mut *conn)
-        .await?;
-    out
-}
-
-async fn apply_pending(conn: &mut PgConnection) -> Result<Vec<i64>, sqlx::Error> {
+/// Apply every pending migration of `list` (tests pass their own).
+pub async fn run_list(db: &Db, list: &[Migration]) -> Result<Vec<i64>, DbError> {
     sqlx::raw_sql(
-        "CREATE SCHEMA IF NOT EXISTS refab_internal;
-         REVOKE ALL ON SCHEMA refab_internal FROM PUBLIC;
-         CREATE TABLE IF NOT EXISTS refab_internal.schema_migrations (
-             version     bigint PRIMARY KEY,
-             name        text NOT NULL,
-             checksum    text NOT NULL,
-             applied_at  timestamptz NOT NULL DEFAULT now()
-         );",
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+             version     INTEGER PRIMARY KEY,
+             name        TEXT NOT NULL,
+             checksum    TEXT NOT NULL,
+             applied_at  INTEGER NOT NULL DEFAULT (unixepoch())
+         ) STRICT;",
     )
-    .execute(&mut *conn)
+    .execute(db.pool())
     .await?;
 
-    let applied: Vec<(i64, String)> =
-        sqlx::query_as("SELECT version, checksum FROM refab_internal.schema_migrations")
-            .fetch_all(&mut *conn)
-            .await?;
-
     let mut done = Vec::new();
-    for m in MIGRATIONS {
+    for m in list {
         let sum = checksum(m.sql);
-        if let Some((_, old)) = applied.iter().find(|(v, _)| *v == m.version) {
-            if *old != sum {
-                return Err(sqlx::Error::Protocol(format!(
+        let mut tx = db.write().await?;
+        let applied: Option<(String,)> =
+            sqlx::query_as("SELECT checksum FROM schema_migrations WHERE version = ?")
+                .bind(m.version)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match applied {
+            Some((old,)) if old == sum => {
+                tx.rollback().await?;
+                continue;
+            }
+            Some(_) => {
+                tx.rollback().await?;
+                return Err(DbError::Migration(format!(
                     "migration {} ({}) changed after it was applied",
                     m.version, m.name
                 )));
             }
-            continue;
+            None => {}
         }
-        let mut tx = conn.begin().await?;
-        sqlx::raw_sql(m.sql).execute(&mut *tx).await?;
-        sqlx::query(
-            "INSERT INTO refab_internal.schema_migrations (version, name, checksum) VALUES ($1, $2, $3)",
-        )
-        .bind(m.version)
-        .bind(m.name)
-        .bind(&sum)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(m.sql))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| DbError::Migration(format!("{} ({}): {e}", m.version, m.name)))?;
+        sqlx::query("INSERT INTO schema_migrations (version, name, checksum) VALUES (?, ?, ?)")
+            .bind(m.version)
+            .bind(m.name)
+            .bind(&sum)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         tracing::info!(version = m.version, name = m.name, "migration applied");
         done.push(m.version);

@@ -1,38 +1,40 @@
-//! Postgres: the API's pool, tenant transactions and migrations (ADR-0009).
+//! SQLite: the server's one database on the control PC (ADR-0028).
 //!
-//! The API connects as a role that is not the schema owner, not a superuser
-//! and cannot bypass row-level security; [`Db::connect`] refuses to start
-//! otherwise. Every query runs inside [`Db::tenant`]: a transaction with
-//! `app.account_id` set locally, which every table's policy compares with the
-//! row's `account_id`. Migrations run separately, as the owner
-//! ([`migrate::run`], `refab-api migrate`, `DATABASE_URL_DIRECT`).
+//! One file under the data folder holds the install's data. [`Db::open`]
+//! creates it if needed and applies pending migrations before anything else
+//! uses it. The database runs in WAL mode with foreign keys on. Writes go
+//! through [`Db::write`], a `BEGIN IMMEDIATE` transaction, so a writer takes
+//! the lock up front and waits (`busy_timeout`) instead of failing halfway;
+//! reads may use [`Db::read`].
 
 pub mod migrate;
 
-use std::str::FromStr;
+use std::path::Path;
 use std::time::Duration;
 
-use refab_protocol::{AccountId, Timestamp};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{ConnectOptions, PgPool, Postgres, Transaction};
+use refab_protocol::Timestamp;
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::{ConnectOptions, Sqlite, Transaction};
 
-/// A transaction bound to one account.
-pub type Tx = Transaction<'static, Postgres>;
+/// A database transaction.
+pub type Tx = Transaction<'static, Sqlite>;
 
-/// Why the database could not be used.
+/// Why the database could not be opened.
 #[derive(Debug)]
 pub enum DbError {
     /// A query or connection failed.
     Sql(sqlx::Error),
-    /// The configured role could bypass row-level security.
-    UnsafeRole(String),
+    /// A migration could not be applied.
+    Migration(String),
 }
 
 impl std::fmt::Display for DbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DbError::Sql(e) => write!(f, "database error: {e}"),
-            DbError::UnsafeRole(why) => write!(f, "refusing to use this database role: {why}"),
+            DbError::Migration(why) => write!(f, "migration failed: {why}"),
         }
     }
 }
@@ -45,106 +47,73 @@ impl From<sqlx::Error> for DbError {
     }
 }
 
-/// Connection options from a URL, with statement logging off: SQL text and
-/// timings stay out of the logs (parameters are never logged by sqlx).
-pub fn options(url: &str) -> Result<PgConnectOptions, sqlx::Error> {
-    Ok(PgConnectOptions::from_str(url)?
+/// Connection options for the database file, with statement logging off:
+/// SQL text and timings stay out of the logs (parameters are never logged by
+/// sqlx).
+pub fn options(path: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(10))
         .log_statements(log::LevelFilter::Off)
         .log_slow_statements(log::LevelFilter::Off, Duration::from_secs(3600))
-        .application_name("refab-api"))
 }
 
-/// The API's database handle.
+/// The server's database handle.
 #[derive(Clone, Debug)]
 pub struct Db {
-    pool: PgPool,
+    pool: SqlitePool,
 }
 
 impl Db {
-    /// Connect as the API's role and check it cannot bypass row-level
-    /// security.
-    pub async fn connect(url: &str, max_connections: u32) -> Result<Self, DbError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
+    /// Open (or create) the database at `path` and apply pending migrations.
+    pub async fn open(path: &Path) -> Result<Self, DbError> {
+        if let Some(dir) = path.parent()
+            && !dir.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| DbError::Migration(format!("cannot create {}: {e}", dir.display())))?;
+        }
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
             .acquire_timeout(Duration::from_secs(10))
-            .connect_with(options(url)?)
+            .connect_with(options(path))
             .await?;
-        check_role(&pool).await?;
-        Ok(Db { pool })
+        let db = Db { pool };
+        migrate::run(&db).await?;
+        Ok(db)
     }
 
-    /// A pool that connects only when first used, without the role check.
-    /// For tests whose requests are refused before they reach the database
-    /// (authentication failures); never for serving.
-    pub fn lazy_unchecked(url: &str) -> Result<Self, DbError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(Duration::from_secs(1))
-            .connect_lazy_with(options(url)?);
-        Ok(Db { pool })
-    }
-
-    /// The pool, for code that sets its own tenant (tests, the sign-in
-    /// lookup).
-    pub fn pool(&self) -> &PgPool {
+    /// The pool, for tests and tools.
+    pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
-    /// Begin a transaction for `account`: every row read or written in it
-    /// must belong to that account.
-    pub async fn tenant(&self, account: &AccountId) -> Result<Tx, sqlx::Error> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("SELECT set_config('app.account_id', $1, true)")
-            .bind(account.as_str())
-            .execute(&mut *tx)
-            .await?;
-        Ok(tx)
+    /// Begin a write transaction (`BEGIN IMMEDIATE`).
+    pub async fn write(&self) -> Result<Tx, sqlx::Error> {
+        self.pool.begin_with("BEGIN IMMEDIATE").await
     }
 
-    /// Begin a transaction with no tenant: it sees no tenant row. Used only
-    /// to call the sign-in lookup function.
-    pub async fn untenanted(&self) -> Result<Tx, sqlx::Error> {
+    /// Begin a read transaction (a consistent snapshot; it must not write).
+    pub async fn read(&self) -> Result<Tx, sqlx::Error> {
         self.pool.begin().await
     }
-}
 
-/// Refuse a role that is a superuser, has BYPASSRLS (itself or through a
-/// role it belongs to), or owns any table in `public`.
-pub async fn check_role(pool: &PgPool) -> Result<(), DbError> {
-    let (user, unsafe_roles, owned): (String, Vec<String>, Vec<String>) = sqlx::query_as(
-        "SELECT current_user::text,
-                coalesce((SELECT array_agg(r.rolname::text) FROM pg_roles r
-                          WHERE (r.rolsuper OR r.rolbypassrls)
-                            AND pg_has_role(current_user, r.oid, 'MEMBER')), '{}'),
-                coalesce((SELECT array_agg(c.relname::text) FROM pg_class c
-                          JOIN pg_namespace n ON n.oid = c.relnamespace
-                          WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-                            AND pg_has_role(current_user, c.relowner, 'MEMBER')), '{}')",
-    )
-    .fetch_one(pool)
-    .await?;
-    if !unsafe_roles.is_empty() {
-        return Err(DbError::UnsafeRole(format!(
-            "{user} is or belongs to a superuser or BYPASSRLS role ({})",
-            unsafe_roles.join(", ")
-        )));
+    /// Close every connection (checkpointing the WAL).
+    pub async fn close(&self) {
+        self.pool.close().await;
     }
-    if !owned.is_empty() {
-        return Err(DbError::UnsafeRole(format!(
-            "{user} owns tables ({}); connect as the app role, not the owner",
-            owned.join(", ")
-        )));
-    }
-    Ok(())
 }
 
-/// A protocol timestamp as SQL `timestamptz` input (Unix seconds).
-pub fn ts(t: Timestamp) -> f64 {
-    t.unix_seconds() as f64
+/// A protocol timestamp as stored (Unix seconds).
+pub fn ts(t: Timestamp) -> i64 {
+    t.unix_seconds()
 }
 
-/// A `timestamptz` read as Unix seconds (`extract(epoch …)::bigint`) back
-/// into a protocol timestamp.
+/// Stored Unix seconds back into a protocol timestamp.
 pub fn from_epoch(seconds: i64) -> Timestamp {
     Timestamp::from_unix_seconds(seconds).unwrap_or(Timestamp::MIN)
 }
