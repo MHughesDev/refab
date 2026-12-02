@@ -337,6 +337,11 @@ class PauseReason(StrEnum):
     """
     Fault: a USB print interrupted by a bridge restart or sleep.
     """
+    panel = 'panel'
+    """
+    Fault: paused on the printer itself (its screen or button); someone may
+    be working at the bed, so a remote resume needs a person.
+    """
 
 
 class Ping(BaseModel):

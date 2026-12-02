@@ -1779,6 +1779,11 @@
           "const": "interrupted",
           "description": "Fault: a USB print interrupted by a bridge restart or sleep.",
           "type": "string"
+        },
+        {
+          "const": "panel",
+          "description": "Fault: paused on the printer itself (its screen or button); someone may\nbe working at the bed, so a remote resume needs a person.",
+          "type": "string"
         }
       ]
     },

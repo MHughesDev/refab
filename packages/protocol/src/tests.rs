@@ -806,6 +806,7 @@ fn fault_pauses() {
         PauseReason::Error,
         PauseReason::FailedPrint,
         PauseReason::Interrupted,
+        PauseReason::Panel,
     ] {
         assert!(r.is_fault(), "{r:?}");
     }

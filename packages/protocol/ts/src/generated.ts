@@ -141,7 +141,7 @@ export type PrinterState =
 /**
  * Why a print is paused.
  */
-export type PauseReason = "command" | "runout" | "thermal" | "error" | "failed_print" | "interrupted";
+export type PauseReason = "command" | "runout" | "thermal" | "error" | "failed_print" | "interrupted" | "panel";
 /**
  * A heater.
  */

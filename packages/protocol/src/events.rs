@@ -45,6 +45,9 @@ pub enum PauseReason {
     FailedPrint,
     /// Fault: a USB print interrupted by a bridge restart or sleep.
     Interrupted,
+    /// Fault: paused on the printer itself (its screen or button); someone may
+    /// be working at the bed, so a remote resume needs a person.
+    Panel,
 }
 
 impl PauseReason {
