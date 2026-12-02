@@ -1,0 +1,943 @@
+//! The bridge core: cloud link → gate → printer tasks.
+//!
+//! [`BridgeCore`] is the link's [`CommandHandler`]. Every command goes
+//! through [`refab_gate::Gate::check`] first, with the bridge clock and its
+//! offset to hub time, the last `config.sync`, the printer's local opt-in,
+//! its state with the pause reason, its prepared or running job and, for a
+//! start, the cached file. The ack is the gate's verdict. Only an accepted
+//! command is executed, and only then does anything reach a printer task
+//! and its driver. Two checks the gate leaves to the core come after it:
+//! `job.pause`, `job.resume` and `job.cancel` must name the job running on
+//! that printer, and a printer-scoped command needs a printer the bridge
+//! knows (`not_allowed`, final).
+//!
+//! It is also the link's [`SnapshotProvider`], and the API the tray UI
+//! (M1-06) calls: the local "Allow auto-approve" tick, access codes typed on
+//! the PC, PC sleep and wake, the pending update.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use refab_config::sync::from_settings;
+use refab_config::{Actor as SettingsActor, OnCloudDisconnect, ResolvedBridge};
+use refab_driver::{Axes, Heater as DriverHeater, RelativeMove};
+use refab_gate::{Context, FileStore, Gate, PreparedJob as GatePreparedJob, SyncedConfig};
+use refab_link::{CommandHandler, DeviceKeyStore, LinkStatus, SnapshotProvider};
+use refab_protocol::commands::{
+    Axis, ConfigSync, JobPrepare, LOCAL_ONLY_FIELDS, PrinterAdd, PrinterUpdate, Settings,
+    UpdateAvailable,
+};
+use refab_protocol::events::{Heater, PrinterSnapshot, StateSnapshot};
+use refab_protocol::token::TokenVerifier;
+use refab_protocol::{
+    Ack, AckStatus, BridgeBody, Command, CommandBody, CommandResult, DeviceId, MessageId, Outcome,
+    PrinterId, RejectReason, Secret,
+};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+
+use crate::blocking::blocking;
+use crate::cache::{Downloader, JobCache};
+use crate::drivers::DriverFactory;
+use crate::keep_awake::{KeepAwake, PowerControl};
+use crate::local::{LocalSettingsError, LocalSettingsStore};
+use crate::printer::{
+    Action, Actor, DEFAULT_FEEDRATE_MM_MIN, Env, Op, PreparedInfo, PrinterView, Restore, SleepWatch,
+};
+use crate::registry::{PrinterConfig, PrinterRecord, Registry};
+use crate::secrets::AccessCodeStore;
+use crate::sink::EventSink;
+use crate::time::TimeSource;
+
+/// Where the core keeps its files.
+#[derive(Clone, Debug)]
+pub struct CoreConfig {
+    /// The bridge data folder: dedupe store, printers, local settings.
+    pub data_dir: PathBuf,
+    /// The job cache folder; `None` = `<data_dir>/job_cache`.
+    pub job_cache_dir: Option<PathBuf>,
+}
+
+impl CoreConfig {
+    /// Everything under `data_dir`.
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        CoreConfig {
+            data_dir: data_dir.into(),
+            job_cache_dir: None,
+        }
+    }
+}
+
+/// What the core is built from. In the bridge: the DPAPI stores, the link's
+/// clock and handle (through a [`crate::DeferredSink`]), the standard
+/// drivers, the HTTP downloader and the platform's power control.
+pub struct CoreDeps {
+    /// The device identity (pairing): the gate needs the device ID and the
+    /// pinned token keys.
+    pub identity: Arc<dyn DeviceKeyStore>,
+    /// Printer access codes.
+    pub access_codes: Arc<dyn AccessCodeStore>,
+    /// The bridge clock and its offset to hub time.
+    pub time: Arc<dyn TimeSource>,
+    /// Where events and results go.
+    pub sink: Arc<dyn EventSink>,
+    /// Which driver drives which printer.
+    pub drivers: Arc<dyn DriverFactory>,
+    /// Fetches job files.
+    pub downloader: Arc<dyn Downloader>,
+    /// Keeps the PC awake.
+    pub power: Arc<dyn PowerControl>,
+}
+
+/// A PC power change the tray app reports (Windows `WM_POWERBROADCAST`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerEvent {
+    /// The PC is going to sleep.
+    Suspend,
+    /// The PC woke up.
+    Resume,
+}
+
+/// Why a tray request failed.
+#[derive(Debug)]
+pub enum TrayError {
+    /// No such printer.
+    UnknownPrinter,
+    /// The local setting was not changed.
+    LocalSettings(LocalSettingsError),
+    /// The secret store failed.
+    Secret(String),
+}
+
+impl std::fmt::Display for TrayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrayError::UnknownPrinter => f.write_str("unknown printer"),
+            TrayError::LocalSettings(e) => write!(f, "{e}"),
+            TrayError::Secret(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for TrayError {}
+
+struct PrinterHandle {
+    tx: mpsc::UnboundedSender<Op>,
+    view: Arc<Mutex<PrinterView>>,
+    task: JoinHandle<()>,
+}
+
+struct Inner {
+    identity_store: Arc<dyn DeviceKeyStore>,
+    identity: Mutex<Option<(DeviceId, TokenVerifier)>>,
+    codes: Arc<dyn AccessCodeStore>,
+    time: Arc<dyn TimeSource>,
+    drivers: Arc<dyn DriverFactory>,
+    gate: Mutex<Gate<FileStore>>,
+    bridge: RwLock<Option<ResolvedBridge>>,
+    local: LocalSettingsStore,
+    cache: Arc<JobCache>,
+    env: Arc<Env>,
+    printers: Mutex<BTreeMap<PrinterId, PrinterHandle>>,
+    update: Mutex<Option<UpdateAvailable>>,
+    cloud_connected: AtomicBool,
+}
+
+/// The bridge core. Cheap to clone; every clone is the same core.
+#[derive(Clone)]
+pub struct BridgeCore {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for BridgeCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BridgeCore").finish_non_exhaustive()
+    }
+}
+
+fn reject(command_id: MessageId, reason: RejectReason, detail: impl Into<String>) -> Ack {
+    Ack {
+        command_id,
+        status: AckStatus::Rejected { reason },
+        detail: Some(detail.into()),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a settings object still carries a bridge-local field anywhere.
+/// The protocol strips them when it parses; this is the core's own check.
+fn carries_local_fields(settings: &Settings) -> bool {
+    fn walk(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(map) => {
+                LOCAL_ONLY_FIELDS.iter().any(|f| map.contains_key(*f)) || map.values().any(walk)
+            }
+            serde_json::Value::Array(items) => items.iter().any(walk),
+            _ => false,
+        }
+    }
+    walk(&serde_json::Value::Object(settings.as_map().clone()))
+}
+
+impl BridgeCore {
+    /// Start the core: open the dedupe store, the printer registry and the
+    /// local settings under `config.data_dir`, and start a task for every
+    /// known printer. A print the bridge was running when it last stopped is
+    /// reported as a fault pause. Must run inside a tokio runtime.
+    pub fn start(config: CoreConfig, deps: CoreDeps) -> io::Result<BridgeCore> {
+        fs::create_dir_all(&config.data_dir)?;
+        let now = deps.time.now();
+        // Loaded before the bridge connects (ADR-0016); missing or damaged
+        // counts as lost and fails closed.
+        let (store, store_start) = FileStore::open(config.data_dir.join("dedupe.v1"), now);
+        let registry = Arc::new(Registry::open(config.data_dir.join("printers.json"))?);
+        let cache_dir = config
+            .job_cache_dir
+            .clone()
+            .unwrap_or_else(|| config.data_dir.join("job_cache"));
+        let keep_awake = Arc::new(KeepAwake::new(deps.power.clone()));
+        let env = Arc::new(Env {
+            sink: deps.sink.clone(),
+            registry: registry.clone(),
+            keep_awake,
+            config: Arc::new(RwLock::new(None)),
+            sleep: Arc::new(SleepWatch::default()),
+        });
+        let inner = Arc::new(Inner {
+            identity_store: deps.identity,
+            identity: Mutex::new(None),
+            codes: deps.access_codes,
+            time: deps.time,
+            drivers: deps.drivers,
+            gate: Mutex::new(Gate::new(store, store_start, now)),
+            bridge: RwLock::new(None),
+            local: LocalSettingsStore::open(config.data_dir.join("local_settings.json")),
+            cache: Arc::new(JobCache::new(cache_dir, deps.downloader)),
+            env,
+            printers: Mutex::new(BTreeMap::new()),
+            update: Mutex::new(None),
+            cloud_connected: AtomicBool::new(false),
+        });
+        let core = BridgeCore { inner };
+        core.reload_identity();
+        for (id, record) in registry.all() {
+            let restore = Restore {
+                job: record.job.clone(),
+                prepared: record.prepared.clone(),
+            };
+            if let Err(e) = core.spawn_printer(&id, &record.config, restore) {
+                tracing::warn!(printer = %id, error = %e, "cannot start the printer");
+            }
+        }
+        tracing::info!(printers = registry.all().len(), "bridge core started");
+        Ok(core)
+    }
+
+    /// Load the device identity again (after pairing or unpairing).
+    pub fn reload_identity(&self) {
+        let loaded = match self.inner.identity_store.load() {
+            Ok(Some(identity)) => match identity.token_verifier() {
+                Ok(keys) => Some((identity.device_id, keys)),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the pinned token keys are invalid");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot load the device identity");
+                None
+            }
+        };
+        *lock(&self.inner.identity) = loaded;
+    }
+
+    fn identity(&self) -> Option<(DeviceId, TokenVerifier)> {
+        if lock(&self.inner.identity).is_none() {
+            self.reload_identity();
+        }
+        lock(&self.inner.identity).clone()
+    }
+
+    fn send(&self, printer: Option<PrinterId>, body: BridgeBody) {
+        self.inner.env.sink.send(printer, body);
+    }
+
+    fn result(&self, printer: Option<PrinterId>, command_id: MessageId, outcome: Outcome) {
+        self.send(
+            printer,
+            BridgeBody::Result(CommandResult {
+                command_id,
+                outcome,
+            }),
+        );
+    }
+
+    fn view(&self, printer: &PrinterId) -> Option<PrinterView> {
+        lock(&self.inner.printers)
+            .get(printer)
+            .map(|h| lock(&h.view).clone())
+    }
+
+    fn sender(&self, printer: &PrinterId) -> Option<mpsc::UnboundedSender<Op>> {
+        lock(&self.inner.printers)
+            .get(printer)
+            .map(|h| h.tx.clone())
+    }
+
+    fn spawn_printer(
+        &self,
+        id: &PrinterId,
+        config: &PrinterConfig,
+        restore: Restore,
+    ) -> Result<(), String> {
+        let code = self.inner.codes.get(id).map_err(|e| e.to_string())?;
+        let driver = self.inner.drivers.create(id, config, code)?;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let view = Arc::new(Mutex::new(PrinterView::default()));
+        let actor = Actor::new(
+            id.clone(),
+            config.is_usb(),
+            driver,
+            rx,
+            self.inner.env.clone(),
+            view.clone(),
+            restore,
+        );
+        let task = tokio::spawn(actor.run());
+        let old = lock(&self.inner.printers).insert(id.clone(), PrinterHandle { tx, view, task });
+        if let Some(old) = old {
+            old.task.abort();
+        }
+        Ok(())
+    }
+
+    /// Stop a printer's task and wait until its driver has disconnected.
+    async fn stop_printer(&self, id: &PrinterId) {
+        let handle = lock(&self.inner.printers).remove(id);
+        if let Some(handle) = handle {
+            let (done, wait) = oneshot::channel();
+            if handle.tx.send(Op::Shutdown(done)).is_ok() {
+                let _ = wait.await;
+            }
+            let _ = handle.task.await;
+        }
+    }
+
+    /// Stop every printer task (the bridge is closing).
+    pub async fn shutdown(&self) {
+        let ids: Vec<PrinterId> = lock(&self.inner.printers).keys().cloned().collect();
+        for id in ids {
+            self.stop_printer(&id).await;
+        }
+    }
+
+    // ------------------------------------------------------------ commands
+
+    /// Gate, then execute. The ack is the gate's verdict, or a rejection of
+    /// the core's own (`not_allowed`) after an accepted verdict.
+    async fn handle_command(&self, command: Command) -> Ack {
+        let command_id = command.id().clone();
+        let kind = command.body().type_name();
+        let Some((device_id, keys)) = self.identity() else {
+            tracing::warn!(command = %command_id, kind, "not paired: command refused");
+            return reject(
+                command_id,
+                RejectReason::NotAllowed,
+                "the bridge is not paired",
+            );
+        };
+        let printer_id = command.printer_id().cloned();
+        let view = printer_id.as_ref().and_then(|p| self.view(p));
+        let local = printer_id
+            .as_ref()
+            .map(|p| self.inner.local.get(p))
+            .unwrap_or_default();
+        let config = self
+            .inner
+            .env
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let job = view.as_ref().and_then(|v| match command.body() {
+            CommandBody::JobStart(_) => v.prepared.as_ref().map(|p| GatePreparedJob {
+                job_id: p.job_id.clone(),
+                gcode_sha256: p.gcode_sha256.clone(),
+            }),
+            CommandBody::JobResume(_) => v.job.as_ref().map(|j| GatePreparedJob {
+                job_id: j.job_id.clone(),
+                gcode_sha256: j.gcode_sha256.clone(),
+            }),
+            _ => None,
+        });
+        let path = match (command.body(), &view) {
+            (CommandBody::JobStart(_), Some(v)) => v.prepared.as_ref().map(|p| p.path.clone()),
+            _ => None,
+        };
+        let now = self.inner.time.now();
+        let offset = self.inner.time.clock_offset_s();
+        // The scan reads the cached file: blocking I/O.
+        let verdict = blocking(|| {
+            let mut file = path.and_then(|p| fs::File::open(p).ok());
+            let ctx = Context {
+                device_id: &device_id,
+                keys: &keys,
+                clock_offset_s: offset,
+                config: config.as_ref(),
+                printer_state: view.as_ref().map(|v| &v.state),
+                local,
+                job: job.as_ref(),
+                job_file: file.as_mut().map(|f| f as &mut dyn Read),
+            };
+            lock(&self.inner.gate).check(&command, ctx, now)
+        });
+        if !verdict.is_accepted() {
+            tracing::info!(command = %command_id, kind, %verdict, "command not accepted");
+            return verdict.to_ack(command_id);
+        }
+        match self.execute(command, view) {
+            Ok(()) => {
+                tracing::info!(command = %command_id, kind, "command accepted");
+                verdict.to_ack(command_id)
+            }
+            Err(detail) => {
+                tracing::info!(command = %command_id, kind, detail, "command refused by the core");
+                reject(command_id, RejectReason::NotAllowed, detail)
+            }
+        }
+    }
+
+    /// Run a command the gate accepted. `Err` is a `not_allowed` rejection.
+    fn execute(&self, command: Command, view: Option<PrinterView>) -> Result<(), String> {
+        let command_id = command.id().clone();
+        let printer_id = command.printer_id().cloned();
+        let body = command.into_body();
+        // Device-scoped commands first.
+        match body {
+            CommandBody::ConfigSync(sync) => {
+                self.apply_sync(command_id, sync);
+                return Ok(());
+            }
+            CommandBody::DiscoveryScan(_) => {
+                for found in self.inner.drivers.discover() {
+                    self.send(None, BridgeBody::PrinterDiscovered(found));
+                }
+                self.result(None, command_id, Outcome::Ok);
+                return Ok(());
+            }
+            CommandBody::BridgeUpdateAvailable(update) => {
+                tracing::info!(version = %update.version, "update available; applied only when no printer is printing");
+                *lock(&self.inner.update) = Some(update);
+                self.result(None, command_id, Outcome::Ok);
+                return Ok(());
+            }
+            _ => {}
+        }
+        let printer = printer_id.ok_or("the command names no printer")?;
+        if let CommandBody::PrinterAdd(add) = body {
+            return self.add_printer(command_id, printer, add, view.as_ref());
+        }
+        let view = view.ok_or("unknown printer")?;
+        let tx = self.sender(&printer).ok_or("unknown printer")?;
+        let running = view.job.as_ref().map(|j| &j.job_id);
+        let action = match body {
+            CommandBody::PrinterUpdate(update) => {
+                return self.update_printer(command_id, printer, update, &view);
+            }
+            CommandBody::PrinterRemove(_) => {
+                return self.remove_printer(command_id, printer, &view);
+            }
+            CommandBody::JobPrepare(prepare) => {
+                self.prepare(command_id, printer, prepare, tx);
+                return Ok(());
+            }
+            // The prepared job the gate checked (view taken before the gate).
+            CommandBody::JobStart(start) => Action::Start(
+                view.prepared
+                    .clone()
+                    .filter(|p| p.job_id == start.job_id)
+                    .ok_or("the job is not prepared on this printer")?,
+            ),
+            CommandBody::JobPause(r) | CommandBody::JobCancel(r) if running != Some(&r.job_id) => {
+                return Err("the job is not the one running on this printer".into());
+            }
+            CommandBody::JobResume(r) if running != Some(&r.job_id) => {
+                return Err("the job is not the one running on this printer".into());
+            }
+            CommandBody::JobPause(_) => Action::Pause,
+            CommandBody::JobCancel(_) => Action::Cancel,
+            CommandBody::JobResume(_) => Action::Resume,
+            CommandBody::PrinterEmergencyStop(_) => Action::EmergencyStop,
+            CommandBody::PrinterSetTemperature(t) => {
+                let heater = match t.heater {
+                    Heater::Nozzle => DriverHeater::Nozzle(t.index),
+                    Heater::Bed => DriverHeater::Bed,
+                    Heater::Chamber => DriverHeater::Chamber,
+                };
+                Action::SetTemperature(heater, t.target_c as f32)
+            }
+            CommandBody::PrinterHome(home) => Action::Home(Axes {
+                x: home.axes.contains(&Axis::X),
+                y: home.axes.contains(&Axis::Y),
+                z: home.axes.contains(&Axis::Z),
+            }),
+            CommandBody::PrinterMove(mv) => Action::Move(RelativeMove {
+                x_mm: mv.x_mm.unwrap_or(0.0) as f32,
+                y_mm: mv.y_mm.unwrap_or(0.0) as f32,
+                z_mm: mv.z_mm.unwrap_or(0.0) as f32,
+                feedrate_mm_min: mv
+                    .feedrate_mm_min
+                    .map_or(DEFAULT_FEEDRATE_MM_MIN, |f| f as f32),
+            }),
+            CommandBody::PrinterGcode(raw) => Action::Gcode(raw.line.as_str().to_owned()),
+            CommandBody::CameraRequestSnapshot(_) | CommandBody::CameraStreamStart(_) => {
+                self.result(
+                    Some(printer),
+                    command_id,
+                    Outcome::Error {
+                        code: "unsupported".into(),
+                        message: "this bridge has no camera support yet".into(),
+                    },
+                );
+                return Ok(());
+            }
+            CommandBody::PrinterAdd(_)
+            | CommandBody::ConfigSync(_)
+            | CommandBody::DiscoveryScan(_)
+            | CommandBody::BridgeUpdateAvailable(_) => unreachable!("handled above"),
+        };
+        tx.send(Op::Exec { command_id, action })
+            .map_err(|_| "the printer task has stopped".to_owned())
+    }
+
+    fn apply_sync(&self, command_id: MessageId, sync: ConfigSync) {
+        // `config.sync` never carries a bridge-local field (the protocol
+        // strips them), and nothing here reads one: the local opt-in lives
+        // only in the local settings store.
+        if carries_local_fields(&sync.bridge)
+            || sync
+                .printers
+                .iter()
+                .any(|p| carries_local_fields(&p.settings))
+        {
+            tracing::warn!("config.sync carried a bridge-local field; ignored");
+        }
+        let synced = SyncedConfig::from_sync(&sync);
+        {
+            let mut config = self
+                .inner
+                .env
+                .config
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(current) = config.as_ref()
+                && current.config_version() > synced.config_version()
+            {
+                drop(config);
+                self.result(
+                    None,
+                    command_id,
+                    Outcome::Error {
+                        code: "stale".into(),
+                        message: "an older config_version than the one applied".into(),
+                    },
+                );
+                return;
+            }
+            *config = Some(synced);
+        }
+        match from_settings::<ResolvedBridge>(&sync.bridge) {
+            Ok(bridge) => {
+                self.inner.env.keep_awake.set_mode(bridge.keep_awake);
+                self.inner
+                    .cache
+                    .set_max_size_gb(bridge.job_cache.max_size_gb);
+                *self.inner.bridge.write().unwrap_or_else(|e| e.into_inner()) = Some(bridge);
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "the bridge settings in config.sync are invalid; keeping the previous ones"
+                );
+            }
+        }
+        tracing::info!(version = sync.config_version, "config.sync applied");
+        self.result(None, command_id, Outcome::Ok);
+    }
+
+    fn add_printer(
+        &self,
+        command_id: MessageId,
+        printer: PrinterId,
+        add: PrinterAdd,
+        view: Option<&PrinterView>,
+    ) -> Result<(), String> {
+        if !self.inner.drivers.supports(&add.driver) {
+            return Err(format!("this bridge has no driver {}", add.driver.as_str()));
+        }
+        if view.is_some_and(|v| v.job.is_some()) {
+            return Err("the printer has a job; it cannot be replaced now".into());
+        }
+        let config = PrinterConfig {
+            name: add.name,
+            driver: add.driver,
+            connection: add.connection,
+            discovery_key: add.discovery_key,
+        };
+        // The access code is relayed once: store it encrypted, never log it.
+        let stored = match &add.access_code {
+            Some(code) => self
+                .inner
+                .codes
+                .set(&printer, code)
+                .map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+        self.replace_printer(command_id, printer, config, stored);
+        Ok(())
+    }
+
+    fn update_printer(
+        &self,
+        command_id: MessageId,
+        printer: PrinterId,
+        update: PrinterUpdate,
+        view: &PrinterView,
+    ) -> Result<(), String> {
+        if view.job.is_some() {
+            return Err("the printer has a job; it cannot be changed now".into());
+        }
+        let mut config = self
+            .inner
+            .env
+            .registry
+            .get(&printer)
+            .ok_or("unknown printer")?
+            .config;
+        if let Some(name) = update.name {
+            config.name = name;
+        }
+        if let Some(connection) = update.connection {
+            config.connection = connection;
+        }
+        self.replace_printer(command_id, printer, config, Ok(()));
+        Ok(())
+    }
+
+    /// Save `config` and restart the printer's task with a new driver; the
+    /// `result` follows once it runs.
+    fn replace_printer(
+        &self,
+        command_id: MessageId,
+        printer: PrinterId,
+        config: PrinterConfig,
+        stored: Result<(), String>,
+    ) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            let outcome = async {
+                stored?;
+                core.stop_printer(&printer).await;
+                core.inner
+                    .env
+                    .registry
+                    .update(&printer, |_| {
+                        Some(PrinterRecord {
+                            config: config.clone(),
+                            job: None,
+                            prepared: None,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?;
+                core.spawn_printer(
+                    &printer,
+                    &config,
+                    Restore {
+                        job: None,
+                        prepared: None,
+                    },
+                )?;
+                core.send(
+                    Some(printer.clone()),
+                    BridgeBody::PrinterLocalSettings(core.inner.local.report(&printer)),
+                );
+                Ok::<(), String>(())
+            }
+            .await;
+            let outcome = match outcome {
+                Ok(()) => Outcome::Ok,
+                Err(message) => Outcome::Error {
+                    code: "printer_config".into(),
+                    message,
+                },
+            };
+            core.result(Some(printer), command_id, outcome);
+        });
+    }
+
+    fn remove_printer(
+        &self,
+        command_id: MessageId,
+        printer: PrinterId,
+        view: &PrinterView,
+    ) -> Result<(), String> {
+        if view.job.is_some() {
+            return Err("the printer has a job; cancel it first".into());
+        }
+        let core = self.clone();
+        let prepared = view.prepared.clone();
+        tokio::spawn(async move {
+            core.stop_printer(&printer).await;
+            let mut errors = Vec::new();
+            if let Err(e) = core.inner.env.registry.update(&printer, |_| None) {
+                errors.push(e.to_string());
+            }
+            if let Err(e) = core.inner.codes.remove(&printer) {
+                errors.push(e.to_string());
+            }
+            if let Err(e) = core.inner.local.remove(&printer) {
+                errors.push(e.to_string());
+            }
+            if let Some(p) = prepared {
+                core.inner.cache.remove(&p.path);
+            }
+            let outcome = if errors.is_empty() {
+                Outcome::Ok
+            } else {
+                Outcome::Error {
+                    code: "printer_config".into(),
+                    message: errors.join("; "),
+                }
+            };
+            core.result(Some(printer), command_id, outcome);
+        });
+        Ok(())
+    }
+
+    /// Download into the cache (hash-checked), then let the printer task
+    /// have the driver check the file; the `result` comes from there.
+    fn prepare(
+        &self,
+        command_id: MessageId,
+        printer: PrinterId,
+        prepare: JobPrepare,
+        tx: mpsc::UnboundedSender<Op>,
+    ) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            let in_use = core.files_in_use();
+            let fetched = core
+                .inner
+                .cache
+                .fetch(
+                    &prepare.job_id,
+                    &prepare.gcode_url,
+                    &prepare.gcode_sha256,
+                    prepare.size_bytes,
+                    &in_use,
+                )
+                .await;
+            let op = match fetched {
+                Ok(path) => Op::Prepared {
+                    command_id: command_id.clone(),
+                    job: PreparedInfo {
+                        job_id: prepare.job_id,
+                        gcode_sha256: prepare.gcode_sha256,
+                        path,
+                    },
+                },
+                Err(e) => Op::PrepareFailed {
+                    command_id: command_id.clone(),
+                    code: e.code(),
+                    message: e.to_string(),
+                },
+            };
+            if tx.send(op).is_err() {
+                core.result(
+                    Some(printer),
+                    command_id,
+                    Outcome::Error {
+                        code: "printer_removed".into(),
+                        message: "the printer was removed".into(),
+                    },
+                );
+            }
+        });
+    }
+
+    /// Cached files a printer still needs.
+    fn files_in_use(&self) -> Vec<PathBuf> {
+        let printers = lock(&self.inner.printers);
+        let mut paths = Vec::new();
+        for handle in printers.values() {
+            let view = lock(&handle.view);
+            if let Some(p) = &view.prepared {
+                paths.push(p.path.clone());
+            }
+            if let Some(j) = &view.job {
+                paths.push(self.inner.cache.path_for(&j.job_id, &j.gcode_sha256));
+            }
+        }
+        paths
+    }
+
+    // ------------------------------------------------------------ state
+
+    /// The full state of every printer (`state.snapshot`), with each
+    /// printer's local settings, read-only.
+    pub fn snapshot_now(&self) -> StateSnapshot {
+        let printers = lock(&self.inner.printers);
+        StateSnapshot {
+            printers: printers
+                .iter()
+                .map(|(id, handle)| {
+                    let view = lock(&handle.view);
+                    PrinterSnapshot {
+                        printer_id: id.clone(),
+                        state: view.state.clone(),
+                        local_settings: self.inner.local.report(id),
+                        job_id: view.job.as_ref().map(|j| j.job_id.clone()),
+                        telemetry: view.telemetry.clone(),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The printers the bridge knows.
+    pub fn printer_ids(&self) -> Vec<PrinterId> {
+        lock(&self.inner.printers).keys().cloned().collect()
+    }
+
+    // ------------------------------------------------------------ cloud
+
+    /// The cloud link connected (`true`) or dropped (`false`). On a drop, a
+    /// printing printer keeps printing (`on_cloud_disconnect: continue`, the
+    /// default) or is paused (`pause`), as the last `config.sync` says.
+    pub fn set_cloud_connected(&self, connected: bool) {
+        let was = self.inner.cloud_connected.swap(connected, Ordering::SeqCst);
+        if was && !connected {
+            let mode = self
+                .inner
+                .bridge
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map_or(OnCloudDisconnect::Continue, |b| b.on_cloud_disconnect);
+            tracing::info!(?mode, "cloud connection lost");
+            if mode == OnCloudDisconnect::Pause {
+                for handle in lock(&self.inner.printers).values() {
+                    let _ = handle.tx.send(Op::CloudPause);
+                }
+            }
+        }
+    }
+
+    /// Follow the link's status: [`BridgeCore::set_cloud_connected`] on
+    /// every change between connected and not.
+    pub fn watch_link(&self, mut status: watch::Receiver<LinkStatus>) -> JoinHandle<()> {
+        let core = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let connected = *status.borrow_and_update() == LinkStatus::Connected;
+                core.set_cloud_connected(connected);
+                if status.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    // ------------------------------------------------------------ tray
+
+    /// Tick or untick "Allow auto-approve" for `printer`. Only the tray UI
+    /// on this PC calls this (M1-06): it is the only writer of the local
+    /// opt-in (ADR-0023). Reported to the cloud read-only.
+    pub fn set_allow_auto_approve(&self, printer: &PrinterId, on: bool) -> Result<(), TrayError> {
+        if !lock(&self.inner.printers).contains_key(printer) {
+            return Err(TrayError::UnknownPrinter);
+        }
+        self.inner
+            .local
+            .set_allow_auto_approve(&SettingsActor::LocalTray, printer, on)
+            .map_err(TrayError::LocalSettings)?;
+        tracing::info!(printer = %printer, on, "allow auto-approve set in the tray");
+        self.send(
+            Some(printer.clone()),
+            BridgeBody::PrinterLocalSettings(self.inner.local.report(printer)),
+        );
+        Ok(())
+    }
+
+    /// The local opt-in of `printer`, for the tray.
+    pub fn allow_auto_approve(&self, printer: &PrinterId) -> bool {
+        self.inner.local.get(printer).allow_auto_approve
+    }
+
+    /// Store an access code typed into the tray. It takes effect when the
+    /// printer's driver is next created (`printer.update` or a restart).
+    pub fn set_access_code(&self, printer: &PrinterId, code: &Secret) -> Result<(), TrayError> {
+        self.inner
+            .codes
+            .set(printer, code)
+            .map_err(|e| TrayError::Secret(e.to_string()))
+    }
+
+    /// A PC power change. A USB printer lost while the PC sleeps (or just
+    /// after it wakes) is reported `interrupted`.
+    pub fn power_event(&self, event: PowerEvent) {
+        match event {
+            PowerEvent::Suspend => self.inner.env.sleep.suspend(),
+            PowerEvent::Resume => self.inner.env.sleep.resume(),
+        }
+    }
+
+    /// Whether the PC is being kept awake.
+    pub fn keeping_awake(&self) -> bool {
+        self.inner.env.keep_awake.is_awake()
+    }
+
+    /// The update the cloud announced, if any.
+    pub fn pending_update(&self) -> Option<UpdateAvailable> {
+        lock(&self.inner.update).clone()
+    }
+
+    /// The update the updater may apply now: `None` while any printer has a
+    /// job (printing, paused or held), is preparing or finishing. An update
+    /// is never applied mid-print.
+    pub fn update_ready(&self) -> Option<UpdateAvailable> {
+        let busy = lock(&self.inner.printers).values().any(|h| {
+            let view = lock(&h.view);
+            view.job.is_some()
+                || matches!(
+                    view.state,
+                    refab_protocol::events::PrinterState::Printing
+                        | refab_protocol::events::PrinterState::Paused { .. }
+                        | refab_protocol::events::PrinterState::Preparing
+                        | refab_protocol::events::PrinterState::Finishing
+                )
+        });
+        if busy { None } else { self.pending_update() }
+    }
+}
+
+impl CommandHandler for BridgeCore {
+    fn handle(&self, command: Command) -> impl std::future::Future<Output = Ack> + Send {
+        let core = self.clone();
+        async move { core.handle_command(command).await }
+    }
+}
+
+impl SnapshotProvider for BridgeCore {
+    fn snapshot(&self) -> impl std::future::Future<Output = StateSnapshot> + Send {
+        let snapshot = self.snapshot_now();
+        async move { snapshot }
+    }
+}

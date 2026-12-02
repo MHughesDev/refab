@@ -38,6 +38,7 @@ draft
 - `not_delivered`: the start command expired without an ack. Never retried automatically.
 - **Retry with a fresh command.** If the bridge rejects a start with a retryable reason (`printer_not_idle`, `clock_skew`, `settings_not_synced`), the job returns to `queued`. When the printer is idle again it is re-checked against the policy as it stands then, and sent as a new command with a new ID, expiry and token. The rejected command is never re-sent. A final reason (`gcode_scan`, `token_invalid`, `auto_approve_not_allowed_locally`, `not_allowed`, `over_cap`) moves the job to `failed`, and the agent and the user are told why.
 - **Resume after a fault** (`pause_reason: fault`) needs a human tap in every approval mode, and the bridge requires a human token for it (safety policy, gate rule 8).
+- **Pause on server disconnect** is not a fault: a pause the bridge makes because of `bridge.on_server_disconnect: pause` is reported with the bridge pause reason `command` (the user chose the setting and nothing happened at the printer), so resuming it needs no human token.
 - **After a bridge reconnect**, jobs still `queued` get fresh commands, and are re-checked against the current policy. A USB print interrupted by a bridge restart or sleep is reported as a fault pause, or failed if it cannot resume.
 - **Kill switch:** every running job → `cancelled`; every `queued` job is held (`held: true`) until the user releases the queue.
 - **One job per printer at a time**, in queue order, whichever agent queued it. Each job carries its actor.

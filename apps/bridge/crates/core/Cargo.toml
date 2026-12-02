@@ -7,11 +7,48 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# `unsafe_code` stays denied for the crate (workspace lints). Only the two
+# Windows FFI modules (`secrets/dpapi.rs`: CryptProtectData and
+# CryptUnprotectData; `keep_awake/windows.rs`: SetThreadExecutionState) allow
+# it, each with `#[allow(unsafe_code)]` and the reason next to every block.
 [lints]
 workspace = true
 
+# ADR-0018 with the plan's ruling: the core may depend on every bridge crate
+# plus refab-protocol and refab-config, and it is the only crate that names
+# driver crates. The bridge is distributed: every dependency is on the
+# permissive allow-list (docs/licensing.md). Exact versions are pinned in
+# Cargo.lock. Licences: tokio, tracing: MIT; futures, serde, serde_json, sha2,
+# zeroize, reqwest: MIT OR Apache-2.0; windows (Microsoft): MIT OR Apache-2.0.
 [dependencies]
+refab-protocol.workspace = true
+refab-config.workspace = true
 refab-gate.workspace = true
 refab-driver.workspace = true
 refab-driver-marlin-usb.workspace = true
 refab-link.workspace = true
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
+# The same TLS set-up as the cloud link (rustls with `ring`, the OS trust
+# store): `refab_link::cloud::tls_config` is handed to reqwest.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+zeroize = "1.9.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Power",
+] }
+
+# Test-only. Licences: tracing-subscriber, tracing-log: MIT; tempfile: MIT OR
+# Apache-2.0.
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tempfile = "3.27.0"
+tracing-log = "0.2.0"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
