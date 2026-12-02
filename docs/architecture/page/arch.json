@@ -7461,7 +7461,7 @@
    "name": "Phone Pairing",
    "group": "Identity",
    "where": "services/api › pairing",
-   "state": "t",
+   "state": "b",
    "text": "How a phone or an agent gets in, with no accounts. The tray shows a QR code: the PC's local-network address, a one-time code valid 10 minutes, and the fingerprint of the server's own certificate. The phone scans it on the same network, pins the certificate and gets a device credential it presents on every call. The tray lists the paired phones and removes any one of them. Agent grant tokens are created in the tray too, stored hashed and shown once. An unpaired client gets nothing.",
    "specs": [
     "specs/safety-policy.md#Phone pairing and agent credentials",

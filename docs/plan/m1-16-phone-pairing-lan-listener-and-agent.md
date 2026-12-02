@@ -1,6 +1,6 @@
 # M1-16 · Phone pairing, LAN listener and agent credentials
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md)
 
 ## Goal
 How anything reaches the server on the PC (ADR-0028): HTTPS on the private local network with the server's own certificate (key in DPAPI), never on a public interface; phone pairing by a QR code from the tray (LAN address, one-time code valid 10 minutes, certificate fingerprint) that yields a device credential; listing and removing paired phones; agent grant tokens created in the tray, stored hashed and shown once; and the verifier that turns each credential into a person (phone or tray) or an agent grant.

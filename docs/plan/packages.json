@@ -393,7 +393,7 @@
    "id": "M1-16",
    "title": "Phone pairing, LAN listener and agent credentials",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-16-phone-pairing-lan-listener-and-agent.md",
    "depends": [
     "M1-07"
