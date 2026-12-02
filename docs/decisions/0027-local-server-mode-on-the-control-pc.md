@@ -1,7 +1,7 @@
 # Local server mode: the whole server on the control PC
 
 ## Status
-Accepted (2026-12-02). How local mode is priced is open (owner decision, see Consequences).
+Superseded by ADR-0028 (2026-12-02: local only, no cloud, no accounts). Was: Accepted (2026-12-02). How local mode is priced is open (owner decision, see Consequences).
 
 ## Context and Problem Statement
 The owner wants Refab to be able to run entirely from what is already installed on the user's control machine: the Windows PC that runs the bridge. That means no Refab cloud is needed to print, approve or talk to an agent. The cloud design (ADR-0001, ADR-0025) assumes a hosted API, managed Postgres, R2, a managed identity provider and a cloud secrets manager. How can the same product run on one PC without weakening any safety rule, without a second code base, and without distributing AGPL software?

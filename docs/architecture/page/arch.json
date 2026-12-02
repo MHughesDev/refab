@@ -86,7 +86,7 @@
    "state": "t",
    "text": "Guides a scan round the object with the scale card and uploads the photos by presigned URL. Arrives in M4.",
    "specs": [
-    "roadmap.md#M4 — Photos → CAD",
+    "roadmap.md#Later",
     "specs/configuration.md#Photo → CAD pipeline"
    ]
   },
@@ -866,7 +866,7 @@
    "text": "The second way in: Claude, ChatGPT or any MCP client connect with OAuth 2.1 and call the same tools the Assistant calls. Built in M3.",
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)",
-    "roadmap.md#M3 — Hosted MCP server (second adapter over the tool layer)"
+    "roadmap.md#M3 — Agents on the PC (MCP)"
    ],
    "decided": [
     "A thin adapter over the shared tool layer, like the Assistant (0012, 0021).",
@@ -1171,7 +1171,7 @@
    "state": "t",
    "text": "Subscriptions and processing credits, and the monthly credit cap per agent grant. Arrives in M5.",
    "specs": [
-    "roadmap.md#M5 — Launch readiness",
+    "roadmap.md#M4 — Launch readiness",
     "product-overview.md#Business model (to validate)"
    ]
   },
@@ -1619,7 +1619,7 @@
    "state": "t",
    "text": "Finds printers: new USB serial ports (CH340 and others), and mDNS/SSDP on the local network (Moonraker on 7125, Bambu SSDP, OctoPrint, and so on), on its own or when a discovery.scan asks.",
    "specs": [
-    "roadmap.md#M2 — Wi-Fi printers + multi-printer",
+    "roadmap.md#M2 — Wi-Fi printers, multi-printer, auto-approve",
     "specs/bridge-hub-protocol.md#Message types (v0)"
    ]
   },
@@ -2367,7 +2367,7 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#Klipper (Moonraker)",
-    "roadmap.md#M2 — Wi-Fi printers + multi-printer"
+    "roadmap.md#M2 — Wi-Fi printers, multi-printer, auto-approve"
    ],
    "never": [
     "Never exposes the printer's port beyond the local network."
@@ -3421,7 +3421,7 @@
    "state": "t",
    "text": "Sends the photos to the KIRI Engine API and fetches the mesh. Own GPU photogrammetry (COLMAP, OpenMVS) comes later. M4.",
    "specs": [
-    "roadmap.md#M4 — Photos → CAD",
+    "roadmap.md#Later",
     "licensing.md#Planned dependencies"
    ],
    "decided": [
@@ -3439,7 +3439,7 @@
    "text": "Removes the ground, repairs and scales the mesh from the scale card. PyMeshLab is GPL: used unmodified, server-side only. M4.",
    "specs": [
     "licensing.md#Planned dependencies",
-    "roadmap.md#M4 — Photos → CAD"
+    "roadmap.md#Later"
    ],
    "decided": [
     "Python only where its libraries are needed (0014)."
@@ -3452,7 +3452,7 @@
    "state": "t",
    "text": "An LLM writes build123d code in a sandbox from the mesh, the intake answers and the printer's calibration; outputs STEP, STL and key dimensions. M4.",
    "specs": [
-    "roadmap.md#M4 — Photos → CAD",
+    "roadmap.md#Later",
     "specs/configuration.md#Photo → CAD pipeline"
    ],
    "decided": [

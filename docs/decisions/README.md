@@ -4,21 +4,21 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 
 | # | Decision | Status |
 |---|---|---|
-| 0001 | [Modular monolith with async workers and an edge bridge](0001-modular-monolith-with-workers-and-edge-bridge.md) | Accepted |
-| 0002 | [Bridge connects to the cloud over an outbound WebSocket](0002-bridge-outbound-websocket.md) | Accepted |
+| 0001 | [Modular monolith with async workers and an edge bridge](0001-modular-monolith-with-workers-and-edge-bridge.md) | Accepted; amended by 0028 |
+| 0002 | [Bridge connects to the cloud over an outbound WebSocket](0002-bridge-outbound-websocket.md) | Accepted; amended by 0028 |
 | 0003 | [Commands carry an ID and expiry and execute at most once](0003-commands-expire-and-are-idempotent.md) | Accepted |
 | 0004 | [Bridge is the source of truth for printer state](0004-bridge-is-source-of-truth-for-printer-state.md) | Accepted |
 | 0005 | [Safety is enforced in three layers](0005-three-layer-safety-enforcement.md) | Accepted |
-| 0006 | [Slice in the cloud for v1](0006-cloud-slicing-v1.md) | Accepted |
-| 0007 | [Job lifecycle as an explicit state machine in Postgres](0007-job-lifecycle-state-machine-in-postgres.md) | Accepted |
-| 0008 | [Managed identity provider with OAuth 2.1 for MCP](0008-managed-identity-with-oauth21-for-mcp.md) | Accepted |
-| 0009 | [Shared database with per-account isolation](0009-shared-database-tenant-isolation.md) | Accepted |
+| 0006 | [Slice in the cloud for v1](0006-cloud-slicing-v1.md) | Superseded by 0028 |
+| 0007 | [Job lifecycle as an explicit state machine in Postgres](0007-job-lifecycle-state-machine-in-postgres.md) | Accepted; amended by 0028 |
+| 0008 | [Managed identity provider with OAuth 2.1 for MCP](0008-managed-identity-with-oauth21-for-mcp.md) | Superseded by 0028 |
+| 0009 | [Shared database with per-account isolation](0009-shared-database-tenant-isolation.md) | Superseded by 0028 |
 | 0010 | [Layered, versioned configuration with field ownership](0010-layered-versioned-configuration.md) | Accepted |
 | 0011 | [One printer driver interface in the bridge](0011-printer-driver-trait.md) | Accepted |
 | 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
-| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted |
+| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted; amended by 0028 |
 | 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted |
-| 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted; bed-clear clause superseded by 0023 |
+| 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted; bed-clear clause superseded by 0023; amended by 0028 |
 | 0016 | [Command lifetime is bounded, dedupe is persistent, and clock skew blocks physical commands](0016-command-lifetime-bounds-and-persistent-dedupe.md) | Accepted |
 | 0017 | [Monorepo tooling: native workspaces and a `just` task file](0017-monorepo-tooling.md) | Accepted |
 | 0018 | [Crate layout and module boundaries](0018-crate-layout-and-module-boundaries.md) | Accepted |
@@ -26,8 +26,9 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0020 | [Drivers talk to a transport trait; simulators run in-process](0020-driver-transports-and-in-process-simulators.md) | Accepted |
 | 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted |
 | 0022 | [A2UI v1.0 for the cards in the Assistant chat, with human-only cards outside the agent's reach](0022-a2ui-for-agent-rendered-cards.md) | Accepted |
-| 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted |
+| 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted; amended by 0028 |
 | 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
-| 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Proposed |
+| 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Superseded by 0028 |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
-| 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Accepted |
+| 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Superseded by 0028 |
+| 0028 | [Local only: one install on the control PC, no cloud, no accounts](0028-local-only-single-install-no-accounts.md) | Accepted |
