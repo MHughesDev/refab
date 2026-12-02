@@ -16,8 +16,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::{Protector, SecretError};
 
-/// Extra entropy bound into every blob, so another program running as the
-/// same user cannot decrypt Refab's blobs by calling DPAPI without it.
+/// Extra entropy bound into every blob. It binds the blobs to Refab, so
+/// they cannot be confused with another program's DPAPI blobs. It is not a
+/// secret (it is in this open-source binary) and does not protect against
+/// code running as the same Windows user: any such program can pass it too.
 const ENTROPY: &[u8] = b"refab-bridge secret store v1";
 
 /// DPAPI, user scope, no UI.
