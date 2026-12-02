@@ -14,7 +14,7 @@
 //!   held as a fault pause (`error`, or `interrupted` around a PC sleep) and
 //!   the user is notified; a USB stream cannot continue, so a resume fails
 //!   the job and a cancel ends it;
-//! - the cloud lost with `bridge.on_cloud_disconnect: pause`: a pause the
+//! - the cloud lost with `bridge.on_server_disconnect: pause`: a pause the
 //!   core commands (`command`).
 //!
 //! An emergency stop never waits behind another driver call: the call in
@@ -181,7 +181,7 @@ pub(crate) enum Op {
         code: &'static str,
         message: String,
     },
-    /// The cloud is gone and `on_cloud_disconnect` is `pause`.
+    /// The cloud is gone and `on_server_disconnect` is `pause`.
     CloudPause,
     /// Disconnect and stop the task.
     Shutdown(oneshot::Sender<()>),
@@ -846,7 +846,7 @@ impl Actor {
                     && self.st.held.is_none()
                     && self.st.driver_state == DriverState::Printing
                 {
-                    tracing::info!(printer = %self.st.id, "cloud lost: pausing (on_cloud_disconnect: pause)");
+                    tracing::info!(printer = %self.st.id, "cloud lost: pausing (on_server_disconnect: pause)");
                     self.st.pause.expect_command_pause();
                     if self.driver.pause().await.is_err() {
                         self.st.pause.command_pause_failed();

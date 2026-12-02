@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use refab_config::{FaultResponse, OnCloudDisconnect};
+use refab_config::{FaultResponse, OnServerDisconnect};
 use refab_driver::PrinterEvent;
 use refab_protocol::events::{PauseReason, PrinterState};
 use refab_protocol::{BridgeBody, Outcome, RejectReason};
@@ -267,7 +267,7 @@ async fn cloud_disconnect_mid_print_continues() {
 async fn cloud_disconnect_with_pause_setting_pauses() {
     let drivers = Arc::new(SimDrivers::default());
     let mut h = Harness::ready(drivers.clone()).await;
-    h.bridge_settings.on_cloud_disconnect = OnCloudDisconnect::Pause;
+    h.bridge_settings.on_server_disconnect = OnServerDisconnect::Pause;
     h.sync().await;
     let (tx, rx) = tokio::sync::watch::channel(refab_link::LinkStatus::Connected);
     let watcher = h.core.watch_link(rx);

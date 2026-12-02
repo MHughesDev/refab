@@ -3,7 +3,7 @@
 //!
 //! The driver's `PrinterState::Paused` carries no reason; the core assigns
 //! one. Only a pause the core itself commanded (`job.pause`, or the
-//! `on_cloud_disconnect: pause` setting) is `command`. Every other pause is a
+//! `on_server_disconnect: pause` setting) is `command`. Every other pause is a
 //! fault, and resuming after it needs a person:
 //! - `FilamentRunout` → `runout`;
 //! - `ThermalWarning` → `thermal`;

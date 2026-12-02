@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use refab_config::sync::from_settings;
-use refab_config::{Actor as SettingsActor, OnCloudDisconnect, ResolvedBridge};
+use refab_config::{Actor as SettingsActor, OnServerDisconnect, ResolvedBridge};
 use refab_driver::{Axes, Heater as DriverHeater, RelativeMove};
 use refab_gate::{Context, FileStore, Gate, PreparedJob as GatePreparedJob, SyncedConfig};
 use refab_link::{CommandHandler, DeviceKeyStore, LinkStatus, SnapshotProvider};
@@ -819,7 +819,7 @@ impl BridgeCore {
     // ------------------------------------------------------------ cloud
 
     /// The cloud link connected (`true`) or dropped (`false`). On a drop, a
-    /// printing printer keeps printing (`on_cloud_disconnect: continue`, the
+    /// printing printer keeps printing (`on_server_disconnect: continue`, the
     /// default) or is paused (`pause`), as the last `config.sync` says.
     pub fn set_cloud_connected(&self, connected: bool) {
         let was = self.inner.cloud_connected.swap(connected, Ordering::SeqCst);
@@ -830,9 +830,9 @@ impl BridgeCore {
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
-                .map_or(OnCloudDisconnect::Continue, |b| b.on_cloud_disconnect);
+                .map_or(OnServerDisconnect::Continue, |b| b.on_server_disconnect);
             tracing::info!(?mode, "cloud connection lost");
-            if mode == OnCloudDisconnect::Pause {
+            if mode == OnServerDisconnect::Pause {
                 for handle in lock(&self.inner.printers).values() {
                     let _ = handle.tx.send(Op::CloudPause);
                 }
