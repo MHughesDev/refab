@@ -70,6 +70,37 @@ jobs:
       # The server's Windows-only parts (M1-07): the DPAPI secret store.
       - name: Server tests on Windows
         run: cargo test --locked -p refab-api
+      # The tray app (M1-06): the Tauri shell builds only here, and the
+      # unsigned NSIS installer carries the refab-api server as its sidecar.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - name: Tray window (vite build)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @refab/bridge-ui build
+      - name: Tray app clippy and tests on Windows
+        run: |
+          cargo clippy --locked -p refab-bridge --all-targets -- -D warnings
+          cargo test --locked -p refab-bridge
+      - name: Unsigned installer (NSIS) with the server sidecar
+        run: just tray-installer
+      - name: The installer holds the tray app and the server
+        run: |
+          installer="$(ls target/release/bundle/nsis/*-setup.exe)"
+          7z l "$installer" > contents.txt
+          grep -i "refab-bridge.exe" contents.txt
+          grep -i "refab-api.exe" contents.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-tray-installer-unsigned
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
 
   typescript:
     name: TypeScript (apps/mobile, apps/bridge/ui, packages/protocol/ts)
