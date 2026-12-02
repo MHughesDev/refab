@@ -201,7 +201,7 @@
    "id": "M1-07",
    "title": "Server foundation: SQLite, printers, settings, files, activity log",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-07-server-foundation-sqlite-printers-settings-files.md",
    "depends": [
     "M0-03",

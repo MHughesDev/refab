@@ -1,6 +1,6 @@
 # M1-07 · Server foundation: SQLite, printers, settings, files, activity log
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md), [M0-04](m0-04-packages-config-schema-v0-fields-owners.md)
 
 ## Goal
 The server on the PC (ADR-0028): axum, SQLite with migrations (one data set per install, no accounts), printers and shadow state, settings with ownership, versions and revert, files in a local folder served to the bridge over loopback, the activity log, a DPAPI secret store behind the `SecretStore` trait, the human-only boundary (agent credentials never reach human-only endpoints), and log redaction. Continues from the WIP on `pkg/m1-07`: keep the generic parts, replace Postgres/RLS/OIDC.

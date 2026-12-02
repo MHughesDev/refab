@@ -448,7 +448,7 @@
    "name": "HTTP and WebSocket API",
    "group": "Front door",
    "where": "services/api › http",
-   "state": "t",
+   "state": "p",
    "text": "The app's plain front door, for what only a person does: Approve or Deny, bed-clear, Cancel, Stop, the kill switch, settings and secrets. JSON over HTTPS on 127.0.0.1 and the PC's private local network, with one WebSocket for live state, chat and A2UI envelopes. It checks the paired phone's credential and hands each call to an application service.",
    "specs": [
     "architecture.md#3. Components"
@@ -926,7 +926,7 @@
    "name": "Install and Agent Grants",
    "group": "Application service",
    "where": "services/api › accounts",
-   "state": "t",
+   "state": "p",
    "text": "This install's settings and the agent grants: the scopes, printer allow-list and suspended flag of each agent connection, the Refab Assistant's grant among them. Created and changed only by a person in the tray or the app. No users and no accounts.",
    "specs": [
     "specs/configuration.md#Agent grants",
@@ -945,7 +945,7 @@
    "name": "Fleet and Shadow State",
    "group": "Application service",
    "where": "services/api › fleet",
-   "state": "t",
+   "state": "b",
    "text": "Bridges, printers, capabilities, presence and the shadow copy of each printer's state. Manual control requests (temperature, home, stop) start here and pass the policy engine.",
    "specs": [
     "architecture.md#Responsibilities",
@@ -1130,7 +1130,7 @@
    "name": "Files",
    "group": "Application service",
    "where": "services/api › files",
-   "state": "t",
+   "state": "b",
    "text": "Models, G-code and photos in the files folder on the PC, each stored by version and hash, and deleted by the user's retention settings. The app sends files over the paired connection; the bridge fetches G-code over 127.0.0.1 with its sha256.",
    "specs": [
     "architecture.md#Responsibilities",
@@ -1156,7 +1156,7 @@
    "name": "Activity Log",
    "group": "Application service",
    "where": "services/api › activity",
-   "state": "t",
+   "state": "b",
    "text": "Every agent action and every policy decision: actor, tool, printer, result. The user reads it in the app; agents read it through get_activity_log.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections"
@@ -3589,7 +3589,7 @@
    "name": "Versions and Undo",
    "group": "Settings rule",
    "where": "services/api › config",
-   "state": "t",
+   "state": "b",
    "text": "Every change is versioned with actor and time, and can be reverted.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3600,7 +3600,7 @@
    "name": "Sync to Bridges",
    "group": "Settings rule",
    "where": "services/api › config",
-   "state": "t",
+   "state": "b",
    "text": "Sends each bridge its resolved settings as config.sync whenever they change and on connect.",
    "specs": [
     "specs/bridge-hub-protocol.md#Message types (v0)"
@@ -3611,7 +3611,7 @@
    "name": "Settings Resolver",
    "group": "Configuration",
    "where": "services/api › config + packages/config-schema",
-   "state": "t",
+   "state": "b",
    "text": "Settings at five layers, merged by one resolver, with an owner on every field and a version on every change. The policy engine and the bridge gate both read from it.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
@@ -3920,7 +3920,7 @@
    "name": "SQLite Database",
    "group": "Storage",
    "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab)",
-   "state": "t",
+   "state": "b",
    "text": "The record, in one SQLite file: settings versions, printers, jobs, the queue, approvals, paired phones, grants and the activity log.",
    "specs": [
     "architecture.md#5. Deployment (v1)"
@@ -3938,7 +3938,7 @@
    "name": "Files Folder",
    "group": "Storage",
    "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab)",
-   "state": "p",
+   "state": "b",
    "text": "Models, G-code, photos, renders and snapshots, by version and hash, in a folder on the PC. The app sends files over the paired connection; the bridge fetches G-code from the server over 127.0.0.1 with its sha256.",
    "specs": [
     "architecture.md#5. Deployment (v1)",
