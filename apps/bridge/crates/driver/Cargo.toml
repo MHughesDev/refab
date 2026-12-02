@@ -10,4 +10,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# ADR-0018: refab-driver depends on nothing of ours. Every dependency here is
+# MIT or MIT/Apache-2.0 (docs/licensing.md, allowed in the bridge).
 [dependencies]
+async-trait = "0.1.92"
+futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "test-util", "time"] }
