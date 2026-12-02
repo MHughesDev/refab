@@ -4,6 +4,7 @@
 //! - [`channel`]: the supervision channel (`supervision-channel.md`);
 //! - [`supervisor`]: start, health check, restart with backoff, shutdown;
 //!   planned restarts (updates, phone access) never mid-print;
+//! - [`pairing`]: bridge pairing with the key set the tray read;
 //! - [`http`]: the tray's client for the server, with its credential;
 //! - [`lan`]: the phones' listener address;
 //! - [`logging`]: the redacted log file.
@@ -12,4 +13,5 @@ pub mod channel;
 pub mod http;
 pub mod lan;
 pub mod logging;
+pub mod pairing;
 pub mod supervisor;
