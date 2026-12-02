@@ -1,0 +1,973 @@
+//! Finding printers (printers-api spec, "Finding printers"; M1-19).
+//!
+//! A scan asks every bridge with a live session to run discovery now
+//! (`discovery.scan`) and collects the `printer.discovered` reports the hub
+//! fans out, for up to [`SCAN_WAIT`] or until every bridge has finished
+//! (its `result`, or an ack other than `accepted`). The server subscribes to
+//! the fan-out before it sends anything, so a quick bridge's reports are not
+//! missed. The bridge only lists its ports; it opens none of them, so a scan
+//! moves, heats or resets nothing (Prepare class).
+//!
+//! Each found port says whether a printer on this install already uses it
+//! (`added_printer_id`), so the app can grey it out. The bridge stays the
+//! source of truth for what it sees (ADR-0004); nothing found is stored.
+
+use std::collections::HashMap;
+use std::task::Poll;
+use std::time::Duration;
+
+use refab_config::GrantScope;
+use refab_protocol::commands::Empty;
+use refab_protocol::events::{PrinterDiscovered, TransportKind};
+use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::{broadcast, mpsc};
+
+use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::error::ServiceError;
+use crate::hub::{Delivery, LiveEvent};
+use crate::principal::Principal;
+use crate::state::AppState;
+
+/// How long a scan waits for the bridges (spec: 3 s).
+pub const SCAN_WAIT: Duration = Duration::from_secs(3);
+
+/// What a person sees when no bridge is connected.
+pub const NO_BRIDGE_NOTE: &str = "The Refab tray on your PC is not connected, so no USB ports could be listed. Make sure the tray is running on the PC, then scan again.";
+
+/// A printer a bridge sees, as the app shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct FoundPrinter {
+    /// The bridge that sees it (`dev_…`).
+    pub device_id: String,
+    /// Stable per physical printer on that bridge (`usb:COM3`).
+    pub discovery_key: String,
+    /// USB or network.
+    pub transport: TransportKind,
+    /// The driver that would handle it, if the bridge knows.
+    pub driver: Option<String>,
+    /// The name the port or printer reports.
+    pub name: Option<String>,
+    /// The model the printer reports.
+    pub model: Option<String>,
+    /// The COM port, or `host:port`.
+    pub address: Option<String>,
+    /// A printer on this install that already uses it.
+    pub added_printer_id: Option<String>,
+}
+
+/// The answer to a scan.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ScanResult {
+    /// What the bridges found.
+    pub found: Vec<FoundPrinter>,
+    /// Why something is missing, in plain words (no bridge, or a bridge
+    /// that did not finish in time).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Scan for printers as `who`: a person, or (for the `scan_for_printers`
+/// tool, M2) an agent whose grant holds `prepare`.
+pub async fn scan(app: &AppState, who: &Principal) -> Result<ScanResult, ServiceError> {
+    scan_within(app, who, SCAN_WAIT).await
+}
+
+/// [`scan`] with a chosen wait (tests).
+pub(crate) async fn scan_within(
+    app: &AppState,
+    who: &Principal,
+    wait: Duration,
+) -> Result<ScanResult, ServiceError> {
+    if !who.may(GrantScope::Prepare) {
+        let err = ServiceError::Forbidden {
+            code: "scope_missing",
+            message: "the agent grant lacks the prepare scope".into(),
+        };
+        activity::record_alone(
+            &app.db,
+            Entry::new(ActorRef::from(who), "printer.scan", Outcome::Refused).detail(err.detail()),
+        )
+        .await?;
+        return Err(err);
+    }
+
+    let hub = crate::jobs::runtime(app).map(|rt| rt.hub().clone());
+    // Subscribe before anything is sent: a bridge may answer at once.
+    let mut live = hub.as_ref().map(|h| h.subscribe());
+    let devices: Vec<DeviceId> = hub
+        .as_ref()
+        .map(|h| h.sessions().into_iter().map(|s| s.device_id).collect())
+        .unwrap_or_default();
+
+    let mut waiting: Vec<(DeviceId, mpsc::UnboundedReceiver<Delivery>)> = Vec::new();
+    let mut unfinished = 0usize;
+    if let Some(hub) = &hub {
+        for device in &devices {
+            match hub
+                .dispatch(device, None, CommandBody::DiscoveryScan(Empty {}), None)
+                .await
+            {
+                Ok(sent) => waiting.push((device.clone(), sent.deliveries)),
+                Err(e) => {
+                    tracing::info!(device_id = %device, error = %e, "discovery.scan not sent");
+                    unfinished += 1;
+                }
+            }
+        }
+    }
+
+    let mut reports = Reports::new(&devices);
+    if let Some(live) = live.as_mut() {
+        let deadline = tokio::time::Instant::now() + wait;
+        while !waiting.is_empty() {
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => break,
+                event = live.recv() => match event {
+                    Ok(event) => reports.take(event),
+                    Err(RecvError::Lagged(n)) => {
+                        tracing::warn!(missed = n, "the scan fell behind the hub's reports");
+                    }
+                    Err(RecvError::Closed) => break,
+                },
+                (i, delivery) = next_delivery(&mut waiting) => {
+                    if finished(delivery.as_ref()) {
+                        waiting.swap_remove(i);
+                    }
+                }
+            }
+        }
+        // A bridge's reports are fanned out before its result is handed
+        // over, so every report of a finished bridge is buffered by now.
+        drain(live, &mut reports);
+    }
+    unfinished += waiting.len();
+
+    let mut found = reports.into_found();
+    mark_added(app, &mut found).await?;
+    let note = if devices.is_empty() {
+        Some(NO_BRIDGE_NOTE.to_owned())
+    } else if unfinished > 0 {
+        Some(format!(
+            "{unfinished} of {} PC bridge(s) did not finish scanning within {} s; the list shows what was found so far. Scan again in a moment.",
+            devices.len(),
+            wait.as_secs().max(1),
+        ))
+    } else {
+        None
+    };
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(who), "printer.scan", Outcome::Ok).detail(json!({
+            "bridges": devices.len(),
+            "found": found.len(),
+            "unfinished": unfinished,
+        })),
+    )
+    .await?;
+    Ok(ScanResult { found, note })
+}
+
+/// The next delivery of any open scan command, with its index.
+async fn next_delivery(
+    waiting: &mut [(DeviceId, mpsc::UnboundedReceiver<Delivery>)],
+) -> (usize, Option<Delivery>) {
+    std::future::poll_fn(|cx| {
+        for (i, (_, rx)) in waiting.iter_mut().enumerate() {
+            if let Poll::Ready(d) = rx.poll_recv(cx) {
+                return Poll::Ready((i, d));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// Has the bridge finished the scan? Its result, an ack that says it did
+/// not run, `not_delivered`, or the hub forgot the command.
+fn finished(delivery: Option<&Delivery>) -> bool {
+    match delivery {
+        Some(Delivery::Ack { status, .. }) => !matches!(status, AckStatus::Accepted),
+        Some(Delivery::Result(_) | Delivery::NotDelivered) | None => true,
+    }
+}
+
+fn drain(live: &mut broadcast::Receiver<LiveEvent>, reports: &mut Reports) {
+    loop {
+        match live.try_recv() {
+            Ok(event) => reports.take(event),
+            Err(TryRecvError::Lagged(_)) => {}
+            Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+        }
+    }
+}
+
+/// `printer.discovered` reports of the bridges asked, one per bridge and
+/// discovery key (a later report replaces an earlier one).
+struct Reports {
+    asked: Vec<DeviceId>,
+    found: HashMap<(DeviceId, String), PrinterDiscovered>,
+}
+
+impl Reports {
+    fn new(asked: &[DeviceId]) -> Self {
+        Reports {
+            asked: asked.to_vec(),
+            found: HashMap::new(),
+        }
+    }
+
+    fn take(&mut self, event: LiveEvent) {
+        if let LiveEvent::Bridge {
+            device_id,
+            body: BridgeBody::PrinterDiscovered(d),
+            ..
+        } = event
+            && self.asked.contains(&device_id)
+        {
+            self.found.insert((device_id, d.discovery_key.clone()), d);
+        }
+    }
+
+    fn into_found(self) -> Vec<FoundPrinter> {
+        let mut out: Vec<FoundPrinter> = self
+            .found
+            .into_iter()
+            .map(|((device, _), d)| FoundPrinter {
+                device_id: device.to_string(),
+                discovery_key: d.discovery_key,
+                transport: d.transport,
+                driver: d.driver.map(|v| v.as_str().to_owned()),
+                name: d.name,
+                model: d.model,
+                address: d.address,
+                added_printer_id: None,
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            (&a.device_id, &a.address, &a.discovery_key).cmp(&(
+                &b.device_id,
+                &b.address,
+                &b.discovery_key,
+            ))
+        });
+        out
+    }
+}
+
+/// Is `printer` (as stored) the port `found` names on the same bridge?
+fn same_port(printer: &super::PrinterRecord, found: &FoundPrinter) -> bool {
+    if printer.device_id != found.device_id {
+        return false;
+    }
+    if printer.discovery_key.as_deref() == Some(found.discovery_key.as_str()) {
+        return true;
+    }
+    let usb_port = match (&printer.connection["kind"], &printer.connection["port"]) {
+        (Value::String(kind), Value::String(port)) if kind == "usb" => Some(port.as_str()),
+        _ => None,
+    };
+    found.transport == TransportKind::Usb
+        && usb_port
+            .zip(found.address.as_deref())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+async fn mark_added(app: &AppState, found: &mut [FoundPrinter]) -> Result<(), ServiceError> {
+    if found.is_empty() {
+        return Ok(());
+    }
+    let mut tx = app.db.read().await?;
+    let printers = super::list_printers(&mut tx).await?;
+    tx.rollback().await?;
+    for f in found.iter_mut() {
+        f.added_printer_id = printers
+            .iter()
+            .find(|p| same_port(p, f))
+            .map(|p| p.printer_id.clone());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! Scans, adding a found port and the Ender 3 profile, against the
+    //! Device Hub with fake bridges that speak `refab-protocol` over an
+    //! in-memory socket (the bridge's own crates are not a server
+    //! dependency, ADR-0018), through both listeners with real credentials.
+    //! Keys and credentials are made per test; nothing secret is committed.
+
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use axum::Router;
+    use axum::extract::connect_info::MockConnectInfo;
+    use axum::http::{Method, StatusCode};
+    use ed25519_dalek::{Signer, SigningKey};
+    use futures_util::{SinkExt, StreamExt};
+    use refab_config::GrantScope;
+    use refab_protocol::events::{Hello, PrinterDiscovered, StateSnapshot, TransportKind};
+    use refab_protocol::pairing::{Challenge, DevicePublicKey, device_auth_message};
+    use refab_protocol::{
+        Ack, AckStatus, BridgeBody, BridgeMessage, Command, CommandResult, DeviceId, DriverName,
+        HubMessage, MessageId, Outcome, PrinterId,
+    };
+    use serde_json::{Value, json};
+    use tokio::io::DuplexStream;
+    use tokio_tungstenite::WebSocketStream;
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    use crate::hub::{Hub, Timing};
+    use crate::listen::Side;
+    use crate::listen::testing::{LAN_PEER, LOOPBACK_PEER, World, call};
+    use crate::principal::{AgentKind, AgentPrincipal, Person, PersonVia, Principal};
+
+    /// The Ender 3 profile, as the app sends it (printers-api spec,
+    /// "Machine profiles").
+    fn ender3_profile() -> Value {
+        json!({
+            "machine.build_volume_mm": {"x": 220, "y": 220, "z": 250},
+            "machine.nozzle_diameter_mm": 0.4,
+            "machine.max_nozzle_c": 260,
+            "machine.max_bed_c": 110,
+            "identity.make": "Creality",
+            "identity.model": "Ender 3",
+        })
+    }
+
+    fn usb(port: &str, product: Option<&str>) -> PrinterDiscovered {
+        PrinterDiscovered {
+            discovery_key: format!("usb:{port}"),
+            transport: TransportKind::Usb,
+            driver: DriverName::parse("marlin_usb").ok(),
+            name: product.map(str::to_owned),
+            model: None,
+            address: Some(port.to_owned()),
+        }
+    }
+
+    struct S {
+        w: World,
+        hub: Arc<Hub>,
+        /// The tray, on 127.0.0.1.
+        loopback: Router,
+        /// Phones, on the local network.
+        lan: Router,
+        /// A paired phone's credential.
+        phone: String,
+    }
+
+    impl S {
+        async fn new() -> S {
+            let mut w = World::new().await;
+            let hub = Hub::with_timing(
+                w.app.install.clone(),
+                w.app.db.clone(),
+                w.app.clock.clone(),
+                w.secrets.as_ref(),
+                Timing::default(),
+            )
+            .await
+            .unwrap();
+            w.app.relay = hub.clone();
+            let rt = crate::jobs::Runtime::start(&w.app, hub.clone())
+                .await
+                .unwrap();
+            w.app.jobs.set(rt).unwrap();
+            let router = |side, peer: &str| {
+                crate::listen::app(side, &w.app, None, w.creds.clone(), w.pairing.clone())
+                    .layer(MockConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+            };
+            let loopback = router(Side::Loopback, LOOPBACK_PEER);
+            let lan = router(Side::Lan, LAN_PEER);
+            let (_, phone) = w.pair_phone("Pixel").await;
+            S {
+                hub,
+                loopback,
+                lan,
+                phone,
+                w,
+            }
+        }
+
+        fn tray(&self) -> Principal {
+            Principal::Person(Person::new(
+                PersonVia::Tray,
+                self.w.app.install.person_id.clone(),
+            ))
+        }
+
+        fn agent(scopes: Vec<GrantScope>) -> Principal {
+            Principal::Agent(AgentPrincipal::new(
+                crate::ids::agent(),
+                AgentKind::Mcp,
+                scopes,
+                None,
+            ))
+        }
+
+        /// A request from the paired phone.
+        async fn phone(
+            &self,
+            method: Method,
+            path: &str,
+            body: Option<Value>,
+        ) -> (StatusCode, Value) {
+            call(&self.lan, method, path, Some(&self.phone), body).await
+        }
+
+        /// `POST /v1/printers/scan` from the phone, in the background, so
+        /// the test can play the bridges meanwhile.
+        fn scan_from_phone(&self) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+            let lan = self.lan.clone();
+            let phone = self.phone.clone();
+            tokio::spawn(async move {
+                call(
+                    &lan,
+                    Method::POST,
+                    "/v1/printers/scan",
+                    Some(&phone),
+                    Some(json!({})),
+                )
+                .await
+            })
+        }
+
+        fn hub_router(&self) -> Router {
+            crate::hub::routes(self.hub.clone()).layer(MockConnectInfo(
+                LOOPBACK_PEER.parse::<SocketAddr>().unwrap(),
+            ))
+        }
+
+        async fn hub_post(&self, path: &str, body: Value) -> Value {
+            let (status, body) =
+                call(&self.hub_router(), Method::POST, path, None, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body
+        }
+
+        /// Pair a fake bridge and connect it: hello, an empty snapshot.
+        async fn bridge(&self, name: &str) -> Bridge {
+            let code = crate::hub::BridgePairingCodes::issue(self.hub.as_ref()).unwrap();
+            let mut seed = [0u8; 32];
+            getrandom::fill(&mut seed).unwrap();
+            let key = SigningKey::from_bytes(&seed);
+            let public_key = DevicePublicKey::from_bytes(key.verifying_key().to_bytes());
+            let body = self
+                .hub_post(
+                    "/devices/pair",
+                    json!({
+                        "code": code.code.expose(),
+                        "public_key": public_key.to_string(),
+                        "name": name,
+                    }),
+                )
+                .await;
+            let device_id = DeviceId::parse(body["device_id"].as_str().unwrap()).unwrap();
+            let body = self
+                .hub_post("/devices/challenge", json!({"device_id": device_id}))
+                .await;
+            let challenge = Challenge::parse(body["challenge"].as_str().unwrap()).unwrap();
+            let sig = key.sign(&device_auth_message(&device_id, &challenge));
+            let sig: String = sig.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+            let body = self
+                .hub_post(
+                    "/devices/session",
+                    json!({"device_id": device_id, "challenge": challenge, "signature": sig}),
+                )
+                .await;
+            let grant = self
+                .hub
+                .accept_session_token(body["session_token"].as_str().unwrap())
+                .await
+                .unwrap();
+            let (server_io, client_io) = tokio::io::duplex(1 << 16);
+            let server = WebSocketStream::from_raw_socket(server_io, Role::Server, None).await;
+            tokio::spawn(self.hub.clone().run_session(grant, server));
+            let ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+            let mut bridge = Bridge {
+                ws,
+                device_id,
+                clock: self.w.app.clock.clone(),
+            };
+            bridge
+                .send(BridgeBody::Hello(Hello {
+                    bridge_version: "0.0.0".into(),
+                    os: "test".into(),
+                    capabilities: vec!["usb".into()],
+                }))
+                .await;
+            bridge
+                .send(BridgeBody::StateSnapshot(StateSnapshot {
+                    printers: vec![],
+                }))
+                .await;
+            for _ in 0..300 {
+                if self.hub.is_online(&bridge.device_id) {
+                    return bridge;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the bridge never came online");
+        }
+
+        /// A USB printer on `port`, stored as `POST /v1/printers` stores
+        /// one: the printer row and an empty printer settings layer.
+        async fn add(&self, bridge: &Bridge, port: &str, key: Option<&str>) -> PrinterId {
+            let printer = crate::ids::printer();
+            let connection = json!({"kind": "usb", "port": port, "baud": 115200});
+            let mut tx = self.w.app.db.write().await.unwrap();
+            sqlx::query(
+                "INSERT INTO printers (printer_id, device_id, name, driver, connection, discovery_key, created_at)
+                 VALUES (?, ?, 'Ender 3', 'marlin_usb', ?, ?, unixepoch())",
+            )
+            .bind(printer.as_str())
+            .bind(bridge.device_id.as_str())
+            .bind(connection.to_string())
+            .bind(key)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+                 VALUES ('printer', ?, '{}', 0, unixepoch())",
+            )
+            .bind(printer.as_str())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            printer
+        }
+
+        /// Mark a printer removed, as `DELETE /v1/printers/{id}` does.
+        async fn remove(&self, printer: &PrinterId) {
+            sqlx::query("UPDATE printers SET removed_at = unixepoch() WHERE printer_id = ?")
+                .bind(printer.as_str())
+                .execute(self.w.app.db.pool())
+                .await
+                .unwrap();
+        }
+
+        /// Activity entries with this action: (who: `tray`, `phone` or
+        /// `agent`; result; detail).
+        async fn activity(&self, action: &str) -> Vec<(String, String, Value)> {
+            let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT CASE WHEN actor_id LIKE 'phone:%' THEN 'phone'
+                             WHEN actor_kind = 'person' THEN actor_id ELSE actor_kind END,
+                        result, detail
+                 FROM activity WHERE action = ? ORDER BY seq",
+            )
+            .bind(action)
+            .fetch_all(self.w.app.db.pool())
+            .await
+            .unwrap();
+            rows.into_iter()
+                .map(|(k, r, d)| {
+                    let d = d.and_then(|d| serde_json::from_str(&d).ok());
+                    (k, r, d.unwrap_or(Value::Null))
+                })
+                .collect()
+        }
+    }
+
+    /// The bridge's end of a session.
+    struct Bridge {
+        ws: WebSocketStream<DuplexStream>,
+        device_id: DeviceId,
+        clock: Arc<dyn crate::clock::Clock>,
+    }
+
+    impl Bridge {
+        async fn send(&mut self, body: BridgeBody) {
+            let id = MessageId::parse(&crate::ids::new_id("evt")).unwrap();
+            let message = BridgeMessage::new(id, self.clock.now(), None, body).unwrap();
+            self.ws
+                .send(Message::text(serde_json::to_string(&message).unwrap()))
+                .await
+                .unwrap();
+        }
+
+        /// The next command of `kind`, acking `config.sync` and passing
+        /// over anything else on the way.
+        async fn command_of(&mut self, kind: &str) -> Command {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let frame = tokio::time::timeout_at(deadline, self.ws.next())
+                    .await
+                    .unwrap_or_else(|_| panic!("no {kind} command"))
+                    .unwrap()
+                    .unwrap();
+                let Message::Text(text) = frame else { continue };
+                let Ok(HubMessage::Command(c)) = serde_json::from_str::<HubMessage>(text.as_str())
+                else {
+                    continue;
+                };
+                if c.body().type_name() == "config.sync" {
+                    self.ack(&c, AckStatus::Accepted).await;
+                }
+                if c.body().type_name() == kind {
+                    return *c;
+                }
+            }
+        }
+
+        async fn ack(&mut self, c: &Command, status: AckStatus) {
+            self.send(BridgeBody::Ack(Ack {
+                command_id: c.id().clone(),
+                status,
+                detail: None,
+            }))
+            .await;
+        }
+
+        /// Answer the next `discovery.scan` as the bridge core does: one
+        /// `printer.discovered` per port, its `result`, then its ack.
+        async fn answer_scan(&mut self, ports: &[PrinterDiscovered]) -> Command {
+            let scan = self.command_of("discovery.scan").await;
+            for p in ports {
+                self.send(BridgeBody::PrinterDiscovered(p.clone())).await;
+            }
+            self.send(BridgeBody::Result(CommandResult {
+                command_id: scan.id().clone(),
+                outcome: Outcome::Ok,
+            }))
+            .await;
+            self.ack(&scan, AckStatus::Accepted).await;
+            scan
+        }
+    }
+
+    #[tokio::test]
+    async fn scan_returns_usb_ports_from_every_bridge() {
+        let s = S::new().await;
+        let mut workshop = s.bridge("Workshop PC").await;
+        let mut garage = s.bridge("Garage PC").await;
+
+        let started = Instant::now();
+        let pending = s.scan_from_phone();
+        let a = workshop
+            .answer_scan(&[usb("COM3", Some("USB-SERIAL CH340")), usb("COM7", None)])
+            .await;
+        let b = garage.answer_scan(&[usb("COM4", None)]).await;
+        let (status, res) = pending.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{res}");
+        // Every bridge finished: no waiting out the 3 s.
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        // Each bridge got one device-scoped scan with an ID and an expiry.
+        for c in [&a, &b] {
+            assert!(c.printer_id().is_none());
+            assert!(c.expires_at() > c.ts());
+        }
+        assert_ne!(a.id(), b.id());
+
+        assert!(res.get("note").is_none(), "{res}");
+        let found = res["found"].as_array().unwrap();
+        assert_eq!(found.len(), 3, "{res}");
+        let entry = |port: &str| {
+            found
+                .iter()
+                .find(|f| f["address"] == port)
+                .unwrap_or_else(|| panic!("no {port} in {res}"))
+        };
+        assert_eq!(
+            entry("COM3"),
+            &json!({
+                "device_id": workshop.device_id,
+                "discovery_key": "usb:COM3",
+                "transport": "usb",
+                "driver": "marlin_usb",
+                "name": "USB-SERIAL CH340",
+                "model": null,
+                "address": "COM3",
+                "added_printer_id": null,
+            })
+        );
+        assert_eq!(entry("COM7")["device_id"], json!(workshop.device_id));
+        assert_eq!(entry("COM4")["device_id"], json!(garage.device_id));
+
+        // The scan is in the activity log, as the person.
+        let log = s.activity("printer.scan").await;
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, "phone");
+        assert_eq!(log[0].1, "ok");
+        assert_eq!(log[0].2, json!({"bridges": 2, "found": 3, "unfinished": 0}));
+    }
+
+    #[tokio::test]
+    async fn scan_times_out_with_what_it_has() {
+        let s = S::new().await;
+        let mut quick = s.bridge("Workshop PC").await;
+        let mut slow = s.bridge("Garage PC").await;
+
+        let app = s.w.app.clone();
+        let tray = s.tray();
+        let started = Instant::now();
+        let pending = tokio::spawn(async move {
+            super::scan_within(&app, &tray, Duration::from_millis(500)).await
+        });
+        quick.answer_scan(&[usb("COM3", None)]).await;
+        // The slow bridge reports one port and never finishes.
+        slow.command_of("discovery.scan").await;
+        slow.send(BridgeBody::PrinterDiscovered(usb("COM5", None)))
+            .await;
+        let res = pending.await.unwrap().unwrap();
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(500), "{took:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+
+        let ports: Vec<_> = res
+            .found
+            .iter()
+            .map(|f| f.address.clone().unwrap())
+            .collect();
+        assert_eq!(ports.len(), 2, "{res:?}");
+        assert!(ports.contains(&"COM3".to_owned()));
+        assert!(ports.contains(&"COM5".to_owned()));
+        let note = res.note.unwrap();
+        assert!(
+            note.starts_with("1 of 2 PC bridge(s) did not finish"),
+            "{note}"
+        );
+        let log = s.activity("printer.scan").await;
+        assert_eq!(log[0].2["unfinished"], 1);
+    }
+
+    #[tokio::test]
+    async fn scan_times_out_with_what_it_has_no_bridge_online() {
+        let s = S::new().await;
+        let started = Instant::now();
+        let (status, res) = s.phone(Method::POST, "/v1/printers/scan", None).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "nothing to wait for"
+        );
+        assert_eq!(res["found"], json!([]));
+        assert_eq!(res["note"], super::NO_BRIDGE_NOTE);
+
+        // Without the Device Hub at all, the same plain answer.
+        let mut app = s.w.app.clone();
+        app.jobs = Default::default();
+        let res = super::scan(&app, &s.tray()).await.unwrap();
+        assert!(res.found.is_empty());
+        assert_eq!(res.note.as_deref(), Some(super::NO_BRIDGE_NOTE));
+    }
+
+    #[tokio::test]
+    async fn scan_marks_ports_already_added() {
+        let s = S::new().await;
+        let mut workshop = s.bridge("Workshop PC").await;
+        let mut garage = s.bridge("Garage PC").await;
+        // Added from an earlier scan, by its discovery key.
+        let by_key = s.add(&workshop, "COM3", Some("usb:COM3")).await;
+        // Typed by hand: no key, the port in another case.
+        let by_port = s.add(&workshop, "com5", None).await;
+        // Removed printers do not count.
+        let removed = s.add(&workshop, "COM6", Some("usb:COM6")).await;
+        s.remove(&removed).await;
+
+        let pending = s.scan_from_phone();
+        workshop
+            .answer_scan(&[
+                usb("COM3", None),
+                usb("COM4", None),
+                usb("COM5", None),
+                usb("COM6", None),
+            ])
+            .await;
+        // The same port name on another bridge is another printer.
+        garage.answer_scan(&[usb("COM3", None)]).await;
+        let (status, res) = pending.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{res}");
+
+        let added = |device: &DeviceId, port: &str| {
+            res["found"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["device_id"] == json!(device) && f["address"] == port)
+                .unwrap_or_else(|| panic!("no {port} in {res}"))["added_printer_id"]
+                .clone()
+        };
+        assert_eq!(added(&workshop.device_id, "COM3"), json!(by_key));
+        assert_eq!(added(&workshop.device_id, "COM4"), Value::Null);
+        assert_eq!(added(&workshop.device_id, "COM5"), json!(by_port));
+        assert_eq!(added(&workshop.device_id, "COM6"), Value::Null);
+        assert_eq!(added(&garage.device_id, "COM3"), Value::Null);
+    }
+
+    #[tokio::test]
+    async fn scan_person_only_or_prepare_scope() {
+        let s = S::new().await;
+
+        // A person: the tray on 127.0.0.1, and a paired phone.
+        let (status, res) = call(
+            &s.loopback,
+            Method::POST,
+            "/v1/printers/scan",
+            Some(s.w.tray()),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let (status, res) = s.phone(Method::POST, "/v1/printers/scan", None).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+
+        // An agent does not get the route in M1, whatever its scopes.
+        let (_, token) =
+            s.w.grant(json!(["view", "design", "prepare", "print", "control"]))
+                .await;
+        let (status, res) = call(
+            &s.loopback,
+            Method::POST,
+            "/v1/printers/scan",
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+        assert_eq!(res["error"]["code"], "human_only");
+
+        // Without a credential, nothing.
+        let (status, _) = call(&s.lan, Method::POST, "/v1/printers/scan", None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        // The service (the M2 tool's path) takes a grant only with `prepare`.
+        let err = super::scan(&s.w.app, &S::agent(vec![GrantScope::View]))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "scope_missing");
+        let with_prepare = S::agent(vec![GrantScope::View, GrantScope::Prepare]);
+        let ok = super::scan(&s.w.app, &with_prepare).await.unwrap();
+        assert!(ok.found.is_empty());
+
+        let log = s.activity("printer.scan").await;
+        let results: Vec<_> = log
+            .iter()
+            .map(|(k, r, _)| (k.as_str(), r.as_str()))
+            .collect();
+        assert_eq!(
+            results,
+            [
+                ("tray", "ok"),
+                ("phone", "ok"),
+                ("agent", "refused"),
+                ("agent", "ok")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn added_printer_starts_always_ask() {
+        let s = S::new().await;
+        let mut bridge = s.bridge("Workshop PC").await;
+
+        let pending = s.scan_from_phone();
+        bridge.answer_scan(&[usb("COM3", None)]).await;
+        let (_, res) = pending.await.unwrap();
+        let found = &res["found"][0];
+
+        // Stored as adding the chosen port stores it (the route itself,
+        // through the real hub, is tested with the fleet fix).
+        let device = DeviceId::parse(found["device_id"].as_str().unwrap()).unwrap();
+        assert_eq!(device, bridge.device_id);
+        let printer = s
+            .add(
+                &bridge,
+                found["address"].as_str().unwrap(),
+                found["discovery_key"].as_str(),
+            )
+            .await;
+
+        let (status, doc) = s
+            .phone(
+                Method::GET,
+                &format!("/v1/settings/printer/{printer}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{doc}");
+        assert_eq!(doc["version"], 0);
+        assert_eq!(doc["layer"], json!({}));
+        assert_eq!(doc["resolved"]["approval_mode"], "always_ask");
+        assert_eq!(
+            doc["resolved"]["auto_approve"]["bed_clear_ack"],
+            Value::Null
+        );
+        assert_eq!(doc["local"], json!({"allow_auto_approve": false}));
+
+        // Now it shows as added.
+        let pending = s.scan_from_phone();
+        bridge.answer_scan(&[usb("COM3", None)]).await;
+        let (_, res) = pending.await.unwrap();
+        assert_eq!(res["found"][0]["added_printer_id"], json!(printer));
+    }
+
+    #[tokio::test]
+    async fn ender3_profile_sets_machine_facts() {
+        let s = S::new().await;
+        let bridge = s.bridge("Workshop PC").await;
+        let printer = s.add(&bridge, "COM3", Some("usb:COM3")).await;
+
+        let facts = async || {
+            let mut tx = s.w.app.db.read().await.unwrap();
+            let ctx = crate::jobs::facts::printer_ctx(&mut tx, &printer)
+                .await
+                .unwrap()
+                .unwrap();
+            tx.rollback().await.unwrap();
+            ctx.settings
+        };
+        // Before the profile the caps are unknown: heating is refused.
+        let before = facts().await;
+        assert_eq!(before.nozzle_cap_c(), None);
+        assert_eq!(before.bed_cap_c(), None);
+
+        // The app applies it as one ordinary change by the person.
+        let (status, res) = s
+            .phone(
+                Method::PATCH,
+                &format!("/v1/settings/printer/{printer}"),
+                Some(json!({"set": ender3_profile()})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert_eq!(res["version"], 1);
+        let resolved = &res["settings"]["resolved"];
+        assert_eq!(resolved["machine"]["max_nozzle_c"], 260);
+        assert_eq!(resolved["machine"]["max_bed_c"], 110);
+        assert_eq!(resolved["machine"]["nozzle_diameter_mm"], 0.4);
+        assert_eq!(resolved["machine"]["build_volume_mm"]["x"], 220.0);
+        assert_eq!(resolved["machine"]["build_volume_mm"]["z"], 250.0);
+        assert_eq!(resolved["identity"]["make"], "Creality");
+        assert_eq!(resolved["identity"]["model"], "Ender 3");
+        // The person's own caps stay "the printer's max"; nothing else moved.
+        assert_eq!(resolved["safety"]["max_nozzle_c"], Value::Null);
+        assert_eq!(resolved["approval_mode"], "always_ask");
+        assert_eq!(res["settings"]["violations"], json!([]));
+
+        // The facts the policy checks are now known.
+        let after = facts().await;
+        assert_eq!(after.nozzle_cap_c(), Some(260));
+        assert_eq!(after.bed_cap_c(), Some(110));
+        assert_eq!(after.machine.nozzle_diameter_mm, Some(0.4));
+
+        // Recorded as the phone's change.
+        let (_, versions) = s
+            .phone(
+                Method::GET,
+                &format!("/v1/settings/printer/{printer}/versions"),
+                None,
+            )
+            .await;
+        let v = &versions["versions"][0];
+        assert_eq!(v["actor_kind"], "person");
+        assert!(v["actor_id"].as_str().unwrap().starts_with("phone:"), "{v}");
+    }
+}

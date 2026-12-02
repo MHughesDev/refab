@@ -7,6 +7,7 @@
 //! the server never writes it to the database, the activity log, the secret
 //! store or a log line.
 
+pub mod discovery;
 pub mod relay;
 
 use refab_protocol::commands::{Connection, Empty, PrinterAdd};
