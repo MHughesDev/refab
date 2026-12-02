@@ -95,7 +95,7 @@ v0 keys and types: `safety.max_nozzle_c`, `safety.max_bed_c` (°C, nozzle 0–50
 | auto_approve.max_nozzle_c / max_bed_c (never above the temperature caps) | — |
 | auto_approve.max_duration | — |
 | auto_approve.allowed_hours (e.g. overnight yes/no) | — |
-| auto_approve.bed_clear_ack {user, at} (required to turn it on; cleared when it is turned off) | — |
+| auto_approve.bed_clear_ack {user, printer, at} (required to turn it on; cleared when it is turned off) | — |
 
 v0 types: `auto_approve.allowed_agents` agent grant IDs (`agt_…`); `auto_approve.materials` material names, empty = no material is auto-approved. `auto_approve.max_nozzle_c` / `max_bed_c` `null` = up to the effective temperature cap; a value above the effective cap is refused, and so is a cap change that would leave an existing limit above it. `auto_approve.max_duration_s` `null` = up to `safety.max_job_duration_s`, never above it. `auto_approve.allowed_hours` `null` = any time, or `{start, end}` in local `HH:MM`. `auto_approve.bed_clear_ack` is `{user, printer, at}`: written by a person in the same change that turns `approval_mode` to `auto_approve`, with that person's ID (the tray, or the paired phone), this printer and the time of the change; turning the mode off (by a person or the kill switch) clears it. If no effective temperature cap is known, nothing is auto-approved.
 
