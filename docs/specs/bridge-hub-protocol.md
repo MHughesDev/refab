@@ -108,7 +108,7 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `result` | E | `command_id` · `status` `ok` \| `error` · with `error`: `code` string, `message` string |
 | `log` | E | `level` `debug` \| `info` \| `warn` \| `error` · `message` string · `target`? string |
 
-**Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
+**Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep), or `panel` (paused on the printer itself, from its screen or button; treated like a fault because someone may be working at the printer). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
 
 ### Cloud → bridge
 | Type | Scope | Payload |

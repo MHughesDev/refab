@@ -25,7 +25,7 @@ draft
   → delivering           (job.prepare: bridge downloads/uploads the file and checks its hash)
   → awaiting_bed_clear   (only if the printer requires bed-clear: the user confirms in the app; never by a rule)
   → starting             (approval token minted (ADR-0015); job.start sent; waiting for ack)
-  → printing ⇄ paused     (pause_reason: user | agent | fault{runout, thermal, error, failed_print, interrupted})
+  → printing ⇄ paused     (pause_reason: user | agent | fault{runout, thermal, error, failed_print, interrupted, panel})
   → completed | failed | cancelled | not_delivered
   → feedback             (optional: user reports fit; lessons saved to printer calibration)
 ```
