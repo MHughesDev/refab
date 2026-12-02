@@ -31,23 +31,42 @@ An agent tool that asks to change any of these gets a refusal that points to the
 ## Phone pairing and agent credentials
 The server answers only these callers: the tray, a paired phone, an agent with a grant token, and the bridge, which pairs as a device (`bridge-hub-protocol.md`). Being on the same network, or on the same PC, grants nothing by itself. The tray's own credential is made fresh by the server at each start: at least 32 random bytes, handed only to the tray that started it, over the supervision channel (the child process's pipes, `supervision-channel.md`), and never written to disk. The server keeps only its hash, in memory; a restart of the server makes a new one and the old one stops working. This is as strong as a credential created at install and held with DPAPI, and simpler: only the parent process can read the pipe, there is nothing on disk to steal or to protect, and it never outlives the server.
 
+**Two listeners.** The server listens on two sockets (`architecture.md`, "Local only"):
+- **Loopback** (`127.0.0.1`, plain HTTP): the bridge, the tray and agents on the PC. The tray's credential and agent grant tokens are accepted only here, and only from a loopback peer.
+- **Local network** (one private-network address, HTTPS with the server's own certificate): phones. Only a phone's device credential is accepted here, and the pairing request is the only one served without it. It serves `/healthz` and the `/v1/…` API only: the hub's endpoints (`/devices/…`, `/hub`), the MCP endpoint and the bridge's file downloads (`/v1/bridge-files/…`) are never served on it (`404`). It is off until the tray turns it on, which the tray does when a person first asks to pair a phone (the setting `REFAB_LAN_ADDR`, `supervision-channel.md`). It never binds `0.0.0.0`, `::`, a loopback, link-local, shared (100.64/10) or public address: only IPv4 10/8, 172.16/12, 192.168/16 or IPv6 fc00::/7.
+
+The server's certificate is self-signed, made at its first start (ECDSA P-256), and its private key is held with DPAPI. The phone does not check names or a chain: it checks only the fingerprint, the SHA-256 of the DER certificate, so the certificate stays valid when the PC's address changes.
+
 **Pairing a phone.**
 - A person at the PC asks the tray to pair a phone. The tray shows a QR code holding:
   - the PC's private local-network address and the server's port;
   - a one-time pairing code;
   - the SHA-256 fingerprint of the server's own TLS certificate.
-- The code is valid for 10 minutes and works once. A used, expired or unknown code gets the same refusal. Showing a new QR code cancels any unused code. Attempts are rate-limited.
-- The phone connects over HTTPS to that address and accepts the server only if its certificate matches the fingerprint. It pins that fingerprint and never trusts another certificate for this server.
-- The phone sends the code and receives its **device credential**. The phone keeps it in its secure storage. The server keeps only a hash of it, held with DPAPI.
-- The tray lists every paired phone (name, when it was paired, last seen). A person at the PC can remove any of them there. Removal invalidates the credential at once and closes that phone's connections.
+- **QR payload, exactly:** `refab://pair?v=1&a=<host:port>&c=<code>&f=<fingerprint>`, with the parameters in this order and nothing else.
+  - `v`: the payload version, `1`. A phone refuses a version it does not know.
+  - `a`: the local-network listener's address, `192.168.1.20:47101`; an IPv6 address in brackets, `[fd12::1]:47101`.
+  - `c`: the code, 32 lower-case hex characters (16 random bytes).
+  - `f`: the certificate fingerprint, 64 lower-case hex characters.
 
-**An unpaired client gets nothing.** On the local-network listener, every request except the pairing request is refused (`401`) without data: no printer list, no status, no camera, no settings. The same holds on 127.0.0.1: a request without a valid credential gets nothing, except the bridge's pairing requests, which need a pairing code from the tray.
+  The tray gets it from the server, `POST /v1/pairing/qr` (tray only) → `{payload, expires_at}`; without a local-network listener the answer is `409 lan_off`.
+- The code is valid for 10 minutes and works once. A used, expired or unknown code gets the same refusal. Showing a new QR code cancels any unused code. Attempts are rate-limited: at most 10 a minute from one address and 30 a minute in all; more get `429 rate_limited`, whatever the code.
+- The phone connects over HTTPS to that address and accepts the server only if its certificate matches the fingerprint. It pins that fingerprint and never trusts another certificate for this server.
+- The phone sends the code and receives its **device credential**: `POST /v1/pairing/claim` `{code, name}` (`name`: 1–64 characters, how the tray lists the phone) → `201 {phone_id, credential}`. A used, expired or unknown code gets `403 invalid_code`. The credential holds 32 random bytes (`rfp.<phone_id>.<64 hex>`); the phone sends it as `Authorization: Bearer` on every request. The phone keeps it in its secure storage. The server keeps only a hash of it (SHA-256, compared in constant time), held with DPAPI, and never shows it again.
+- Each paired phone gets a person ID (`usr_…`) at pairing.
+- The tray lists every paired phone (name, when it was paired, last seen): `GET /v1/phones`. A person at the PC can rename one (`PATCH /v1/phones/{phone_id}` `{name}`) or remove any of them there (`DELETE /v1/phones/{phone_id}`). Removal invalidates the credential at once and closes that phone's connections. These three are tray only, like the QR code: a phone gets `403 tray_only` and an agent `403 human_only`.
+
+**An unpaired client gets nothing.** On the local-network listener, every request except the pairing request is refused (`401`) without data: no printer list, no status, no camera, no settings, not even `/healthz`. The same holds on 127.0.0.1: a request without a valid credential gets nothing, except the bridge's pairing requests, which need a pairing code from the tray. A credential presented on the wrong listener (a phone's on 127.0.0.1, the tray's or an agent's on the local network) is refused like an unknown one.
 
 **Agent credentials.**
 - Each outside agent on the PC connects with an **agent grant** that a person creates in the tray: a name, scopes, a printer allow-list (`configuration.md`, "Agent grants").
 - Creating a grant makes a **grant token**. The tray shows it once, to copy into the agent's settings. The server stores only its hash; the token is never shown again. A lost token is revoked in the tray and replaced by a new grant token.
+  - `POST /v1/grants` `{name, scopes, printers?}` → `201 {grant, token}`: the only time the token is shown.
+  - `POST /v1/grants/{agent_id}/token` → `200 {token}`: a new token for the grant; the old one is refused at once.
+  - `PATCH /v1/grants/{agent_id}` `{"revoked": true}` revokes the grant and deletes its token's hash; other fields are edited the same way.
+  - All three are tray only: a phone gets `403 tray_only` and an agent `403 human_only`.
+  - The token holds 32 random bytes (`rfa.<agent_id>.<64 hex>`). Its hash (SHA-256, compared in constant time) is held with DPAPI.
 - The agent uses the token over stdio (the MCP server is started with it) or as a bearer token over HTTP on 127.0.0.1. The MCP server is never served on the local-network listener.
-- The Assistant acts under its own grant, created at install and managed in the tray like any other.
+- The Assistant acts under its own grant, created at install and managed in the tray like any other. It runs inside the server, so its grant has no token (`409 assistant_has_no_token`).
 
 ## Approval modes
 Set per printer, by a person only (ADR-0023):
