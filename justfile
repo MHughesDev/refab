@@ -74,3 +74,18 @@ licenses-npm:
 licenses-py:
     uv sync --locked --all-packages
     python3 .github/license-allowlists/check_licenses.py python -- uvx --from pip-licenses==5.5.5 pip-licenses --python .venv/bin/python --format=json --from=all
+
+# Rebuild the architecture page (docs/architecture/page/RefabArchitecture.html)
+page:
+    cd docs/architecture/page && python3 build.py
+
+# Build the architecture page and check the committed page equals the build
+page-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    cd docs/architecture/page
+    python3 build.py "$out"
+    cmp "$out" RefabArchitecture.html
+    echo "page-check ok: RefabArchitecture.html equals the build"
