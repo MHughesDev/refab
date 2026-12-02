@@ -1,6 +1,6 @@
 # M1-08 · Device Hub
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md)
 
 ## Goal
 The server end of the bridge protocol, on 127.0.0.1 (ADR-0028): pairing codes (handed to the bridge by the tray, no typing) and device binding, challenge auth, one session per bridge, presence, the dispatcher (stamp, send once, ack, not delivered), event ingest with dedupe, heartbeat with server_time, and snapshot reconciliation into the shadow state.

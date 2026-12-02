@@ -224,7 +224,7 @@
    "id": "M1-08",
    "title": "Device Hub",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-08-device-hub.md",
    "depends": [
     "M1-07"
