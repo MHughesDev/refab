@@ -8,6 +8,38 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`.
 4. Revoking the device in the app closes the session and invalidates the credential.
 
+### Requests
+Every request is made by the bridge (outbound only), to the API base URL `https://<api>`, with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address (tests and local development).
+
+| Step | Request | Answer (`200`) |
+|---|---|---|
+| Pair | `POST /devices/pair` `{code, public_key, name?}` | `{device_id, token_keys}` |
+| Challenge | `POST /devices/challenge` `{device_id}` | `{challenge}` |
+| Session | `POST /devices/session` `{device_id, challenge, signature}` | `{session_token}` |
+| Connect | `GET /hub`, WebSocket upgrade with header `Authorization: Bearer <session_token>` | `101`, then the messages below |
+
+| Field | Type | Rule |
+|---|---|---|
+| `code` | secret string | The pairing code: 8 Crockford base-32 characters (`0`–`9`, `A`–`Z` without `I`, `L`, `O`, `U`), upper case. Valid 10 minutes, single use. The bridge upper-cases what the user typed and drops spaces and hyphens before sending. Redacted in every log. |
+| `public_key` | string | The device's Ed25519 public key, 64 lower-case hex characters. |
+| `name` | string, optional | The PC's name as shown in the app, 1–64 characters. |
+| `device_id` | entity ID `dev_…` | The paired device. |
+| `token_keys` | key set | The approval-token key set ("Approval token", "Key set"). The bridge pins it with its device key and device ID. It refuses an empty set, a duplicate `kid` or an invalid key, and then stores nothing. |
+| `challenge` | string | 32 random bytes as 64 lower-case hex characters. Single use, valid 60 s, bound to the `device_id` that asked for it. |
+| `signature` | string | Ed25519 signature, 128 lower-case hex characters, over `str("refab.device_auth.v0") ‖ str(device_id) ‖ str(challenge)` (`str` as in "Canonical encoding"). The hub verifies it strictly against the paired public key. |
+| `session_token` | secret string | Single use, valid 60 s, good for one WebSocket upgrade. The hub binds that connection to the device's `account_id` and `device_id`. Redacted in every log. |
+
+A refused request is answered `4xx` with `{error, message?}`. An upgrade with a missing, used or expired session token is refused `401`. `error` is one of:
+
+| `error` | When | The bridge |
+|---|---|---|
+| `malformed` | The body did not parse | Pairing fails; a connect is retried with backoff |
+| `invalid_code` | The pairing code is unknown, expired or used (not told apart) | Asks the user for a new code |
+| `rate_limited` | Too many attempts | Pairing fails; a connect is retried with backoff |
+| `revoked` | The device is unknown or was revoked | Stops reconnecting and asks the user to pair again |
+| `challenge_invalid` | The challenge is unknown, expired, used or for another device | Retries with backoff and a new challenge |
+| `bad_signature` | The signature does not verify | Retries with backoff and a new challenge |
+
 ## Envelope
 ```json
 {
