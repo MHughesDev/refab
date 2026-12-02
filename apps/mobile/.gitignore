@@ -1,0 +1,11 @@
+# Declarations emitted from src/a2ui for the type check (scripts/a2ui-types.mjs)
+.types/
+
+# Expo prebuild output: generated from app.json and the config plugins
+/android/
+/ios/
+.expo/
+dist/
+modules/*/jvm-test/build/
+modules/*/jvm-test/.gradle/
+modules/*/jvm-test/.kotlin/

@@ -1,0 +1,8 @@
+{
+  "//": "The tests' type check: the app's settings plus Node's types, for test/ and testkit/.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["test/**/*.ts", "testkit/**/*.ts"]
+}

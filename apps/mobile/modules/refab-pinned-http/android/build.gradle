@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.refab'
+version = '0.1.0'
+
+android {
+  namespace "app.refab.pinnedhttp"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // The OkHttp React Native already ships (react-native/gradle/libs.versions.toml). Apache-2.0.
+  implementation 'com.squareup.okhttp3:okhttp:4.9.2'
+
+  // The same tests the plain-JVM build (../jvm-test) runs.
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.9.2'
+  testImplementation 'com.squareup.okhttp3:okhttp-tls:4.9.2'
+}
