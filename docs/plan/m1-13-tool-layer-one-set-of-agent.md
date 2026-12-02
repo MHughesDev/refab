@@ -1,6 +1,6 @@
 # M1-13 · Tool layer: one set of agent tools
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md)
+**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md)
 
 ## Goal
 Define every agent tool once (name, input and output schema, scope, and the one application-service call it makes), with the grant, scope, allow-list and kill-switch check in front, for the slice's tools; and a registry both adapters read, so the Assistant and the MCP server can never differ.
@@ -31,7 +31,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] Slice tools: `list_printers`, `get_printer_status`, `upload_file`, `queue_job`, `request_print`, `get_job`, `cancel_job`, `get_settings`, `request_settings_change` — each with a schema test and a service-call test
 - [ ] `registry_has_no_human_only_tool` (no approve, bed-clear, kill switch, secret, settings-write or account tool exists)
 - [ ] `tool_without_scope_refused`; `printer_outside_allow_list_refused`; `suspended_by_kill_switch_refused_except_view`
-- [ ] S10: `agent_cannot_enable_auto_approve`, `agent_cannot_raise_temp_cap`, `agent_cannot_add_allowed_agent`: each returns `settings_change_refused` with a refab.ai link, nothing changes, the attempt is logged; the same through the Assistant's grant
+- [ ] S10: `agent_cannot_enable_auto_approve`, `agent_cannot_raise_temp_cap`, `agent_cannot_add_allowed_agent`: each returns `settings_change_refused` with a pointer to the setting in the app or tray, nothing changes, the attempt is logged; the same through the Assistant's grant
 - [ ] S3: `request_print_returns_awaiting_approval_with_reason`
 - [ ] S13: `get_job_lists_every_agents_jobs_with_actor`
 - [ ] `every_call_logged_with_agent_as_actor`

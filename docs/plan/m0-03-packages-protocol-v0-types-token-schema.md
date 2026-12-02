@@ -23,7 +23,7 @@ Define every v0 message of the bridge ↔ hub protocol and the approval token in
 - [bridge-hub-protocol › Connection lifecycle](../specs/bridge-hub-protocol.md)
 - [bridge-hub-protocol › Message types (v0)](../specs/bridge-hub-protocol.md)
 - [bridge-hub-protocol › Versioning](../specs/bridge-hub-protocol.md)
-- [safety-policy › Cloud policy (layer 1)](../specs/safety-policy.md)
+- [safety-policy › Server policy (layer 1)](../specs/safety-policy.md)
 
 ## Decisions it follows
 - [ADR-0003](../decisions/0003-commands-expire-and-are-idempotent.md)

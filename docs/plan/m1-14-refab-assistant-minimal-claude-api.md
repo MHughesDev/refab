@@ -34,7 +34,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] `secret_never_in_model_context` (a secure-input value never appears in any model request)
 - [ ] `human_only_cards_carry_ids_only` (approval, secure input, settings and stop surfaces carry no agent-set values)
 - [ ] `a2ui_messages_validate_against_v1_0_schema`
-- [ ] `usage_metered_per_account_and_capped`
+- [ ] `usage_shown_and_capped_per_month`
 - [ ] `long_conversation_summarised_under_budget`
 - [ ] `model_down_returns_degraded_notice`
 - [ ] `api_key_never_logged`
@@ -49,4 +49,4 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 `assistant`, `as-chat`, `as-loop`, `as-a2ui`, `as-meter`
 
 ## Notes
-- Needs the owner: an Anthropic API account and key, stored in the secrets manager (money and accounts). The model choice is recorded with the cost model.
+- The model API key is the user's own, entered once in a secure input and held with DPAPI (ADR-0028); the owner needs a key for development and CI uses a scripted fake model.

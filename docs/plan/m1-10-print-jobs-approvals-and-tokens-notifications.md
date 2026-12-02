@@ -1,15 +1,15 @@
 # M1-10 · Print jobs, approvals and tokens, notifications
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md), [M1-08](m1-08-device-hub.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
+**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-08](m1-08-device-hub.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
 
 ## Goal
-The print-job state machine for an uploaded G-code file, approval requests and decisions, the bed-clear request at start time, human token minting (and the human token for a fault resume), retry with a fresh command after a retryable rejection, the kill switch, push notifications, and the wiring to the hub dispatcher.
+The print-job state machine for an uploaded G-code file, approval requests and decisions, the bed-clear request at start time, human token minting (and the human token for a fault resume), retry with a fresh command after a retryable rejection, the kill switch, notifications (in the app while it is open, and Windows notifications on the PC; no push), and the wiring to the hub dispatcher.
 
 ## Owns (may create and change)
 - services/api/src/jobs/**
 - services/api/src/approvals/**
 - services/api/src/notifications/**
-- services/api/src/accounts/kill_switch.rs
+- services/api/src/kill_switch.rs
 - services/api/migrations (their tables only)
 
 ## Must not touch
@@ -21,7 +21,7 @@ The print-job state machine for an uploaded G-code file, approval requests and d
 ## Implements
 - [job-lifecycle › Print job states](../specs/job-lifecycle.md)
 - [job-lifecycle › Rules](../specs/job-lifecycle.md)
-- [safety-policy › Cloud policy (layer 1)](../specs/safety-policy.md)
+- [safety-policy › Server policy (layer 1)](../specs/safety-policy.md)
 - [architecture › Agent starts a print](../architecture.md)
 
 ## Decisions it follows

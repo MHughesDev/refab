@@ -16,7 +16,7 @@ Encode the configuration model as typed fields with owners and defaults, a resol
 
 ## Implements
 - [configuration › Configuration model (draft v0)](../specs/configuration.md)
-- [configuration › Account](../specs/configuration.md)
+- [configuration › Install](../specs/configuration.md)
 - [configuration › Bridge (control device)](../specs/configuration.md)
 - [configuration › Printer](../specs/configuration.md)
 - [configuration › Job](../specs/configuration.md)

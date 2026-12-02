@@ -61,18 +61,14 @@
   },
   {
    "id": "M0-05",
-   "title": "Managed services and dev environment",
+   "title": "Managed services and dev environment (superseded by ADR-0028)",
    "milestone": "M0",
    "status": "done",
-   "file": "m0-05-managed-services-and-dev-environment.md",
+   "file": "m0-05-managed-services-and-dev-environment-superseded.md",
    "depends": [
     "M0-01"
    ],
-   "parts": [
-    "postgres",
-    "object-store",
-    "secrets-manager"
-   ]
+   "parts": []
   },
   {
    "id": "M1-01",
@@ -188,12 +184,14 @@
   },
   {
    "id": "M1-06",
-   "title": "Bridge tray UI (Tauri)",
+   "title": "Tray app (Tauri): bridge host, server supervisor, pairing",
    "milestone": "M1",
    "status": "planned",
-   "file": "m1-06-bridge-tray-ui-tauri.md",
+   "file": "m1-06-tray-app-tauri-bridge-host-server.md",
    "depends": [
-    "M1-05"
+    "M1-05",
+    "M1-07",
+    "M1-16"
    ],
    "parts": [
     "tray-ui"
@@ -201,14 +199,13 @@
   },
   {
    "id": "M1-07",
-   "title": "API foundation: accounts, fleet, settings, files, tenancy",
+   "title": "Server foundation: SQLite, printers, settings, files, activity log",
    "milestone": "M1",
    "status": "planned",
-   "file": "m1-07-api-foundation-accounts-fleet-settings-files.md",
+   "file": "m1-07-server-foundation-sqlite-printers-settings-files.md",
    "depends": [
     "M0-03",
-    "M0-04",
-    "M0-05"
+    "M0-04"
    ],
    "parts": [
     "rest-api",
@@ -218,7 +215,9 @@
     "activity-log",
     "config-resolver",
     "cfg-versions",
-    "cfg-sync"
+    "cfg-sync",
+    "postgres",
+    "object-store"
    ]
   },
   {
@@ -292,14 +291,15 @@
   },
   {
    "id": "M1-11",
-   "title": "Android app: Assistant chat, human-only cards, status strip",
+   "title": "Android app: pairing, Assistant chat, human-only cards, status strip",
    "milestone": "M1",
    "status": "planned",
-   "file": "m1-11-android-app-assistant-chat-human-only.md",
+   "file": "m1-11-android-app-pairing-assistant-chat-human.md",
    "depends": [
     "M0-03",
     "M1-07",
-    "M1-15"
+    "M1-15",
+    "M1-16"
    ],
    "parts": [
     "mobile-app",
@@ -324,10 +324,13 @@
    "file": "m1-12-end-to-end-slice-and-exit.md",
    "depends": [
     "M1-05",
+    "M1-06",
     "M1-08",
     "M1-10",
     "M1-11",
-    "M1-14"
+    "M1-14",
+    "M1-16",
+    "M1-17"
    ],
    "parts": []
   },
@@ -387,75 +390,27 @@
    ]
   },
   {
-   "id": "ML-01",
-   "title": "Local server host in the bridge",
-   "milestone": "ML",
+   "id": "M1-16",
+   "title": "Phone pairing, LAN listener and agent credentials",
+   "milestone": "M1",
    "status": "planned",
-   "file": "ml-01-local-server-host-in-the-bridge.md",
+   "file": "m1-16-phone-pairing-lan-listener-and-agent.md",
    "depends": [
-    "M1-05",
-    "M1-06",
     "M1-07"
    ],
    "parts": [
-    "local-mode",
-    "lm-host",
-    "lm-postgres",
-    "lm-secrets"
+    "pairing-phones"
    ]
   },
   {
-   "id": "ML-02",
-   "title": "Local identity, LAN listener and QR join",
-   "milestone": "ML",
+   "id": "M1-17",
+   "title": "Single install: adapt config and policy (no accounts)",
+   "milestone": "M1",
    "status": "planned",
-   "file": "ml-02-local-identity-lan-listener-and-qr.md",
+   "file": "m1-17-single-install-adapt-config-and-policy.md",
    "depends": [
-    "M1-07",
-    "M1-13"
-   ],
-   "parts": [
-    "lm-identity",
-    "lm-lan"
-   ]
-  },
-  {
-   "id": "ML-03",
-   "title": "App: connect to the cloud or a local server",
-   "milestone": "ML",
-   "status": "planned",
-   "file": "ml-03-app-connect-to-the-cloud-or.md",
-   "depends": [
-    "M1-11",
-    "ML-02"
-   ],
-   "parts": []
-  },
-  {
-   "id": "ML-04",
-   "title": "Slicing with the slicer the user installed",
-   "milestone": "ML",
-   "status": "planned",
-   "file": "ml-04-slicing-with-the-slicer-the-user.md",
-   "depends": [
-    "M1-10"
-   ],
-   "parts": [
-    "lm-slicer"
-   ]
-  },
-  {
-   "id": "ML-05",
-   "title": "Local mode end to end and exit",
-   "milestone": "ML",
-   "status": "planned",
-   "file": "ml-05-local-mode-end-to-end-and.md",
-   "depends": [
-    "ML-01",
-    "ML-02",
-    "ML-03",
-    "ML-04",
-    "M1-12"
+    "M0-04",
+    "M1-09"
    ],
    "parts": []
   }

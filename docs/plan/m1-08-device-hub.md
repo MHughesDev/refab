@@ -1,9 +1,9 @@
 # M1-08 · Device Hub
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md)
+**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md)
 
 ## Goal
-The cloud end of the bridge protocol: pairing codes and device binding, challenge auth, one session per bridge, presence, the dispatcher (stamp, send once, ack, not delivered), event ingest with dedupe, heartbeat with server_time, and snapshot reconciliation into the shadow state.
+The server end of the bridge protocol, on 127.0.0.1 (ADR-0028): pairing codes (handed to the bridge by the tray, no typing) and device binding, challenge auth, one session per bridge, presence, the dispatcher (stamp, send once, ack, not delivered), event ingest with dedupe, heartbeat with server_time, and snapshot reconciliation into the shadow state.
 
 ## Owns (may create and change)
 - services/api/src/hub/**
@@ -30,7 +30,7 @@ The cloud end of the bridge protocol: pairing codes and device binding, challeng
 ## Done when (proof)
 Every item is a test or command that must pass, run by the orchestrator on review.
 - [ ] With a fake bridge client: `pairing_code_8_chars_valid_10_min`, `pairing_code_single_use`, `pair_returns_device_id_and_token_keys`
-- [ ] `connect_requires_valid_challenge_signature`; `revoked_device_closed_and_refused`; `session_bound_to_account_and_device`
+- [ ] `connect_requires_valid_challenge_signature`; `revoked_device_closed_and_refused`; `session_bound_to_device`; `hub_listens_on_loopback_only`
 - [ ] `offline_after_60s_silence` (paused time); `pong_carries_server_time`
 - [ ] `dispatcher_stamps_ulid_and_expiry_at_most_10_min`; `sent_once_never_resent_after_reconnect`; `no_live_session_not_queued`; `no_ack_by_expiry_marks_not_delivered`
 - [ ] `events_deduplicated_by_id`; `snapshot_replaces_shadow`; `ack_statuses_reach_jobs`

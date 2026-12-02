@@ -10,24 +10,23 @@ A package starts when every package it depends on is merged. Packages in the sam
 
 | Wave | Packages |
 |---|---|
-| 1 | [M0-01](m0-01-monorepo-scaffolding.md) Monorepo scaffolding |
-| 2 | [M0-02](m0-02-ci-lint-tests-licences-drift-checks.md) CI: lint, tests, licences, drift checks, [M0-03](m0-03-packages-protocol-v0-types-token-schema.md) packages/protocol v0: types, token, schema, TypeScript, Python, [M0-05](m0-05-managed-services-and-dev-environment.md) Managed services and dev environment, [M1-02](m1-02-printerdriver-interface-transports-conformance-kit.md) PrinterDriver interface, transports, conformance kit, [M1-15](m1-15-a2ui-react-native-renderer-and-refab.md) A2UI React Native renderer and Refab catalog |
-| 3 | [M0-04](m0-04-packages-config-schema-v0-fields-owners.md) packages/config-schema v0: fields, owners, resolver, [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md) marlin_usb driver and fake Marlin serial device, [M1-04](m1-04-bridge-cloud-link.md) Bridge cloud link |
-| 4 | [M1-01](m1-01-bridge-local-safety-gate-layer-2.md) Bridge local safety gate (layer 2), [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md) API foundation: accounts, fleet, settings, files, tenancy, [M1-09](m1-09-cloud-policy-engine-layer-1.md) Cloud policy engine (layer 1) |
-| 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake, [M1-08](m1-08-device-hub.md) Device Hub, [M1-11](m1-11-android-app-assistant-chat-human-only.md) Android app: Assistant chat, human-only cards, status strip |
-| 6 | [M1-06](m1-06-bridge-tray-ui-tauri.md) Bridge tray UI (Tauri), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications |
-| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools, [ML-01](ml-01-local-server-host-in-the-bridge.md) Local server host in the bridge, [ML-04](ml-04-slicing-with-the-slicer-the-user.md) Slicing with the slicer the user installed |
-| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API), [ML-02](ml-02-local-identity-lan-listener-and-qr.md) Local identity, LAN listener and QR join |
-| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria, [ML-03](ml-03-app-connect-to-the-cloud-or.md) App: connect to the cloud or a local server |
-| 10 | [ML-05](ml-05-local-mode-end-to-end-and.md) Local mode end to end and exit (ADR-0027) |
+| 1 | [M0-01](m0-01-monorepo-scaffolding.md) Monorepo scaffolding (done) |
+| 2 | [M0-02](m0-02-ci-lint-tests-licences-drift-checks.md) CI: lint, tests, licences, drift checks (done), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md) packages/protocol v0: types, token, schema, TypeScript, Python (done), [M0-05](m0-05-managed-services-and-dev-environment-superseded.md) Managed services and dev environment (superseded by ADR-0028), [M1-02](m1-02-printerdriver-interface-transports-conformance-kit.md) PrinterDriver interface, transports, conformance kit (done), [M1-15](m1-15-a2ui-react-native-renderer-and-refab.md) A2UI React Native renderer and Refab catalog (done) |
+| 3 | [M0-04](m0-04-packages-config-schema-v0-fields-owners.md) packages/config-schema v0: fields, owners, resolver (done), [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md) marlin_usb driver and fake Marlin serial device (done), [M1-04](m1-04-bridge-cloud-link.md) Bridge cloud link (done) |
+| 4 | [M1-01](m1-01-bridge-local-safety-gate-layer-2.md) Bridge local safety gate (layer 2) (done), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md) Server foundation: SQLite, printers, settings, files, activity log, [M1-09](m1-09-cloud-policy-engine-layer-1.md) Cloud policy engine (layer 1) (done) |
+| 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake, [M1-08](m1-08-device-hub.md) Device Hub, [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md) Phone pairing, LAN listener and agent credentials, [M1-17](m1-17-single-install-adapt-config-and-policy.md) Single install: adapt config and policy (no accounts) |
+| 6 | [M1-06](m1-06-tray-app-tauri-bridge-host-server.md) Tray app (Tauri): bridge host, server supervisor, pairing, [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications, [M1-11](m1-11-android-app-pairing-assistant-chat-human.md) Android app: pairing, Assistant chat, human-only cards, status strip |
+| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools |
+| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) |
+| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria |
 
-Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, cloud link → bridge core → tray. In the cloud: protocol → config schema → API foundation, policy → Device Hub → jobs and approvals → tool layer → Assistant. The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
+Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, server link → bridge core → tray app (which also supervises the server). In the server: protocol → config schema → server foundation (SQLite), policy → phone pairing, Device Hub, single-install adaptation → jobs and approvals → tool layer → Assistant. Everything runs on the one PC (ADR-0028). The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
 
 ## Rules for every package
 - Specs first: if the work shows a spec is unclear or wrong, the spec is changed in the same branch, before the code, and the change is called out in the report.
 - Small commits, one concern each, every commit building.
-- The safety rules in `CLAUDE.md` hold in every line: authorization in the cloud and again in the bridge; commands expire and run once; local limits at the bridge; no inbound connections to printers or bridges; secrets encrypted and never logged; no agent changes a safety setting, the approval mode or a grant.
-- Licences (`docs/licensing.md`): nothing GPL/AGPL in `apps/`; in the cloud, GPL only unmodified and AGPL tools only unmodified as separate processes; no code copied from Kiln, Obico or OctoPrint. Every new dependency is checked against the allow-list for where it runs, and its version pinned.
+- The safety rules in `CLAUDE.md` hold in every line: authorization in the server and again in the bridge's gate; commands expire and run once; local limits at the bridge; the bridge only connects out to 127.0.0.1, the server listens only on loopback and the private local network, and an unpaired phone gets nothing; secrets encrypted and never logged; no agent changes a safety setting, the approval mode or a grant.
+- Licences (`docs/licensing.md`): everything we ship is distributed (ADR-0028), so nothing GPL, LGPL or AGPL anywhere, server included; a slicer the user installed is only called through its command line, never bundled; no code copied from Kiln, Obico or OctoPrint. Every new dependency is checked against the allow-list for where it runs, and its version pinned.
 - When a package is merged, the orchestrator marks it done in `packages.json`, moves its parts to `p` or `b` in `arch.json`, and rebuilds the architecture page.
 
 ## Brief template (what each agent receives)
@@ -58,4 +57,4 @@ Clarifications the orchestrator made while reviewing packages. They read accepte
 - **Cancel and Stop are human-only for the person, not forbidden to agents** (M1-15 review): see safety-policy.md "Human-only actions".
 
 ## Owner actions
-What only the owner can do (accounts, money, hardware) is in [owner-setup.md](owner-setup.md).
+What only the owner can do (money, hardware, and how Refab is sold) is in [owner-setup.md](owner-setup.md).

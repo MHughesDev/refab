@@ -16,7 +16,7 @@ The pure policy crate: given an actor, an action, a printer and the resolved set
 ## Implements
 - [safety-policy › Action classes](../specs/safety-policy.md)
 - [safety-policy › Approval modes](../specs/safety-policy.md)
-- [safety-policy › Cloud policy (layer 1)](../specs/safety-policy.md)
+- [safety-policy › Server policy (layer 1)](../specs/safety-policy.md)
 - [safety-policy › Agent-specific protections](../specs/safety-policy.md)
 - [safety-policy › Required test cases](../specs/safety-policy.md)
 - [configuration › Agent grants](../specs/configuration.md)
