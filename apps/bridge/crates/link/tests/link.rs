@@ -115,7 +115,7 @@ async fn hello_then_snapshot_first() {
     // First connection: hello, snapshot, then the buffered event.
     let mut conn = hub.next_conn().await;
     expect_hello_and_snapshot(&mut conn).await;
-    let flushed = conn.recv().await;
+    let flushed = conn.recv_no_ping().await;
     assert_eq!(flushed["type"], "job.finished");
     assert_eq!(flushed["id"], event.as_str());
     assert_eq!(flushed["printer_id"], PRINTER);
@@ -188,7 +188,7 @@ async fn commands_go_to_handler_only() {
 
     let mut acks = Vec::new();
     for _ in 0..5 {
-        let ack = conn.recv().await;
+        let ack = conn.recv_no_ping().await;
         assert_eq!(ack["type"], "ack", "{ack}");
         acks.push(ack);
     }
@@ -232,7 +232,10 @@ async fn no_outbound_command_queue_survives_reconnect() {
     let mut conn = hub.next_conn().await;
     expect_hello_and_snapshot(&mut conn).await;
     conn.send(pause_command(1));
-    assert_eq!(conn.recv().await["payload"]["command_id"], cmd_id(1));
+    assert_eq!(
+        conn.recv_no_ping().await["payload"]["command_id"],
+        cmd_id(1)
+    );
 
     // A command is with the gate when the hub drops the socket.
     let now = now_secs();
