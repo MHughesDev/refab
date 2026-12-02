@@ -1,0 +1,182 @@
+// Human-only actions (safety-policy.md "Human-only actions", ADR-0021,
+// ADR-0022): Approve/Deny with bed-clear, Cancel, Stop Printer, the kill
+// switch, secrets and safety settings. They never pass through any agent.
+//
+// The only way to run one is `HumanOnlyGate.run` with a `UserActivation`
+// that a human-only card's own press handler created from the tap. The gate
+// then calls the injected `HumanOnlyApi` (the app's HTTP client with the
+// user's session). Nothing here sends anything to the agent: the agent
+// learns the outcome from the Refab API, not from the renderer.
+
+import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
+
+export type ApprovalMode = 'always_ask' | 'auto_approve';
+export type SecretKind = 'access_code';
+export type SettingsSection = 'approval_mode' | 'safety_limits';
+
+/** What an ApprovalCard shows, fetched from the API by approval request ID. */
+export interface ApprovalRequestView {
+  id: string;
+  status: 'pending' | 'approved' | 'denied' | 'expired';
+  jobName: string;
+  printerName: string;
+  material: string;
+  nozzleTempC: number;
+  bedTempC: number;
+  estimatedSeconds: number;
+  requestedBy: string;
+  bedClearRequired: boolean;
+}
+
+export interface JobView {
+  id: string;
+  name: string;
+  printerName: string;
+  state: string;
+}
+
+export interface PrinterView {
+  id: string;
+  name: string;
+}
+
+export interface PrinterSettingsView {
+  printerId: string;
+  printerName: string;
+  approvalMode: ApprovalMode;
+  /** The "Allow auto-approve" tick on the bridge, reported read-only. */
+  localAutoApproveAllowed: boolean;
+  maxNozzleTempC: number;
+  maxBedTempC: number;
+}
+
+export type SettingsPatch =
+  | { section: 'approval_mode'; approvalMode: ApprovalMode; standingBedClearAck: boolean }
+  | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number };
+
+/**
+ * The part of the Refab API client the human-only cards use. The app (M1-11)
+ * implements it with its generated HTTP client and the user's session; tests
+ * use a recording mock. Every call is a human action.
+ */
+export interface HumanOnlyApi {
+  getApprovalRequest(approvalRequestId: string): Promise<ApprovalRequestView>;
+  approveJob(approvalRequestId: string, options: { bedClearConfirmed: boolean }): Promise<void>;
+  denyJob(approvalRequestId: string): Promise<void>;
+  getJob(jobId: string): Promise<JobView>;
+  cancelJob(jobId: string): Promise<void>;
+  getPrinter(printerId: string): Promise<PrinterView>;
+  stopPrinter(printerId: string): Promise<void>;
+  engageKillSwitch(): Promise<void>;
+  submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void>;
+  getPrinterSettings(printerId: string): Promise<PrinterSettingsView>;
+  saveSettings(printerId: string, patch: SettingsPatch): Promise<void>;
+}
+
+/** Arguments of each human-only function, plus the values typed locally. */
+export interface HumanOnlyCalls {
+  approveJob: { approvalRequestId: string; bedClearConfirmed: boolean };
+  denyJob: { approvalRequestId: string };
+  cancelJob: { jobId: string };
+  stopPrinter: { printerId: string };
+  engageKillSwitch: Record<string, never>;
+  submitSecret: { printerId: string; secret: SecretKind; value: string };
+  saveSettings: { printerId: string; patch: SettingsPatch };
+}
+
+export type HumanOnlyFunctionName = keyof HumanOnlyCalls;
+
+export class HumanOnlyActivationError extends Error {
+  readonly code = 'USER_ACTIVATION_REQUIRED';
+}
+
+/**
+ * Proof that a person tapped a human-only card. Only `userActivationFromPress`
+ * creates one; it is good for one call within `ACTIVATION_TTL_MS`.
+ */
+export interface UserActivation {
+  readonly createdAt: number;
+}
+
+const ACTIVATION_TTL_MS = 2000;
+const liveActivations = new WeakSet<UserActivation>();
+
+/** The press event a React Native `Pressable` passes to `onPress`. */
+export interface PressEventLike {
+  nativeEvent?: unknown;
+}
+
+/**
+ * Creates a user activation from a press. Call it only inside the `onPress`
+ * handler of a human-only card's own button, synchronously, with the event
+ * the handler received.
+ */
+export function userActivationFromPress(event: PressEventLike | undefined, now: () => number = Date.now): UserActivation {
+  if (!event || typeof event !== 'object' || event.nativeEvent === undefined) {
+    throw new HumanOnlyActivationError('A human-only action needs the press event of a tap.');
+  }
+  const activation: UserActivation = Object.freeze({ createdAt: now() });
+  liveActivations.add(activation);
+  return activation;
+}
+
+function consumeActivation(activation: UserActivation | undefined, now: number): void {
+  if (!activation || !liveActivations.has(activation)) {
+    throw new HumanOnlyActivationError('A human-only action needs a tap on its card.');
+  }
+  liveActivations.delete(activation);
+  if (now - activation.createdAt > ACTIVATION_TTL_MS || now < activation.createdAt) {
+    throw new HumanOnlyActivationError('The tap that started this human-only action has expired.');
+  }
+}
+
+export function isHumanOnlyFunction(name: string): name is HumanOnlyFunctionName {
+  return HUMAN_ONLY_FUNCTIONS.has(name);
+}
+
+/** Runs human-only functions for a tap, and only for a tap. */
+export class HumanOnlyGate {
+  readonly api: HumanOnlyApi;
+  private readonly now: () => number;
+
+  constructor(api: HumanOnlyApi, now: () => number = Date.now) {
+    this.api = api;
+    this.now = now;
+  }
+
+  async run<N extends HumanOnlyFunctionName>(
+    name: N,
+    args: HumanOnlyCalls[N],
+    activation: UserActivation | undefined,
+  ): Promise<void> {
+    if (!isHumanOnlyFunction(name)) {
+      throw new Error(`'${String(name)}' is not a human-only function.`);
+    }
+    consumeActivation(activation, this.now());
+    const api = this.api;
+    switch (name) {
+      case 'approveJob': {
+        const a = args as HumanOnlyCalls['approveJob'];
+        return api.approveJob(a.approvalRequestId, { bedClearConfirmed: a.bedClearConfirmed });
+      }
+      case 'denyJob':
+        return api.denyJob((args as HumanOnlyCalls['denyJob']).approvalRequestId);
+      case 'cancelJob':
+        return api.cancelJob((args as HumanOnlyCalls['cancelJob']).jobId);
+      case 'stopPrinter':
+        return api.stopPrinter((args as HumanOnlyCalls['stopPrinter']).printerId);
+      case 'engageKillSwitch':
+        return api.engageKillSwitch();
+      case 'submitSecret': {
+        const a = args as HumanOnlyCalls['submitSecret'];
+        return api.submitSecret(a.printerId, a.secret, a.value);
+      }
+      case 'saveSettings': {
+        const a = args as HumanOnlyCalls['saveSettings'];
+        return api.saveSettings(a.printerId, a.patch);
+      }
+      default:
+        throw new Error(`Unhandled human-only function '${String(name)}'.`);
+    }
+  }
+}
