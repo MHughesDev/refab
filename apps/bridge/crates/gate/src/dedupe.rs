@@ -7,7 +7,9 @@
 //!
 //! The store fails closed: if it cannot be read at start-up the caller tells
 //! the gate it was [`StoreStart::Lost`], and if it cannot answer or record,
-//! the gate refuses the command (`duplicate`).
+//! the gate refuses the command (`duplicate`). Stop-direction commands are
+//! the exception: a store failure never blocks stopping (the gate keeps
+//! their IDs in memory instead).
 
 use std::collections::BTreeMap;
 use std::fmt;

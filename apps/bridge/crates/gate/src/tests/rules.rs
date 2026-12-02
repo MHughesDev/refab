@@ -112,10 +112,15 @@ mod rule2_dedupe {
         let mut gate = Gate::new(MemoryStore::new(), StoreStart::Lost, started);
         let old = w.cmd_at(rule1_expiry::w_body_heat(), at(-1), at(59));
         assert_status(&w.check(&mut gate, &old), AckStatus::Duplicate);
-        // Stop-direction too: a stale cancel must not run.
+        // Except stop-direction: a store failure never blocks stopping. An
+        // unexpired cancel from before the start runs, once.
         let cancel = CommandBody::JobCancel(JobRef { job_id: w.job_id() });
         let old_cancel = w.cmd_at(cancel.clone(), at(-30), at(30));
+        assert_accepted(&w.check(&mut gate, &old_cancel));
         assert_status(&w.check(&mut gate, &old_cancel), AckStatus::Duplicate);
+        // An expired one does not.
+        let stale_cancel = w.cmd_at(cancel.clone(), at(-90), at(-30));
+        assert_status(&w.check(&mut gate, &stale_cancel), AckStatus::Expired);
         // Sent at or after the start: normal.
         let new = w.cmd_at(rule1_expiry::w_body_heat(), started, at(60));
         assert_accepted(&w.check(&mut gate, &new));
@@ -209,11 +214,76 @@ mod rule2_dedupe {
         }
     }
 
+    /// Runs `cmd` twice on a gate over `store`: the first passes, the
+    /// repeat is a duplicate (the ID is kept in memory).
+    fn stop_runs_once<S: DedupeStore>(w: &World, store: S, cmd: &Command) {
+        let mut gate = Gate::new(store, StoreStart::Loaded, at(-3600));
+        assert_accepted(&w.check(&mut gate, cmd));
+        assert_status(&w.check(&mut gate, cmd), AckStatus::Duplicate);
+        // And a lost store at start-up does not block it either.
+    }
+
+    #[test]
+    fn store_failure_still_allows_emergency_stop() {
+        let mut w = World::new();
+        w.state = Some(PrinterState::Printing);
+        let estop = w.estop();
+        stop_runs_once(&w, BrokenStore, &estop);
+        let estop = w.estop();
+        stop_runs_once(&w, ReadOnlyStore, &estop);
+        // Still bounded by expiry.
+        let mut gate = Gate::new(BrokenStore, StoreStart::Lost, at(0));
+        let stale = w.cmd_at(
+            CommandBody::PrinterEmergencyStop(Empty {}),
+            at(-120),
+            at(-60),
+        );
+        assert_status(&w.check(&mut gate, &stale), AckStatus::Expired);
+        let fresh = w.estop();
+        assert_accepted(&w.check(&mut gate, &fresh));
+    }
+
+    #[test]
+    fn store_failure_still_allows_cancel() {
+        let mut w = World::new();
+        w.state = Some(PrinterState::Printing);
+        let cancel = w.cancel();
+        stop_runs_once(&w, BrokenStore, &cancel);
+        let cancel = w.cancel();
+        stop_runs_once(&w, ReadOnlyStore, &cancel);
+        let pause = w.pause();
+        stop_runs_once(&w, BrokenStore, &pause);
+        let off = w.heat(Heater::Nozzle, 0.0);
+        stop_runs_once(&w, BrokenStore, &off);
+    }
+
+    #[test]
+    fn store_failure_refuses_start() {
+        let mut w = World::new();
+        let mut gate = Gate::new(BrokenStore, StoreStart::Loaded, at(-3600));
+        let start = w.start();
+        assert_status(&w.check(&mut gate, &start), AckStatus::Duplicate);
+        let mut gate = Gate::new(ReadOnlyStore, StoreStart::Loaded, at(-3600));
+        let start = w.start();
+        assert!(!w.check(&mut gate, &start).is_accepted());
+        // Lost at start-up: a start sent before the bridge started is refused.
+        let mut gate = Gate::new(MemoryStore::new(), StoreStart::Lost, at(0));
+        w.now = at(5);
+        let claims = w.human_claims();
+        let token = w.mint(claims);
+        let body = CommandBody::JobStart(JobStart {
+            job_id: w.job_id(),
+            token,
+        });
+        let start = w.cmd_at(body, at(-1), at(59));
+        assert_status(&w.check(&mut gate, &start), AckStatus::Duplicate);
+    }
+
     #[test]
     fn store_errors_fail_closed() {
         let mut w = World::new();
         let mut gate = Gate::new(BrokenStore, StoreStart::Loaded, at(-3600));
-        for cmd in [w.home(), w.estop(), w.start()] {
+        for cmd in [w.home(), w.heat(Heater::Nozzle, 200.0), w.start()] {
             assert_status(&w.check(&mut gate, &cmd), AckStatus::Duplicate);
         }
         let mut gate = Gate::new(ReadOnlyStore, StoreStart::Loaded, at(-3600));

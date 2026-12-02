@@ -1,6 +1,7 @@
 //! The gate: the ten rules of the safety policy's "Bridge local gate
 //! (layer 2)", run in order over a command, the local context and `now`.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 
 use refab_config::{LocalPrinterSettings, ResolvedPrinter};
@@ -14,7 +15,7 @@ use refab_protocol::{
 
 use crate::action::ActionClass;
 use crate::config::{PrinterSettings, SyncedConfig};
-use crate::dedupe::{DedupeKey, DedupeStore, StoreStart};
+use crate::dedupe::{DedupeKey, DedupeStore, RETENTION_SECS, StoreStart};
 use crate::scan::{self, ScanPolicy, TempLimits};
 use crate::verdict::{Rule, Verdict};
 
@@ -64,6 +65,9 @@ pub struct Gate<S> {
     store: S,
     store_start: StoreStart,
     started_at: Timestamp,
+    /// IDs the store failed to record, kept here so they still run once
+    /// (stop-direction commands, which a store failure never blocks).
+    unrecorded: BTreeMap<MessageId, Timestamp>,
 }
 
 type RuleResult<T = ()> = Result<T, Verdict>;
@@ -93,6 +97,7 @@ impl<S: DedupeStore> Gate<S> {
             store,
             store_start,
             started_at,
+            unrecorded: BTreeMap::new(),
         }
     }
 
@@ -123,10 +128,19 @@ impl<S: DedupeStore> Gate<S> {
             .record(DedupeKey::Command(command.id().clone()), now)
         {
             Ok(()) => verdict,
-            Err(_) if verdict.is_accepted() => {
-                Verdict::duplicate("the dedupe store cannot record the ID; not executed")
+            Err(_) => {
+                // Kept in memory instead, so it still runs at most once here.
+                self.unrecorded
+                    .retain(|_, seen| seen.seconds_until(now) < RETENTION_SECS);
+                self.unrecorded.insert(command.id().clone(), now);
+                // A store failure never blocks stopping (expiry bounds any
+                // replay); anything else fails closed.
+                if verdict.is_accepted() && ActionClass::of(command.body()) != ActionClass::Stop {
+                    Verdict::duplicate("the dedupe store cannot record the ID; not executed")
+                } else {
+                    verdict
+                }
             }
-            Err(_) => verdict,
         }
     }
 
@@ -144,7 +158,7 @@ impl<S: DedupeStore> Gate<S> {
         let class = ActionClass::of(cmd.body());
 
         rule1_expiry(cmd, hub_now)?;
-        self.rule2_dedupe(cmd, ctx.clock_offset_s)?;
+        self.rule2_dedupe(cmd, class, ctx.clock_offset_s)?;
         rule3_clock(class, ctx.clock_offset_s)?;
         let settings = rule4_synced(class, cmd, ctx.config)?;
         rule5_allowed(class, settings)?;
@@ -164,9 +178,16 @@ impl<S: DedupeStore> Gate<S> {
         }
     }
 
-    fn rule2_dedupe(&self, cmd: &Command, offset: Option<i64>) -> RuleResult {
+    /// Rule 2. A store that was lost or cannot be read fails closed, except
+    /// for stop-direction commands: a store failure never blocks stopping.
+    fn rule2_dedupe(&self, cmd: &Command, class: ActionClass, offset: Option<i64>) -> RuleResult {
+        let stop = class == ActionClass::Stop;
+        if self.unrecorded.contains_key(cmd.id()) {
+            return Err(Verdict::duplicate("command ID seen before"));
+        }
         if let Some(cutoff) = self.lost_cutoff(offset)
             && cmd.ts() < cutoff
+            && !stop
         {
             return Err(Verdict::duplicate(
                 "the dedupe store was lost and the command is older than the bridge's start",
@@ -175,6 +196,7 @@ impl<S: DedupeStore> Gate<S> {
         match self.store.contains(&DedupeKey::Command(cmd.id().clone())) {
             Ok(false) => Ok(()),
             Ok(true) => Err(Verdict::duplicate("command ID seen before")),
+            Err(_) if stop => Ok(()),
             Err(_) => Err(Verdict::duplicate(
                 "the dedupe store cannot be read; cannot prove the command is new",
             )),
