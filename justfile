@@ -46,3 +46,5 @@ check: fmt-check lint test
 # Rust types in packages/protocol. Idempotent: a second run changes nothing.
 schema:
     cargo run -q -p refab-protocol --bin refab-protocol-schema -- packages/protocol/schema
+    pnpm install --frozen-lockfile
+    pnpm --filter @refab/protocol run generate
