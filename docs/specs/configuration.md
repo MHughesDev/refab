@@ -51,6 +51,8 @@ v0 types: `location.name`, `location.icon` text or `null`; `location.visibility`
 | diagnostics level | user | normal |
 | version, OS, connectivity | detected | — |
 
+**Server mode** (`cloud` or `local`, ADR-0027) is not a settings field: like pairing, it is bridge state that only a person sets in the tray on that PC. It is never in a layer, never in `config.sync`, and no agent can change it. In `local` mode the bridge pairs with the server it supervises on the same PC instead of the cloud.
+
 v0 keys and types: `bridge.name` (`null` = show the PC name), `bridge.start_with_windows`, `bridge.keep_awake` `never` | `during_usb_prints` | `always`, `bridge.discovery.enabled`, `bridge.discovery.networks` (IPv4 CIDR list; empty = the PC's local networks), `bridge.job_cache.path` (`null` = the app's data folder), `bridge.job_cache.max_size_gb` (1–1000, default 5), `bridge.update_channel` `stable` | `beta`, `bridge.auto_update` (true; never applied mid-print), `bridge.on_cloud_disconnect` `continue` | `pause`, `bridge.diagnostics` `minimal` | `normal` | `verbose`; detected `bridge.version`, `bridge.os`, `bridge.connectivity` (text, `null` until reported).
 
 ## Printer

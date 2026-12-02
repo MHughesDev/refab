@@ -12,6 +12,7 @@ Designed with the Attribute-Driven Design method. Decisions are recorded in `doc
 | D4 | **Modifiability** | A new printer brand is one new driver module in the bridge. A new AI client needs no change (MCP standard). |
 | D5 | **Solo-operable and cost-proportional** | Managed services, no Kubernetes. GPU and LLM costs are incurred only per job or per Assistant conversation, and are metered against credits. |
 | D6 | **One rule set for every agent** | The in-app Assistant and outside MCP agents use one tool layer with identical powers; human-only controls never pass through any agent (ADR-0021, ADR-0022). |
+| D7 | **Runs without our cloud** | The user switches a PC to local server mode: prints, approvals and the Assistant work with no Refab cloud, through the same code and the same three safety layers, and nothing on the PC is reachable from the internet (ADR-0027). |
 
 **Constraints:** one developer; v1 is Android + Windows; commercial product (avoid modifying AGPL code); Bambu can change third-party access rules; ChatGPT custom MCP availability is limited to some plans.
 
@@ -96,6 +97,20 @@ A **design** goes `created → capturing → reconstructing → cleaning → int
 | Identity | Managed provider with OAuth 2.1 support for MCP connectors |
 | Bridge | User's Windows PC, signed installer, auto-update |
 | Mobile app | Google Play |
+
+### Local server mode (ADR-0027)
+The same server can run on the user's Windows PC instead of our cloud. The bridge's server mode (`cloud` by default, or `local`) is set only by a person in the tray.
+
+| Component | Where, in local mode |
+|---|---|
+| services/api (incl. MCP, Device Hub, policy, Assistant adapter) | The user's PC, shipped in the bridge installer and supervised by the bridge; listens on the LAN only, HTTPS with a certificate the phone pins |
+| Postgres | Bundled PostgreSQL 16 on `127.0.0.1`, same migrations and RLS |
+| Object storage | Local filesystem (`object_store`) |
+| Identity | The local server issues its own tokens; phones join by scanning a QR code in the tray |
+| Secrets | Windows DPAPI |
+| Slicing | The slicer the user installed (OrcaSlicer or PrusaSlicer), called unmodified through its command line; never bundled |
+| Workers (Photos → CAD) | Cloud only in v1 |
+| Notifications | In the open app and Windows notifications; no push |
 
 ## 6. Risks and tradeoffs
 | Type | Item | Mitigation |

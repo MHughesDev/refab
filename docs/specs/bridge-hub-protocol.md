@@ -7,6 +7,7 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 2. User enters the code in the bridge. The bridge generates an Ed25519 keypair, sends its public key + code to `/devices/pair`, and receives a **device ID** and the cloud's **approval-token public key set** (ADR-0015), which it pins. The device's private key is its long-lived **device credential**, stored with Windows DPAPI; no shared secret is issued.
 3. Each WebSocket connection authenticates by signing a server challenge with the device key, which is exchanged for a short-lived session token. The hub binds the session to `account_id` + `device_id`.
 4. Revoking the device in the app closes the session and invalidates the credential.
+5. In local server mode (ADR-0027) the hub is the server the bridge supervises on the same PC. Pairing and every message are the same, over a loopback address (`127.0.0.1`), and the bridge pins that server's token keys. Plain `ws://` and `http://` are allowed only to a loopback address.
 
 ### Requests
 Every request is made by the bridge (outbound only), to the API base URL `https://<api>`, with a JSON body. The types are in `refab-protocol` (module `pairing`). The bridge refuses plain `http`/`ws` except to a loopback address (tests and local development).

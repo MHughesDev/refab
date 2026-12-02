@@ -30,3 +30,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Proposed |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
+| 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Accepted |

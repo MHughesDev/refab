@@ -18,6 +18,14 @@ Build vertical slices: each milestone ends with something that works end to end.
 
 Auto-approve (ADR-0023) is designed now and built in M2, with its bridge opt-in; until then every printer is `always_ask`.
 
+## ML — Local server mode (ADR-0027)
+Right after M1, because it reuses everything M1 builds.
+- The bridge supervises the `refab-api` server and a bundled PostgreSQL 16 on the PC; DPAPI secret store; the tray's server-mode switch (human-only).
+- Local identity: the server issues its own tokens; the phone joins by QR code on the LAN and pins the server's certificate.
+- The app connects to either the cloud or a local server.
+- Slicing through the slicer the user already installed.
+- **Exit criteria:** with the PC's internet cable pulled, the M1 cube prints from the phone on the same Wi-Fi through the Assistant and the approval card; the bridge gate still rejects an expired start and a standing token without the local opt-in; nothing listens on a public interface; the Assistant still cannot approve, change a safety setting or see a secret (with the internet back for the model API).
+
 ## M2 — Wi-Fi printers + multi-printer
 - `moonraker` and `octoprint` drivers, network discovery.
 - Fleet dashboard, per-printer settings, layered configuration resolver.

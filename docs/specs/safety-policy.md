@@ -1,6 +1,6 @@
 # Safety and approval policy (draft v0)
 
-Physical actions are enforced in three layers (ADR-0005): **cloud policy → bridge local gate → printer firmware.** A request must pass every layer. The same rules apply to every agent: the in-app Refab Assistant and outside MCP agents call one tool layer and have identical powers (ADR-0021).
+Physical actions are enforced in three layers (ADR-0005): **cloud policy → bridge local gate → printer firmware.** A request must pass every layer. In local server mode (ADR-0027) layer 1 runs in the server on the user's PC instead of our cloud; it is the same code, and the bridge gate still checks every command separately. The same rules apply to every agent: the in-app Refab Assistant and outside MCP agents call one tool layer and have identical powers (ADR-0021).
 
 ## Action classes
 | Class | Examples | Default rule |
@@ -61,7 +61,7 @@ Outcomes: `allow`, `needs_human` (with the reason, e.g. "bed temperature 80 °C 
 - under `always_ask`, after the user's tap, and, if the printer requires it, a fresh "bed is clear" confirmation;
 - under `auto_approve`, from the standing policy, with no tap.
 
-The token is signed by the cloud (Ed25519; the private key is in the cloud secrets manager). It binds `token_id`, `account_id`, `device_id`, `printer_id`, `job_id`, `gcode_sha256`, `approval` (`human {by_user, at}` or `standing {ack_by_user, ack_at, limits}`), `bed_clear` (a per-print confirmation `{by_user, at}`, or the standing acknowledgment, or absent), `issued_at` and `expires_at` (at most 10 minutes). `job.start` carries it, and so does `job.resume` after a fault. A rejected start is never replayed. A retry is a new command with a new ID, expiry and token, and the policy is re-checked as it stands then.
+The token is signed by the cloud (Ed25519; the private key is in the cloud secrets manager, or held with DPAPI by the local server in local mode, ADR-0027). It binds `token_id`, `account_id`, `device_id`, `printer_id`, `job_id`, `gcode_sha256`, `approval` (`human {by_user, at}` or `standing {ack_by_user, ack_at, limits}`), `bed_clear` (a per-print confirmation `{by_user, at}`, or the standing acknowledgment, or absent), `issued_at` and `expires_at` (at most 10 minutes). `job.start` carries it, and so does `job.resume` after a fault. A rejected start is never replayed. A retry is a new command with a new ID, expiry and token, and the policy is re-checked as it stands then.
 
 ## Bridge local gate (layer 2)
 Before executing any command, the bridge checks, in this order:
