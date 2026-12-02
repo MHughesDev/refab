@@ -1,6 +1,6 @@
 # M0-01 · Monorepo scaffolding
 
-**Milestone:** M0 · **Status:** planned · **Depends on:** nothing
+**Milestone:** M0 · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Create the empty workspaces and every crate and package of ADR-0018, each compiling with one smoke test, plus the root `justfile`, toolchain pins and ignore files, so later packages only fill in code.
@@ -38,7 +38,7 @@ Create the empty workspaces and every crate and package of ADR-0018, each compil
 ## Done when (proof)
 Every item is a test or command that must pass, run by the orchestrator on review.
 - [ ] `cargo build --workspace` and `cargo test --workspace` pass; each crate has one `smoke` test
-- [ ] `cargo metadata` lists exactly the crates in ADR-0018 with the names given there
+- [ ] `cargo metadata` lists exactly the crates in ADR-0018 with the names given there, except `refab-bridge`, which M1-06 adds
 - [ ] `pnpm install --frozen-lockfile && pnpm -r test` pass (each package has a trivial test)
 - [ ] `uv sync && uv run pytest` passes in services/workers
 - [ ] `just check` runs format, lint (clippy -D warnings) and all tests, and passes

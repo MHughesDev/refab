@@ -43,6 +43,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint
 
 ## Docs to update in the same change
+- apps/bridge/crates/core/Cargo.toml: direct dependencies on refab-protocol and refab-config are allowed (ruling on ADR-0018 "all bridge crates")
 - docs/architecture/page/arch.json: the parts it builds move to `p` or `b`; rebuild the page
 
 ## Architecture parts it builds

@@ -9,7 +9,8 @@ One GitHub Actions workflow that runs the `just` recipes on every push and PR: R
 - .github/workflows/ci.yml
 - deny.toml
 - .github/license-allowlists/*
-- justfile (licences, page recipes only)
+- tools/check_boundaries.py
+- justfile (licences, deps, page recipes; add `deps` to `check`)
 
 ## Must not touch
 - Any path not listed under "Owns" (ask the orchestrator instead)
@@ -33,6 +34,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] `pip-licenses` over services/workers; GPL allowed there only (cloud, unmodified) and listed explicitly
 - [ ] Windows job: `cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core` on windows-latest
 - [ ] Drift: `just schema && git diff --exit-code` (no-op until M0-03 lands)
+- [ ] Boundaries: `just deps` reads `cargo metadata` and fails on any edge between our crates that the ADR-0018 table does not allow (the table encoded in tools/check_boundaries.py with a pointer to the ADR); a scratch edge `refab-gate → refab-link` makes it fail (show the output; do not commit it); `just check` runs it
 - [ ] Page: `python3 docs/architecture/page/build.py /tmp/page.html` passes and the committed RefabArchitecture.html equals the build
 - [ ] `just check` passes; no new warnings
 - [ ] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint
@@ -40,3 +42,6 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 ## Docs to update in the same change
 - docs/licensing.md "Policy" item 6 names the exact tools and allow-lists
 - (no architecture parts)
+
+## Notes
+- Boundary reading of ADR-0018 (orchestrator ruling on M0-01): "all bridge crates" for refab-bridge-core includes refab-protocol and refab-config; only bridge-core names driver crates; driver crates depend on refab-driver only.

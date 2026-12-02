@@ -8,6 +8,7 @@ The tray app: hosts the bridge core, starts with Windows, and shows pairing-code
 ## Owns (may create and change)
 - apps/bridge/src-tauri/**
 - apps/bridge/ui/**
+- Cargo.toml (the `apps/bridge/src-tauri` member line only)
 
 ## Must not touch
 - Any path not listed under "Owns" (ask the orchestrator instead)

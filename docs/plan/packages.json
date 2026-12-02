@@ -4,7 +4,7 @@
    "id": "M0-01",
    "title": "Monorepo scaffolding",
    "milestone": "M0",
-   "status": "planned",
+   "status": "done",
    "file": "m0-01-monorepo-scaffolding.md",
    "depends": [],
    "parts": []

@@ -45,5 +45,11 @@ Dependency order inside the bridge: protocol → config schema → gate, driver 
 >
 > **Report.** What is finished, what is stubbed, what failed, and what is unverified, with the commands you ran and their output. Name any spec change and any new dependency with its licence.
 
+## Rulings during the build
+Clarifications the orchestrator made while reviewing packages. They read accepted ADRs; they do not change them.
+- **ADR-0018, `refab-bridge-core` "may depend on all bridge crates"** (M0-01 review): this includes `refab-protocol` and `refab-config`. The boundary that matters is that only bridge-core names driver crates and driver crates depend on `refab-driver` only. M0-02 encodes the table in a check that `just check` runs.
+- **ADR-0018, `refab-gate` is pure**: the rules do no I/O and read no clock; the file-backed dedupe store behind its trait is the one exception, as the ADR's table says.
+- **M1-06** may add its `apps/bridge/src-tauri` member line to the root `Cargo.toml`.
+
 ## Owner actions
 What only the owner can do (accounts, money, hardware) is in [owner-setup.md](owner-setup.md).
