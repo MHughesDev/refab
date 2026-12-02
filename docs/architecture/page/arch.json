@@ -1381,7 +1381,7 @@
    "name": "WebSocket Client",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "The one outbound connection to wss://<api>/hub. JSON envelopes, both ways.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
@@ -1392,7 +1392,7 @@
    "name": "Device Identity",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "Pairs with a code, holds the device key, signs the connect challenge, and pins the cloud's approval-token public keys.",
    "specs": [
     "specs/bridge-hub-protocol.md#Authentication and pairing"
@@ -1406,7 +1406,7 @@
    "name": "Reconnect and Backoff",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "Reconnects with jittered exponential backoff, 1 s to 60 s.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
@@ -1417,7 +1417,7 @@
    "name": "Clock Offset",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "Measures the offset between the PC clock and the hub's server_time.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
@@ -1431,7 +1431,7 @@
    "name": "Telemetry Buffer",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "Holds events while disconnected, bounded. If it fills, only the latest state per printer is kept.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
@@ -1442,7 +1442,7 @@
    "name": "Hello and Snapshot",
    "group": "Cloud link",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "On every connect: hello (version, OS, capabilities), then a full state.snapshot of every printer.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
@@ -1453,7 +1453,7 @@
    "name": "Cloud Link",
    "group": "Bridge",
    "where": "apps/bridge › link",
-   "state": "t",
+   "state": "b",
    "text": "The bridge's one connection to the cloud: identity, reconnect, clock, buffering and the snapshot on connect.",
    "specs": [
     "specs/bridge-hub-protocol.md#Bridge ↔ Device Hub protocol (draft v0)",

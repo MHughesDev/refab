@@ -152,7 +152,7 @@
    "id": "M1-04",
    "title": "Bridge cloud link",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-04-bridge-cloud-link.md",
    "depends": [
     "M0-03"

@@ -52,6 +52,9 @@ Clarifications the orchestrator made while reviewing packages. They read accepte
 - **Licences, npm** (M0-02 review): the npm check covers dev dependencies too. Packages that end up in a shipped app (the Android bundle, the tray UI) must be on the permissive allow-list. A dev-only tool that is never shipped may also be 0BSD, BlueOak-1.0.0, Python-2.0 or CC-BY-4.0 (data, such as caniuse-lite); never GPL, LGPL or AGPL. The package that first needs this adds a dev-only allow-list to the checker and shows which packages use it.
 - **The architecture page in CI** (M0-02): `just page-check` fails when `RefabArchitecture.html` is not the build of its sources, so every change to `arch.json` is committed with the rebuilt page.
 - **M1-06** may add its `apps/bridge/src-tauri` member line to the root `Cargo.toml`.
+- **Secrets and library logging** (M1-04 review): tungstenite logs whole frames and the upgrade request (with the session token) at TRACE, and `printer.add` frames carry access codes. The `log` crate is built with `max_level_debug`, which removes TRACE records at compile time for every binary in the workspace; keep it. Any log filter added later (tray app, cloud) must also keep network libraries (tungstenite, hyper, reqwest, rustls) at DEBUG or below, and every crate that handles a secret keeps a test that captures TRACE output and searches it for the secret.
+- **Panel pauses** (M0-03, M1-03 reviews): a pause the printer starts itself is `PauseReason::Panel`, a fault. Only a pause the bridge core commanded is `command`; the core maps every other driver pause to a fault reason (M1-05).
+- **Cancel and Stop are human-only for the person, not forbidden to agents** (M1-15 review): see safety-policy.md "Human-only actions".
 
 ## Owner actions
 What only the owner can do (accounts, money, hardware) is in [owner-setup.md](owner-setup.md).

@@ -1,6 +1,6 @@
 # M1-04 · Bridge cloud link
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
 
 ## Goal
 The bridge side of the hub connection: pairing, challenge auth, the outbound WebSocket, reconnect with backoff, clock offset, a bounded telemetry buffer and hello + snapshot on every connect. It hands every command to a handler (the gate) and never executes or queues one itself.
