@@ -1630,7 +1630,7 @@
    "name": "Tray UI",
    "group": "Bridge",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "p",
    "text": "The tray app on the PC, hosting the bridge core and supervising the refab-api server. A small window: see printers and status, show the QR code that pairs a phone, list and remove paired phones, create and revoke agent grant tokens, enter a printer access code locally, tick Allow auto-approve per printer, open logs.",
    "specs": [
     "architecture.md#3. Components",

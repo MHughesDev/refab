@@ -1,6 +1,6 @@
 # M1-06 · Tray app (Tauri): bridge host, server supervisor, pairing
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md)
 
 ## Goal
 The one app the user installs and opens: hosts the bridge core, starts with Windows, supervises the `refab-api` server as a child process (start, health check, restart, migrations at start-up and never mid-print), pairs the bridge with it over 127.0.0.1 without typing, shows the phone-pairing QR code and the list of paired phones (remove), printers and status, local access-code entry, the per-printer "Allow auto-approve" box (off, and greyed until M2), Stop Printer and the kill switch for a person at the PC, and logs.

@@ -186,7 +186,7 @@
    "id": "M1-06",
    "title": "Tray app (Tauri): bridge host, server supervisor, pairing",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-06-tray-app-tauri-bridge-host-server.md",
    "depends": [
     "M1-05",
