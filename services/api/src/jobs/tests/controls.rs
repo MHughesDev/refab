@@ -605,7 +605,19 @@ async fn control_routes_for_a_person_only() {
         let path = path.to_owned();
         let token = token.to_owned();
         async move {
-            crate::listen::testing::call(&router, Method::POST, &path, Some(&token), body).await
+            // Through the real Device Hub: no transaction is held while the
+            // hub writes the command, so the answer never waits on the
+            // database's busy timeout.
+            let started = std::time::Instant::now();
+            let out =
+                crate::listen::testing::call(&router, Method::POST, &path, Some(&token), body)
+                    .await;
+            assert!(
+                started.elapsed() < std::time::Duration::from_millis(500),
+                "{path} took {:?}",
+                started.elapsed()
+            );
+            out
         }
     };
 
