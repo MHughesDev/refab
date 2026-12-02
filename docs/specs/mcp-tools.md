@@ -46,3 +46,4 @@ Every tool calls the same application services as the app's human actions (ADR-0
 - `list_jobs` and `get_job` show every job on the account, including other agents' jobs, with who queued each, so agents working at once can see the shared queue.
 - After the kill switch, write tools answer `suspended_by_kill_switch` until the user re-enables agents.
 - For the Assistant only, the adapter may also emit A2UI cards from the Refab catalog (ADR-0022) to show a result; human-only cards are placed by ID and filled by the app from the API.
+- The renderer never tells an agent what a person did on a human-only card. Agents learn the outcome (approved, denied, cancelled, stopped, kill switch, settings saved) only from the API, through `get_job`, `list_jobs` and `get_settings`. For the Assistant, the adapter also adds a short system note to the conversation from the same job and settings events, never from the renderer.

@@ -20,6 +20,10 @@ These never pass through any agent, including the Assistant (ADR-0021, ADR-0022)
 - Printer access codes, pairing codes and every other secret (secure input card or refab.ai; never chat text, never visible to a model).
 - Account and subscription.
 
+For Cancel and Stop Printer, "human-only" means the person's own button never depends on an agent: an agent cannot hide, remove or press it, and the Cancel on a print-progress card is always the human-only control. Agents may still pause or cancel through their own `pause_job`/`cancel_job` tools, because stopping is the safe direction (Control class).
+
+In the app the human-only cards are A2UI `rendererOnly` functions that require user activation (ADR-0022). React Native has no browser user-activation signal, so the renderer makes its own: a one-shot activation created from the press event of the card's own button, valid for 2 seconds, which is the only way the human-only gate calls the API. An agent message that names a human-only function, or sets anything on a human-only card besides its IDs, is rejected and not shown.
+
 An agent tool that asks to change any of these gets a refusal with a link the user can open (`settings_change_refused`, see `mcp-tools.md`).
 
 ## Approval modes
