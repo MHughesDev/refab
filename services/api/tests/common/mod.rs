@@ -172,6 +172,7 @@ impl Harness {
             relay: relay.clone(),
             secrets: secrets.clone(),
             clock,
+            notifier: Default::default(),
         };
         tokio::spawn(refab_api::serve(
             listener,

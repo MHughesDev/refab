@@ -31,6 +31,7 @@ pub mod ids;
 pub mod install;
 pub mod jobs;
 pub mod listen;
+pub mod notifications;
 pub mod pairing;
 pub mod principal;
 pub mod secrets;
@@ -85,6 +86,7 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
         verifier: Arc::new(NoVerifier),
         files: Arc::new(files),
         relay: Arc::new(NoHub),
+        notifier: Default::default(),
         secrets: platform_secret_store(config)?,
         clock: Arc::new(SystemClock),
     })

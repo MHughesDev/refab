@@ -27,4 +27,6 @@ pub struct AppState {
     pub secrets: Arc<dyn SecretStore>,
     /// The time source.
     pub clock: Arc<dyn Clock>,
+    /// The event stream the app and the tray show (M1-10 publishes).
+    pub notifier: Arc<crate::notifications::Notifier>,
 }

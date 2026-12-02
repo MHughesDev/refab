@@ -69,6 +69,7 @@ pub async fn state(
         verifier: Arc::new(NoVerifier),
         files: Arc::new(files),
         relay: Arc::new(NoHub),
+        notifier: Default::default(),
         secrets,
         clock,
     }
