@@ -303,6 +303,30 @@ async fn pong_server_time_sets_the_clock_offset() {
     stop(handle, task).await;
 }
 
+/// The first ping goes right after the snapshot, not one interval later:
+/// until a pong measures the hub's clock the gate refuses starts
+/// (`clock_skew`), so a start approved just after connecting must not wait.
+#[tokio::test]
+async fn first_ping_is_sent_on_connect() {
+    let mut hub = FakeHub::start().await;
+    let (cloud, store, _) = paired(&hub).await;
+    hub.state().pong_offset_secs = Some(0);
+    // An hour between pings: only the first one can arrive in this test.
+    let (handle, task) = start_link(cloud, store, Arc::new(TestHandler::accepting()), config());
+    let mut conn = hub.next_conn().await;
+    expect_hello_and_snapshot(&mut conn).await;
+    assert_eq!(conn.recv().await["type"], "ping");
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !handle.clock().status().is_within(MAX_CLOCK_SKEW) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no offset right after connecting"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    stop(handle, task).await;
+}
+
 #[tokio::test]
 async fn silent_hub_is_dropped_and_reconnected() {
     let mut hub = FakeHub::start().await;

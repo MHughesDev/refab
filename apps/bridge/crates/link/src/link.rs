@@ -297,7 +297,10 @@ impl<H: CommandHandler, S: SnapshotProvider> Link<H, S> {
         }
 
         let every = self.config.ping_interval;
-        let mut ping_timer = tokio::time::interval_at(Instant::now() + every, every);
+        // The first ping goes at once: until a pong gives the gate the hub's
+        // clock offset, it refuses starts (`clock_skew`), so a start approved
+        // just after connecting would otherwise wait a whole interval.
+        let mut ping_timer = tokio::time::interval(every);
         ping_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_heard = Instant::now();
         let mut pending_ping: Option<(MessageId, Instant)> = None;
