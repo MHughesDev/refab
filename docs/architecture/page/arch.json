@@ -30,7 +30,8 @@
    "decided": [
     "Accounts come from a managed identity provider (0008).",
     "Account and subscription are plain UI, never through an agent (0021)."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-chat": {
    "name": "Assistant Chat",
@@ -46,7 +47,8 @@
    ],
    "never": [
     "Never sends a secret, an approval or a settings change as chat text."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-a2ui": {
    "name": "A2UI Renderer",
@@ -63,7 +65,8 @@
    "never": [
     "Never renders a component outside the A2UI basic catalog and the Refab catalog.",
     "Never lets an agent call a rendererOnly function."
-   ]
+   ],
+   "package": "M1-15"
   },
   "app-cards": {
    "name": "Agent Cards",
@@ -73,7 +76,8 @@
    "text": "Cards the Assistant composes: printer picker, slice summary (time, filament, cost), progress with a pinned Cancel, choice lists. Their taps go back to the Assistant as ordinary answers.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)"
-   ]
+   ],
+   "package": "M1-15"
   },
   "app-capture": {
    "name": "Camera Capture Card",
@@ -104,7 +108,8 @@
    "text": "Puts photos and files straight into object storage with presigned URLs from the upload_file tool or the API.",
    "specs": [
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-approval": {
    "name": "Approval Card",
@@ -123,7 +128,8 @@
    "never": [
     "Never shows \"Approve\" without the bed-clear check when the printer requires it under always_ask.",
     "Never takes printer, material or temperature from an agent's payload."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-secure": {
    "name": "Secure Input Card",
@@ -137,7 +143,8 @@
    ],
    "never": [
     "Never puts the value in chat text or in any data model an agent can read."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-settings": {
    "name": "Settings Cards",
@@ -152,7 +159,8 @@
    ],
    "decided": [
     "Only the user changes safety settings, the approval mode or grants (0010, 0023)."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-stop": {
    "name": "Cancel, Stop and Kill Switch",
@@ -163,7 +171,8 @@
    "specs": [
     "specs/safety-policy.md#Agent-specific protections",
     "specs/safety-policy.md#Action classes"
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-strip": {
    "name": "Printer Status Strip",
@@ -176,7 +185,8 @@
    ],
    "decided": [
     "The app shows the last-seen time, because the cloud copy can be briefly stale (0004)."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-pairing": {
    "name": "Add a PC",
@@ -186,7 +196,8 @@
    "text": "Shows the 8-character pairing code, valid 10 minutes, for the user to type into the bridge. The Assistant can guide it; the code itself is plain UI.",
    "specs": [
     "specs/bridge-hub-protocol.md#Authentication and pairing"
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-client": {
    "name": "API Client",
@@ -199,7 +210,8 @@
    ],
    "decided": [
     "Types are generated from packages/protocol, never written by hand (0014)."
-   ]
+   ],
+   "package": "M1-11"
   },
   "app-push": {
    "name": "Push Notifications",
@@ -212,7 +224,8 @@
    ],
    "weighing": [
     "Expo push service or Firebase Cloud Messaging directly? Decide in the M1 app package."
-   ]
+   ],
+   "package": "M1-11"
   },
   "mobile-app": {
    "name": "Android App",
@@ -431,7 +444,8 @@
       "app-chat"
      ]
     }
-   ]
+   ],
+   "package": "M1-11"
   },
   "rest-api": {
    "name": "HTTP and WebSocket API",
@@ -449,7 +463,8 @@
    "never": [
     "Never holds a business rule; it parses, authenticates, and calls a service.",
     "Never accepts a human-only action from an agent's credentials."
-   ]
+   ],
+   "package": "M1-07"
   },
   "tool-view": {
    "name": "View Tools",
@@ -460,7 +475,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-design": {
    "name": "Design Tools",
@@ -471,7 +487,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-prepare": {
    "name": "Prepare Tools",
@@ -482,7 +499,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-print": {
    "name": "Print Tools",
@@ -493,7 +511,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-control": {
    "name": "Control Tools",
@@ -504,7 +523,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-raw": {
    "name": "Raw G-code Tool",
@@ -515,7 +535,8 @@
    "specs": [
     "specs/mcp-tools.md#Tools",
     "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-settings": {
    "name": "Settings Refusal",
@@ -529,7 +550,8 @@
    ],
    "never": [
     "Never changes a safety setting, the approval mode, a grant or a scope."
-   ]
+   ],
+   "package": "M1-13"
   },
   "tool-dispatch": {
    "name": "Grant and Scope Check",
@@ -543,7 +565,8 @@
    ],
    "decided": [
     "The same check for the Assistant and outside agents (0021)."
-   ]
+   ],
+   "package": "M1-13"
   },
   "tools": {
    "name": "Tool Layer",
@@ -661,7 +684,8 @@
       "tool-settings"
      ]
     }
-   ]
+   ],
+   "package": "M1-13"
   },
   "as-chat": {
    "name": "Conversations",
@@ -671,7 +695,8 @@
    "text": "Each account's conversations, summarised server-side to bound context; retention by the user's setting.",
    "specs": [
     "specs/configuration.md#Assistant"
-   ]
+   ],
+   "package": "M1-14"
   },
   "as-loop": {
    "name": "Agent Loop",
@@ -688,7 +713,8 @@
    ],
    "never": [
     "Never gets a tool the MCP server does not expose."
-   ]
+   ],
+   "package": "M1-14"
   },
   "as-a2ui": {
    "name": "Card Builder",
@@ -701,7 +727,8 @@
    ],
    "decided": [
     "A2UI v1.0 with the Refab catalog; human-only cards are placed by ID only (0022)."
-   ]
+   ],
+   "package": "M1-14"
   },
   "as-meter": {
    "name": "Usage Meter",
@@ -715,7 +742,8 @@
    ],
    "decided": [
     "Every conversation is model usage on our bill; metered against credits with a monthly cap (0021)."
-   ]
+   ],
+   "package": "M1-14"
   },
   "assistant": {
    "name": "Refab Assistant",
@@ -800,7 +828,8 @@
       "as-meter"
      ]
     }
-   ]
+   ],
+   "package": "M1-14"
   },
   "mcp-transport": {
    "name": "Streamable HTTP Endpoint",
@@ -907,7 +936,8 @@
    ],
    "never": [
     "Never lets an agent create, widen or restore a grant."
-   ]
+   ],
+   "package": "M1-07"
   },
   "fleet": {
    "name": "Fleet and Shadow State",
@@ -924,7 +954,8 @@
    ],
    "never": [
     "Never decides a printer's state on its own; it only mirrors what the bridge reports."
-   ]
+   ],
+   "package": "M1-07"
   },
   "jobs-design": {
    "name": "Design State Machine",
@@ -955,7 +986,8 @@
    ],
    "never": [
     "Never retries not_delivered automatically."
-   ]
+   ],
+   "package": "M1-10"
   },
   "jobs-queue": {
    "name": "Postgres Queue",
@@ -968,7 +1000,8 @@
    ],
    "decided": [
     "A Postgres-backed queue, no extra infrastructure (0007)."
-   ]
+   ],
+   "package": "M1-10"
   },
   "jobs-routing": {
    "name": "Routing",
@@ -988,7 +1021,8 @@
    "text": "Each worker step is idempotent and retried with backoff; after N failures it moves to failed with a reason the user can read.",
    "specs": [
     "specs/job-lifecycle.md#Rules"
-   ]
+   ],
+   "package": "M1-10"
   },
   "jobs": {
    "name": "Designs, Jobs and Queue",
@@ -1087,7 +1121,8 @@
       "jobs-machine"
      ]
     }
-   ]
+   ],
+   "package": "M1-10"
   },
   "files": {
    "name": "Files",
@@ -1101,7 +1136,8 @@
    ],
    "never": [
     "Never streams file bytes through the API; clients use presigned URLs."
-   ]
+   ],
+   "package": "M1-07"
   },
   "notifications": {
    "name": "Notifications",
@@ -1111,7 +1147,8 @@
    "text": "Push notifications for approvals, bed-clear requests, done, failed and needs attention, by the user's channel settings.",
    "specs": [
     "specs/configuration.md#Account"
-   ]
+   ],
+   "package": "M1-10"
   },
   "activity-log": {
    "name": "Activity Log",
@@ -1124,7 +1161,8 @@
    ],
    "never": [
     "Never records a secret."
-   ]
+   ],
+   "package": "M1-07"
   },
   "credits": {
    "name": "Credits and Billing",
@@ -1151,7 +1189,8 @@
    ],
    "never": [
     "Never issues a shared long-lived secret to a bridge."
-   ]
+   ],
+   "package": "M1-08"
   },
   "sessions": {
    "name": "Sessions and Presence",
@@ -1164,7 +1203,8 @@
    ],
    "decided": [
     "Outbound WebSocket from the bridge; nothing listens at home (0002)."
-   ]
+   ],
+   "package": "M1-08"
   },
   "disp-stamp": {
    "name": "Stamp ID and Expiry",
@@ -1178,7 +1218,8 @@
    ],
    "decided": [
     "Lifetime at most 10 minutes, default 60 s (0016)."
-   ]
+   ],
+   "package": "M1-08"
   },
   "disp-send": {
    "name": "Send Once",
@@ -1191,7 +1232,8 @@
    ],
    "never": [
     "Never re-sends a command after a reconnect."
-   ]
+   ],
+   "package": "M1-08"
   },
   "disp-ack": {
    "name": "Ack Tracker",
@@ -1201,7 +1243,8 @@
    "text": "Matches ack and result to the command: accepted, expired, duplicate, or rejected with a reason.",
    "specs": [
     "specs/bridge-hub-protocol.md#Delivery rules (ADR-0003)"
-   ]
+   ],
+   "package": "M1-08"
   },
   "disp-expire": {
    "name": "Not-Delivered Timer",
@@ -1211,7 +1254,8 @@
    "text": "A command with no ack by expires_at is not_delivered. The user or agent decides what next.",
    "specs": [
     "specs/job-lifecycle.md#Rules"
-   ]
+   ],
+   "package": "M1-08"
   },
   "dispatcher": {
    "name": "Command Dispatcher",
@@ -1293,7 +1337,8 @@
       "disp-expire"
      ]
     }
-   ]
+   ],
+   "package": "M1-08"
   },
   "ingest": {
    "name": "Event Ingest",
@@ -1304,7 +1349,8 @@
    "specs": [
     "specs/bridge-hub-protocol.md#Delivery rules (ADR-0003)",
     "specs/bridge-hub-protocol.md#Connection lifecycle"
-   ]
+   ],
+   "package": "M1-08"
   },
   "heartbeat": {
    "name": "Heartbeat and Clock",
@@ -1317,7 +1363,8 @@
    ],
    "decided": [
     "Each pong carries server_time, so the bridge can refuse physical commands when its clock is off (0016)."
-   ]
+   ],
+   "package": "M1-08"
   },
   "fanout": {
    "name": "Telemetry Fan-out",
@@ -1327,7 +1374,8 @@
    "text": "Sends live state to every app WebSocket watching that printer. Uses Redis pub/sub once there is more than one API instance.",
    "specs": [
     "architecture.md#Responsibilities"
-   ]
+   ],
+   "package": "M1-08"
   },
   "cl-socket": {
    "name": "WebSocket Client",
@@ -1337,7 +1385,8 @@
    "text": "The one outbound connection to wss://<api>/hub. JSON envelopes, both ways.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
-   ]
+   ],
+   "package": "M1-04"
   },
   "cl-auth": {
    "name": "Device Identity",
@@ -1350,7 +1399,8 @@
    ],
    "decided": [
     "Ed25519 device key, stored with DPAPI; the approval-token keys are pinned at pairing (0015)."
-   ]
+   ],
+   "package": "M1-04"
   },
   "cl-backoff": {
    "name": "Reconnect and Backoff",
@@ -1360,7 +1410,8 @@
    "text": "Reconnects with jittered exponential backoff, 1 s to 60 s.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
-   ]
+   ],
+   "package": "M1-04"
   },
   "cl-clock": {
    "name": "Clock Offset",
@@ -1373,7 +1424,8 @@
    ],
    "decided": [
     "Over 30 s of skew blocks heat, move and start (0016)."
-   ]
+   ],
+   "package": "M1-04"
   },
   "cl-buffer": {
    "name": "Telemetry Buffer",
@@ -1383,7 +1435,8 @@
    "text": "Holds events while disconnected, bounded. If it fills, only the latest state per printer is kept.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
-   ]
+   ],
+   "package": "M1-04"
   },
   "cl-snapshot": {
    "name": "Hello and Snapshot",
@@ -1393,7 +1446,8 @@
    "text": "On every connect: hello (version, OS, capabilities), then a full state.snapshot of every printer.",
    "specs": [
     "specs/bridge-hub-protocol.md#Connection lifecycle"
-   ]
+   ],
+   "package": "M1-04"
   },
   "cloud-link": {
    "name": "Cloud Link",
@@ -1503,7 +1557,8 @@
       "cl-backoff"
      ]
     }
-   ]
+   ],
+   "package": "M1-04"
   },
   "config-cache": {
    "name": "Local Settings",
@@ -1523,7 +1578,8 @@
    "never": [
     "Never loosens a limit from data that has not been synced.",
     "Never lets config.sync tick Allow auto-approve."
-   ]
+   ],
+   "package": "M1-05"
   },
   "printer-manager": {
    "name": "Printer Manager",
@@ -1537,7 +1593,8 @@
    ],
    "decided": [
     "Bridge state is the truth (0004)."
-   ]
+   ],
+   "package": "M1-05"
   },
   "job-runner": {
    "name": "Job Runner and Cache",
@@ -1552,7 +1609,8 @@
    ],
    "decided": [
     "USB prints stream from the local cache, so a cloud outage does not stop them (safety policy)."
-   ]
+   ],
+   "package": "M1-05"
   },
   "discovery": {
    "name": "Discovery",
@@ -1574,7 +1632,8 @@
    "specs": [
     "architecture.md#6. Risks and tradeoffs",
     "specs/configuration.md#Bridge (control device)"
-   ]
+   ],
+   "package": "M1-05"
   },
   "tray-ui": {
    "name": "Tray UI",
@@ -1592,7 +1651,8 @@
    ],
    "never": [
     "Never ticks Allow auto-approve for the user."
-   ]
+   ],
+   "package": "M1-06"
   },
   "updater": {
    "name": "Updater",
@@ -1626,7 +1686,8 @@
    "text": "Opens the printer and returns its Capabilities, re-detected on every connect.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-events": {
    "name": "events and state",
@@ -1636,7 +1697,8 @@
    "text": "A stream of normalized PrinterEvent, and the current PrinterState.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-jobs": {
    "name": "prepare_job and start_job",
@@ -1646,7 +1708,8 @@
    "text": "Makes the file available (upload for Wi-Fi, local cache for USB) and starts it.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-control": {
    "name": "pause, resume, cancel",
@@ -1656,7 +1719,8 @@
    "text": "Job control. Always allowed by the gate after the delivery checks.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-estop": {
    "name": "emergency_stop",
@@ -1666,7 +1730,8 @@
    "text": "Halts the printer at once: M112 on Marlin, the firmware's stop elsewhere.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-manual": {
    "name": "set_temperature, home, move_axes",
@@ -1676,7 +1741,8 @@
    "text": "Manual control, each gated by capabilities and the local gate.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-gcode": {
    "name": "send_gcode",
@@ -1686,7 +1752,8 @@
    "text": "One raw line, only where the user allowed raw G-code for that printer.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-camera": {
    "name": "snapshot",
@@ -1696,7 +1763,8 @@
    "text": "A JPEG, if the printer has a camera.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-caps": {
    "name": "Capabilities",
@@ -1706,7 +1774,8 @@
    "text": "Firmware, build volume, heaters and their max temperatures, SD upload, auto temperature reports, sensors, camera, slots, raw G-code support.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-state": {
    "name": "PrinterState",
@@ -1716,7 +1785,8 @@
    "text": "Offline, Idle, Preparing, Printing, Paused, Finishing, Error {code, message}, Busy.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-eventtype": {
    "name": "PrinterEvent",
@@ -1726,7 +1796,8 @@
    "text": "State, Telemetry {temps, progress, layer, eta}, JobFinished, JobFailed, FilamentRunout, Log.",
    "specs": [
     "specs/printer-driver-interface.md#Normalized types"
-   ]
+   ],
+   "package": "M1-02"
   },
   "drv-sims": {
    "name": "Simulator Contract",
@@ -1736,7 +1807,8 @@
    "text": "Every driver ships with a simulator: a fake Marlin serial device, recorded HTTP fixtures, an MQTT broker fixture. The same conformance tests run against each.",
    "specs": [
     "specs/printer-driver-interface.md#Testing"
-   ]
+   ],
+   "package": "M1-02"
   },
   "driver-iface": {
    "name": "PrinterDriver Interface",
@@ -1849,7 +1921,8 @@
       "drv-sims"
      ]
     }
-   ]
+   ],
+   "package": "M1-02"
   },
   "marlin-impl": {
    "name": "Marlin Driver",
@@ -1860,7 +1933,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-caps": {
    "name": "M115 Capability Detection",
@@ -1871,7 +1945,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-temps": {
    "name": "M155 Temperature Reports",
@@ -1882,7 +1957,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-framing": {
    "name": "Line Numbers and Checksums",
@@ -1893,7 +1969,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-flow": {
    "name": "ok and Resend",
@@ -1904,7 +1981,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-busy": {
    "name": "busy: Keepalive and Timeouts",
@@ -1915,7 +1993,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-serial": {
    "name": "Serial Port",
@@ -1930,7 +2009,8 @@
    ],
    "decided": [
     "serialport-rs is MPL-2.0: allowed in the bridge; changes to its files are published (licensing)."
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-streamer": {
    "name": "Cache Streamer",
@@ -1941,7 +2021,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-actions": {
    "name": "Host Action Commands",
@@ -1952,7 +2033,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-estop": {
    "name": "M112 Emergency Stop",
@@ -1963,7 +2045,8 @@
    "specs": [
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-sim": {
    "name": "Fake Marlin Serial Device",
@@ -1975,7 +2058,8 @@
     "specs/printer-driver-interface.md#Drivers (v1 order)",
     "research/printer-integrations.md#USB (Marlin)",
     "specs/printer-driver-interface.md#Testing"
-   ]
+   ],
+   "package": "M1-03"
   },
   "marlin-bft": {
    "name": "Binary File Transfer",
@@ -2231,7 +2315,8 @@
       }
      ]
     }
-   ]
+   ],
+   "package": "M1-03"
   },
   "mr-impl": {
    "name": "Moonraker Driver",
@@ -2512,7 +2597,8 @@
    "text": "A signed-in user or a live agent grant. Anything else stops here.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-scopes": {
    "name": "Grant Scopes",
@@ -2525,7 +2611,8 @@
    ],
    "decided": [
     "The kill switch suspends every grant except view (0023)."
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-allowlist": {
    "name": "Printer Allow-list",
@@ -2535,7 +2622,8 @@
    "text": "The printer is in the grant's allow-list.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-schedule": {
    "name": "Enabled, Schedule and Quiet Hours",
@@ -2545,7 +2633,8 @@
    "text": "The printer is enabled and its schedule and the location's quiet hours allow a start now.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-fit": {
    "name": "Job Fits the Printer",
@@ -2555,7 +2644,8 @@
    "text": "Bed size, nozzle and loaded material match the job; temperatures are within the user's caps.",
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)"
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-rule": {
    "name": "Approval Mode",
@@ -2569,7 +2659,8 @@
    ],
    "decided": [
     "Auto-approve per printer and per agent, set only by the user (0023)."
-   ]
+   ],
+   "package": "M1-09"
   },
   "pol-decision": {
    "name": "Decision Record",
@@ -2579,7 +2670,8 @@
    "text": "Every decision, allowed or refused, with its reason, goes to the activity log.",
    "specs": [
     "specs/safety-policy.md#Agent-specific protections"
-   ]
+   ],
+   "package": "M1-09"
   },
   "policy-engine": {
    "name": "Layer 1 · Cloud Policy Engine",
@@ -2706,7 +2798,8 @@
       "pol-decision"
      ]
     }
-   ]
+   ],
+   "package": "M1-09"
   },
   "gate-expiry": {
    "name": "Expiry and Lifetime",
@@ -2720,7 +2813,8 @@
    ],
    "decided": [
     "Bounded lifetime (0016)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-dedupe": {
    "name": "Persistent Dedupe",
@@ -2734,7 +2828,8 @@
    ],
    "decided": [
     "Persistent dedupe (0016)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-clock": {
    "name": "Clock Skew Guard",
@@ -2747,7 +2842,8 @@
    ],
    "decided": [
     "Clock guard (0016)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-config": {
    "name": "Synced Settings Guard",
@@ -2757,7 +2853,8 @@
    "text": "Before the first config.sync, refuses everything that heats, moves, starts or resumes. Never loosens a limit from unsynced data.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-allowed": {
    "name": "Allowed Command Set",
@@ -2767,7 +2864,8 @@
    "text": "The command is one of the printer's allowed remote actions. Raw G-code only if the user enabled it.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-token": {
    "name": "Approval Token",
@@ -2780,7 +2878,8 @@
    ],
    "decided": [
     "Cloud-signed Ed25519 token (0015)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-bedclear": {
    "name": "Bed-Clear and Auto-Approve",
@@ -2793,7 +2892,8 @@
    ],
    "decided": [
     "Per-print bed-clear from a person (0015), or the standing acknowledgment under a double opt-in (0023)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-state": {
    "name": "Printer State and Fault Resume",
@@ -2806,7 +2906,8 @@
    ],
    "decided": [
     "Resume after a fault always needs a person (0023)."
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-temps": {
    "name": "Temperature Caps",
@@ -2816,7 +2917,8 @@
    "text": "Requested temperatures are at or below the user's caps and the printer's maximum.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-scan": {
    "name": "G-code Scan",
@@ -2826,7 +2928,8 @@
    "text": "The cached file's hash matches job.prepare; its temperatures are within caps, and within the token's limits for a standing token; no EEPROM writes, firmware settings, M303 or stray M112 unless the user allowed them.",
    "specs": [
     "specs/safety-policy.md#Bridge local gate (layer 2)"
-   ]
+   ],
+   "package": "M1-01"
   },
   "gate-verdict": {
    "name": "Verdict and Ack",
@@ -2839,7 +2942,8 @@
    ],
    "never": [
     "Never retries a rejected command."
-   ]
+   ],
+   "package": "M1-01"
   },
   "bridge-gate": {
    "name": "Layer 2 · Bridge Local Gate",
@@ -3055,7 +3159,8 @@
       }
      ]
     }
-   ]
+   ],
+   "package": "M1-01"
   },
   "firmware": {
    "name": "Layer 3 · Printer Firmware",
@@ -3073,7 +3178,8 @@
    "specs": [
     "specs/safety-policy.md#Cloud policy (layer 1)",
     "specs/safety-policy.md#Approval modes"
-   ]
+   ],
+   "package": "M1-10"
   },
   "appr-standing": {
    "name": "Standing Approval",
@@ -3104,7 +3210,8 @@
    ],
    "never": [
     "Never accepts a decision from an agent, the Assistant included."
-   ]
+   ],
+   "package": "M1-10"
   },
   "appr-bedclear": {
    "name": "Bed-Clear Confirmation",
@@ -3118,7 +3225,8 @@
    ],
    "decided": [
     "Asked when the printer is free, not when the job is approved (0015); under auto_approve, the standing acknowledgment stands in (0023)."
-   ]
+   ],
+   "package": "M1-10"
   },
   "appr-mint": {
    "name": "Token Minting",
@@ -3132,7 +3240,8 @@
    "decided": [
     "Ed25519, claims bound to device, printer, job and file hash, life at most 10 minutes (0015).",
     "approval is human or standing (0023)."
-   ]
+   ],
+   "package": "M1-10"
   },
   "appr-keys": {
    "name": "Signing Keys",
@@ -3145,7 +3254,8 @@
    ],
    "weighing": [
     "How often to rotate the signing key, and how long old public keys stay pinned."
-   ]
+   ],
+   "package": "M1-10"
   },
   "approvals": {
    "name": "Approvals and Approval Tokens",
@@ -3268,7 +3378,8 @@
       "appr-keys"
      ]
     }
-   ]
+   ],
+   "package": "M1-10"
   },
   "kill-switch": {
    "name": "Kill Switch",
@@ -3287,7 +3398,8 @@
    "never": [
     "Never reachable by an agent: a human-only card (0021, 0022).",
     "Never undone by an agent; only the user re-enables."
-   ]
+   ],
+   "package": "M1-10"
   },
   "worker-runner": {
    "name": "Queue Runner",
@@ -3400,7 +3512,8 @@
    "text": "Units, time zone, default material and quality, the default approval mode for new printers, notifications, retention, security, Assistant settings.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-location": {
    "name": "Location Layer",
@@ -3410,7 +3523,8 @@
    "text": "Optional: name, quiet hours, visibility.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-bridge": {
    "name": "Bridge Layer",
@@ -3420,7 +3534,8 @@
    "text": "Start with Windows, keep-awake, discovery, job cache, updates, on_cloud_disconnect (default continue).",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-printer": {
    "name": "Printer Layer",
@@ -3430,7 +3545,8 @@
    "text": "Identity, connection, capabilities, machine profile, materials, calibration (agent_bounded fit values), safety and the approval mode with its limits (user only), camera, queue.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-job": {
    "name": "Job Layer",
@@ -3440,7 +3556,8 @@
    "text": "Target, material, quality, quantity, priority. Never overrides a safety field.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-ownership": {
    "name": "Field Ownership",
@@ -3456,7 +3573,8 @@
    ],
    "never": [
     "Never accepts a change to a user-owned field from an agent; the tool answers settings_change_refused with a link."
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-resolve": {
    "name": "Resolver",
@@ -3466,7 +3584,8 @@
    "text": "Merges account → location → bridge → printer → job; each layer stores only what it overrides.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M0-04"
   },
   "cfg-versions": {
    "name": "Versions and Undo",
@@ -3476,7 +3595,8 @@
    "text": "Every change is versioned with actor and time, and can be reverted.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)"
-   ]
+   ],
+   "package": "M1-07"
   },
   "cfg-sync": {
    "name": "Sync to Bridges",
@@ -3486,7 +3606,8 @@
    "text": "Sends each bridge its resolved settings as config.sync whenever they change and on connect.",
    "specs": [
     "specs/bridge-hub-protocol.md#Message types (v0)"
-   ]
+   ],
+   "package": "M1-07"
   },
   "config-resolver": {
    "name": "Settings Resolver",
@@ -3616,7 +3737,8 @@
       "cfg-sync"
      ]
     }
-   ]
+   ],
+   "package": "M1-07"
   },
   "config-schema": {
    "name": "packages/config-schema",
@@ -3629,7 +3751,8 @@
    ],
    "decided": [
     "One schema keeps the cloud and bridge rules consistent (0005, 0010)."
-   ]
+   ],
+   "package": "M0-04"
   },
   "proto-types": {
    "name": "Envelope and Messages",
@@ -3643,7 +3766,8 @@
    ],
    "decided": [
     "Rust is the source of truth (0014)."
-   ]
+   ],
+   "package": "M0-03"
   },
   "proto-token": {
    "name": "Approval Token Encoding",
@@ -3656,7 +3780,8 @@
    ],
    "decided": [
     "Defined once, used by both signer and verifier (0015)."
-   ]
+   ],
+   "package": "M0-03"
   },
   "proto-schema": {
    "name": "JSON Schema Export",
@@ -3670,7 +3795,8 @@
    ],
    "decided": [
     "Rust is the source of truth (0014)."
-   ]
+   ],
+   "package": "M0-03"
   },
   "proto-ts": {
    "name": "TypeScript Types",
@@ -3681,7 +3807,8 @@
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
     "specs/bridge-hub-protocol.md#Message types (v0)"
-   ]
+   ],
+   "package": "M0-03"
   },
   "proto-py": {
    "name": "Python Models",
@@ -3692,7 +3819,8 @@
    "specs": [
     "specs/bridge-hub-protocol.md#Envelope",
     "specs/bridge-hub-protocol.md#Message types (v0)"
-   ]
+   ],
+   "package": "M0-03"
   },
   "protocol": {
    "name": "packages/protocol",
@@ -3787,7 +3915,8 @@
       "proto-py"
      ]
     }
-   ]
+   ],
+   "package": "M0-03"
   },
   "postgres": {
    "name": "Postgres",
@@ -3807,7 +3936,8 @@
    ],
    "weighing": [
     "Which managed Postgres (Neon, Supabase, the host's own)? Needs the owner's account; decided with hosting in M0."
-   ]
+   ],
+   "package": "M0-05"
   },
   "object-store": {
    "name": "Object Storage",
@@ -3818,7 +3948,8 @@
    "specs": [
     "architecture.md#5. Deployment (v1)",
     "specs/job-lifecycle.md#Rules"
-   ]
+   ],
+   "package": "M0-05"
   },
   "redis": {
    "name": "Redis",
@@ -3844,7 +3975,8 @@
    ],
    "never": [
     "Never holds a printer access code; those live only on the bridge."
-   ]
+   ],
+   "package": "M0-05"
   },
   "dpapi": {
    "name": "Bridge Secret Store (DPAPI)",
@@ -3861,7 +3993,8 @@
    ],
    "never": [
     "Never writes a secret to a log or a diagnostics bundle."
-   ]
+   ],
+   "package": "M1-05"
   },
   "idp": {
    "name": "Identity Provider",

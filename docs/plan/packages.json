@@ -1,0 +1,390 @@
+{
+ "packages": [
+  {
+   "id": "M0-01",
+   "title": "Monorepo scaffolding",
+   "milestone": "M0",
+   "status": "planned",
+   "file": "m0-01-monorepo-scaffolding.md",
+   "depends": [],
+   "parts": []
+  },
+  {
+   "id": "M0-02",
+   "title": "CI: lint, tests, licences, drift checks",
+   "milestone": "M0",
+   "status": "planned",
+   "file": "m0-02-ci-lint-tests-licences-drift-checks.md",
+   "depends": [
+    "M0-01"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M0-03",
+   "title": "packages/protocol v0: types, token, schema, TypeScript, Python",
+   "milestone": "M0",
+   "status": "planned",
+   "file": "m0-03-packages-protocol-v0-types-token-schema.md",
+   "depends": [
+    "M0-01"
+   ],
+   "parts": [
+    "protocol",
+    "proto-types",
+    "proto-token",
+    "proto-schema",
+    "proto-ts",
+    "proto-py"
+   ]
+  },
+  {
+   "id": "M0-04",
+   "title": "packages/config-schema v0: fields, owners, resolver",
+   "milestone": "M0",
+   "status": "planned",
+   "file": "m0-04-packages-config-schema-v0-fields-owners.md",
+   "depends": [
+    "M0-01",
+    "M0-03"
+   ],
+   "parts": [
+    "config-schema",
+    "cfg-account",
+    "cfg-location",
+    "cfg-bridge",
+    "cfg-printer",
+    "cfg-job",
+    "cfg-ownership",
+    "cfg-resolve"
+   ]
+  },
+  {
+   "id": "M0-05",
+   "title": "Managed services and dev environment",
+   "milestone": "M0",
+   "status": "planned",
+   "file": "m0-05-managed-services-and-dev-environment.md",
+   "depends": [
+    "M0-01"
+   ],
+   "parts": [
+    "postgres",
+    "object-store",
+    "secrets-manager"
+   ]
+  },
+  {
+   "id": "M1-01",
+   "title": "Bridge local safety gate (layer 2)",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-01-bridge-local-safety-gate-layer-2.md",
+   "depends": [
+    "M0-03",
+    "M0-04"
+   ],
+   "parts": [
+    "bridge-gate",
+    "gate-expiry",
+    "gate-dedupe",
+    "gate-clock",
+    "gate-config",
+    "gate-allowed",
+    "gate-token",
+    "gate-bedclear",
+    "gate-state",
+    "gate-temps",
+    "gate-scan",
+    "gate-verdict"
+   ]
+  },
+  {
+   "id": "M1-02",
+   "title": "PrinterDriver interface, transports, conformance kit",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-02-printerdriver-interface-transports-conformance-kit.md",
+   "depends": [
+    "M0-01"
+   ],
+   "parts": [
+    "driver-iface",
+    "drv-connect",
+    "drv-events",
+    "drv-jobs",
+    "drv-control",
+    "drv-estop",
+    "drv-manual",
+    "drv-gcode",
+    "drv-camera",
+    "drv-caps",
+    "drv-state",
+    "drv-eventtype",
+    "drv-sims"
+   ]
+  },
+  {
+   "id": "M1-03",
+   "title": "marlin_usb driver and fake Marlin serial device",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-03-marlin-usb-driver-and-fake-marlin.md",
+   "depends": [
+    "M1-02"
+   ],
+   "parts": [
+    "marlin-usb",
+    "marlin-impl",
+    "marlin-caps",
+    "marlin-temps",
+    "marlin-framing",
+    "marlin-flow",
+    "marlin-busy",
+    "marlin-serial",
+    "marlin-streamer",
+    "marlin-actions",
+    "marlin-estop",
+    "marlin-sim"
+   ]
+  },
+  {
+   "id": "M1-04",
+   "title": "Bridge cloud link",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-04-bridge-cloud-link.md",
+   "depends": [
+    "M0-03"
+   ],
+   "parts": [
+    "cloud-link",
+    "cl-socket",
+    "cl-auth",
+    "cl-backoff",
+    "cl-clock",
+    "cl-buffer",
+    "cl-snapshot"
+   ]
+  },
+  {
+   "id": "M1-05",
+   "title": "Bridge core: printers, jobs, cache, settings, secrets, keep-awake",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-05-bridge-core-printers-jobs-cache-settings.md",
+   "depends": [
+    "M1-01",
+    "M1-03",
+    "M1-04"
+   ],
+   "parts": [
+    "printer-manager",
+    "job-runner",
+    "config-cache",
+    "keep-awake",
+    "dpapi"
+   ]
+  },
+  {
+   "id": "M1-06",
+   "title": "Bridge tray UI (Tauri)",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-06-bridge-tray-ui-tauri.md",
+   "depends": [
+    "M1-05"
+   ],
+   "parts": [
+    "tray-ui"
+   ]
+  },
+  {
+   "id": "M1-07",
+   "title": "API foundation: accounts, fleet, settings, files, tenancy",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-07-api-foundation-accounts-fleet-settings-files.md",
+   "depends": [
+    "M0-03",
+    "M0-04",
+    "M0-05"
+   ],
+   "parts": [
+    "rest-api",
+    "accounts",
+    "fleet",
+    "files",
+    "activity-log",
+    "config-resolver",
+    "cfg-versions",
+    "cfg-sync"
+   ]
+  },
+  {
+   "id": "M1-08",
+   "title": "Device Hub",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-08-device-hub.md",
+   "depends": [
+    "M1-07"
+   ],
+   "parts": [
+    "pairing",
+    "sessions",
+    "dispatcher",
+    "disp-stamp",
+    "disp-send",
+    "disp-ack",
+    "disp-expire",
+    "ingest",
+    "heartbeat",
+    "fanout"
+   ]
+  },
+  {
+   "id": "M1-09",
+   "title": "Cloud policy engine (layer 1)",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-09-cloud-policy-engine-layer-1.md",
+   "depends": [
+    "M0-03",
+    "M0-04"
+   ],
+   "parts": [
+    "policy-engine",
+    "pol-actor",
+    "pol-scopes",
+    "pol-allowlist",
+    "pol-schedule",
+    "pol-fit",
+    "pol-rule",
+    "pol-decision"
+   ]
+  },
+  {
+   "id": "M1-10",
+   "title": "Print jobs, approvals and tokens, notifications",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-10-print-jobs-approvals-and-tokens-notifications.md",
+   "depends": [
+    "M1-07",
+    "M1-08",
+    "M1-09"
+   ],
+   "parts": [
+    "jobs",
+    "jobs-machine",
+    "jobs-queue",
+    "jobs-retry",
+    "approvals",
+    "appr-request",
+    "appr-decision",
+    "appr-bedclear",
+    "appr-mint",
+    "appr-keys",
+    "notifications",
+    "kill-switch"
+   ]
+  },
+  {
+   "id": "M1-11",
+   "title": "Android app: Assistant chat, human-only cards, status strip",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-11-android-app-assistant-chat-human-only.md",
+   "depends": [
+    "M0-03",
+    "M1-07",
+    "M1-15"
+   ],
+   "parts": [
+    "mobile-app",
+    "app-signin",
+    "app-chat",
+    "app-approval",
+    "app-secure",
+    "app-settings",
+    "app-stop",
+    "app-strip",
+    "app-pairing",
+    "app-client",
+    "app-push",
+    "app-upload"
+   ]
+  },
+  {
+   "id": "M1-12",
+   "title": "End-to-end slice and exit criteria",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-12-end-to-end-slice-and-exit.md",
+   "depends": [
+    "M1-05",
+    "M1-08",
+    "M1-10",
+    "M1-11",
+    "M1-14"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M1-13",
+   "title": "Tool layer: one set of agent tools",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-13-tool-layer-one-set-of-agent.md",
+   "depends": [
+    "M1-07",
+    "M1-09",
+    "M1-10"
+   ],
+   "parts": [
+    "tools",
+    "tool-dispatch",
+    "tool-view",
+    "tool-design",
+    "tool-prepare",
+    "tool-print",
+    "tool-control",
+    "tool-raw",
+    "tool-settings"
+   ]
+  },
+  {
+   "id": "M1-14",
+   "title": "Refab Assistant (minimal, Claude API)",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-14-refab-assistant-minimal-claude-api.md",
+   "depends": [
+    "M1-13",
+    "M0-03"
+   ],
+   "parts": [
+    "assistant",
+    "as-chat",
+    "as-loop",
+    "as-a2ui",
+    "as-meter"
+   ]
+  },
+  {
+   "id": "M1-15",
+   "title": "A2UI React Native renderer and Refab catalog",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-15-a2ui-react-native-renderer-and-refab.md",
+   "depends": [
+    "M0-01"
+   ],
+   "parts": [
+    "app-a2ui",
+    "app-cards"
+   ]
+  }
+ ]
+}

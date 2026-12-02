@@ -1,0 +1,49 @@
+# Work plan: M0 and M1
+
+M0 (foundations) and M1 (the vertical slice, agent-first: phone → Assistant → PC → Ender 3) as work packages. Each package is one file here and one entry in `packages.json`, which the architecture page reads: every part on the page names the package that builds it, and the title bar counts packages done.
+
+A package is the unit one agent builds on its own branch. It states its goal, what it owns and must not touch, the spec sections and decisions it implements, what it depends on, and the exact tests that prove it is done.
+
+## Order
+
+A package starts when every package it depends on is merged. Packages in the same wave run in parallel.
+
+| Wave | Packages |
+|---|---|
+| 1 | [M0-01](m0-01-monorepo-scaffolding.md) Monorepo scaffolding |
+| 2 | [M0-02](m0-02-ci-lint-tests-licences-drift-checks.md) CI: lint, tests, licences, drift checks, [M0-03](m0-03-packages-protocol-v0-types-token-schema.md) packages/protocol v0: types, token, schema, TypeScript, Python, [M0-05](m0-05-managed-services-and-dev-environment.md) Managed services and dev environment, [M1-02](m1-02-printerdriver-interface-transports-conformance-kit.md) PrinterDriver interface, transports, conformance kit, [M1-15](m1-15-a2ui-react-native-renderer-and-refab.md) A2UI React Native renderer and Refab catalog |
+| 3 | [M0-04](m0-04-packages-config-schema-v0-fields-owners.md) packages/config-schema v0: fields, owners, resolver, [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md) marlin_usb driver and fake Marlin serial device, [M1-04](m1-04-bridge-cloud-link.md) Bridge cloud link |
+| 4 | [M1-01](m1-01-bridge-local-safety-gate-layer-2.md) Bridge local safety gate (layer 2), [M1-07](m1-07-api-foundation-accounts-fleet-settings-files.md) API foundation: accounts, fleet, settings, files, tenancy, [M1-09](m1-09-cloud-policy-engine-layer-1.md) Cloud policy engine (layer 1) |
+| 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake, [M1-08](m1-08-device-hub.md) Device Hub, [M1-11](m1-11-android-app-assistant-chat-human-only.md) Android app: Assistant chat, human-only cards, status strip |
+| 6 | [M1-06](m1-06-bridge-tray-ui-tauri.md) Bridge tray UI (Tauri), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications |
+| 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools |
+| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) |
+| 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria |
+
+Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, cloud link → bridge core → tray. In the cloud: protocol → config schema → API foundation, policy → Device Hub → jobs and approvals → tool layer → Assistant. The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
+
+## Rules for every package
+- Specs first: if the work shows a spec is unclear or wrong, the spec is changed in the same branch, before the code, and the change is called out in the report.
+- Small commits, one concern each, every commit building.
+- The safety rules in `CLAUDE.md` hold in every line: authorization in the cloud and again in the bridge; commands expire and run once; local limits at the bridge; no inbound connections to printers or bridges; secrets encrypted and never logged; no agent changes a safety setting, the approval mode or a grant.
+- Licences (`docs/licensing.md`): nothing GPL/AGPL in `apps/`; in the cloud, GPL only unmodified and AGPL tools only unmodified as separate processes; no code copied from Kiln, Obico or OctoPrint. Every new dependency is checked against the allow-list for where it runs, and its version pinned.
+- When a package is merged, the orchestrator marks it done in `packages.json`, moves its parts to `p` or `b` in `arch.json`, and rebuilds the architecture page.
+
+## Brief template (what each agent receives)
+
+> **Package** M_-__ · title. Branch `pkg/<id>` from `claude/nice-newton-38iv0y` at <commit>.
+>
+> **Goal.** (from the package file)
+>
+> **Read first.** `CLAUDE.md`, the package file, and every spec section and decision it lists.
+>
+> **Owns / must not touch.** (from the package file)
+>
+> **Safety and licensing.** (the rules above, restated in full)
+>
+> **Done when.** Every item under "Done when (proof)" passes, `just check` passes, and the docs listed are updated.
+>
+> **Report.** What is finished, what is stubbed, what failed, and what is unverified, with the commands you ran and their output. Name any spec change and any new dependency with its licence.
+
+## Owner actions
+What only the owner can do (accounts, money, hardware) is in [owner-setup.md](owner-setup.md).
