@@ -28,7 +28,7 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 | `id` | message ID | Unique per message. Commands use the prefix `cmd`, `pong` uses `hub`, bridge messages use `evt`. |
 | `ts` | timestamp | When the sender created the message. |
 | `expires_at` | timestamp | **Required on every command** (every C → B type except `pong`). Not sent on other messages; ignored if present. |
-| `printer_id` | printer ID | **Required** on printer-scoped types, **absent** on device-scoped types, optional on `ack`, `result` and `log` (the "Scope" column in "Payloads (v0)"). A message that breaks this fails to parse. |
+| `printer_id` | printer ID | **Required** on printer-scoped types, **absent** on device-scoped types, optional on `ack`, `result` and `log` (the "Scope" column in "Payloads (v0)"). A message that breaks this fails to parse (`pong` has no `printer_id`; one sent there is ignored as an unknown field). |
 | `payload` | object | Always present; `{}` when the type has no fields. |
 
 Unknown fields are ignored everywhere (see Versioning). Unknown values of an enumerated field fail to parse, as does a missing required field. A command that fails to parse is acked `rejected` with reason `malformed` when its `id` can still be read.
