@@ -42,6 +42,7 @@ test: test-rust test-ts test-py
 # Format check, lint and all tests: what CI runs
 check: fmt-check lint test
 
-# Regenerate the protocol exports (JSON Schema, TypeScript, Python)
+# Regenerate the protocol exports (JSON Schema, TypeScript, Python) from the
+# Rust types in packages/protocol. Idempotent: a second run changes nothing.
 schema:
-    @echo "schema: nothing to generate yet (M0-03 adds the protocol exports)"
+    cargo run -q -p refab-protocol --bin refab-protocol-schema -- packages/protocol/schema
