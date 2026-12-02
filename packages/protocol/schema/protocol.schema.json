@@ -12,6 +12,27 @@
     },
     {
       "$ref": "#/definitions/TokenKeySet"
+    },
+    {
+      "$ref": "#/definitions/PairRequest"
+    },
+    {
+      "$ref": "#/definitions/PairResponse"
+    },
+    {
+      "$ref": "#/definitions/ChallengeRequest"
+    },
+    {
+      "$ref": "#/definitions/ChallengeResponse"
+    },
+    {
+      "$ref": "#/definitions/SessionRequest"
+    },
+    {
+      "$ref": "#/definitions/SessionResponse"
+    },
+    {
+      "$ref": "#/definitions/AuthErrorBody"
     }
   ],
   "definitions": {
@@ -307,6 +328,65 @@
         "sig"
       ],
       "type": "object"
+    },
+    "AuthErrorBody": {
+      "description": "The body of a `4xx` answer to a pairing or auth request.",
+      "properties": {
+        "error": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AuthErrorCode"
+            }
+          ],
+          "description": "What went wrong."
+        },
+        "message": {
+          "description": "Human-readable detail. Never holds a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "AuthErrorCode": {
+      "description": "Why a pairing or auth request was refused.",
+      "oneOf": [
+        {
+          "const": "malformed",
+          "description": "The body did not parse.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_code",
+          "description": "The pairing code is unknown, expired or used (not told apart).",
+          "type": "string"
+        },
+        {
+          "const": "rate_limited",
+          "description": "Too many attempts.",
+          "type": "string"
+        },
+        {
+          "const": "revoked",
+          "description": "The device is unknown or was revoked: pair again.",
+          "type": "string"
+        },
+        {
+          "const": "challenge_invalid",
+          "description": "The challenge is unknown, expired, used or for another device.",
+          "type": "string"
+        },
+        {
+          "const": "bad_signature",
+          "description": "The signature does not verify.",
+          "type": "string"
+        }
+      ]
     },
     "AutoApproveLimits": {
       "description": "The auto-approve limits that applied to a `standing` approval.",
@@ -806,6 +886,45 @@
       "required": [
         "ingest_url",
         "max_duration_s"
+      ],
+      "type": "object"
+    },
+    "Challenge": {
+      "description": "A hub challenge: 32 random bytes as 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "ChallengeRequest": {
+      "description": "`POST /devices/challenge` request.",
+      "properties": {
+        "device_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceId"
+            }
+          ],
+          "description": "The device asking."
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "type": "object"
+    },
+    "ChallengeResponse": {
+      "description": "`POST /devices/challenge` answer.",
+      "properties": {
+        "challenge": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Challenge"
+            }
+          ],
+          "description": "Single use, valid 60 s."
+        }
+      },
+      "required": [
+        "challenge"
       ],
       "type": "object"
     },
@@ -1321,6 +1440,16 @@
       "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
     },
+    "DevicePublicKey": {
+      "description": "The device's Ed25519 public key, 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "DeviceSignature": {
+      "description": "Ed25519 signature over the device-auth bytes, 128 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{128}$",
+      "type": "string"
+    },
     "DriverName": {
       "description": "Printer driver module name, e.g. marlin_usb.",
       "pattern": "^[a-z0-9_]{1,32}$",
@@ -1746,6 +1875,74 @@
         }
       },
       "type": "object"
+    },
+    "PairRequest": {
+      "description": "`POST /devices/pair` request.",
+      "properties": {
+        "code": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PairingCode"
+            }
+          ],
+          "description": "The pairing code the user typed."
+        },
+        "name": {
+          "description": "The PC's name as shown in the app, 1 to 64 characters.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "public_key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DevicePublicKey"
+            }
+          ],
+          "description": "The device's new public key."
+        }
+      },
+      "required": [
+        "code",
+        "public_key"
+      ],
+      "type": "object"
+    },
+    "PairResponse": {
+      "description": "`POST /devices/pair` answer.",
+      "properties": {
+        "device_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceId"
+            }
+          ],
+          "description": "The paired device."
+        },
+        "token_keys": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TokenKeySet"
+            }
+          ],
+          "description": "The approval-token key set to pin."
+        }
+      },
+      "required": [
+        "device_id",
+        "token_keys"
+      ],
+      "type": "object"
+    },
+    "PairingCode": {
+      "description": "Pairing code: 8 upper-case Crockford base-32 characters. A secret; never log it.",
+      "format": "password",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{8}$",
+      "type": "string",
+      "writeOnly": true
     },
     "PauseReason": {
       "description": "Why a print is paused.",
@@ -2321,6 +2518,58 @@
       "format": "password",
       "type": "string",
       "writeOnly": true
+    },
+    "SessionRequest": {
+      "description": "`POST /devices/session` request.",
+      "properties": {
+        "challenge": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Challenge"
+            }
+          ],
+          "description": "The challenge it was given."
+        },
+        "device_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceId"
+            }
+          ],
+          "description": "The device."
+        },
+        "signature": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceSignature"
+            }
+          ],
+          "description": "Its signature over [`device_auth_message`]."
+        }
+      },
+      "required": [
+        "device_id",
+        "challenge",
+        "signature"
+      ],
+      "type": "object"
+    },
+    "SessionResponse": {
+      "description": "`POST /devices/session` answer.",
+      "properties": {
+        "session_token": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            }
+          ],
+          "description": "Single use, valid 60 s, for one `/hub` upgrade. A secret."
+        }
+      },
+      "required": [
+        "session_token"
+      ],
+      "type": "object"
     },
     "SetTemperature": {
       "description": "`printer.set_temperature`.",
