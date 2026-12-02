@@ -78,7 +78,6 @@ pub fn mcp_grant(agent: AgentId, name: &str) -> AgentGrant {
         name: name.into(),
         scopes: DEFAULT_SCOPES.to_vec(),
         printers: None,
-        monthly_credit_cap: None,
         revoked: false,
         suspended: false,
     }

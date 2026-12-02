@@ -57,7 +57,6 @@ prop_compose! {
                 1 => Some(vec![printer_id()]),
                 _ => Some(vec![other_printer_id()]),
             },
-            monthly_credit_cap: None,
             revoked,
             suspended,
         }

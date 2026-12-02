@@ -43,7 +43,7 @@
       "type": "object"
     },
     "AgentGrant": {
-      "description": "One agent's grant on the account.",
+      "description": "One agent's grant on this install. Created, edited and revoked only in\nthe tray on the PC; its token is a secret, never a field.",
       "properties": {
         "agent_id": {
           "allOf": [
@@ -53,21 +53,12 @@
           ],
           "description": "The agent (`agt_…`)."
         },
-        "monthly_credit_cap": {
-          "description": "Monthly credit cap; `null` = the plan's limit.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "name": {
           "description": "Name shown to the user.",
           "type": "string"
         },
         "printers": {
-          "description": "Printer allow-list; `null` = every printer of the account.",
+          "description": "Printer allow-list; `null` = every printer of the install.",
           "items": {
             "$ref": "#/definitions/PrinterId"
           },
@@ -363,14 +354,6 @@
             "string",
             "null"
           ]
-        },
-        "visibility": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Visibility"
-            }
-          ],
-          "description": "Who can see it."
         }
       },
       "required": [
@@ -378,8 +361,7 @@
         "rotation",
         "flip",
         "snapshot_interval_s",
-        "timelapse",
-        "visibility"
+        "timelapse"
       ],
       "type": "object"
     },
@@ -1065,17 +1047,10 @@
       "type": "object"
     },
     "Notifications": {
-      "description": "Notification channels × events.",
+      "description": "Which events are shown on the PC. The app shows every event while it is\nopen; there is no push and no email (ADR-0028).",
       "properties": {
-        "email": {
-          "description": "Email.",
-          "items": {
-            "$ref": "#/definitions/NotifyEvent"
-          },
-          "type": "array"
-        },
-        "push": {
-          "description": "Push notifications to the app.",
+        "windows": {
+          "description": "Events shown as Windows notifications on the PC.",
           "items": {
             "$ref": "#/definitions/NotifyEvent"
           },
@@ -1083,13 +1058,12 @@
         }
       },
       "required": [
-        "push",
-        "email"
+        "windows"
       ],
       "type": "object"
     },
     "NotifyEvent": {
-      "description": "An event a notification channel can carry.",
+      "description": "An event that can be shown as a Windows notification on the PC.",
       "oneOf": [
         {
           "const": "done",
@@ -1426,7 +1400,7 @@
               "$ref": "#/definitions/Notifications"
             }
           ],
-          "description": "Notification channels × events."
+          "description": "Events shown on the PC."
         },
         "retention": {
           "allOf": [
@@ -1436,16 +1410,8 @@
           ],
           "description": "Retention."
         },
-        "security": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Security"
-            }
-          ],
-          "description": "Security."
-        },
         "time_zone": {
-          "description": "IANA time zone; `null` until the phone sets it.",
+          "description": "IANA time zone. The server sets it from the PC's time zone at first\nstart and a person can change it; `null` only if the PC's zone cannot\nbe read.",
           "type": [
             "string",
             "null"
@@ -1466,8 +1432,7 @@
         "default_quality",
         "default_approval_mode",
         "notifications",
-        "retention",
-        "security"
+        "retention"
       ],
       "type": "object"
     },
@@ -1565,19 +1530,8 @@
             "string",
             "null"
           ]
-        },
-        "visibility": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Visibility"
-            }
-          ],
-          "description": "Who sees it."
         }
       },
-      "required": [
-        "visibility"
-      ],
       "type": "object"
     },
     "ResolvedPrinter": {
@@ -1716,15 +1670,6 @@
     "Retention": {
       "description": "Retention in days; `null` keeps forever.",
       "properties": {
-        "cad_days": {
-          "description": "CAD files.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "gcode_days": {
           "description": "G-code.",
           "format": "uint32",
@@ -1736,15 +1681,6 @@
         },
         "photos_days": {
           "description": "Photos.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "scans_days": {
-          "description": "Scans.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -1835,19 +1771,6 @@
       ],
       "type": "object"
     },
-    "Security": {
-      "description": "Account security settings.",
-      "properties": {
-        "prompt_2fa": {
-          "description": "Ask the user to set up two-factor authentication.",
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "prompt_2fa"
-      ],
-      "type": "object"
-    },
     "SendMode": {
       "description": "How a job reaches the printer.",
       "oneOf": [
@@ -1928,21 +1851,6 @@
       "description": "ID of a user: \"usr_\" followed by a ULID.",
       "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
-    },
-    "Visibility": {
-      "description": "Who can see a location or a camera.",
-      "oneOf": [
-        {
-          "const": "account",
-          "description": "Everyone with access to the account (agents with `view` included).",
-          "type": "string"
-        },
-        {
-          "const": "private",
-          "description": "Only the account owner.",
-          "type": "string"
-        }
-      ]
     }
   },
   "description": "Refab resolved settings v0 (configuration spec). Generated from packages/config-schema (Rust); do not edit.",
@@ -2000,16 +1908,7 @@
         "needs_attention",
         "approval"
       ],
-      "key": "notifications.push",
-      "owner": "user",
-      "scopes": [
-        "install"
-      ],
-      "view": "install"
-    },
-    {
-      "default": [],
-      "key": "notifications.email",
+      "key": "notifications.windows",
       "owner": "user",
       "scopes": [
         "install"
@@ -2027,34 +1926,7 @@
     },
     {
       "default": 90,
-      "key": "retention.scans_days",
-      "owner": "user",
-      "scopes": [
-        "install"
-      ],
-      "view": "install"
-    },
-    {
-      "default": 90,
       "key": "retention.gcode_days",
-      "owner": "user",
-      "scopes": [
-        "install"
-      ],
-      "view": "install"
-    },
-    {
-      "default": null,
-      "key": "retention.cad_days",
-      "owner": "user",
-      "scopes": [
-        "install"
-      ],
-      "view": "install"
-    },
-    {
-      "default": true,
-      "key": "security.prompt_2fa",
       "owner": "user",
       "scopes": [
         "install"
@@ -2073,15 +1945,6 @@
     {
       "default": null,
       "key": "location.icon",
-      "owner": "user",
-      "scopes": [
-        "location"
-      ],
-      "view": "location"
-    },
-    {
-      "default": "account",
-      "key": "location.visibility",
       "owner": "user",
       "scopes": [
         "location"
@@ -2861,15 +2724,6 @@
       "view": "printer"
     },
     {
-      "default": "account",
-      "key": "camera.visibility",
-      "owner": "user",
-      "scopes": [
-        "printer"
-      ],
-      "view": "printer"
-    },
-    {
       "default": "yes",
       "key": "queue.accept",
       "owner": "user",
@@ -3057,12 +2911,6 @@
     },
     {
       "key": "printers",
-      "owner": "user",
-      "scopes": [],
-      "view": "grant"
-    },
-    {
-      "key": "monthly_credit_cap",
       "owner": "user",
       "scopes": [],
       "view": "grant"

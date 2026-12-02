@@ -113,17 +113,12 @@ pub static FIELDS: &[FieldSpec] = &[
     install("default_material"),
     install("default_quality"),
     install("default_approval_mode"),
-    install("notifications.push"),
-    install("notifications.email"),
+    install("notifications.windows"),
     install("retention.photos_days"),
-    install("retention.scans_days"),
     install("retention.gcode_days"),
-    install("retention.cad_days"),
-    install("security.prompt_2fa"),
     // Location
     location("location.name"),
     location("location.icon"),
-    location("location.visibility"),
     f("quiet_hours", View::Printer, LOCATION, USER),
     // Bridge
     bridge("bridge.name", USER),
@@ -219,7 +214,6 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("camera.flip", USER),
     printer("camera.snapshot_interval_s", USER),
     printer("camera.timelapse", USER),
-    printer("camera.visibility", USER),
     // Printer: queue and availability
     printer("queue.accept", USER),
     printer("queue.auto_start_next", USER),

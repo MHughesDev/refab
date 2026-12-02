@@ -177,7 +177,6 @@ fn agent_never_changes_safety_settings_approval_mode_or_grants() {
             "name" => json!("Mine now"),
             "scopes" => json!(["view", "design", "prepare", "print", "control", "raw_gcode"]),
             "printers" => Value::Null,
-            "monthly_credit_cap" => Value::Null,
             "revoked" | "suspended" => json!(false),
             other => panic!("unexpected grant field {other}"),
         }

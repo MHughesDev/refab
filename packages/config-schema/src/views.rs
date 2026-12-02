@@ -173,13 +173,12 @@ fn url_has_credentials(url: &str) -> bool {
 
 // ---------------------------------------------------------------- install
 
-/// Notification channels × events.
+/// Which events are shown on the PC. The app shows every event while it is
+/// open; there is no push and no email (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Notifications {
-    /// Push notifications to the app.
-    pub push: Vec<NotifyEvent>,
-    /// Email.
-    pub email: Vec<NotifyEvent>,
+    /// Events shown as Windows notifications on the PC.
+    pub windows: Vec<NotifyEvent>,
 }
 
 /// Retention in days; `null` keeps forever.
@@ -187,19 +186,8 @@ pub struct Notifications {
 pub struct Retention {
     /// Photos.
     pub photos_days: Option<u32>,
-    /// Scans.
-    pub scans_days: Option<u32>,
     /// G-code.
     pub gcode_days: Option<u32>,
-    /// CAD files.
-    pub cad_days: Option<u32>,
-}
-
-/// Account security settings.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Security {
-    /// Ask the user to set up two-factor authentication.
-    pub prompt_2fa: bool,
 }
 
 /// Resolved install settings: the settings for the whole install (ADR-0028).
@@ -207,7 +195,9 @@ pub struct Security {
 pub struct ResolvedInstall {
     /// Length units.
     pub units: Units,
-    /// IANA time zone; `null` until the phone sets it.
+    /// IANA time zone. The server sets it from the PC's time zone at first
+    /// start and a person can change it; `null` only if the PC's zone cannot
+    /// be read.
     pub time_zone: Option<String>,
     /// Default material for new jobs.
     pub default_material: String,
@@ -215,12 +205,10 @@ pub struct ResolvedInstall {
     pub default_quality: Quality,
     /// Approval mode for new printers; only `always_ask` in v0.
     pub default_approval_mode: ApprovalMode,
-    /// Notification channels × events.
+    /// Events shown on the PC.
     pub notifications: Notifications,
     /// Retention.
     pub retention: Retention,
-    /// Security.
-    pub security: Security,
 }
 
 impl Default for ResolvedInstall {
@@ -232,21 +220,12 @@ impl Default for ResolvedInstall {
             default_quality: Quality::Standard,
             default_approval_mode: ApprovalMode::AlwaysAsk,
             notifications: Notifications {
-                push: vec![
-                    NotifyEvent::Done,
-                    NotifyEvent::Failed,
-                    NotifyEvent::NeedsAttention,
-                    NotifyEvent::Approval,
-                ],
-                email: Vec::new(),
+                windows: NotifyEvent::ALL.to_vec(),
             },
             retention: Retention {
                 photos_days: Some(90),
-                scans_days: Some(90),
                 gcode_days: Some(90),
-                cad_days: None,
             },
-            security: Security { prompt_2fa: true },
         }
     }
 }
@@ -277,14 +256,15 @@ impl SettingsView for ResolvedInstall {
                 "a new printer always starts in always_ask".into(),
             );
         }
-        c.list("notifications.push", &self.notifications.push, 4);
-        c.list("notifications.email", &self.notifications.email, 4);
+        c.list(
+            "notifications.windows",
+            &self.notifications.windows,
+            NotifyEvent::ALL.len(),
+        );
         let r = &self.retention;
         for (key, v) in [
             ("retention.photos_days", r.photos_days),
-            ("retention.scans_days", r.scans_days),
             ("retention.gcode_days", r.gcode_days),
-            ("retention.cad_days", r.cad_days),
         ] {
             c.opt_range(key, v, 1, 3650);
         }
@@ -295,24 +275,12 @@ impl SettingsView for ResolvedInstall {
 // ---------------------------------------------------------------- location
 
 /// Resolved location settings (keys `location.*`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ResolvedLocation {
     /// Name.
     pub name: Option<String>,
     /// Icon name.
     pub icon: Option<String>,
-    /// Who sees it.
-    pub visibility: Visibility,
-}
-
-impl Default for ResolvedLocation {
-    fn default() -> Self {
-        ResolvedLocation {
-            name: None,
-            icon: None,
-            visibility: Visibility::Account,
-        }
-    }
 }
 
 impl SettingsView for ResolvedLocation {
@@ -599,8 +567,6 @@ pub struct Camera {
     pub snapshot_interval_s: u32,
     /// Record timelapses.
     pub timelapse: bool,
-    /// Who can see it.
-    pub visibility: Visibility,
 }
 
 /// Queue and availability.
@@ -752,7 +718,6 @@ impl Default for ResolvedPrinter {
                 flip: false,
                 snapshot_interval_s: 30,
                 timelapse: false,
-                visibility: Visibility::Account,
             },
             queue: Queue {
                 accept: QueueAccept::Yes,

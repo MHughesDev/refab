@@ -30,7 +30,8 @@ pub enum GrantScope {
     RawGcode,
 }
 
-/// One agent's grant on the account.
+/// One agent's grant on this install. Created, edited and revoked only in
+/// the tray on the PC; its token is a secret, never a field.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentGrant {
     /// The agent (`agt_…`).
@@ -39,10 +40,8 @@ pub struct AgentGrant {
     pub name: String,
     /// Granted scopes.
     pub scopes: Vec<GrantScope>,
-    /// Printer allow-list; `null` = every printer of the account.
+    /// Printer allow-list; `null` = every printer of the install.
     pub printers: Option<Vec<PrinterId>>,
-    /// Monthly credit cap; `null` = the plan's limit.
-    pub monthly_credit_cap: Option<u32>,
     /// Revoked: no scope at all.
     pub revoked: bool,
     /// Suspended by the kill switch: `view` only.
@@ -50,20 +49,13 @@ pub struct AgentGrant {
 }
 
 /// The grant fields an actor might try to change. All are owned `user`.
-pub const GRANT_FIELDS: &[&str] = &[
-    "name",
-    "scopes",
-    "printers",
-    "monthly_credit_cap",
-    "revoked",
-    "suspended",
-];
+pub const GRANT_FIELDS: &[&str] = &["name", "scopes", "printers", "revoked", "suspended"];
 
 /// Owner of every grant field.
 pub const GRANT_FIELD_OWNER: Owner = Owner::User;
 
 impl AgentGrant {
-    /// The Refab Assistant's grant, created at sign-up with the default
+    /// The Refab Assistant's grant, created at install with the default
     /// scopes `view, design, prepare, print, control`.
     pub fn refab_assistant(agent_id: AgentId) -> Self {
         AgentGrant {
@@ -77,7 +69,6 @@ impl AgentGrant {
                 GrantScope::Control,
             ],
             printers: None,
-            monthly_credit_cap: None,
             revoked: false,
             suspended: false,
         }

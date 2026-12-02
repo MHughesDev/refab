@@ -10,7 +10,7 @@ use refab_protocol::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::fields::view_default;
+use crate::fields::{get_path, view_default};
 use crate::layer::resolve_with;
 use crate::sync::{config_sync, from_settings, to_settings};
 use crate::*;
@@ -168,19 +168,14 @@ fn defaults_match_spec() {
         ("default_quality", json!("standard")),
         ("default_approval_mode", json!("always_ask")),
         (
-            "notifications.push",
+            "notifications.windows",
             json!(["done", "failed", "needs_attention", "approval"]),
         ),
-        ("notifications.email", json!([])),
         ("retention.photos_days", json!(90)),
-        ("retention.scans_days", json!(90)),
         ("retention.gcode_days", json!(90)),
-        ("retention.cad_days", json!(null)), // forever
-        ("security.prompt_2fa", json!(true)),
         // Location
         ("location.name", json!(null)),
         ("location.icon", json!(null)),
-        ("location.visibility", json!("account")),
         ("quiet_hours", json!(null)),
         // Bridge
         ("bridge.name", json!(null)), // PC name
@@ -281,7 +276,6 @@ fn defaults_match_spec() {
         ("camera.flip", json!(false)),
         ("camera.snapshot_interval_s", json!(30)),
         ("camera.timelapse", json!(false)),
-        ("camera.visibility", json!("account")),
         ("queue.accept", json!("yes")),
         ("queue.auto_start_next", json!(false)),
         ("queue.schedule", json!(null)),
@@ -530,7 +524,6 @@ fn agent_cannot_change_user_field() {
             json!(["view", "design", "prepare", "print", "control", "raw_gcode"]),
         ),
         ("printers", json!([printer_id()])),
-        ("monthly_credit_cap", json!(1_000_000)),
         ("revoked", json!(false)),
         ("suspended", json!(false)),
     ];
@@ -1718,5 +1711,139 @@ fn install_layer_replaces_account_layer() {
     assert_eq!(
         (&units["view"], &units["scopes"]),
         (&json!("install"), &json!(["install"]))
+    );
+}
+
+/// Fields ADR-0028 removed: push and email notifications, scan and CAD
+/// retention (Photos → CAD is gone), 2FA, location and camera visibility,
+/// and the grant's credit cap.
+const REMOVED_FIELDS: [&str; 7] = [
+    "notifications.push",
+    "notifications.email",
+    "retention.scans_days",
+    "retention.cad_days",
+    "security.prompt_2fa",
+    "location.visibility",
+    "camera.visibility",
+];
+
+#[test]
+fn removed_fields_rejected() {
+    let s = stack();
+    for key in REMOVED_FIELDS {
+        assert!(field(key).is_none(), "{key}");
+        // A stored layer holding it is refused, in every scope.
+        for scope in Scope::ALL {
+            let mut map = Map::new();
+            map.insert(key.into(), json!(null));
+            let e = Layer::from_map(scope, None, map).unwrap_err();
+            assert_eq!(e.reason, RefusalReason::UnknownField, "{key}");
+        }
+        // Nobody writes it, a person included.
+        for actor in [as_user(), as_agent(), Actor::System, Actor::Detection] {
+            for scope in Scope::ALL {
+                let e = apply(&s, scope, &actor, &[Write::set(key, json!(null))]).unwrap_err();
+                assert_eq!(e.reason, RefusalReason::UnknownField, "{key}");
+                assert_eq!(e.code(), "not_settable", "{key}");
+            }
+        }
+    }
+
+    // No resolved view, `config.sync` object or schema carries them.
+    let r = s.resolve();
+    let views = [
+        r.view_json(View::Install),
+        r.view_json(View::Location),
+        r.view_json(View::Printer),
+    ];
+    for key in REMOVED_FIELDS {
+        let path = key.split_once('.').map_or(
+            key,
+            |(head, rest)| {
+                if head == "location" { rest } else { key }
+            },
+        );
+        for v in &views {
+            assert!(get_path(v, path).is_none(), "{key} in {v}");
+        }
+    }
+    let i = &views[0];
+    assert!(i.get("security").is_none());
+    assert_eq!(
+        i["notifications"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["windows"]
+    );
+    let schema = schema::settings_schema();
+    let rows = schema["x-refab-fields"].as_array().unwrap();
+    for key in REMOVED_FIELDS.iter().chain(&["monthly_credit_cap"]) {
+        assert!(rows.iter().all(|r| r["key"] != *key), "{key}");
+    }
+    for name in ["Visibility", "Security"] {
+        assert!(schema["definitions"].get(name).is_none(), "{name}");
+    }
+
+    // The grant has no credit cap: not a grant field, never stored.
+    let grant = AgentGrant::refab_assistant(assistant());
+    let e = grant
+        .change("monthly_credit_cap", json!(10), &as_user())
+        .unwrap_err();
+    assert_eq!(e.reason, RefusalReason::UnknownField);
+    assert!(!GRANT_FIELDS.contains(&"monthly_credit_cap"));
+    let json = serde_json::to_value(&grant).unwrap();
+    assert!(json.get("monthly_credit_cap").is_none(), "{json}");
+}
+
+/// `notifications.windows`: the events shown as Windows notifications on
+/// the PC, user-owned, all four by default (ADR-0028).
+#[test]
+fn notifications_windows_user_owned_default_all_four() {
+    let f = field("notifications.windows").unwrap();
+    assert_eq!(
+        (f.owner, f.view, f.scopes),
+        (Owner::User, View::Install, &[Scope::Install][..])
+    );
+    assert_eq!(
+        f.default_value(),
+        &json!(["done", "failed", "needs_attention", "approval"])
+    );
+    let s = stack();
+    let w = Write::set("notifications.windows", json!(["failed", "approval"]));
+    for actor in non_user_actors() {
+        let e = apply(&s, Scope::Install, &actor, std::slice::from_ref(&w)).unwrap_err();
+        assert_eq!(e.code(), "settings_change_refused");
+    }
+    let s = commit(&s, Scope::Install, &as_user(), &[w]);
+    assert_eq!(
+        s.resolve().install().unwrap().notifications.windows,
+        [NotifyEvent::Failed, NotifyEvent::Approval]
+    );
+    for bad in [json!(["push"]), json!(["done", "done"]), json!("done")] {
+        assert_refused(
+            apply(
+                &s,
+                Scope::Install,
+                &as_user(),
+                &[Write::set("notifications.windows", bad)],
+            ),
+            "invalid_value",
+        );
+    }
+    let s = commit(
+        &s,
+        Scope::Install,
+        &as_user(),
+        &[Write::set("notifications.windows", json!([]))],
+    );
+    assert!(
+        s.resolve()
+            .install()
+            .unwrap()
+            .notifications
+            .windows
+            .is_empty()
     );
 }

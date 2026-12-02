@@ -58,7 +58,7 @@ string_enum! {
 }
 
 string_enum! {
-    /// An event a notification channel can carry.
+    /// An event that can be shown as a Windows notification on the PC.
     NotifyEvent {
         /// A print finished.
         Done,
@@ -71,14 +71,14 @@ string_enum! {
     }
 }
 
-string_enum! {
-    /// Who can see a location or a camera.
-    Visibility {
-        /// Everyone with access to the account (agents with `view` included).
-        Account,
-        /// Only the account owner.
-        Private,
-    }
+impl NotifyEvent {
+    /// Every event, in a fixed order (the default for Windows notifications).
+    pub const ALL: [NotifyEvent; 4] = [
+        NotifyEvent::Done,
+        NotifyEvent::Failed,
+        NotifyEvent::NeedsAttention,
+        NotifyEvent::Approval,
+    ];
 }
 
 string_enum! {
