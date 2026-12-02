@@ -1,6 +1,6 @@
 # Printer driver interface (draft v0)
 
-Every printer brand is one module in `apps/bridge/drivers/` implementing this interface (ADR-0011). Nothing outside a driver module knows brand specifics.
+Every printer brand is one crate in `apps/bridge/crates/drivers/<name>` (`refab-driver-<name>`) implementing this interface (ADR-0011, ADR-0018). The interface itself lives in `refab-driver` (`apps/bridge/crates/driver`), which depends on no other Refab crate. Nothing outside a driver crate knows brand specifics.
 
 ```rust
 #[async_trait]
@@ -34,9 +34,44 @@ pub trait PrinterDriver: Send + Sync {
 ```
 
 ## Normalized types
+All of these are in `refab_driver` and are plain data (`Clone + Debug + PartialEq`). `Result<T>` is `Result<T, DriverError>`; `BoxStream` is `futures::stream::BoxStream`.
+
 - `Capabilities`: firmware name/version, build volume, nozzle count, heaters (+ max temps), sd_upload, auto_temp_report, filament_sensor, auto_bed_leveling, camera kind, multi-material slots, supports_raw_gcode.
+  - Fields: `firmware_name: String`, `firmware_version: String`, `build_volume: BuildVolume { x_mm, y_mm, z_mm }`, `nozzle_count: u8`, `heaters: Vec<HeaterInfo { heater, max_temp_c }>`, `sd_upload`, `auto_temp_report`, `filament_sensor`, `auto_bed_leveling: bool`, `camera: CameraKind (None | Snapshot | Stream)`, `material_slots: u8` (0 = no multi-material unit), `supports_raw_gcode: bool`.
+  - `max_temp_c` is the printer's own maximum for that heater. It is a hard ceiling the driver enforces; the user's lower caps are the safety gate's job.
 - `PrinterState`: `Offline | Idle | Preparing | Printing | Paused | Finishing | Error{code,message} | Busy`.
+  - `Error.code` is a short machine-readable string. Codes every driver uses where they apply: `disconnected` (the transport was lost, e.g. USB unplugged), `timeout` (the printer stopped answering), `emergency_stop` (after `emergency_stop`), `firmware` (the printer reported a fatal error). A driver may add its own codes.
 - `PrinterEvent`: `State`, `Telemetry{temps, progress_pct, layer, eta_s}`, `JobFinished`, `JobFailed{reason}`, `FilamentRunout`, `Log`.
+  - Shapes: `State(PrinterState)`; `Telemetry { temps: Vec<Temperature { heater, actual_c, target_c }>, progress_pct: Option<f32>, layer: Option<u32>, eta_s: Option<u64> }`; `JobFinished`; `JobFailed { reason: String }`; `Log { line: String }`.
+  - **Fault events.** The bridge core pauses a print as a *fault pause* (safety policy, gate rule 8; job lifecycle `pause_reason: fault`) on these driver events, so they are explicit variants: `FilamentRunout`; `ThermalWarning { heater: Option<Heater>, message: String }` (the printer warns about a heater, e.g. heating failed or a temperature out of range, but has not halted); `PrinterError { code: String, message: String }` (a non-fatal printer error). A fatal printer error is a `State(Error{..})` instead. A driver emits the fault event *before* any state change it causes (e.g. `FilamentRunout` then `State(Paused)`), and never resumes a print on its own after one. Failed-print detection and "interrupted by a bridge restart or sleep" are decided by the bridge core, not by drivers.
+  - `Log` carries printer output for diagnostics. It never contains a secret (access codes, API keys): drivers drop or redact any line that could.
+- Other types used by the trait: `Heater (Nozzle(u8) | Bed | Chamber)`; `Axes { x, y, z: bool }` (`Axes::ALL`); `RelativeMove { x_mm, y_mm, z_mm: f32, feedrate_mm_min: f32 }`; `Jpeg(Vec<u8>)`; `LocalJob { job_id, name, path }` (the G-code file in the bridge's local cache, already hash-checked by the core); `PreparedJob { job_id, location: Local(PathBuf) | Remote(String), size_bytes }`.
+- `DriverError`: `NotConnected`, `Unsupported`, `WrongState { action, state }`, `InvalidArgument`, `Timeout`, `Disconnected`, `Printer { code, message }`, `Protocol`, `Transport(TransportError)`, `Io`.
+
+## Behaviour every driver guarantees
+The conformance suite (see Testing) checks each of these against the driver's simulator.
+- Before `connect`, `state()` is `Offline` and every command returns `NotConnected`. `connect` ends in `Idle` (or `Busy`/`Error` if the printer is so), and `disconnect` ends in `Offline`.
+- `start_job` only from `Idle`; otherwise `WrongState`. Never two jobs at once.
+- Progress: while printing, `Telemetry.progress_pct` goes from 0 to 100 and never goes down. A finished job emits `JobFinished` and the printer returns to `Idle` (through `Finishing` if the printer has one).
+- `pause` stops the job making progress until `resume`; `cancel` stops it for good and the printer returns to `Idle`; neither emits `JobFinished`.
+- `emergency_stop` works in every connected state and goes ahead of anything queued (Marlin: `M112` through the emergency parser). Afterwards the state is `Error{code:"emergency_stop"}` or `Offline`, the job makes no more progress, and the printer never returns to `Idle` on its own: the user has to reconnect it.
+- Losing the transport (USB unplugged, host unreachable) ends in `Error{code:"disconnected"}` or `Offline`, emitted as a `State` event, with no `JobFinished`. Commands then fail. A later `connect` starts clean: the driver **never resumes or replays** a job or command from before the loss (CLAUDE.md rule 2); resuming after such a fault is the bridge core's decision and needs a person (gate rule 8).
+- Manual control is checked by the driver as well as the gate: `set_temperature` refuses a heater the printer does not have, and a value that is not finite, below 0 or above that heater's `max_temp_c` (`InvalidArgument`); `home` and `move_axes` are refused while `Printing` (`WrongState`); `send_gcode` returns `Unsupported` unless `supports_raw_gcode`. Setting a heater to 0 (off) is always allowed when connected.
+- `snapshot` returns `Ok(None)` when `camera` is `None`.
+- Time (timeouts, keepalives, polling) comes from the injected `Clock`, never from `std::time` or `tokio::time` directly, so tests run with paused time.
+
+## Transport
+Drivers never own sockets or ports; they talk to a transport they are given (ADR-0020). Production transports (serialport, HTTP, WebSocket, MQTT) live in the driver crate that needs them; `refab-driver` holds only the traits and in-memory versions for simulators. There is no real serial or network code in `refab-driver`.
+
+**Async traits.** Every async trait here (`PrinterDriver` and the transports) uses the `async-trait` crate, so `Box<dyn PrinterDriver>` (held by the printer manager) and `Box<dyn StreamTransport>` are dyn-compatible. Native `async fn` in traits is not. `Clock` returns boxed futures.
+
+- **`StreamTransport`** (byte stream: USB serial). `open()` returns a `StreamConnection { stream, disconnected }`: `stream` is `AsyncRead + AsyncWrite + Send + Unpin`, and `disconnected` is a `DisconnectSignal` the transport fires when it knows the device is gone (a serial port can fail silently, so the driver also watches for read EOF, write errors and its own timeouts). `close()` releases the port. Used by `marlin_usb`.
+- **`RequestTransport`** (request/response: HTTP). `send(Request) -> Response`, with `Request { method, path, headers, body }` and `Body (Empty | Bytes | FileUpload { file_name, path })`; `FileUpload` is sent as a multipart file upload. `Request`'s `Debug` output redacts header values, because API keys travel in headers. Used by `moonraker` (M2) and later `octoprint`, `prusalink`.
+- **`MessageTransport`** (message socket: WebSocket JSON-RPC, later MQTT). `open()` returns a `MessageConnection { outgoing, incoming, disconnected }` of `Message (Text | Binary)` channels. Used by `moonraker` (M2).
+- In-memory versions for simulators, in `refab_driver::transport::memory`: `stream_link()` (a transport, the device end and a `PlugHandle` that can `unplug()` and `replug()`), `MemoryRequestTransport` (requests answered by a handler, can be unplugged), and `message_link()`.
+- A transport that has been unplugged refuses `open()` with `TransportError::Unavailable` until it is plugged back in.
+
+**Clock.** `Clock` gives `now()` and `sleep_until()` in `tokio::time::Instant`; `TokioClock` is the production clock. Because it is built on tokio time, `#[tokio::test(start_paused = true)]` makes every driver timeout deterministic and instant. Drivers take an `Arc<dyn Clock>` at construction.
 
 ## Drivers (v1 order)
 | Driver | Transport | Notes |
@@ -50,3 +85,20 @@ pub trait PrinterDriver: Send + Sync {
 
 ## Testing
 Each driver ships with a simulator: a fake Marlin serial device (configurable errors, resends, busy states), recorded Moonraker/OctoPrint HTTP fixtures, and an MQTT broker fixture for Bambu.
+
+### Conformance suite
+`refab_driver::conformance::run(sim).await` is a public function every driver crate calls from its own tests, against its simulator, normally under `#[tokio::test(start_paused = true)]`. `sim` implements `conformance::Simulator`, whose `create()` returns a fresh `SimPrinter { driver: Box<dyn PrinterDriver>, control: Box<dyn SimControl> }`: a driver wired to a new simulated printer that is powered on and idle. `SimControl` has `unplug()` (the cable is pulled or the host disappears) and `replug()`.
+
+A simulator must make printing take simulated time (for example a few milliseconds of tokio time per line), so control commands can land mid-job; with paused time this costs no wall-clock time. It accepts any plain G-code (`G0`/`G1`/`G90`/`G92`/`M117` lines and `;` comments).
+
+Scenarios, each on a fresh simulated printer:
+1. `before_connect`: `state()` is `Offline`; commands return `NotConnected`.
+2. `connect_capabilities`: `connect` returns sane capabilities (firmware name, build volume, at least one nozzle and its heater, finite positive max temps); the state reaches `Idle`; `snapshot` matches the camera kind; `disconnect` ends in `Offline`.
+3. `short_file_to_completion`: a short file prints to `JobFinished` with progress events going 0 → 100 without going down, a second `start_job` while printing is refused, and the printer returns to `Idle`.
+4. `pause_resume`: pause mid-job reaches `Paused` and progress stops; resume reaches `Printing` and the job finishes.
+5. `cancel`: cancel mid-job reaches `Idle`, no `JobFinished`, no more progress, and a new job can then run.
+6. `emergency_stop`: during a print it returns promptly, the state becomes `Error{code:"emergency_stop"}` or `Offline`, no more progress, no `JobFinished`, and `start_job` is refused.
+7. `disconnect_mid_job`: after `unplug()` mid-job the state becomes `Error` or `Offline` (as an event and from `state()`), no `JobFinished`, commands fail; after `replug()` and `connect`, the old job is not resumed or replayed.
+8. `manual_control_guards`: the `set_temperature`, `home`, `move_axes` and `send_gcode` refusals listed under "Behaviour every driver guarantees".
+
+On failure `run` returns a `ConformanceFailure { scenario, step, detail }` naming the scenario and the step that failed; on success a `ConformanceReport` listing the scenarios passed. `refab-driver` ships a trivial `NullPrinter` simulator (a tiny line protocol over the in-memory stream transport) that passes the suite and shows how to wire one.
