@@ -688,6 +688,7 @@ dependencies = [
 name = "refab-policy"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "refab-config",
  "refab-protocol",
 ]

@@ -1,0 +1,242 @@
+//! What the actor asks to do, grouped into the action classes of the safety
+//! policy ("Action classes"), and the facts about a job a start needs.
+
+use refab_config::{BuildVolume, GrantScope, RemoteAction};
+use refab_protocol::events::Heater;
+use refab_protocol::{JobId, Timestamp, UserId};
+
+/// The action classes of the safety policy, each with its default rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActionClass {
+    /// Status, telemetry, camera: allowed for granted scopes.
+    Observe,
+    /// Design, upload, slice, queue: allowed for granted scopes.
+    Prepare,
+    /// Start a queued print: a person, unless auto-approved within limits.
+    Start,
+    /// Pause, cancel: allowed (stopping is the safe direction).
+    Control,
+    /// Resume: allowed after a plain pause, a person after a fault.
+    Resume,
+    /// Set a temperature, home, move: within caps, printer idle or paused.
+    HeatMove,
+    /// Raw G-code: off unless the user enabled it for the printer.
+    RawGcode,
+    /// Approve, deny, bed-clear, Stop Printer, the kill switch, secrets,
+    /// the account: never through any agent.
+    HumanOnly,
+}
+
+/// An action only a person may take, in human-only UI (safety policy,
+/// "Human-only actions"; ADR-0021, ADR-0022). Settings and grant changes
+/// have their own entry points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HumanOnlyAction {
+    /// Approve a job.
+    Approve,
+    /// Deny a job.
+    Deny,
+    /// Confirm the bed is clear for this print.
+    ConfirmBedClear,
+    /// Stop Printer (`printer.emergency_stop`).
+    StopPrinter,
+    /// The kill switch.
+    KillSwitch,
+    /// Enter or read a printer access code, pairing code or other secret.
+    Secret,
+    /// Account and subscription.
+    Account,
+}
+
+impl HumanOnlyAction {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            HumanOnlyAction::Approve => "approving a job",
+            HumanOnlyAction::Deny => "denying a job",
+            HumanOnlyAction::ConfirmBedClear => "confirming the bed is clear",
+            HumanOnlyAction::StopPrinter => "Stop Printer",
+            HumanOnlyAction::KillSwitch => "the kill switch",
+            HumanOnlyAction::Secret => "entering or reading a secret",
+            HumanOnlyAction::Account => "changing the account or subscription",
+        }
+    }
+}
+
+/// A person's approval of this job (an Approve tap, or a Resume tap after a
+/// fault), recorded by the API and passed in. It is the `human` approval of
+/// the token the API then mints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HumanApproval {
+    /// The user who tapped.
+    pub by_user: UserId,
+    /// When.
+    pub at: Timestamp,
+}
+
+/// What the policy needs to know about a job to start it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JobFacts {
+    /// The job.
+    pub job_id: JobId,
+    /// Material, e.g. `PETG`.
+    pub material: String,
+    /// Highest nozzle temperature in the G-code, °C.
+    pub nozzle_c: u16,
+    /// Highest bed temperature in the G-code, °C.
+    pub bed_c: u16,
+    /// Estimated print duration, s.
+    pub duration_s: u32,
+    /// The job's extents, mm; `None` if not known.
+    pub extents_mm: Option<BuildVolume>,
+    /// The nozzle diameter it was sliced for, mm; `None` if not known.
+    pub nozzle_diameter_mm: Option<f64>,
+}
+
+/// A request to start a job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartRequest {
+    /// The job.
+    pub job: JobFacts,
+    /// A person's approval of this job, if they gave one.
+    pub human_approval: Option<HumanApproval>,
+}
+
+/// What the actor asks to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Read status, telemetry, jobs, settings, the activity log (`view`).
+    View,
+    /// A camera snapshot or stream (`view`, and `camera` allowed on the printer).
+    Camera,
+    /// Designs and uploads (`design`).
+    Design,
+    /// Slice, queue, calibrate, discover, propose a printer (`prepare`).
+    Prepare,
+    /// Start a queued job (`print`).
+    Start(StartRequest),
+    /// Pause a job (`control`).
+    Pause,
+    /// Cancel a job (`control`).
+    Cancel,
+    /// Resume a paused job (`control`). The pause reason is the printer's
+    /// reported state, not a claim of the caller.
+    Resume {
+        /// A person's approval of this resume, if they gave one.
+        human_approval: Option<HumanApproval>,
+    },
+    /// Set a heater target (`control`).
+    SetTemperature {
+        /// The heater.
+        heater: Heater,
+        /// Target, °C; 0 turns it off.
+        target_c: f64,
+    },
+    /// Home axes (`control`).
+    Home,
+    /// Move axes (`control`).
+    Move,
+    /// One line of raw G-code (`raw_gcode`).
+    RawGcode,
+    /// An action only a person may take.
+    HumanOnly(HumanOnlyAction),
+}
+
+impl Action {
+    /// The action's class.
+    pub fn class(&self) -> ActionClass {
+        match self {
+            Action::View | Action::Camera => ActionClass::Observe,
+            Action::Design | Action::Prepare => ActionClass::Prepare,
+            Action::Start(_) => ActionClass::Start,
+            Action::Pause | Action::Cancel => ActionClass::Control,
+            Action::Resume { .. } => ActionClass::Resume,
+            Action::SetTemperature { .. } | Action::Home | Action::Move => ActionClass::HeatMove,
+            Action::RawGcode => ActionClass::RawGcode,
+            Action::HumanOnly(_) => ActionClass::HumanOnly,
+        }
+    }
+
+    /// The grant scope an agent needs; `None` for a human-only action.
+    pub fn scope(&self) -> Option<GrantScope> {
+        self.required_scope().ok()
+    }
+
+    /// The grant scope an agent needs, or the human-only action no scope
+    /// covers.
+    pub fn required_scope(&self) -> Result<GrantScope, HumanOnlyAction> {
+        Ok(match self {
+            Action::View | Action::Camera => GrantScope::View,
+            Action::Design => GrantScope::Design,
+            Action::Prepare => GrantScope::Prepare,
+            Action::Start(_) => GrantScope::Print,
+            Action::Pause
+            | Action::Cancel
+            | Action::Resume { .. }
+            | Action::SetTemperature { .. }
+            | Action::Home
+            | Action::Move => GrantScope::Control,
+            Action::RawGcode => GrantScope::RawGcode,
+            Action::HumanOnly(a) => return Err(*a),
+        })
+    }
+
+    /// The printer's allowed remote action this needs, if any. Stop-direction
+    /// actions are always allowed; raw G-code has its own switch.
+    pub fn remote_action(&self) -> Option<RemoteAction> {
+        match self {
+            Action::Camera => Some(RemoteAction::Camera),
+            Action::Start(_) => Some(RemoteAction::Start),
+            Action::Resume { .. } => Some(RemoteAction::Resume),
+            Action::SetTemperature { .. } => Some(RemoteAction::Heat),
+            Action::Home | Action::Move => Some(RemoteAction::Move),
+            _ => None,
+        }
+    }
+
+    /// Does the action need a printer?
+    pub fn needs_printer(&self) -> bool {
+        !matches!(
+            self,
+            Action::View | Action::Design | Action::Prepare | Action::HumanOnly(_)
+        )
+    }
+
+    /// Is it a physical action (it can heat, move or start something)? These
+    /// need the printer enabled.
+    pub fn is_physical(&self) -> bool {
+        matches!(
+            self.class(),
+            ActionClass::Start
+                | ActionClass::Resume
+                | ActionClass::HeatMove
+                | ActionClass::RawGcode
+        )
+    }
+
+    /// A short name for the activity log, e.g. `start`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Action::View => "view",
+            Action::Camera => "camera",
+            Action::Design => "design",
+            Action::Prepare => "prepare",
+            Action::Start(_) => "start",
+            Action::Pause => "pause",
+            Action::Cancel => "cancel",
+            Action::Resume { .. } => "resume",
+            Action::SetTemperature { .. } => "set_temperature",
+            Action::Home => "home",
+            Action::Move => "move",
+            Action::RawGcode => "raw_gcode",
+            Action::HumanOnly(a) => match a {
+                HumanOnlyAction::Approve => "approve",
+                HumanOnlyAction::Deny => "deny",
+                HumanOnlyAction::ConfirmBedClear => "confirm_bed_clear",
+                HumanOnlyAction::StopPrinter => "stop_printer",
+                HumanOnlyAction::KillSwitch => "kill_switch",
+                HumanOnlyAction::Secret => "secret",
+                HumanOnlyAction::Account => "account",
+            },
+        }
+    }
+}
