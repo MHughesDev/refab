@@ -7,5 +7,7 @@
 
 pub mod local;
 mod persist;
+pub mod secrets;
 
 pub use local::LocalSettingsStore;
+pub use secrets::{AccessCodeStore, ProtectedAccessCodeStore, ProtectedKeyStore};
