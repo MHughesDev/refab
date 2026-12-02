@@ -10,5 +10,38 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The bridge is distributed: every dependency must be on the permissive
+# allow-list (docs/licensing.md). Exact versions are pinned in Cargo.lock.
+# TLS is rustls with the `ring` provider (never aws-lc-rs) and the OS trust
+# store through rustls-platform-verifier (never webpki-roots).
+# Licences: tokio, futures-util, tracing, serde, serde_json, getrandom,
+# reqwest, rustls-platform-verifier, zeroize: MIT OR Apache-2.0 (tokio,
+# tracing: MIT); tokio-tungstenite: MIT; rustls: Apache-2.0 OR ISC OR MIT;
+# ed25519-dalek: BSD-3-Clause.
 [dependencies]
 refab-protocol.workspace = true
+ed25519-dalek = "2.2.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4.3"
+# Not called directly. `max_level_debug` compiles out every TRACE record of the
+# `log` facade in any binary that links this crate: tungstenite logs whole
+# frames (printer access codes in `printer.add`) and the upgrade request (the
+# session token) at TRACE. Secrets are never logged (CLAUDE.md rule 5); the
+# `device_key_never_logged` test captures every level to prove it. Licence:
+# MIT OR Apache-2.0.
+log = { version = "0.4.35", features = ["max_level_debug"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+tracing = "0.1.44"
+zeroize = "1.9.2"
+
+# Test-only. Licences: tracing-subscriber, tracing-log: MIT.
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tracing-log = "0.2.0"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }

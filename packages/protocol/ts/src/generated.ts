@@ -3,7 +3,18 @@
 /**
  * Refab bridge <-> hub protocol v0. Generated from packages/protocol (Rust); do not edit.
  */
-export type RefabProtocol = BridgeMessage | HubMessage | ApprovalToken | TokenKeySet;
+export type RefabProtocol =
+  | BridgeMessage
+  | HubMessage
+  | ApprovalToken
+  | TokenKeySet
+  | PairRequest
+  | PairResponse
+  | ChallengeRequest
+  | ChallengeResponse
+  | SessionRequest
+  | SessionResponse
+  | AuthErrorBody;
 /**
  * A message from the bridge to the cloud (B → C).
  */
@@ -489,6 +500,27 @@ export type KeyAlgorithm = "Ed25519";
  * Ed25519 public key, 64 lower-case hex characters.
  */
 export type PublicKeyHex = string;
+/**
+ * Pairing code: 8 upper-case Crockford base-32 characters. A secret; never log it.
+ */
+export type PairingCode = string;
+/**
+ * The device's Ed25519 public key, 64 lower-case hex characters.
+ */
+export type DevicePublicKey = string;
+/**
+ * A hub challenge: 32 random bytes as 64 lower-case hex characters.
+ */
+export type Challenge = string;
+/**
+ * Ed25519 signature over the device-auth bytes, 128 lower-case hex characters.
+ */
+export type DeviceSignature = string;
+/**
+ * Why a pairing or auth request was refused.
+ */
+export type AuthErrorCode =
+  "malformed" | "invalid_code" | "rate_limited" | "revoked" | "challenge_invalid" | "bad_signature";
 
 /**
  * `hello`: sent first on every connection.
@@ -1080,4 +1112,91 @@ export interface TokenKey {
    * The public key.
    */
   public_key: PublicKeyHex;
+}
+/**
+ * `POST /devices/pair` request.
+ */
+export interface PairRequest {
+  /**
+   * The pairing code the user typed.
+   */
+  code: PairingCode;
+  /**
+   * The PC's name as shown in the app, 1 to 64 characters.
+   */
+  name?: string | null;
+  /**
+   * The device's new public key.
+   */
+  public_key: DevicePublicKey;
+}
+/**
+ * `POST /devices/pair` answer.
+ */
+export interface PairResponse {
+  /**
+   * The paired device.
+   */
+  device_id: DeviceId;
+  /**
+   * The approval-token key set to pin.
+   */
+  token_keys: TokenKeySet;
+}
+/**
+ * `POST /devices/challenge` request.
+ */
+export interface ChallengeRequest {
+  /**
+   * The device asking.
+   */
+  device_id: DeviceId;
+}
+/**
+ * `POST /devices/challenge` answer.
+ */
+export interface ChallengeResponse {
+  /**
+   * Single use, valid 60 s.
+   */
+  challenge: Challenge;
+}
+/**
+ * `POST /devices/session` request.
+ */
+export interface SessionRequest {
+  /**
+   * The challenge it was given.
+   */
+  challenge: Challenge;
+  /**
+   * The device.
+   */
+  device_id: DeviceId;
+  /**
+   * Its signature over [`device_auth_message`].
+   */
+  signature: DeviceSignature;
+}
+/**
+ * `POST /devices/session` answer.
+ */
+export interface SessionResponse {
+  /**
+   * Single use, valid 60 s, for one `/hub` upgrade. A secret.
+   */
+  session_token: Secret;
+}
+/**
+ * The body of a `4xx` answer to a pairing or auth request.
+ */
+export interface AuthErrorBody {
+  /**
+   * What went wrong.
+   */
+  error: AuthErrorCode;
+  /**
+   * Human-readable detail. Never holds a secret.
+   */
+  message?: string | null;
 }
