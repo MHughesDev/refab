@@ -51,9 +51,19 @@ deps:
 # Format check, lint, all tests and the crate boundaries: what CI runs
 check: fmt-check lint test deps
 
-# Regenerate the protocol exports (JSON Schema, TypeScript, Python)
+# Regenerate the protocol exports (JSON Schema, TypeScript, Python) from the
+# Rust types in packages/protocol. Idempotent: a second run changes nothing.
 schema:
-    @echo "schema: nothing to generate yet (M0-03 adds the protocol exports)"
+    cargo run -q -p refab-protocol --bin refab-protocol-schema -- packages/protocol/schema
+    pnpm install --frozen-lockfile
+    pnpm --filter @refab/protocol run generate
+    uvx --from datamodel-code-generator==0.107.0 datamodel-codegen \
+        --input packages/protocol/schema/protocol.schema.json --input-file-type jsonschema \
+        --output services/workers/src/refab_workers/protocol/models.py \
+        --output-model-type pydantic_v2.BaseModel --target-python-version 3.13 \
+        --formatters builtin --disable-timestamp --use-annotated --field-constraints \
+        --use-standard-collections --use-union-operator --use-field-description \
+        --use-schema-description --use-tag-as-union-variant-name
 
 # Start the local dev services (Postgres 16, dev identity issuer); see docker-compose.yml
 dev-up:

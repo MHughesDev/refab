@@ -21,6 +21,18 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 }
 ```
 
+| Field | Type | Rule |
+|---|---|---|
+| `v` | integer | Protocol major version, `0` here. Any other value fails to parse. |
+| `type` | string | One of the types in "Message types (v0)". An unknown type fails to parse. |
+| `id` | message ID | Unique per message. Commands use the prefix `cmd`, `pong` uses `hub`, bridge messages use `evt`. |
+| `ts` | timestamp | When the sender created the message. |
+| `expires_at` | timestamp | **Required on every command** (every C → B type except `pong`). Not sent on other messages; ignored if present. |
+| `printer_id` | printer ID | **Required** on printer-scoped types, **absent** on device-scoped types, optional on `ack`, `result` and `log` (the "Scope" column in "Payloads (v0)"). A message that breaks this fails to parse (`pong` has no `printer_id`; one sent there is ignored as an unknown field). |
+| `payload` | object | Always present; `{}` when the type has no fields. |
+
+Unknown fields are ignored everywhere (see Versioning). Unknown values of an enumerated field fail to parse, as does a missing required field. A command that fails to parse is acked `rejected` with reason `malformed` when its `id` can still be read.
+
 ## Delivery rules (ADR-0003)
 - **Commands** (cloud → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
   1. rejects if expired → `ack {status: "expired"}`, or if its lifetime exceeds the bound → `ack {status: "rejected", reason: "lifetime_too_long"}`;
@@ -60,6 +72,135 @@ Transport: a single **outbound WebSocket** from the bridge to `wss://<api>/hub` 
 | C → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
 | C → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool) |
 | C → B | `bridge.update_available` | Prompt an update (never applied mid-print) |
+
+## Common types
+| Type | JSON | Rule |
+|---|---|---|
+| timestamp | string `YYYY-MM-DDTHH:MM:SSZ` | UTC, whole seconds, years 1970–9999. No other form (offsets, fractions, lower-case `t`/`z`) is accepted. |
+| message ID | string `<prefix>_<ULID>` | `prefix` is three lower-case letters; the ULID is 26 Crockford base-32 characters, upper case, first character `0`–`7`. |
+| entity ID | string `<prefix>_<ULID>` | Fixed prefix per kind: `acc` account, `usr` user, `dev` device (bridge), `prn` printer, `job` print job, `tok` approval token, `agt` agent grant. A wrong prefix fails to parse. |
+| sha256 | string | 64 lower-case hex characters. |
+| secret | string | Travels in clear inside the TLS connection, but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and presigned URLs. |
+| °C | number | Degrees Celsius. |
+| heater | string | `nozzle`, `bed` or `chamber`, with an integer `index` (default `0`, omitted when `0`) for printers with several nozzles. |
+
+## Command lifetime
+`lifetime = expires_at − ts`, in seconds. `MAX_COMMAND_LIFETIME` is 600 s and `DEFAULT_COMMAND_LIFETIME` is 60 s (ADR-0016). A command is **expired** at `now ≥ expires_at`, and also when `expires_at ≤ ts` (born expired): ack `expired`. A lifetime over 600 s is acked `rejected`, reason `lifetime_too_long`. `refab-protocol` provides these constants and a helper that reports a command's lifetime; the bridge gate (layer 2) applies them.
+
+## Payloads (v0)
+Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`printer_id` absent), **E** = either. "?" marks an optional field (omitted when absent).
+
+### Bridge → cloud
+| Type | Scope | Payload |
+|---|---|---|
+| `hello` | D | `bridge_version` string · `os` string · `capabilities` [string] (e.g. `usb`, `network`, `camera`) |
+| `ping` | D | `{}` |
+| `state.snapshot` | D | `printers` [printer snapshot]. Printer snapshot: `printer_id` · `state` printer state · `local_settings` local settings · `job_id`? · `telemetry`? telemetry |
+| `printer.state` | P | `state` printer state · `job_id`? |
+| `printer.telemetry` | P | `temps` [`{heater, index?, actual_c, target_c?}`] · `progress_pct`? number 0–100 · `layer`? integer · `eta_s`? integer · `job_id`? |
+| `printer.discovered` | D | `discovery_key` string (stable per physical printer on this bridge) · `transport` `usb` \| `network` · `driver`? string · `name`? · `model`? · `address`? (COM port or host:port) |
+| `printer.local_settings` | P | local settings: `allow_auto_approve` boolean (owner `local`, default `false`) |
+| `job.progress` | P | `job_id` · `progress_pct` number 0–100 · `layer`? · `eta_s`? |
+| `job.finished` | P | `job_id` |
+| `job.failed` | P | `job_id` · `code` string · `message` string |
+| `camera.snapshot` | P | `command_id` (the `camera.request_snapshot` it answers) · `taken_at` timestamp · `size_bytes` integer · `sha256` |
+| `ack` | E | `command_id` · `status` `accepted` \| `expired` \| `duplicate` \| `rejected` · `reason` (only and always with `rejected`, see "Ack reasons") · `detail`? string |
+| `result` | E | `command_id` · `status` `ok` \| `error` · with `error`: `code` string, `message` string |
+| `log` | E | `level` `debug` \| `info` \| `warn` \| `error` · `message` string · `target`? string |
+
+**Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
+
+### Cloud → bridge
+| Type | Scope | Payload |
+|---|---|---|
+| `pong` | D | `server_time` timestamp · `ping_id` (the `ping` it answers). Not a command: no `expires_at`, no ack. |
+| `printer.add` | P | `name` string · `driver` string (`[a-z0-9_]{1,32}`, e.g. `marlin_usb`) · `connection` · `access_code`? secret · `discovery_key`? string. `connection` is tagged by `kind`: `usb` with `port` string and `baud`? integer, or `network` with `host` string and `port`? integer. The access code travels only here, once; the bridge stores it with DPAPI |
+| `printer.update` | P | `name`? · `connection`? |
+| `printer.remove` | P | `{}` |
+| `job.prepare` | P | `job_id` · `gcode_url` secret (presigned HTTPS URL) · `gcode_sha256` sha256 · `size_bytes` integer |
+| `job.start` | P | `job_id` · `token` approval token |
+| `job.pause` | P | `job_id` |
+| `job.resume` | P | `job_id` · `token`? approval token (required by the gate after a fault pause) |
+| `job.cancel` | P | `job_id` |
+| `printer.emergency_stop` | P | `{}` |
+| `printer.set_temperature` | P | `heater` · `index`? · `target_c` °C |
+| `printer.home` | P | `axes` [`x` \| `y` \| `z`], at least one |
+| `printer.move` | P | relative move: `x_mm`? · `y_mm`? · `z_mm`? · `feedrate_mm_min`? |
+| `printer.gcode` | P | `line` string: one line, no CR or LF (a line break fails to parse) |
+| `camera.request_snapshot` | P | `upload_url` secret (presigned HTTPS URL for the JPEG) |
+| `camera.stream_start` | P | `ingest_url` secret · `max_duration_s` integer |
+| `config.sync` | D | `config_version` integer · `bridge` object · `printers` [`{printer_id, settings` object`}`]. The settings objects are defined by `refab-config` (configuration spec). Fields owned `local` (`allow_auto_approve`) are removed, at any depth, when this payload is built and when it is parsed, so they are never sent and never read |
+| `discovery.scan` | D | `{}` |
+| `bridge.update_available` | D | `version` string · `channel` `stable` \| `beta` · `notes_url`? string |
+
+## Ack reasons
+`reason` on `ack {status: "rejected"}`. Each reason is either **retryable** (the cloud may send the job again later as a new command with a new ID, expiry and token, after re-checking the policy) or **final** (the job fails and the agent and the user are told). `refab-protocol` exposes this split as a method on the reason.
+
+| Reason | Kind | When |
+|---|---|---|
+| `printer_not_idle` | retryable | Gate rule 8: the printer is not in the state the command needs |
+| `clock_skew` | retryable | Gate rule 3: clock offset unknown or over 30 s |
+| `settings_not_synced` | retryable | Gate rule 4: no `config.sync` yet |
+| `lifetime_too_long` | final | Gate rule 1: `expires_at − ts` over 600 s |
+| `not_allowed` | final | Gate rule 5: type not in the printer's allowed remote actions, raw G-code off, or unknown printer |
+| `token_invalid` | final | Gate rules 6–8: missing, unsigned, mismatched, expired or reused token, missing bed-clear, or a `standing` token where a `human` one is needed |
+| `auto_approve_not_allowed_locally` | final | Gate rule 7: `standing` token without the local opt-in or with the cloud mode off |
+| `over_cap` | final | Gate rule 9: temperature over a cap |
+| `gcode_scan` | final | Gate rule 10: file hash or content fails the scan |
+| `malformed` | final | The command did not parse |
+
+## Approval token
+Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Cloud policy (layer 1)"). It is minted only by the cloud, signed with Ed25519, and verified by the bridge against a key pinned at pairing.
+
+**Wire form:** `{"claims": {…}, "kid": "<key id>", "sig": "<128 lower-case hex>"}`. `kid` matches `[A-Za-z0-9._-]{1,64}` and names the signing key; `sig` is the 64-byte Ed25519 signature over the canonical encoding of `claims`.
+
+**Claims** (every one is bound by the signature):
+| Claim | Type |
+|---|---|
+| `token_id` | entity ID `tok_…` |
+| `account_id` | entity ID `acc_…` |
+| `device_id` | entity ID `dev_…` |
+| `printer_id` | entity ID `prn_…` |
+| `job_id` | entity ID `job_…` |
+| `gcode_sha256` | sha256 |
+| `approval` | tagged by `kind`: `human` with `by_user` (`usr_…`) and `at` timestamp; or `standing` with `ack_by_user` (`usr_…`), `ack_at` timestamp and `limits` |
+| `limits` (in `standing`) | `agent_id` (`agt_…`, the auto-approved agent) · `materials` [string] · `max_nozzle_c` integer · `max_bed_c` integer · `max_duration_s` integer. Allowed hours are checked when the token is minted and are not carried |
+| `bed_clear` | optional, tagged by `kind`: `confirmed` (a person's per-print confirmation) with `by_user` and `at`; or `standing_ack` (the standing acknowledgment) with `by_user` and `at`. Absent when the printer does not require bed-clear |
+| `issued_at` | timestamp |
+| `expires_at` | timestamp; `0 < expires_at − issued_at ≤ 600` s |
+
+**Minting** refuses: a lifetime over 600 s or not positive; `bed_clear: standing_ack` unless `approval` is `standing` with the same user and time.
+
+**Canonical encoding** (the exact bytes that are signed). Built from three primitives, all big-endian:
+- `str(s)` = `u32(len(utf8(s)))` ‖ `utf8(s)`
+- `time(t)` = `i64(t as Unix seconds)`
+- `u16(n)`, `u32(n)` as fixed-width integers
+
+```
+canonical(claims) =
+  str("refab.approval_token.v0")
+  ‖ str(token_id) ‖ str(account_id) ‖ str(device_id) ‖ str(printer_id) ‖ str(job_id)
+  ‖ str(gcode_sha256)
+  ‖ approval
+  ‖ bed_clear
+  ‖ time(issued_at) ‖ time(expires_at)
+
+approval  = str("human")    ‖ str(by_user) ‖ time(at)
+          | str("standing") ‖ str(ack_by_user) ‖ time(ack_at)
+            ‖ str(agent_id) ‖ u32(count(materials)) ‖ str(material)… (in order)
+            ‖ u16(max_nozzle_c) ‖ u16(max_bed_c) ‖ u32(max_duration_s)
+bed_clear = str("none")
+          | str("confirmed")    ‖ str(by_user) ‖ time(at)
+          | str("standing_ack") ‖ str(by_user) ‖ time(at)
+```
+IDs and hashes are encoded as their JSON strings. Test vectors (with test-only keys) are in `packages/protocol/tests/vectors/token.json`; any implementation must reproduce their bytes and signatures exactly.
+
+**Verifying** (in `refab-protocol`): `kid` is in the pinned key set, the signature verifies (strict Ed25519 verification) over `canonical(claims)`, and the lifetime is within the bound. The bridge gate then checks the bindings, expiry, `token_id` reuse, bed-clear and the approval kind (safety policy, gate rules 6–8).
+
+**Key set** (delivered at pairing and pinned): `{"keys": [{"kid": "…", "alg": "Ed25519", "public_key": "<64 lower-case hex>"}]}`. Private keys never enter this repository; tests use keys generated in the test or fixed keys named test-only.
+
+## Exports
+`just schema` writes, from the Rust types, the JSON Schema files in `packages/protocol/schema/`, the TypeScript types in `packages/protocol/ts/src/generated.ts` and the pydantic models in `services/workers/src/refab_workers/protocol/`. Running it twice produces no diff.
 
 ## Versioning
 `v` is the protocol major version. The hub supports the current and previous major. Additive fields are allowed within a version; consumers ignore unknown fields.

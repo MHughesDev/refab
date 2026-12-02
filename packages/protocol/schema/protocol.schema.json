@@ -1,0 +1,2600 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/BridgeMessage"
+    },
+    {
+      "$ref": "#/definitions/HubMessage"
+    },
+    {
+      "$ref": "#/definitions/ApprovalToken"
+    },
+    {
+      "$ref": "#/definitions/TokenKeySet"
+    }
+  ],
+  "definitions": {
+    "AccountId": {
+      "description": "ID of an account: \"acc_\" followed by a ULID.",
+      "pattern": "^acc_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Ack": {
+      "description": "`ack`: the bridge's answer to a command, before it runs.",
+      "oneOf": [
+        {
+          "description": "Passed every check; the bridge is executing it. A `result` follows.",
+          "properties": {
+            "status": {
+              "const": "accepted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`now ≥ expires_at`, or the command was born expired.",
+          "properties": {
+            "status": {
+              "const": "expired",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The ID was seen before.",
+          "properties": {
+            "status": {
+              "const": "duplicate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Refused, with the reason.",
+          "properties": {
+            "reason": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/RejectReason"
+                }
+              ],
+              "description": "Why."
+            },
+            "status": {
+              "const": "rejected",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "command_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "The command this answers."
+        },
+        "detail": {
+          "description": "Human-readable detail. Never holds a secret.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "command_id"
+      ],
+      "type": "object"
+    },
+    "AgentId": {
+      "description": "ID of an agent grant: \"agt_\" followed by a ULID.",
+      "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Approval": {
+      "description": "Who approved the start.",
+      "oneOf": [
+        {
+          "description": "A person tapped Approve.",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user."
+            },
+            "kind": {
+              "const": "human",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The printer's auto-approve policy (ADR-0023).",
+          "properties": {
+            "ack_at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When it was accepted."
+            },
+            "ack_by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user who accepted the standing bed-clear acknowledgment."
+            },
+            "kind": {
+              "const": "standing",
+              "type": "string"
+            },
+            "limits": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/AutoApproveLimits"
+                }
+              ],
+              "description": "The limits that applied."
+            }
+          },
+          "required": [
+            "kind",
+            "ack_by_user",
+            "ack_at",
+            "limits"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ApprovalClaims": {
+      "description": "The signed claims. Every field is bound by the signature.",
+      "properties": {
+        "account_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AccountId"
+            }
+          ],
+          "description": "The account."
+        },
+        "approval": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Approval"
+            }
+          ],
+          "description": "Who approved."
+        },
+        "bed_clear": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BedClear"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bed-clear evidence; absent when the printer does not require it."
+        },
+        "device_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceId"
+            }
+          ],
+          "description": "The bridge it is for."
+        },
+        "expires_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it expires (at most 10 minutes after `issued_at`)."
+        },
+        "gcode_sha256": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sha256Hex"
+            }
+          ],
+          "description": "SHA-256 of the job's G-code."
+        },
+        "issued_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it was minted."
+        },
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job it is for."
+        },
+        "printer_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer it is for."
+        },
+        "token_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TokenId"
+            }
+          ],
+          "description": "Unique token ID; each token starts at most one print."
+        }
+      },
+      "required": [
+        "token_id",
+        "account_id",
+        "device_id",
+        "printer_id",
+        "job_id",
+        "gcode_sha256",
+        "approval",
+        "issued_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "ApprovalToken": {
+      "description": "A signed approval token, as carried by `job.start` and `job.resume`.\n\nIt can be built only by [`ApprovalToken::mint`] or by parsing, and must be\nchecked with [`ApprovalToken::verify`] before its claims are trusted.",
+      "properties": {
+        "claims": {
+          "$ref": "#/definitions/ApprovalClaims"
+        },
+        "kid": {
+          "$ref": "#/definitions/KeyId"
+        },
+        "sig": {
+          "$ref": "#/definitions/SignatureHex"
+        }
+      },
+      "required": [
+        "claims",
+        "kid",
+        "sig"
+      ],
+      "type": "object"
+    },
+    "AutoApproveLimits": {
+      "description": "The auto-approve limits that applied to a `standing` approval.",
+      "properties": {
+        "agent_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentId"
+            }
+          ],
+          "description": "The auto-approved agent (it was on the printer's allowed agents)."
+        },
+        "materials": {
+          "description": "Allowed materials.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_bed_c": {
+          "description": "Max bed temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_duration_s": {
+          "description": "Max print duration, seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_nozzle_c": {
+          "description": "Max nozzle temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent_id",
+        "materials",
+        "max_nozzle_c",
+        "max_bed_c",
+        "max_duration_s"
+      ],
+      "type": "object"
+    },
+    "Axis": {
+      "description": "An axis to home.",
+      "oneOf": [
+        {
+          "const": "x",
+          "description": "X.",
+          "type": "string"
+        },
+        {
+          "const": "y",
+          "description": "Y.",
+          "type": "string"
+        },
+        {
+          "const": "z",
+          "description": "Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "BedClear": {
+      "description": "Bed-clear evidence carried by the token.",
+      "oneOf": [
+        {
+          "description": "A person confirmed, for this print, that the bed is clear.",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user."
+            },
+            "kind": {
+              "const": "confirmed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The standing acknowledgment (only with a `standing` approval).",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user who accepted it."
+            },
+            "kind": {
+              "const": "standing_ack",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BridgeMessage": {
+      "description": "A message from the bridge to the cloud (B → C).",
+      "oneOf": [
+        {
+          "description": "Versions, capabilities. Sent first on every connection.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Hello"
+            },
+            "type": {
+              "const": "hello",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Heartbeat.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Ping"
+            },
+            "type": {
+              "const": "ping",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Full state of all printers.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/StateSnapshot"
+            },
+            "type": {
+              "const": "state.snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "State change.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterStateChanged"
+            },
+            "type": {
+              "const": "printer.state",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Temperatures, progress, layer, ETA.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Telemetry"
+            },
+            "type": {
+              "const": "printer.telemetry",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "New printer found on USB or the network.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterDiscovered"
+            },
+            "type": {
+              "const": "printer.discovered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Read-only report of `local`-owned settings.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/LocalSettings"
+            },
+            "type": {
+              "const": "printer.local_settings",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Job progress.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobProgress"
+            },
+            "type": {
+              "const": "job.progress",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Job finished.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobFinished"
+            },
+            "type": {
+              "const": "job.finished",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Job failed.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobFailed"
+            },
+            "type": {
+              "const": "job.failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "JPEG uploaded to a presigned URL.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/CameraSnapshot"
+            },
+            "type": {
+              "const": "camera.snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Answer to a command, before it runs.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Ack"
+            },
+            "type": {
+              "const": "ack",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "How an accepted command ended.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/CommandResult"
+            },
+            "type": {
+              "const": "result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Diagnostics.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Log"
+            },
+            "type": {
+              "const": "log",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "Message ID (`evt_…`)."
+        },
+        "printer_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required on printer-scoped types, absent on device-scoped ones, optional on `ack`, `result`, `log`."
+        },
+        "ts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When the bridge created it."
+        },
+        "v": {
+          "const": 0,
+          "description": "Protocol major version, `0`.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "ts"
+      ],
+      "type": "object"
+    },
+    "CameraRequestSnapshot": {
+      "description": "`camera.request_snapshot`.",
+      "properties": {
+        "upload_url": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            }
+          ],
+          "description": "Presigned HTTPS URL to upload the JPEG to. Redacted in Debug."
+        }
+      },
+      "required": [
+        "upload_url"
+      ],
+      "type": "object"
+    },
+    "CameraSnapshot": {
+      "description": "`camera.snapshot`: a JPEG was uploaded to the URL in the request.",
+      "properties": {
+        "command_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "The `camera.request_snapshot` command this answers."
+        },
+        "sha256": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sha256Hex"
+            }
+          ],
+          "description": "SHA-256 of the uploaded JPEG."
+        },
+        "size_bytes": {
+          "description": "Size of the uploaded JPEG.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "taken_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When the picture was taken."
+        }
+      },
+      "required": [
+        "command_id",
+        "taken_at",
+        "size_bytes",
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "CameraStreamStart": {
+      "description": "`camera.stream_start`.",
+      "properties": {
+        "ingest_url": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            }
+          ],
+          "description": "Ingest URL for the stream. Redacted in Debug."
+        },
+        "max_duration_s": {
+          "description": "The bridge stops the stream after this many seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ingest_url",
+        "max_duration_s"
+      ],
+      "type": "object"
+    },
+    "Command": {
+      "description": "A command from the cloud to the bridge (C → B). Always carries `expires_at`.",
+      "oneOf": [
+        {
+          "description": "Configure a printer; may carry its access code once.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterAdd"
+            },
+            "type": {
+              "const": "printer.add",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Change a printer's name or connection.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterUpdate"
+            },
+            "type": {
+              "const": "printer.update",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Remove a printer.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Empty"
+            },
+            "type": {
+              "const": "printer.remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Download G-code into the local cache.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobPrepare"
+            },
+            "type": {
+              "const": "job.prepare",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Start a prepared job, with its approval token.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobStart"
+            },
+            "type": {
+              "const": "job.start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Pause.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobRef"
+            },
+            "type": {
+              "const": "job.pause",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Resume; a `human` token after a fault pause.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobResume"
+            },
+            "type": {
+              "const": "job.resume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Cancel.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/JobRef"
+            },
+            "type": {
+              "const": "job.cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Halt the printer at once.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Empty"
+            },
+            "type": {
+              "const": "printer.emergency_stop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Set a heater target.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/SetTemperature"
+            },
+            "type": {
+              "const": "printer.set_temperature",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Home axes.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Home"
+            },
+            "type": {
+              "const": "printer.home",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Relative move.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Move"
+            },
+            "type": {
+              "const": "printer.move",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One raw G-code line (off by default).",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/RawGcode"
+            },
+            "type": {
+              "const": "printer.gcode",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Take a snapshot and upload it.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/CameraRequestSnapshot"
+            },
+            "type": {
+              "const": "camera.request_snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Start a camera stream.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/CameraStreamStart"
+            },
+            "type": {
+              "const": "camera.stream_start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Resolved settings; never `local`-owned fields.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/ConfigSync"
+            },
+            "type": {
+              "const": "config.sync",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Run discovery now.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Empty"
+            },
+            "type": {
+              "const": "discovery.scan",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Prompt an update (never applied mid-print).",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/UpdateAvailable"
+            },
+            "type": {
+              "const": "bridge.update_available",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "expires_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it expires; `expires_at − ts` is at most 600 s (default 60 s)."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "Message ID (`cmd_…`)."
+        },
+        "printer_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required on printer-scoped types, absent on device-scoped ones."
+        },
+        "ts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When the cloud created it."
+        },
+        "v": {
+          "const": 0,
+          "description": "Protocol major version, `0`.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "ts",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "CommandResult": {
+      "description": "`result`: how an accepted command ended.",
+      "oneOf": [
+        {
+          "description": "Done.",
+          "properties": {
+            "status": {
+              "const": "ok",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Failed while running.",
+          "properties": {
+            "code": {
+              "description": "Machine-readable code.",
+              "type": "string"
+            },
+            "message": {
+              "description": "Human-readable message.",
+              "type": "string"
+            },
+            "status": {
+              "const": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "command_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "The command this answers."
+        }
+      },
+      "required": [
+        "command_id"
+      ],
+      "type": "object"
+    },
+    "ConfigSync": {
+      "description": "`config.sync`: resolved settings for this device and its printers.",
+      "properties": {
+        "bridge": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Settings"
+            }
+          ],
+          "description": "Bridge-level settings."
+        },
+        "config_version": {
+          "description": "Version of the resolved configuration.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "printers": {
+          "description": "Per-printer settings.",
+          "items": {
+            "$ref": "#/definitions/PrinterSettings"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "config_version",
+        "bridge",
+        "printers"
+      ],
+      "type": "object"
+    },
+    "Connection": {
+      "description": "How the bridge reaches a printer.",
+      "oneOf": [
+        {
+          "description": "USB serial.",
+          "properties": {
+            "baud": {
+              "description": "Baud rate; auto-detected when absent.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "usb",
+              "type": "string"
+            },
+            "port": {
+              "description": "Serial port, e.g. `COM3`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Local network.",
+          "properties": {
+            "host": {
+              "description": "Host name or IP address.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "network",
+              "type": "string"
+            },
+            "port": {
+              "description": "Port; the driver's default when absent.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "host"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DeviceId": {
+      "description": "ID of a paired bridge device: \"dev_\" followed by a ULID.",
+      "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "DriverName": {
+      "description": "Printer driver module name, e.g. marlin_usb.",
+      "pattern": "^[a-z0-9_]{1,32}$",
+      "type": "string"
+    },
+    "Empty": {
+      "description": "An empty payload (`{}`).",
+      "type": "object"
+    },
+    "GcodeLine": {
+      "description": "One line of raw G-code, without CR or LF.",
+      "pattern": "^[^\\r\\n]*$",
+      "type": "string"
+    },
+    "Heater": {
+      "description": "A heater.",
+      "oneOf": [
+        {
+          "const": "nozzle",
+          "description": "A hot end; `index` picks which one.",
+          "type": "string"
+        },
+        {
+          "const": "bed",
+          "description": "The heated bed.",
+          "type": "string"
+        },
+        {
+          "const": "chamber",
+          "description": "The heated chamber.",
+          "type": "string"
+        }
+      ]
+    },
+    "Hello": {
+      "description": "`hello`: sent first on every connection.",
+      "properties": {
+        "bridge_version": {
+          "description": "Bridge application version.",
+          "type": "string"
+        },
+        "capabilities": {
+          "description": "What this bridge can do, e.g. `usb`, `network`, `camera`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "os": {
+          "description": "Operating system and version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bridge_version",
+        "os",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "Home": {
+      "description": "`printer.home`.",
+      "properties": {
+        "axes": {
+          "description": "Axes to home; at least one.",
+          "items": {
+            "$ref": "#/definitions/Axis"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "axes"
+      ],
+      "type": "object"
+    },
+    "HubMessage": {
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PongMessage"
+            }
+          ],
+          "description": "A heartbeat answer."
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Command"
+            }
+          ],
+          "description": "A command."
+        }
+      ],
+      "description": "A message from the hub to the bridge (C → B)."
+    },
+    "JobFailed": {
+      "description": "`job.failed`.",
+      "properties": {
+        "code": {
+          "description": "Machine-readable code.",
+          "type": "string"
+        },
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        },
+        "message": {
+          "description": "Human-readable message.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "JobFinished": {
+      "description": "`job.finished`.",
+      "properties": {
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "JobId": {
+      "description": "ID of a print job: \"job_\" followed by a ULID.",
+      "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "JobPrepare": {
+      "description": "`job.prepare`: download the G-code into the local cache and check its hash.",
+      "properties": {
+        "gcode_sha256": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sha256Hex"
+            }
+          ],
+          "description": "Expected SHA-256 of the file."
+        },
+        "gcode_url": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            }
+          ],
+          "description": "Presigned HTTPS URL of the G-code. Redacted in Debug."
+        },
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        },
+        "size_bytes": {
+          "description": "Expected size of the file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "gcode_url",
+        "gcode_sha256",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "JobProgress": {
+      "description": "`job.progress`.",
+      "properties": {
+        "eta_s": {
+          "description": "Estimated seconds remaining.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        },
+        "layer": {
+          "description": "Current layer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "progress_pct": {
+          "description": "Progress, 0 to 100.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "job_id",
+        "progress_pct"
+      ],
+      "type": "object"
+    },
+    "JobRef": {
+      "description": "`job.pause` and `job.cancel`.",
+      "properties": {
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "JobResume": {
+      "description": "`job.resume`. After a fault pause the bridge requires a `human` token\n(gate rule 8); after a plain pause no token is needed.",
+      "properties": {
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        },
+        "token": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApprovalToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Approval token, required after a fault pause."
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    },
+    "JobStart": {
+      "description": "`job.start`: start a prepared job. Carries the approval token (ADR-0015).",
+      "properties": {
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job."
+        },
+        "token": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ApprovalToken"
+            }
+          ],
+          "description": "The approval token minted for this start."
+        }
+      },
+      "required": [
+        "job_id",
+        "token"
+      ],
+      "type": "object"
+    },
+    "KeyAlgorithm": {
+      "description": "Signature algorithm of a key.",
+      "oneOf": [
+        {
+          "const": "Ed25519",
+          "description": "Ed25519.",
+          "type": "string"
+        }
+      ]
+    },
+    "KeyId": {
+      "description": "ID of an approval-token signing key.",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "type": "string"
+    },
+    "LocalSettings": {
+      "description": "`printer.local_settings`: the read-only report of `local`-owned settings\n(ADR-0023). Set only in the bridge tray; never written by `config.sync`.",
+      "properties": {
+        "allow_auto_approve": {
+          "description": "The local \"Allow auto-approve\" tick for this printer (default off).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow_auto_approve"
+      ],
+      "type": "object"
+    },
+    "Log": {
+      "description": "`log`: diagnostics, at the level the user opted in to. Never holds a secret.",
+      "properties": {
+        "level": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LogLevel"
+            }
+          ],
+          "description": "Level."
+        },
+        "message": {
+          "description": "Message.",
+          "type": "string"
+        },
+        "target": {
+          "description": "Component that logged it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "level",
+        "message"
+      ],
+      "type": "object"
+    },
+    "LogLevel": {
+      "description": "Log level of a `log` message.",
+      "oneOf": [
+        {
+          "const": "debug",
+          "description": "Debug.",
+          "type": "string"
+        },
+        {
+          "const": "info",
+          "description": "Info.",
+          "type": "string"
+        },
+        {
+          "const": "warn",
+          "description": "Warning.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Error.",
+          "type": "string"
+        }
+      ]
+    },
+    "MessageId": {
+      "description": "Message ID: three lower-case letters, \"_\", a ULID (cmd_ for commands, evt_ for bridge messages, hub_ for pong).",
+      "pattern": "^[a-z]{3}_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Move": {
+      "description": "`printer.move`: a relative move.",
+      "properties": {
+        "feedrate_mm_min": {
+          "description": "Feed rate, mm/min.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x_mm": {
+          "description": "X distance, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y_mm": {
+          "description": "Y distance, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z_mm": {
+          "description": "Z distance, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PauseReason": {
+      "description": "Why a print is paused.",
+      "oneOf": [
+        {
+          "const": "command",
+          "description": "Paused by a `job.pause` command.",
+          "type": "string"
+        },
+        {
+          "const": "runout",
+          "description": "Fault: filament runout.",
+          "type": "string"
+        },
+        {
+          "const": "thermal",
+          "description": "Fault: thermal warning.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Fault: printer error.",
+          "type": "string"
+        },
+        {
+          "const": "failed_print",
+          "description": "Fault: failed-print detection.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Fault: a USB print interrupted by a bridge restart or sleep.",
+          "type": "string"
+        }
+      ]
+    },
+    "Ping": {
+      "description": "`ping`: heartbeat, every 20 s. The hub answers with `pong`.",
+      "type": "object"
+    },
+    "Pong": {
+      "description": "`pong`: the hub's answer to `ping`. Not a command (no expiry, no ack).",
+      "properties": {
+        "ping_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "The `ping` this answers."
+        },
+        "server_time": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "Hub time when the pong was sent; the bridge keeps the clock offset (ADR-0016)."
+        }
+      },
+      "required": [
+        "server_time",
+        "ping_id"
+      ],
+      "type": "object"
+    },
+    "PongMessage": {
+      "description": "`pong` with its envelope (C → B). Not a command: no expiry, no ack.",
+      "oneOf": [
+        {
+          "description": "Heartbeat answer with the hub's time.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/Pong"
+            },
+            "type": {
+              "const": "pong",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "Message ID (`hub_…`)."
+        },
+        "ts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When the hub created it."
+        },
+        "v": {
+          "const": 0,
+          "description": "Always `0`.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "ts"
+      ],
+      "type": "object"
+    },
+    "PrinterAdd": {
+      "description": "`printer.add`. The access code travels here once and is stored only on\nthe bridge (DPAPI); the cloud never stores or logs it.",
+      "properties": {
+        "access_code": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Printer access code or API key, if the printer needs one. Redacted in Debug."
+        },
+        "connection": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Connection"
+            }
+          ],
+          "description": "How to reach it."
+        },
+        "discovery_key": {
+          "description": "The `printer.discovered` key this printer came from, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "driver": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DriverName"
+            }
+          ],
+          "description": "Driver module."
+        },
+        "name": {
+          "description": "Display name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "driver",
+        "connection"
+      ],
+      "type": "object"
+    },
+    "PrinterDiscovered": {
+      "description": "`printer.discovered`: a printer found on USB or the network.",
+      "properties": {
+        "address": {
+          "description": "COM port or host:port.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discovery_key": {
+          "description": "Stable key for this physical printer on this bridge.",
+          "type": "string"
+        },
+        "driver": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DriverName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The driver that would handle it, if known."
+        },
+        "model": {
+          "description": "Model the printer reports.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name the printer reports.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TransportKind"
+            }
+          ],
+          "description": "USB or network."
+        }
+      },
+      "required": [
+        "discovery_key",
+        "transport"
+      ],
+      "type": "object"
+    },
+    "PrinterId": {
+      "description": "ID of a printer: \"prn_\" followed by a ULID.",
+      "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "PrinterSettings": {
+      "description": "Resolved settings for one printer.",
+      "properties": {
+        "printer_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer."
+        },
+        "settings": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Settings"
+            }
+          ],
+          "description": "Its resolved settings."
+        }
+      },
+      "required": [
+        "printer_id",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "PrinterSnapshot": {
+      "description": "One printer in a `state.snapshot`.",
+      "properties": {
+        "job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The job on it, if any."
+        },
+        "local_settings": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/LocalSettings"
+            }
+          ],
+          "description": "Its `local`-owned settings."
+        },
+        "printer_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer."
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterState"
+            }
+          ],
+          "description": "Its state."
+        },
+        "telemetry": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Telemetry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest telemetry, if any."
+        }
+      },
+      "required": [
+        "printer_id",
+        "state",
+        "local_settings"
+      ],
+      "type": "object"
+    },
+    "PrinterState": {
+      "description": "Normalized printer state (printer driver interface `PrinterState`).",
+      "oneOf": [
+        {
+          "description": "Not reachable.",
+          "properties": {
+            "kind": {
+              "const": "offline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Ready for a job.",
+          "properties": {
+            "kind": {
+              "const": "idle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Getting a job ready (upload, heating before the first layer).",
+          "properties": {
+            "kind": {
+              "const": "preparing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Printing.",
+          "properties": {
+            "kind": {
+              "const": "printing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Paused.",
+          "properties": {
+            "kind": {
+              "const": "paused",
+              "type": "string"
+            },
+            "reason": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/PauseReason"
+                }
+              ],
+              "description": "Why it is paused."
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Finishing (cool-down, end G-code).",
+          "properties": {
+            "kind": {
+              "const": "finishing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "In an error state.",
+          "properties": {
+            "code": {
+              "description": "Driver error code.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "error",
+              "type": "string"
+            },
+            "message": {
+              "description": "Human-readable message.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Busy with something else (e.g. homing, cooling).",
+          "properties": {
+            "kind": {
+              "const": "busy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PrinterStateChanged": {
+      "description": "`printer.state`: a state change.",
+      "properties": {
+        "job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The job on the printer, if any."
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterState"
+            }
+          ],
+          "description": "The new state."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "PrinterUpdate": {
+      "description": "`printer.update`.",
+      "properties": {
+        "connection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Connection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "New connection."
+        },
+        "name": {
+          "description": "New display name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PublicKeyHex": {
+      "description": "Ed25519 public key, 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "RawGcode": {
+      "description": "`printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).",
+      "properties": {
+        "line": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/GcodeLine"
+            }
+          ],
+          "description": "The line, without CR or LF."
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "RejectReason": {
+      "description": "Why the bridge rejected a command (`ack {status: \"rejected\", reason}`).\n\nThe spec's \"Ack reasons\" table maps each reason to a gate rule.",
+      "oneOf": [
+        {
+          "const": "printer_not_idle",
+          "description": "The printer is not in the state the command needs (gate rule 8).",
+          "type": "string"
+        },
+        {
+          "const": "clock_skew",
+          "description": "Clock offset unknown or over 30 s (gate rule 3, ADR-0016).",
+          "type": "string"
+        },
+        {
+          "const": "settings_not_synced",
+          "description": "No `config.sync` received yet (gate rule 4).",
+          "type": "string"
+        },
+        {
+          "const": "lifetime_too_long",
+          "description": "`expires_at − ts` is over 600 s (gate rule 1, ADR-0016).",
+          "type": "string"
+        },
+        {
+          "const": "not_allowed",
+          "description": "Not in the printer's allowed remote actions, raw G-code off, or unknown printer (gate rule 5).",
+          "type": "string"
+        },
+        {
+          "const": "token_invalid",
+          "description": "Approval token missing, invalid, mismatched, expired, reused, or of the wrong kind (gate rules 6-8).",
+          "type": "string"
+        },
+        {
+          "const": "auto_approve_not_allowed_locally",
+          "description": "A `standing` token without the local opt-in, or with the cloud mode off (gate rule 7, ADR-0023).",
+          "type": "string"
+        },
+        {
+          "const": "over_cap",
+          "description": "A temperature over a cap (gate rule 9).",
+          "type": "string"
+        },
+        {
+          "const": "gcode_scan",
+          "description": "The job file failed the G-code scan or its hash check (gate rule 10).",
+          "type": "string"
+        },
+        {
+          "const": "malformed",
+          "description": "The command did not parse.",
+          "type": "string"
+        }
+      ]
+    },
+    "Secret": {
+      "description": "A secret (printer access code or presigned URL). Never log it.",
+      "format": "password",
+      "type": "string",
+      "writeOnly": true
+    },
+    "SetTemperature": {
+      "description": "`printer.set_temperature`.",
+      "properties": {
+        "heater": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Heater"
+            }
+          ],
+          "description": "Which heater."
+        },
+        "index": {
+          "description": "Heater index for printers with several (default 0).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target_c": {
+          "description": "Target, °C (0 turns the heater off).",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "heater",
+        "target_c"
+      ],
+      "type": "object"
+    },
+    "Settings": {
+      "additionalProperties": true,
+      "description": "Resolved settings (fields defined by refab-config). Never contains local-owned fields such as allow_auto_approve.",
+      "type": "object"
+    },
+    "Sha256Hex": {
+      "description": "SHA-256 digest, 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SignatureHex": {
+      "description": "Ed25519 signature, 128 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{128}$",
+      "type": "string"
+    },
+    "StateSnapshot": {
+      "description": "`state.snapshot`: full state of every printer; replaces the cloud's shadow copy.",
+      "properties": {
+        "printers": {
+          "description": "Every printer configured on this bridge.",
+          "items": {
+            "$ref": "#/definitions/PrinterSnapshot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "printers"
+      ],
+      "type": "object"
+    },
+    "Telemetry": {
+      "description": "`printer.telemetry`: temperatures and progress (about once a second while printing).",
+      "properties": {
+        "eta_s": {
+          "description": "Estimated seconds remaining.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The running job, if any."
+        },
+        "layer": {
+          "description": "Current layer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "progress_pct": {
+          "description": "Job progress, 0 to 100.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "temps": {
+          "description": "Current temperatures.",
+          "items": {
+            "$ref": "#/definitions/TempReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "temps"
+      ],
+      "type": "object"
+    },
+    "TempReading": {
+      "description": "One temperature reading.",
+      "properties": {
+        "actual_c": {
+          "description": "Measured temperature, °C.",
+          "format": "double",
+          "type": "number"
+        },
+        "heater": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Heater"
+            }
+          ],
+          "description": "Which heater."
+        },
+        "index": {
+          "description": "Heater index for printers with several (default 0).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target_c": {
+          "description": "Target temperature, °C.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "heater",
+        "actual_c"
+      ],
+      "type": "object"
+    },
+    "Timestamp": {
+      "description": "UTC instant, whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ (years 1970-9999).",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "type": "string"
+    },
+    "TokenId": {
+      "description": "ID of an approval token: \"tok_\" followed by a ULID.",
+      "pattern": "^tok_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "TokenKey": {
+      "description": "One public key in the key set.",
+      "properties": {
+        "alg": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeyAlgorithm"
+            }
+          ],
+          "description": "Algorithm."
+        },
+        "kid": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeyId"
+            }
+          ],
+          "description": "Key ID, as in the token's `kid`."
+        },
+        "public_key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PublicKeyHex"
+            }
+          ],
+          "description": "The public key."
+        }
+      },
+      "required": [
+        "kid",
+        "alg",
+        "public_key"
+      ],
+      "type": "object"
+    },
+    "TokenKeySet": {
+      "description": "The approval-token public key set, delivered at pairing and pinned by the bridge.",
+      "properties": {
+        "keys": {
+          "description": "The keys.",
+          "items": {
+            "$ref": "#/definitions/TokenKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "type": "object"
+    },
+    "TransportKind": {
+      "description": "How a printer is reached.",
+      "oneOf": [
+        {
+          "const": "usb",
+          "description": "USB serial.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "The local network.",
+          "type": "string"
+        }
+      ]
+    },
+    "UpdateAvailable": {
+      "description": "`bridge.update_available`: prompt an update (never applied mid-print).",
+      "properties": {
+        "channel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/UpdateChannel"
+            }
+          ],
+          "description": "Its channel."
+        },
+        "notes_url": {
+          "description": "Release notes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The new version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "channel"
+      ],
+      "type": "object"
+    },
+    "UpdateChannel": {
+      "description": "Bridge update channel.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Stable.",
+          "type": "string"
+        },
+        {
+          "const": "beta",
+          "description": "Beta.",
+          "type": "string"
+        }
+      ]
+    },
+    "UserId": {
+      "description": "ID of a user: \"usr_\" followed by a ULID.",
+      "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    }
+  },
+  "description": "Refab bridge <-> hub protocol v0. Generated from packages/protocol (Rust); do not edit.",
+  "title": "RefabProtocol"
+}
