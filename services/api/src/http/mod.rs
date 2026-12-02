@@ -28,16 +28,20 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use bytes::Bytes;
 use refab_config::GrantScope;
-use refab_protocol::{PrinterId, Secret};
+use refab_protocol::{JobId, PrinterId, Secret};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::approvals;
 use crate::config::{self, ChangeRequest, Target};
 use crate::error::ServiceError;
 use crate::files::{self, FileKind, FileRecord, MAX_BYTES, NewFile};
 use crate::fleet::{self, AddPrinter};
 use crate::grants;
+use crate::jobs;
+use crate::kill_switch;
+use crate::notifications;
 use crate::principal::{Person, PersonVia, Principal};
 use crate::secrets::SecretName;
 use crate::state::AppState;
@@ -90,14 +94,21 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/files/{file_id}/content", get(file_content))
         .route("/v1/bridge-files/{file_id}", get(bridge_file))
         .route("/v1/activity", get(list_activity))
-        // Human-only job controls and the kill switch. Their logic is built
-        // by M1-10 (jobs, approvals, kill switch); the routes and the
-        // human-only gate are here so no agent credential can ever reach them.
+        // Jobs, approvals, the kill switch and notifications (M1-10,
+        // jobs-api spec). Approve, deny, bed-clear, cancel, resume and the
+        // kill switch take a [`Person`]: no agent credential reaches them.
+        .route("/v1/jobs", get(list_jobs).post(queue_job))
+        .route("/v1/jobs/{job_id}", get(get_job))
+        .route("/v1/jobs/{job_id}/request-print", post(job_request_print))
         .route("/v1/jobs/{job_id}/approve", post(job_approve))
         .route("/v1/jobs/{job_id}/deny", post(job_deny))
         .route("/v1/jobs/{job_id}/bed-clear", post(job_bed_clear))
         .route("/v1/jobs/{job_id}/cancel", post(job_cancel))
-        .route("/v1/kill-switch", post(kill_switch))
+        .route("/v1/jobs/{job_id}/resume", post(job_resume))
+        .route("/v1/approvals/{approval_request_id}", get(get_approval))
+        .route("/v1/kill-switch", get(kill_switch_status).post(kill_switch))
+        .route("/v1/kill-switch/release", post(kill_switch_release))
+        .route("/v1/notifications", get(list_notifications))
         .merge(uploads)
         // Phone pairing and agent grant tokens (M1-16).
         .merge(crate::pairing::http::routes())
@@ -561,32 +572,167 @@ async fn list_activity(
     Ok(Json(json!({ "activity": entries })))
 }
 
-// --- Human-only placeholders (M1-10) -----------------------------------------
+// --- Jobs, approvals, kill switch, notifications (M1-10) ---------------------
 
-fn not_built_yet(what: &str) -> ApiError {
-    ApiError::new(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        format!("{what} is not available yet (work package M1-10)"),
-    )
+fn parse_job(id: &str) -> ApiResult<JobId> {
+    JobId::parse(id).map_err(|_| ServiceError::NotFound("job").into())
 }
 
-async fn job_approve(_person: Person, Path(_job): Path<String>) -> ApiError {
-    not_built_yet("approving a job")
+async fn job_json(app: &AppState, view: jobs::JobView) -> ApiResult<Json<Value>> {
+    let record = jobs::record(app, view).await?;
+    Ok(Json(json!({ "job": record })))
 }
 
-async fn job_deny(_person: Person, Path(_job): Path<String>) -> ApiError {
-    not_built_yet("denying a job")
+async fn list_jobs(
+    State(app): State<AppState>,
+    principal: Principal,
+    Query(filter): Query<jobs::ListJobs>,
+) -> ApiResult<Json<Value>> {
+    let views = jobs::list(&app, &principal, filter).await?;
+    let mut out = Vec::with_capacity(views.len());
+    for v in views {
+        out.push(jobs::record(&app, v).await?);
+    }
+    Ok(Json(json!({ "jobs": out })))
 }
 
-async fn job_bed_clear(_person: Person, Path(_job): Path<String>) -> ApiError {
-    not_built_yet("confirming the bed is clear")
+async fn queue_job(
+    State(app): State<AppState>,
+    principal: Principal,
+    body: JsonBody<jobs::QueueJob>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let Json(req) = body?;
+    let view = jobs::queue(&app, &principal, req).await?;
+    Ok((StatusCode::CREATED, job_json(&app, view).await?))
 }
 
-async fn job_cancel(_person: Person, Path(_job): Path<String>) -> ApiError {
-    not_built_yet("cancelling a job")
+async fn get_job(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path(job): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let view = jobs::get(&app, &principal, &parse_job(&job)?).await?;
+    job_json(&app, view).await
 }
 
-async fn kill_switch(_person: Person) -> ApiError {
-    not_built_yet("the kill switch")
+async fn job_request_print(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path(job): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let view = jobs::request_print(&app, &principal, &parse_job(&job)?).await?;
+    job_json(&app, view).await
+}
+
+async fn job_approve(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+    body: JsonBody<approvals::Approve>,
+) -> ApiResult<Json<Value>> {
+    let Json(req) = body?;
+    let who = Principal::Person(person);
+    let view = approvals::approve(&app, &who, &parse_job(&job)?, req).await?;
+    job_json(&app, view).await
+}
+
+async fn job_deny(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+    body: JsonBody<approvals::Deny>,
+) -> ApiResult<Json<Value>> {
+    let Json(req) = body?;
+    let who = Principal::Person(person);
+    let view = approvals::deny(&app, &who, &parse_job(&job)?, req).await?;
+    job_json(&app, view).await
+}
+
+/// `{confirmed: true}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BedClearBody {
+    confirmed: bool,
+}
+
+async fn job_bed_clear(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+    body: JsonBody<BedClearBody>,
+) -> ApiResult<Json<Value>> {
+    let Json(req) = body?;
+    if !req.confirmed {
+        return Err(ServiceError::BadRequest("confirmed must be true".into()).into());
+    }
+    let who = Principal::Person(person);
+    let view = approvals::confirm_bed_clear(&app, &who, &parse_job(&job)?).await?;
+    job_json(&app, view).await
+}
+
+async fn job_cancel(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let who = Principal::Person(person);
+    let view = jobs::cancel(&app, &who, &parse_job(&job)?).await?;
+    job_json(&app, view).await
+}
+
+async fn job_resume(
+    State(app): State<AppState>,
+    person: Person,
+    Path(job): Path<String>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let who = Principal::Person(person);
+    let view = jobs::resume(&app, &who, &parse_job(&job)?).await?;
+    Ok((StatusCode::ACCEPTED, job_json(&app, view).await?))
+}
+
+async fn get_approval(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let request = approvals::get(&app, &principal, &id).await?;
+    Ok(Json(json!({ "approval_request": request })))
+}
+
+async fn kill_switch_status(
+    State(app): State<AppState>,
+    principal: Principal,
+) -> ApiResult<Json<Value>> {
+    let view = kill_switch::status(&app, &principal).await?;
+    Ok(Json(json!({ "kill_switch": view })))
+}
+
+async fn kill_switch(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
+    let engaged = kill_switch::engage(&app, &Principal::Person(person)).await?;
+    Ok(Json(json!(engaged)))
+}
+
+async fn kill_switch_release(
+    State(app): State<AppState>,
+    person: Person,
+) -> ApiResult<Json<Value>> {
+    let released = kill_switch::release(&app, &Principal::Person(person)).await?;
+    Ok(Json(json!(released)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationsQuery {
+    #[serde(default)]
+    after: Option<String>,
+}
+
+async fn list_notifications(
+    State(app): State<AppState>,
+    principal: Principal,
+    Query(q): Query<NotificationsQuery>,
+) -> ApiResult<Json<Value>> {
+    need(&principal, GrantScope::View)?;
+    let events = notifications::recent(&app, q.after.as_deref()).await?;
+    Ok(Json(json!({ "events": events })))
 }
