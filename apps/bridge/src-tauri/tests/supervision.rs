@@ -156,7 +156,7 @@ async fn notifications_reach_the_tray_and_unknown_lines_are_ignored() {
         .expect("a notification")
         .unwrap();
     assert_eq!(n.event_id, "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W");
-    assert_eq!(n.kind, NotificationKind::JobCompleted);
+    assert_eq!(n.kind, NotificationKind::Done);
     assert_eq!(n.title, "Benchy finished");
     assert_eq!(n.detail.as_deref(), Some("Prusa MK4 is idle."));
 

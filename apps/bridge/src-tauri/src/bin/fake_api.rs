@@ -252,7 +252,7 @@ async fn serve_http(mut socket: TcpStream, state: Arc<State>) {
             for _ in 0..2 {
                 say(&json!({
                     "type": "notification", "v": 1,
-                    "event_id": "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W", "kind": "job.completed",
+                    "event_id": "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W", "kind": "done",
                     "title": "Benchy finished", "detail": "Prusa MK4 is idle.",
                 }));
             }

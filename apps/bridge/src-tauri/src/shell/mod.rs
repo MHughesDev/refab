@@ -66,7 +66,7 @@ impl Notifier for TauriNotifier {
 const KIND: &str = "refab_kind";
 
 /// A click on a notification (Windows reports it while the toast is on
-/// screen). `job.awaiting_approval` opens the approval view when there is
+/// screen). `approval` opens the approval view when there is
 /// one: the tray has none (approvals are made on a paired phone), so it
 /// opens the tray window, as a click on any other notification does.
 fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
@@ -78,7 +78,7 @@ fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
         .and_then(|n| n.extra().get(KIND))
         .and_then(|v| v.as_str())
         .map(NotificationKind::parse);
-    if kind == Some(NotificationKind::JobAwaitingApproval) {
+    if kind == Some(NotificationKind::Approval) {
         tracing::debug!("approval notification clicked; the tray has no approval view");
     }
     show_window(app);

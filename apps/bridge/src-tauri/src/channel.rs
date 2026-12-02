@@ -79,31 +79,20 @@ pub enum ServerLine {
     Unknown(String),
 }
 
-/// What a notification is about (M1-10). The tray shows every kind the same
-/// way; only a click on [`NotificationKind::JobAwaitingApproval`] has a
-/// destination of its own.
+/// What a notification is about: the `notifications.windows` event it
+/// belongs to (supervision-channel spec, `notification`). The tray shows
+/// every kind the same way; only a click on [`NotificationKind::Approval`]
+/// has a destination of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotificationKind {
-    /// `job.awaiting_approval`.
-    JobAwaitingApproval,
-    /// `job.awaiting_bed_clear`.
-    JobAwaitingBedClear,
-    /// `job.started`.
-    JobStarted,
-    /// `job.completed`.
-    JobCompleted,
-    /// `job.failed`.
-    JobFailed,
-    /// `job.cancelled`.
-    JobCancelled,
-    /// `job.needs_attention`.
-    JobNeedsAttention,
-    /// `printer.changed`.
-    PrinterChanged,
-    /// `settings.changed`.
-    SettingsChanged,
-    /// `kill_switch.engaged`.
-    KillSwitchEngaged,
+    /// `approval`: an approval or a bed-clear confirmation is waiting.
+    Approval,
+    /// `done`.
+    Done,
+    /// `failed`: failed or not delivered.
+    Failed,
+    /// `needs_attention`: a fault pause, the kill switch.
+    NeedsAttention,
     /// A kind added after this tray: still shown, by its title.
     Other(String),
 }
@@ -112,16 +101,10 @@ impl NotificationKind {
     /// Read a kind.
     pub fn parse(s: &str) -> NotificationKind {
         match s {
-            "job.awaiting_approval" => NotificationKind::JobAwaitingApproval,
-            "job.awaiting_bed_clear" => NotificationKind::JobAwaitingBedClear,
-            "job.started" => NotificationKind::JobStarted,
-            "job.completed" => NotificationKind::JobCompleted,
-            "job.failed" => NotificationKind::JobFailed,
-            "job.cancelled" => NotificationKind::JobCancelled,
-            "job.needs_attention" => NotificationKind::JobNeedsAttention,
-            "printer.changed" => NotificationKind::PrinterChanged,
-            "settings.changed" => NotificationKind::SettingsChanged,
-            "kill_switch.engaged" => NotificationKind::KillSwitchEngaged,
+            "approval" => NotificationKind::Approval,
+            "done" => NotificationKind::Done,
+            "failed" => NotificationKind::Failed,
+            "needs_attention" => NotificationKind::NeedsAttention,
             other => NotificationKind::Other(other.to_owned()),
         }
     }
@@ -129,16 +112,10 @@ impl NotificationKind {
     /// The kind as the server wrote it.
     pub fn as_str(&self) -> &str {
         match self {
-            NotificationKind::JobAwaitingApproval => "job.awaiting_approval",
-            NotificationKind::JobAwaitingBedClear => "job.awaiting_bed_clear",
-            NotificationKind::JobStarted => "job.started",
-            NotificationKind::JobCompleted => "job.completed",
-            NotificationKind::JobFailed => "job.failed",
-            NotificationKind::JobCancelled => "job.cancelled",
-            NotificationKind::JobNeedsAttention => "job.needs_attention",
-            NotificationKind::PrinterChanged => "printer.changed",
-            NotificationKind::SettingsChanged => "settings.changed",
-            NotificationKind::KillSwitchEngaged => "kill_switch.engaged",
+            NotificationKind::Approval => "approval",
+            NotificationKind::Done => "done",
+            NotificationKind::Failed => "failed",
+            NotificationKind::NeedsAttention => "needs_attention",
             NotificationKind::Other(s) => s,
         }
     }
@@ -464,29 +441,18 @@ mod tests {
 
     #[test]
     fn reads_a_notification_line() {
-        // The sample line agreed with M1-10.
-        let line = br#"{"type":"notification","v":1,"event_id":"evt_01JD7X8K3M5N6P7Q8R9S0T1V2W","kind":"job.completed","title":"Benchy finished","detail":"Prusa MK4 is idle."}"#;
+        // The spec's kinds (supervision-channel.md, `notification`).
+        let line = br#"{"type":"notification","v":1,"event_id":"evt_01JD7X8K3M5N6P7Q8R9S0T1V2W","kind":"done","title":"Benchy finished","detail":"Prusa MK4 is idle."}"#;
         let ServerLine::Notification(n) = parse_line(line).unwrap() else {
             panic!("not a notification")
         };
         assert_eq!(n.event_id, "evt_01JD7X8K3M5N6P7Q8R9S0T1V2W");
-        assert_eq!(n.kind, NotificationKind::JobCompleted);
+        assert_eq!(n.kind, NotificationKind::Done);
         assert_eq!(n.title, "Benchy finished");
         assert_eq!(n.detail.as_deref(), Some("Prusa MK4 is idle."));
 
         // `detail` is optional; every agreed kind reads as itself.
-        for kind in [
-            "job.awaiting_approval",
-            "job.awaiting_bed_clear",
-            "job.started",
-            "job.completed",
-            "job.failed",
-            "job.cancelled",
-            "job.needs_attention",
-            "printer.changed",
-            "settings.changed",
-            "kill_switch.engaged",
-        ] {
+        for kind in ["approval", "done", "failed", "needs_attention"] {
             let line = serde_json::to_vec(&json!({
                 "type": "notification", "v": 1, "event_id": "evt_1", "kind": kind, "title": "t",
             }))
@@ -499,20 +465,20 @@ mod tests {
             assert_eq!(n.detail, None);
         }
         // A later kind is still shown; a later version is ignored.
-        let later = br#"{"type":"notification","v":1,"event_id":"evt_2","kind":"job.queued","title":"Queued"}"#;
+        let later = br#"{"type":"notification","v":1,"event_id":"evt_2","kind":"queued","title":"Queued"}"#;
         assert!(matches!(
             parse_line(later).unwrap(),
-            ServerLine::Notification(Notification { kind: NotificationKind::Other(k), .. }) if k == "job.queued"
+            ServerLine::Notification(Notification { kind: NotificationKind::Other(k), .. }) if k == "queued"
         ));
         let v2 =
-            br#"{"type":"notification","v":2,"event_id":"evt_3","kind":"job.started","title":"x"}"#;
+            br#"{"type":"notification","v":2,"event_id":"evt_3","kind":"done","title":"x"}"#;
         assert!(matches!(parse_line(v2).unwrap(), ServerLine::Unknown(_)));
         // Without the fields it needs: unreadable, never shown.
         for bad in [
-            &br#"{"type":"notification","v":1,"kind":"job.started","title":"x"}"#[..],
+            &br#"{"type":"notification","v":1,"kind":"done","title":"x"}"#[..],
             br#"{"type":"notification","v":1,"event_id":"evt_4","kind":"job.started"}"#,
             br#"{"type":"notification","v":1,"event_id":"evt_4","kind":"job.started","title":" "}"#,
-            br#"{"type":"notification","event_id":"evt_4","kind":"job.started","title":"x"}"#,
+            br#"{"type":"notification","event_id":"evt_4","kind":"done","title":"x"}"#,
         ] {
             assert!(matches!(
                 parse_line(bad).unwrap_err(),
