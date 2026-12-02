@@ -69,7 +69,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 ## Delivery rules (ADR-0003)
 - **Commands** (cloud → bridge) carry `id` and `expires_at`. `expires_at − ts` is at most 10 minutes; default 60 s (ADR-0016). The bridge:
   1. rejects if expired → `ack {status: "expired"}`, or if its lifetime exceeds the bound → `ack {status: "rejected", reason: "lifetime_too_long"}`;
-  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge rejects every command with `ts` before its own start time;
+  2. rejects duplicates → `ack {status: "duplicate"}`. Seen IDs are kept **on disk** for 24 h and loaded before connecting. If the store is lost, the bridge acks `duplicate` for every command with `ts` before its own start time, and for any command it cannot record, except stop-direction commands that have not expired (safety policy, gate rule 2). The cloud treats a `duplicate` ack as "not run": the command is never re-sent, and a job that still needs it gets a fresh command after the policy is re-checked;
   3. runs the local safety gate (`docs/specs/safety-policy.md`) → `ack {status: "rejected", reason}` on failure;
   4. otherwise executes → `ack {status: "accepted"}`, then `result {status: "ok" | "error"}`.
 - The cloud **never re-sends** a command after reconnect. If no ack arrives before expiry, the job shows "not delivered" and the user or agent decides.
