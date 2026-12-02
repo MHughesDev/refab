@@ -1,0 +1,19 @@
+# Architecture decision records
+
+MADR format. One decision per file. Supersede, don't edit, accepted records.
+
+| # | Decision | Status |
+|---|---|---|
+| 0001 | [Modular monolith with async workers and an edge bridge](0001-modular-monolith-with-workers-and-edge-bridge.md) | Accepted |
+| 0002 | [Bridge connects to the cloud over an outbound WebSocket](0002-bridge-outbound-websocket.md) | Accepted |
+| 0003 | [Commands carry an ID and expiry and execute at most once](0003-commands-expire-and-are-idempotent.md) | Accepted |
+| 0004 | [Bridge is the source of truth for printer state](0004-bridge-is-source-of-truth-for-printer-state.md) | Accepted |
+| 0005 | [Safety is enforced in three layers](0005-three-layer-safety-enforcement.md) | Accepted |
+| 0006 | [Slice in the cloud for v1](0006-cloud-slicing-v1.md) | Accepted |
+| 0007 | [Job lifecycle as an explicit state machine in Postgres](0007-job-lifecycle-state-machine-in-postgres.md) | Accepted |
+| 0008 | [Managed identity provider with OAuth 2.1 for MCP](0008-managed-identity-with-oauth21-for-mcp.md) | Accepted |
+| 0009 | [Shared database with per-account isolation](0009-shared-database-tenant-isolation.md) | Accepted |
+| 0010 | [Layered, versioned configuration with field ownership](0010-layered-versioned-configuration.md) | Accepted |
+| 0011 | [One printer driver interface in the bridge](0011-printer-driver-trait.md) | Accepted |
+| 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
+| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted |
