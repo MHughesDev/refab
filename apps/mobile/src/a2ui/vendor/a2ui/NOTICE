@@ -1,7 +1,8 @@
 A2UI specification, catalog and conformance fixtures
 =====================================================
 
-The files in this directory (apart from this NOTICE) are copied unmodified
+The files in this directory (apart from this NOTICE and the one derived file
+listed below) are copied unmodified
 from the A2UI project, https://github.com/google/A2UI (also published as
 https://github.com/a2ui-project/a2ui), at commit
 9319cedd44ba9b0739afc5d2cf65460c9abe63b4 (2026-12-02).
@@ -21,6 +22,11 @@ What was copied, with its path in the A2UI repository:
 - conformance/core/adapter_conformance.yaml       (same path)
 - conformance/core/accessibility.yaml             (same path)
 - conformance/core/functions.yaml                 (same path)
+
+One file here is derived, not copied: catalogs/basic/v1/catalog.ts holds
+the same JSON as catalogs/basic/v1/catalog.json as a TypeScript constant,
+because JSON module imports differ between Node and the app bundler. A test
+(apps/mobile/src/a2ui/tests/catalogs.test.ts) checks the two are equal.
 
 Why: Refab's React Native renderer (apps/mobile/src/a2ui) implements A2UI
 v1.0. The JSON schemas and the basic catalog are the contract it renders
