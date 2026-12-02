@@ -20,3 +20,8 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted |
 | 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted |
 | 0016 | [Command lifetime is bounded, dedupe is persistent, and clock skew blocks physical commands](0016-command-lifetime-bounds-and-persistent-dedupe.md) | Accepted |
+| 0017 | [Monorepo tooling: native workspaces and a `just` task file](0017-monorepo-tooling.md) | Accepted |
+| 0018 | [Crate layout and module boundaries](0018-crate-layout-and-module-boundaries.md) | Accepted |
+| 0019 | [Bridge tray UI: Tauri 2 with React, hosting the bridge core in-process](0019-bridge-ui-tauri.md) | Accepted |
+| 0020 | [Drivers talk to a transport trait; simulators run in-process](0020-driver-transports-and-in-process-simulators.md) | Accepted |
+| 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Proposed |
