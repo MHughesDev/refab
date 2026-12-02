@@ -70,6 +70,7 @@ pub async fn state(
         files: Arc::new(files),
         relay: Arc::new(NoHub),
         notifier: Default::default(),
+        jobs: Default::default(),
         secrets,
         clock,
     }

@@ -29,4 +29,7 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// The event stream the app and the tray show (M1-10 publishes).
     pub notifier: Arc<crate::notifications::Notifier>,
+    /// The job runtime (M1-10), set once the Device Hub has started. Until
+    /// then, and in builds without a hub, jobs are queued but none is sent.
+    pub jobs: Arc<std::sync::OnceLock<Arc<crate::jobs::Runtime>>>,
 }

@@ -87,6 +87,7 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
         files: Arc::new(files),
         relay: Arc::new(NoHub),
         notifier: Default::default(),
+        jobs: Default::default(),
         secrets: platform_secret_store(config)?,
         clock: Arc::new(SystemClock),
     })
