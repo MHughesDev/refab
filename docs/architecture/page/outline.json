@@ -2,13 +2,13 @@
  "pinned": "safety",
  "seam": "driver-iface",
  "seamSays": "Bridge above, drivers below",
- "says": "Two ways in, the Refab Assistant in the app and any agent through MCP, over one tool layer. A print travels one line to a printer on the user's desk, and every physical action is checked in the cloud, again on the PC, and by the printer's firmware. Approve, Cancel, Stop, the kill switch, settings and secrets are for a person only.",
+ "says": "Two ways in, the Refab Assistant in the app and agents on the PC through MCP, over one tool layer. A print travels one line to a printer on the user's desk, and every physical action is checked by the server's policy, again by the bridge's gate, and by the printer's firmware. Approve, Cancel, Stop, the kill switch, settings and secrets are for a person only.",
  "stations": [
   {
    "id": "people",
    "name": "Phone and Agents",
    "short": "Who asks",
-   "text": "The user chats with the Refab Assistant in the Android app, or uses their own agent. Neither touches a printer. Approve, Cancel, Stop, the kill switch, settings and secrets are plain cards that only a person can press.",
+   "text": "The user chats with the Refab Assistant in the Android app, paired with the PC by a QR code, or uses their own agent on the PC. Neither touches a printer. Approve, Cancel, Stop, the kill switch, settings and secrets are plain cards that only a person can press.",
    "passes": "a chat message, a tool call, or a person's tap",
    "groups": [
     {
@@ -23,9 +23,9 @@
   },
   {
    "id": "cloud",
-   "name": "Cloud API",
+   "name": "Server on the PC",
    "short": "Decides and records",
-   "text": "One Rust service with two ways in for agents, the Refab Assistant and the MCP server, over one shared tool layer, and a plain API for what only a person does. Every physical action is checked by the policy engine before it goes further.",
+   "text": "The refab-api server, a child process the tray app supervises. Two ways in for agents, the Refab Assistant and the MCP server, over one shared tool layer, and a plain API for what only a person does, open only to paired phones on the private local network. Every physical action is checked by the policy engine before it goes further.",
    "passes": "a job ready to start, with a signed approval token",
    "groups": [
     {
@@ -50,8 +50,7 @@
       "jobs",
       "files",
       "notifications",
-      "activity-log",
-      "credits"
+      "activity-log"
      ]
     }
    ]
@@ -60,7 +59,7 @@
    "id": "hub",
    "name": "Device Hub",
    "short": "Holds every bridge's line",
-   "text": "The cloud end of each bridge's outbound WebSocket. It sends each command once, with an ID and an expiry, and takes events back.",
+   "text": "The server's end of the bridge's WebSocket, on 127.0.0.1. It sends each command once, with an ID and an expiry, and takes events back.",
    "passes": "a command {id, expires_at}, sent once",
    "groups": [
     {
@@ -80,11 +79,11 @@
    "id": "bridge",
    "name": "Windows Bridge",
    "short": "Next to the printers",
-   "text": "A Rust program with a Tauri tray on the user's PC. It connects out to the cloud, checks every command again at its local gate, holds the local half of auto-approve, and drives printers through one interface.",
+   "text": "A Rust core inside the Tauri tray app on the user's PC, in its own process. It connects out to the server on 127.0.0.1, checks every command again at its local gate, holds the local half of auto-approve, and drives printers through one interface.",
    "passes": "a trait call: prepare, start, pause, cancel, stop",
    "groups": [
     {
-     "title": "Cloud Side",
+     "title": "Server Side",
      "ids": [
       "cloud-link",
       "config-cache"
@@ -105,8 +104,7 @@
       "keep-awake",
       "tray-ui",
       "updater",
-      "webcam",
-      "local-mode"
+      "webcam"
      ]
     }
    ]
@@ -163,7 +161,7 @@
    "id": "safety",
    "name": "Safety Layers",
    "short": "Three layers, every one checked",
-   "text": "A physical action must pass all three: the cloud policy, the bridge's local gate, and the printer's own firmware. Approval tokens join the first two, human or standing; auto-approve needs the cloud mode and a tick in the tray; the kill switch stops everything and turns auto-approve off.",
+   "text": "A physical action must pass all three: the server's policy, the bridge's local gate in a separate process, and the printer's own firmware. Approval tokens join the first two, human or standing; auto-approve needs the approval mode, set by a person, and a tick in the tray; the kill switch stops everything and turns auto-approve off.",
    "groups": [
     {
      "title": "Three Layers",
@@ -185,8 +183,8 @@
   {
    "id": "workers",
    "name": "Workers",
-   "short": "Heavy steps, in Python",
-   "text": "Containers that pull steps from the Postgres queue: photos to mesh, cleanup, CAD, slicing and renders. They cost money only while a job runs. The model API serves the Assistant and the CAD agent.",
+   "short": "Slicing now, Photos → CAD later",
+   "text": "Slicing uses the slicer the user installed, through its command line. The Python steps for Photos → CAD (photos to mesh, cleanup, CAD and renders) come later, not in v1 (ADR-0028). The model API serves the Assistant with the user's own key.",
    "groups": [
     {
      "title": "Steps",
@@ -212,7 +210,7 @@
    "id": "config",
    "name": "Configuration and Shared Types",
    "short": "One definition, used everywhere",
-   "text": "Layered settings with owners and versions, and the shared Rust packages for settings and messages that the cloud, the bridge, the app and the workers all use.",
+   "text": "Layered settings with owners and versions, and the shared Rust packages for settings and messages that the server, the bridge, the app and the workers all use.",
    "groups": [
     {
      "title": "",
@@ -228,21 +226,19 @@
    "id": "data",
    "name": "Data and Identity",
    "short": "Where things are kept",
-   "text": "Postgres for records, object storage for files, Redis when there is more than one API instance, a managed identity provider, and secrets kept encrypted: in a secrets manager in the cloud, with DPAPI on the bridge.",
+   "text": "One SQLite database and a files folder in the app's data folder on the PC, phone pairing instead of accounts, and every secret held with Windows DPAPI.",
    "groups": [
     {
      "title": "Records and Files",
      "ids": [
       "postgres",
-      "object-store",
-      "redis"
+      "object-store"
      ]
     },
     {
      "title": "Identity and Secrets",
      "ids": [
-      "idp",
-      "secrets-manager",
+      "pairing-phones",
       "dpapi"
      ]
     }
