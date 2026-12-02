@@ -1,0 +1,11 @@
+{
+  "name": "@refab/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript protocol types generated from refab-protocol. Skeleton; generation is added by M0-03.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

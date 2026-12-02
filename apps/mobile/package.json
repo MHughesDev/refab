@@ -1,0 +1,11 @@
+{
+  "name": "@refab/mobile",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Refab Android app (React Native / Expo). Skeleton; the app is added by M1-11.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@refab/bridge-ui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Refab bridge tray UI (Tauri front end, React). Skeleton; the UI is added by M1-06.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

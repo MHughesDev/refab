@@ -1,0 +1,4 @@
+packages:
+  - apps/mobile
+  - apps/bridge/ui
+  - packages/protocol/ts
