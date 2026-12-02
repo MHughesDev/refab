@@ -29,7 +29,7 @@ The server refuses every human-only request made with an agent grant token, on a
 An agent tool that asks to change any of these gets a refusal that points to the setting in the app or the tray (`settings_change_refused`, see `mcp-tools.md`).
 
 ## Phone pairing and agent credentials
-The server answers only these callers: the tray, a paired phone, an agent with a grant token, and the bridge, which pairs as a device (`bridge-hub-protocol.md`). Being on the same network, or on the same PC, grants nothing by itself. The tray's own credential is created at install and held with DPAPI.
+The server answers only these callers: the tray, a paired phone, an agent with a grant token, and the bridge, which pairs as a device (`bridge-hub-protocol.md`). Being on the same network, or on the same PC, grants nothing by itself. The tray's own credential is made fresh by the server at each start: at least 32 random bytes, handed only to the tray that started it, over the supervision channel (the child process's pipes, `supervision-channel.md`), and never written to disk. The server keeps only its hash, in memory; a restart of the server makes a new one and the old one stops working. This is as strong as a credential created at install and held with DPAPI, and simpler: only the parent process can read the pipe, there is nothing on disk to steal or to protect, and it never outlives the server.
 
 **Pairing a phone.**
 - A person at the PC asks the tray to pair a phone. The tray shows a QR code holding:
