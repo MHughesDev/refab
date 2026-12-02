@@ -25,14 +25,20 @@ pnpm --filter @refab/mobile android         # expo run:android: build, install, 
 pnpm --filter @refab/mobile start           # expo start --dev-client
 ```
 
-A debug APK, as CI builds it (the `android-debug-apk` job runs this):
+A test APK, as CI builds it (the `android-apk` job runs this and keeps the
+file as the `refab-android-test-apk` artifact):
 
 ```sh
-just mobile-apk    # apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+just mobile-apk    # apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
+It is the release variant, so the JS bundle is inside and it runs without
+Metro, signed with the template's debug key: install it on a test phone, never
+publish it. A debug build (`assembleDebug`) loads its JS from Metro and shows
+"Unable to load script" without it.
+
 It checks the JS bundle (`bundle-modules`, below), runs `expo prebuild`, the
-pinned-TLS tests and `gradlew assembleDebug`. It needs JDK 17 or later and
+pinned-TLS tests and `gradlew assembleRelease`. It needs JDK 17 or later and
 the Android SDK (`ANDROID_HOME`), and runs on Linux or macOS.
 
 ## Tests
