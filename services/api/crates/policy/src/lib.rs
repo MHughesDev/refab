@@ -18,7 +18,9 @@
 //!    any auto-approve limit; a resume after a fault always needs a person.
 //!
 //! The Refab Assistant and outside MCP agents are the same [`Actor::Agent`]:
-//! nothing here knows which one is asking (ADR-0021).
+//! nothing here knows which one is asking (ADR-0021). Settings and grant
+//! changes go through [`decide_settings_change`] and [`decide_grant_change`],
+//! which use `refab-config`'s ownership rules.
 
 pub mod action;
 pub mod decision;
@@ -35,4 +37,6 @@ pub use decision::{ActorRef, Check, Decision, DecisionRecord, Grounds, Outcome};
 pub use engine::{decide, effective_scopes};
 pub use facts::{AccountFacts, Actor, PrinterFacts, Request};
 pub use reason::{Reason, UnknownFact};
-pub use settings::SettingsLink;
+pub use settings::{
+    ChangeDecision, SettingsLink, SettingsRequest, decide_grant_change, decide_settings_change,
+};

@@ -13,10 +13,11 @@ workspace = true
 # Pure library (ADR-0018): no I/O, no clock, no async. Our crates:
 # refab-protocol and refab-config only. Exact versions are pinned in
 # Cargo.lock, at the versions the workspace already uses. Licences
-# (docs/licensing.md): proptest: MIT OR Apache-2.0.
+# (docs/licensing.md): serde_json, proptest: MIT OR Apache-2.0.
 [dependencies]
 refab-protocol.workspace = true
 refab-config.workspace = true
+serde_json = "1.0.154"
 
 [dev-dependencies]
 proptest = "1.12.0"

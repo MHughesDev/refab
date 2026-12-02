@@ -37,6 +37,15 @@ impl Actor {
             Actor::User { account, .. } | Actor::Agent { account, .. } => Some(account),
         }
     }
+
+    /// The same actor as `refab-config` sees it, for settings changes.
+    pub(crate) fn config_actor(&self) -> Option<refab_config::Actor> {
+        match self {
+            Actor::Unauthenticated => None,
+            Actor::User { user, .. } => Some(refab_config::Actor::User(user.clone())),
+            Actor::Agent { grant, .. } => Some(refab_config::Actor::Agent(grant.agent_id.clone())),
+        }
+    }
 }
 
 /// Account state the policy needs.

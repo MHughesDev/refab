@@ -29,7 +29,8 @@ pub enum ActionClass {
 
 /// An action only a person may take, in human-only UI (safety policy,
 /// "Human-only actions"; ADR-0021, ADR-0022). Settings and grant changes
-/// have their own entry points.
+/// have their own entry points ([`crate::decide_settings_change`],
+/// [`crate::decide_grant_change`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HumanOnlyAction {
     /// Approve a job.

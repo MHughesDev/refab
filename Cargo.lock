@@ -691,6 +691,7 @@ dependencies = [
  "proptest",
  "refab-config",
  "refab-protocol",
+ "serde_json",
 ]
 
 [[package]]
