@@ -1,6 +1,6 @@
 # M1-17 · Single install: adapt config and policy (no accounts)
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M0-04](m0-04-packages-config-schema-v0-fields-owners.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M0-04](m0-04-packages-config-schema-v0-fields-owners.md), [M1-09](m1-09-cloud-policy-engine-layer-1.md)
 
 ## Goal
 Adapt the built crates to ADR-0028: the configuration's account layer becomes the install layer and removed fields go; the policy's "authenticated actor" check becomes a person (tray or paired phone) or a grant of this install; the token keeps its `account_id` claim as a fixed install ID so the encoding and test vectors do not change. No safety rule changes.

@@ -12,7 +12,7 @@ The source of RefabArchitecture, the interactive page the design is read from. I
 
 ## States
 
-`t` not built, `p` partly built, `b` built, `x` outside the product (the user, agents, printers, firmware, outside services). Today every part of ours is `t`. The title bar counts work packages done of all in `docs/plan/packages.json`, or parts built of all before there is a plan.
+`t` not built, `p` partly built, `b` built, `x` outside the product (the user, agents, printers, firmware, outside services). The title bar counts work packages done of all in `docs/plan/packages.json`, or parts built of all before there is a plan.
 
 ## Rules for keeping it true
 

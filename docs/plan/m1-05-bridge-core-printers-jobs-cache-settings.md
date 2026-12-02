@@ -1,6 +1,6 @@
 # M1-05 · Bridge core: printers, jobs, cache, settings, secrets, keep-awake
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-01](m1-01-bridge-local-safety-gate-layer-2.md), [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md), [M1-04](m1-04-bridge-cloud-link.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-01](m1-01-bridge-local-safety-gate-layer-2.md), [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md), [M1-04](m1-04-bridge-cloud-link.md)
 
 ## Goal
 Wire the bridge together: one task per printer owning its driver and state, the job runner with a hash-checked cache, local settings from config.sync, the DPAPI secret store, keep-awake, after-print and failure behaviour, and the path cloud link → gate → driver.

@@ -1555,7 +1555,7 @@
    "name": "Local Settings",
    "group": "Bridge",
    "where": "apps/bridge › config",
-   "state": "t",
+   "state": "b",
    "text": "The last config.sync, kept on disk: safety caps, bed-clear, approval mode, allowed actions, after-print behaviour and bridge settings. Beside it, the local fields: Allow auto-approve per printer, reported to the server read-only.",
    "specs": [
     "specs/configuration.md#Configuration model (draft v0)",
@@ -1576,7 +1576,7 @@
    "name": "Printer Manager",
    "group": "Bridge",
    "where": "apps/bridge › printers",
-   "state": "t",
+   "state": "b",
    "text": "One task per printer. Owns its driver, its state and its events, applies after-print and on-error behaviour, records a fault pause with its reason, and builds the snapshot.",
    "specs": [
     "specs/printer-driver-interface.md#Printer driver interface (draft v0)",
@@ -1591,7 +1591,7 @@
    "name": "Job Runner and Cache",
    "group": "Bridge",
    "where": "apps/bridge › jobs",
-   "state": "t",
+   "state": "b",
    "text": "job.prepare fetches the G-code from the server over 127.0.0.1 into the cache and checks its sha256; job.start runs it through the driver.",
    "specs": [
     "specs/bridge-hub-protocol.md#Message types (v0)",
@@ -1618,7 +1618,7 @@
    "name": "Keep-Awake and USB Watchdog",
    "group": "Bridge",
    "where": "apps/bridge › power",
-   "state": "t",
+   "state": "b",
    "text": "Stops Windows sleeping during USB prints, warns about USB selective suspend, and watches the serial connection.",
    "specs": [
     "architecture.md#6. Risks and tradeoffs",
@@ -3950,7 +3950,7 @@
    "name": "Secret Store (DPAPI)",
    "group": "Secrets",
    "where": "on the PC: apps/bridge › secrets and the server",
-   "state": "t",
+   "state": "p",
    "text": "Every secret on the PC, encrypted with Windows DPAPI: the bridge's device key and every printer access code; the server's approval-token signing key and TLS key; phone and agent credentials; the user's model API key.",
    "specs": [
     "specs/bridge-hub-protocol.md#Authentication and pairing",

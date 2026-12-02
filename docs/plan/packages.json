@@ -167,7 +167,7 @@
    "id": "M1-05",
    "title": "Bridge core: printers, jobs, cache, settings, secrets, keep-awake",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-05-bridge-core-printers-jobs-cache-settings.md",
    "depends": [
     "M1-01",
@@ -406,7 +406,7 @@
    "id": "M1-17",
    "title": "Single install: adapt config and policy (no accounts)",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-17-single-install-adapt-config-and-policy.md",
    "depends": [
     "M0-04",
