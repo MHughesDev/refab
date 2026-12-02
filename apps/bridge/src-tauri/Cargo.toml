@@ -14,7 +14,10 @@ workspace = true
 # The library holds everything that is not Tauri: the server supervisor, the
 # supervision channel, bridge pairing, the tray's HTTP client, the tray's Stop
 # Printer, phone access and the commands the UI calls. It builds and is tested
-# on every platform.
+# on every platform. The Tauri shell (`src/shell`) is Windows only: Tauri
+# needs WebView2 there and webkit2gtk on Linux, and the tray app ships for
+# Windows only in v1, so the Linux workspace build never compiles Tauri
+# (apps/bridge/README.md, "Building").
 [lib]
 name = "refab_bridge"
 path = "src/lib.rs"
@@ -54,6 +57,19 @@ tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
 zeroize = "1.9.2"
+
+# The Tauri shell (Windows). Tauri 2 (ADR-0019) and three official plugins,
+# all MIT OR Apache-2.0, pinned exactly so they move together.
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "=2.12.6", features = ["tray-icon"] }
+tauri-plugin-autostart = "=2.7.0"
+tauri-plugin-notification = "=2.8.1"
+tauri-plugin-single-instance = "=2.5.5"
+
+# Runs only when the target is Windows (build.rs checks the target, so a
+# Linux build never needs a WebView). Licence: MIT OR Apache-2.0.
+[build-dependencies]
+tauri-build = { version = "=2.7.5", features = [] }
 
 # Test-only. Licence: tempfile: MIT OR Apache-2.0.
 [dev-dependencies]

@@ -17,6 +17,8 @@
 //! - [`lan`]: the phones' listener address;
 //! - [`host`]: all of it wired together; [`commands`]: what the UI calls;
 //! - [`logging`]: the redacted log file.
+//!
+//! The Tauri shell (`shell`) is Windows only.
 
 pub mod channel;
 pub mod commands;
@@ -30,5 +32,8 @@ pub mod qr;
 pub mod settings;
 pub mod stop;
 pub mod supervisor;
+
+#[cfg(windows)]
+pub mod shell;
 
 pub use host::{Host, HostConfig, Notifier};
