@@ -99,7 +99,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | B → S | `ack` / `result` | Command responses |
 | B → S | `log` | Diagnostics (opt-in level) |
 | S → B | `printer.add` / `printer.update` / `printer.remove` | Configure printers. A printer access code typed in the app is relayed once inside `printer.add` and stored only by the bridge (DPAPI). The server never stores or logs it. Codes can also be typed into the tray directly. |
-| S → B | `job.prepare` | Read the G-code from the server over 127.0.0.1 (one-time URL + sha256) into the local cache |
+| S → B | `job.prepare` | Read the G-code from the server over 127.0.0.1 (a signed URL, valid 15 minutes, + sha256) into the local cache |
 | S → B | `job.start` | Start a prepared job. Payload carries the approval token (ADR-0015, safety policy) |
 | S → B | `job.pause` / `job.resume` / `job.cancel` | Job control. `job.resume` after a fault pause carries a human approval token (safety policy, gate rule 8) |
 | S → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
@@ -117,7 +117,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | message ID | string `<prefix>_<ULID>` | `prefix` is three lower-case letters; the ULID is 26 Crockford base-32 characters, upper case, first character `0`–`7`. |
 | entity ID | string `<prefix>_<ULID>` | Fixed prefix per kind: `acc` the install (one fixed ID; there are no accounts), `usr` a person (the tray, or one paired phone), `dev` device (bridge), `prn` printer, `job` print job, `tok` approval token, `agt` agent grant. A wrong prefix fails to parse. |
 | sha256 | string | 64 lower-case hex characters. |
-| secret | string | Travels in clear inside the connection (127.0.0.1 for the bridge, so it never leaves the PC), but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and one-time file URLs. |
+| secret | string | Travels in clear inside the connection (127.0.0.1 for the bridge, so it never leaves the PC), but is redacted in every debug, display and log output. JSON Schema marks it `format: password`, `writeOnly`. Used for printer access codes and signed file URLs. |
 | °C | number | Degrees Celsius. |
 | heater | string | `nozzle`, `bed` or `chamber`, with an integer `index` (default `0`, omitted when `0`) for printers with several nozzles. |
 
@@ -154,7 +154,7 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `printer.add` | P | `name` string · `driver` string (`[a-z0-9_]{1,32}`, e.g. `marlin_usb`) · `connection` · `access_code`? secret · `discovery_key`? string. `connection` is tagged by `kind`: `usb` with `port` string and `baud`? integer, or `network` with `host` string and `port`? integer. The access code travels only here, once; the bridge stores it with DPAPI |
 | `printer.update` | P | `name`? · `connection`? |
 | `printer.remove` | P | `{}` |
-| `job.prepare` | P | `job_id` · `gcode_url` secret (one-time URL on the server's loopback address) · `gcode_sha256` sha256 · `size_bytes` integer |
+| `job.prepare` | P | `job_id` · `gcode_url` secret (a URL on the server's loopback address, signed with HMAC and valid 15 minutes; the server serves it only to a loopback peer and checks the file's sha256 again before serving, `409 file_corrupt` on a mismatch) · `gcode_sha256` sha256 · `size_bytes` integer |
 | `job.start` | P | `job_id` · `token` approval token |
 | `job.pause` | P | `job_id` |
 | `job.resume` | P | `job_id` · `token`? approval token (required by the gate after a fault pause) |

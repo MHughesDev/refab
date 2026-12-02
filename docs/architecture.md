@@ -122,7 +122,9 @@ In v1 a print job starts from an uploaded file: ready G-code, or a model the ser
 
 **Approvals.** Approval tokens are signed by the server's key, held with DPAPI. Auto-approve needs two switches: the approval mode, set by a person in the app or the tray, and the "Allow auto-approve" tick, which exists only in the tray on the PC.
 
-**Data.** One SQLite database and a files folder on the PC. The job state machine lives in SQLite. Back-up and export are the user's files.
+**Data.** One SQLite database and a files folder on the PC, in the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`): `refab.db`, `files/` and `secrets/` (DPAPI blobs). The job state machine lives in SQLite. Back-up and export are the user's files.
+
+**Server process.** `refab-api` listens on `REFAB_LISTEN_ADDR` (default `127.0.0.1:47100`). It refuses any address that is not loopback or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7), so never `0.0.0.0`, `::` or a public address. Every route needs a credential, `/healthz` included; until phone pairing is built (M1-16) every request is refused.
 
 **Notifications.** The app shows events while it is open, and the PC shows Windows notifications. There is no push.
 
