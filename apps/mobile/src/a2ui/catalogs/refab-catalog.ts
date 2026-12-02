@@ -13,7 +13,7 @@
 //   HTTP API with the user's session and never reaches the agent.
 //
 // The document follows catalog_definition.json (checked by
-// tests/catalog.test.ts). Component schemas stay open, as A2UI's conventions
+// tests/catalogs.test.ts). Component schemas stay open, as A2UI's conventions
 // ask: the agent_to_renderer envelope rejects undeclared properties.
 
 export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog.json';
