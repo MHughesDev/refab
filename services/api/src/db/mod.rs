@@ -62,6 +62,16 @@ pub fn options(path: &Path) -> SqliteConnectOptions {
         .log_slow_statements(log::LevelFilter::Off, Duration::from_secs(3600))
 }
 
+/// How long a caller waits for a pooled connection. On the PC a wait this
+/// long means something is stuck, so the request fails. The crate's own
+/// tests run many databases at once on shared CI machines, where opening a
+/// fresh file has been seen to take longer than 10 s, so they wait longer.
+const ACQUIRE_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(60)
+} else {
+    Duration::from_secs(10)
+};
+
 /// The server's database handle.
 #[derive(Clone, Debug)]
 pub struct Db {
@@ -79,7 +89,7 @@ impl Db {
         }
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
-            .acquire_timeout(Duration::from_secs(10))
+            .acquire_timeout(ACQUIRE_TIMEOUT)
             .connect_with(options(path))
             .await?;
         let db = Db { pool };
