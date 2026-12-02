@@ -1,0 +1,243 @@
+{
+ "seam": "driver-iface",
+ "seamSays": "Bridge above, drivers below",
+ "says": "A print travels one line, from the phone or an agent to a printer on the user's desk. Every physical action is checked in the cloud, again on the PC, and finally by the printer's firmware. Open a station to see what is in it.",
+ "stations": [
+  {
+   "id": "people",
+   "name": "Phone and Agents",
+   "short": "Who asks",
+   "text": "The user on their phone, or an AI agent. Both reach the cloud through a front door; neither touches a printer.",
+   "passes": "a tap or a tool call",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "user",
+      "mobile-app",
+      "ai-agent"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cloud",
+   "name": "Cloud API",
+   "short": "Decides and records",
+   "text": "One Rust service with two front doors, the app's API and the MCP server, over the same application services. Every physical action is checked by the policy engine before it goes further.",
+   "passes": "a job ready to start, with a signed approval token",
+   "groups": [
+    {
+     "title": "Front Doors",
+     "ids": [
+      "rest-api",
+      "mcp-server"
+     ]
+    },
+    {
+     "title": "Application Services",
+     "ids": [
+      "accounts",
+      "fleet",
+      "jobs",
+      "files",
+      "notifications",
+      "activity-log",
+      "credits"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hub",
+   "name": "Device Hub",
+   "short": "Holds every bridge's line",
+   "text": "The cloud end of each bridge's outbound WebSocket. It sends each command once, with an ID and an expiry, and takes events back.",
+   "passes": "a command {id, expires_at}, sent once",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "pairing",
+      "sessions",
+      "dispatcher",
+      "ingest",
+      "heartbeat",
+      "fanout"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bridge",
+   "name": "Windows Bridge",
+   "short": "Next to the printers",
+   "text": "A Rust program with a Tauri tray on the user's PC. It connects out to the cloud, checks every command again at its local gate, and drives printers through one interface.",
+   "passes": "a trait call: prepare, start, pause, cancel, stop",
+   "groups": [
+    {
+     "title": "Cloud Side",
+     "ids": [
+      "cloud-link",
+      "config-cache"
+     ]
+    },
+    {
+     "title": "Printer Side",
+     "ids": [
+      "printer-manager",
+      "job-runner",
+      "discovery",
+      "driver-iface"
+     ]
+    },
+    {
+     "title": "On the PC",
+     "ids": [
+      "keep-awake",
+      "tray-ui",
+      "updater",
+      "webcam"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "drivers",
+   "name": "Printer Drivers",
+   "short": "One per printer family",
+   "text": "The only code that knows a brand. Each driver implements the PrinterDriver interface and ships with a simulator. marlin_usb, moonraker, octoprint, prusalink and bambu_lan are v1; the last four come later.",
+   "passes": "what that printer speaks: G-code lines, HTTP, MQTT",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "marlin-usb",
+      "moonraker",
+      "octoprint",
+      "prusalink",
+      "bambu-lan",
+      "elegoo-sdcp",
+      "flashforge",
+      "anycubic",
+      "creality"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "printers",
+   "name": "Printers",
+   "short": "Machines the user owns",
+   "text": "On the user's desk or home network, never exposed to the internet. Only the driver beside each one talks to it.",
+   "passes": "",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "p-ender3",
+      "p-klipper",
+      "p-octoprint",
+      "p-prusa",
+      "p-bambu",
+      "p-elegoo",
+      "p-flashforge",
+      "p-anycubic",
+      "p-creality"
+     ]
+    }
+   ]
+  }
+ ],
+ "shelves": [
+  {
+   "id": "safety",
+   "name": "Safety Layers",
+   "short": "Three layers, every one checked",
+   "text": "A physical action must pass all three: the cloud policy, the bridge's local gate, and the printer's own firmware. Approval tokens join the first two; the kill switch takes agents out at once.",
+   "groups": [
+    {
+     "title": "Three Layers",
+     "ids": [
+      "policy-engine",
+      "bridge-gate",
+      "firmware"
+     ]
+    },
+    {
+     "title": "What Joins and Stops Them",
+     "ids": [
+      "approvals",
+      "kill-switch"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "workers",
+   "name": "Workers",
+   "short": "Heavy steps, in Python",
+   "text": "Containers that pull steps from the Postgres queue: photos to mesh, cleanup, CAD, slicing and renders. They cost money only while a job runs.",
+   "groups": [
+    {
+     "title": "Steps",
+     "ids": [
+      "worker-runner",
+      "photo-mesh",
+      "mesh-clean",
+      "cad-agent",
+      "slicer",
+      "renders"
+     ]
+    },
+    {
+     "title": "Outside Services",
+     "ids": [
+      "kiri",
+      "llm"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "config",
+   "name": "Configuration and Shared Types",
+   "short": "One definition, used everywhere",
+   "text": "Layered settings with owners and versions, and the shared Rust packages for settings and messages that the cloud, the bridge, the app and the workers all use.",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "config-resolver",
+      "config-schema",
+      "protocol"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "data",
+   "name": "Data and Identity",
+   "short": "Where things are kept",
+   "text": "Postgres for records, object storage for files, Redis when there is more than one API instance, a managed identity provider, and secrets kept encrypted: in a secrets manager in the cloud, with DPAPI on the bridge.",
+   "groups": [
+    {
+     "title": "Records and Files",
+     "ids": [
+      "postgres",
+      "object-store",
+      "redis"
+     ]
+    },
+    {
+     "title": "Identity and Secrets",
+     "ids": [
+      "idp",
+      "secrets-manager",
+      "dpapi"
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -17,6 +17,7 @@ Existing tools already let agents control printers remotely. This product goes f
 ## Documentation
 - [Product overview](docs/product-overview.md): vision, users, v1 scope
 - [Architecture](docs/architecture.md): drivers, components, flows, deployment
+- [Architecture page](docs/architecture/page/): the interactive map of every part, its arrows, specs, decisions and walks (`RefabArchitecture.html`)
 - [Decisions (ADRs)](docs/decisions/): one file per architectural decision
 - Specs:
   - [Bridge ↔ Device Hub protocol](docs/specs/bridge-hub-protocol.md)
