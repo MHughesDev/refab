@@ -1,0 +1,68 @@
+# Installing Refab for the hardware test
+
+These are the steps to set up the test builds on your Windows PC and Android phone before you run [the Ender 3 hardware checklist](hardware-checklist-ender3.md). Allow about 20 minutes. Read the checklist's **Safety first** section before you start. Nothing in this guide heats or moves the printer.
+
+The builds are test builds:
+- The Windows installer is **not signed** yet (signing is M4), so Windows warns about it.
+- The Android app is signed with a test key and installed from a file, not from Google Play.
+
+## What you need
+- The Windows 10 or 11 PC that will stay next to the printer. Its Wi-Fi or Ethernet network must be set to **Private**: *Settings → Network & internet → (your network) → Network profile type → Private network*.
+- The Android phone, on the **same network** as the PC.
+- Your Anthropic API key (Claude Console, owner-setup item 1). You type it once into Refab. Never paste it into a chat, an issue or a document.
+- The Ender 3, switched off for now, with its USB cable, and no microSD card inserted.
+
+## 1. Download the two test builds
+1. Open the pull request [MHughesDev/refab#1](https://github.com/MHughesDev/refab/pull/1), then the **Checks** tab. Open the latest **CI** run that finished green.
+2. At the bottom of the run's summary page, under **Artifacts**, download:
+   - `refab-tray-installer-unsigned`: a zip holding `Refab_…_x64-setup.exe`;
+   - `refab-android-test-apk`: a zip holding `app-release.apk`.
+
+   You must be signed in to GitHub. Artifacts are kept for 14 days.
+3. Unzip both.
+
+## 2. Install Refab on the PC
+1. Run `Refab_…_x64-setup.exe`.
+2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the CI run above.
+3. Finish the installer. Refab starts and its icon appears in the system tray, by the clock. Click it to open the Refab window.
+
+## 3. Enter your API key on the PC
+1. In the Refab window, find **Refab Assistant**.
+2. Paste your key into **Model API key** and choose **Save**.
+
+Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key again, never logs it, and never sends it anywhere except to Anthropic when the Assistant answers you. You can also enter it later from the phone, in its Settings.
+
+## 4. Turn on phone access
+1. In the Refab window, find **Phones**.
+2. If there is more than one network address, pick the one your phone's Wi-Fi uses (usually `192.168.…` or `10.…`). Then choose **Turn on phone access**.
+3. Windows Defender Firewall may ask whether to allow Refab to talk on networks. Tick **Private networks** only (never Public) and choose **Allow**.
+   - If you missed or refused the prompt, the phone will not connect. Fix it in *Windows Security → Firewall & network protection → Allow an app through firewall*: allow **refab-api** on **Private** only.
+4. A QR code appears under **Phones**. It expires after a few minutes; choose **New code** for a fresh one.
+
+## 5. Install the app on the phone and pair
+1. Copy `app-release.apk` to the phone (USB, or a cloud drive you already use) and open it.
+2. Android asks to allow installs from that app (Files, Drive or the browser). Allow it for this install, then install **Refab**. You can turn the permission off again afterwards.
+3. Open Refab, give the phone a name (the tray lists it by this name), and allow the camera. The camera is used only to scan the code.
+4. Scan the QR code shown in the Refab window. The phone pairs and opens the chat.
+5. Check the Refab window: under **Phones → Paired phones**, your phone is listed.
+
+## 6. Add the Ender 3
+1. Plug the printer into the PC by USB and switch it on.
+   - If no port appears in *Device Manager → Ports (COM & LPT)*, install the CH340 driver (hardware checklist, "What you need").
+2. On the phone, open **Settings** and choose **Add printer**, then **Scan for printers**.
+3. Pick the port that appeared (for example `COM3`). Keep the name **Ender 3** and leave **Creality Ender 3 (stock firmware)** switched on. Then choose **Add printer**.
+4. The **Safety limits** card for the new printer appears with 260 °C nozzle and 110 °C bed. Those are the Ender 3's own maximums. You can lower them; the hardware checklist never goes above 200 °C and 60 °C.
+5. In the same Settings screen, check that the **Approval** card says **Always ask me**. Every print waits for your approval on the phone.
+
+Within a few seconds the printer shows as **Idle** at the top of the app, with its temperatures.
+
+## 7. You are ready
+The checklist asks for "the bridge log". It is `%LOCALAPPDATA%\Refab\logs\tray.log` (paste that path into the File Explorer address bar). Secrets are removed before anything is written to it, so you can send it as it is.
+
+Go to the [hardware checklist](hardware-checklist-ender3.md) and start at step 1. Steps 1 and 2 are already partly done: you plugged the printer in during step 6 above. Note the COM port and capture the `M115` reply exactly as step 2 says (quit Refab first).
+
+If something in this guide does not match what you see, stop there and send back what you saw, with a screenshot if it helps. Never include the API key.
+
+## Removing it afterwards
+- **On the PC:** *Settings → Apps → Installed apps → Refab → Uninstall*. Your data stays in `%LOCALAPPDATA%\Refab` until you delete that folder.
+- **On the phone:** uninstall Refab as any app.

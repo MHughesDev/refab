@@ -50,6 +50,7 @@ Developers and agents need no account. Everything runs on one machine. The model
 ## Hardware (needed by M1-03 and M1-12)
 - A Windows 10/11 PC that can stay on, with the Ender 3 connected by USB. It runs the whole Refab install (tray app, bridge and server). Its Wi-Fi or Ethernet network must be marked **Private** in Windows, and the phone must be on the same network.
 - The Ender 3 itself, with PLA loaded and a clear bed.
+- Install the test builds with [hardware-test-install.md](hardware-test-install.md), then run the checklist.
 - M1-03 writes `hardware-checklist-ender3.md`: capture the firmware's `M115` reply, print a 20 mm cube from a file, and an unplug test. M1-12 asks the owner to run it and records the results.
 - Read the checklist's **Safety first** section before every session. The printer heats to 250 °C and moves on its own:
   - stay at the printer for every step; nothing is run unattended;

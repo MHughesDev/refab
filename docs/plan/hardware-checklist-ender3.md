@@ -19,7 +19,7 @@ Read this before every session. The printer heats to 250 °C and moves on its ow
 ## What you need
 - The Ender 3 with its stock firmware, a microSD card **not** inserted (so nothing prints from the card by mistake), PLA loaded.
 - A USB cable that carries data (a phone-charging-only cable will not show a port).
-- The Windows PC with the Refab bridge installed and paired, and the Android app signed in (M1-12 sets these up).
+- The Windows PC with Refab installed, the Android app paired, and the Ender 3 added: follow [Installing Refab for the hardware test](hardware-test-install.md) first.
 - The **CH340 driver** on Windows, if the port does not appear on its own (most Ender 3 boards use a CH340 USB serial chip).
 - For step 2 only: a serial terminal (for example the Arduino IDE's Serial Monitor, or PuTTY), used to send two read-only commands.
 - A 20 mm calibration cube sliced **by you** in your usual slicer with its Ender 3 PLA profile (the cube in the driver's tests is synthetic test data, not for printing).
