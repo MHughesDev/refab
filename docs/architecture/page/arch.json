@@ -1607,12 +1607,13 @@
    "name": "Discovery",
    "group": "Bridge",
    "where": "apps/bridge › discovery",
-   "state": "t",
+   "state": "p",
    "text": "Finds printers: new USB serial ports (CH340 and others), and mDNS/SSDP on the local network (Moonraker on 7125, Bambu SSDP, OctoPrint, and so on), on its own or when a discovery.scan asks.",
    "specs": [
     "roadmap.md#M2 — Wi-Fi printers, multi-printer, auto-approve",
     "specs/bridge-hub-protocol.md#Message types (v0)"
-   ]
+   ],
+   "package": "M1-19"
   },
   "keep-awake": {
    "name": "Keep-Awake and USB Watchdog",

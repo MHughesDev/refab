@@ -45,4 +45,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 
 ## Docs to update in the same change
 - printers-api.md in the same change
-- (no architecture parts)
+- docs/architecture/page/arch.json: the parts it builds move to `p` or `b`; rebuild the page
+
+## Architecture parts it builds
+`discovery`
