@@ -10,6 +10,7 @@ import { BASIC_CATALOG_ID, REFAB_CATALOG_ID, RefabSurfaceView, userActivationFro
 import type { RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { StripItem } from '../status/strip.ts';
+import { AddPrinterScreen } from './AddPrinter.ts';
 import { Button, h, styles, usePlatform } from './kit.ts';
 
 /** Places a human-only card by ID in a local surface (the app's, not the agent's). */
@@ -92,6 +93,15 @@ export function SettingsScreen({
   const P = platform.primitives;
   const surface = (surfaceId: string): ReturnType<typeof h> =>
     h(RefabSurfaceView as never, { key: surfaceId, session, surfaceId, primitives: P, openUrl: platform.openUrl });
+  const [adding, setAdding] = useState(false);
+  if (adding) {
+    return h(AddPrinterScreen, {
+      client,
+      onClose: () => setAdding(false),
+      limitsCard: (printerId: string) =>
+        surface(localCard(session, `local:settings:${printerId}:safety_limits`, { id: 'root', component: 'SettingsCard', printerId, section: 'safety_limits' })),
+    });
+  }
   return h(
     P.ScrollView as never,
     { testID: 'settings', contentContainerStyle: { gap: 12 } },
@@ -108,6 +118,8 @@ export function SettingsScreen({
           : null,
       ),
     ),
+    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.body }, 'No printers yet.') : null,
+    h(Button, { testID: 'settings:add-printer', label: 'Add printer', tone: printers.length === 0 ? 'primary' : 'secondary', onPress: () => setAdding(true) }),
     h(
       P.Text as never,
       { style: styles.detail },
