@@ -29,3 +29,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted |
 | 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Proposed |
+| 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |

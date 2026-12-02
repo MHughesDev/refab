@@ -311,7 +311,8 @@ def main(argv: list[str]) -> int:
 # --- unit tests -----------------------------------------------------------------
 
 POLICY = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "MPL-2.0",
-          "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "Unlicense"]
+          "Unicode-3.0", "Unicode-DFS-2016", "CC0-1.0", "Unlicense",
+          "PSF-2.0", "Python-2.0"]  # ADR-0026
 
 
 def npm_report(**licences):

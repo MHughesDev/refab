@@ -16,3 +16,5 @@ Unicode-3.0
 Unicode-DFS-2016
 CC0-1.0
 Unlicense
+PSF-2.0
+Python-2.0

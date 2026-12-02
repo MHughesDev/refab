@@ -12,7 +12,7 @@ The product is sold as a **subscription**. This doc records which licenses are s
 **If we ever offer a self-hosted or on-premise version, cloud code becomes distributed too.** Re-audit before doing that.
 
 ## Policy
-1. **Allowed anywhere:** MIT, BSD-2/3, Apache-2.0, ISC, Zlib, MPL-2.0 (keep any changes to MPL files public), Unicode-3.0 and Unicode-DFS-2016 (Unicode data tables), CC0-1.0 and Unlicense. This is the list in `.github/license-allowlists/permissive.txt`, which item 6 checks.
+1. **Allowed anywhere:** MIT, BSD-2/3, Apache-2.0, ISC, Zlib, MPL-2.0 (keep any changes to MPL files public), Unicode-3.0 and Unicode-DFS-2016 (Unicode data tables), CC0-1.0, Unlicense, PSF-2.0 and Python-2.0 (ADR-0026). This is the list in `.github/license-allowlists/permissive.txt`, which item 6 checks.
 2. **Cloud only, used unmodified:** LGPL, GPL.
 3. **Cloud only, unmodified, run as a separate process (CLI), with a source/notice link:** AGPL. Never link AGPL code into our services, never modify it without a decision record.
 4. **Never:** non-commercial licenses (e.g. CC-BY-NC), "source-available" licenses that forbid competing services, unknown licenses.
