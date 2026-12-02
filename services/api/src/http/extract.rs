@@ -1,25 +1,38 @@
-//! Authentication extractors.
+//! Authentication extractors: the human-only boundary (ADR-0022, ADR-0028).
 //!
-//! [`Principal`]: a person's session or an agent token, verified and mapped
-//! to its account (a person's first sign-in creates the account). An agent
-//! token must name the OAuth client of a grant on that account.
+//! [`Principal`]: a person (the tray or a paired phone) or an agent under its
+//! grant. The credential is checked by the installed
+//! [`CredentialVerifier`](crate::principal::CredentialVerifier); an agent's
+//! grant is loaded on every request, so revoking it takes effect at once.
+//! A request without a credential gets `401` on every route.
 //!
-//! [`HumanUser`]: only a person's own session. An agent credential (an MCP
-//! client's token or the Refab Assistant's) gets `403 human_only`, and the
-//! attempt is written to the activity log.
+//! [`Person`]: only a person. An agent credential (the Refab Assistant's or
+//! an outside agent's) gets `403 human_only`, and the attempt is written to
+//! the activity log.
 
+use std::net::SocketAddr;
+
+use axum::extract::connect_info::{ConnectInfo, MockConnectInfo};
 use axum::extract::{FromRequestParts, MatchedPath};
-use axum::http::StatusCode;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
+use axum::http::{Extensions, StatusCode};
 use serde_json::json;
 
-use crate::accounts;
 use crate::activity::{self, ActorRef, Entry, Outcome};
-use crate::auth::{AuthError, Credential};
-use crate::auth::{HumanUser, Principal};
+use crate::error::ServiceError;
+use crate::grants;
 use crate::http::error::ApiError;
+use crate::principal::{AuthError, Identity, Person, PersonVia, Presented, Principal};
 use crate::state::AppState;
+
+/// The peer address, when the listener recorded it.
+pub fn peer(extensions: &Extensions) -> Option<SocketAddr> {
+    extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+        .or_else(|| extensions.get::<MockConnectInfo<SocketAddr>>().map(|c| c.0))
+}
 
 fn bearer(parts: &Parts) -> Result<&str, AuthError> {
     let value = parts
@@ -35,44 +48,23 @@ fn bearer(parts: &Parts) -> Result<&str, AuthError> {
 }
 
 async fn authenticate(parts: &Parts, state: &AppState) -> Result<Principal, ApiError> {
-    let token = bearer(parts)?;
-    match state.verifier.verify(token).await? {
-        Credential::HumanSession {
-            issuer,
-            subject,
-            email,
-        } => {
-            let s = accounts::sign_in(&state.db, &issuer, &subject, email.as_deref()).await?;
-            Ok(Principal::Human(HumanUser::new(s.account, s.user)))
-        }
-        Credential::AgentToken {
-            issuer,
-            subject,
-            client_id,
-        } => {
-            let (account, _user) = accounts::identify(&state.db, &issuer, &subject)
-                .await?
-                .ok_or_else(|| {
-                    ApiError::new(
-                        StatusCode::UNAUTHORIZED,
-                        "no_account",
-                        "the user who authorised this agent has no Refab account",
-                    )
-                })?;
-            let mut tx = state
-                .db
-                .tenant(&account)
-                .await
-                .map_err(crate::error::ServiceError::from)?;
-            let grant = accounts::grant_for_client(&mut tx, &client_id).await?;
-            tx.commit()
-                .await
-                .map_err(crate::error::ServiceError::from)?;
+    let presented = Presented {
+        bearer: bearer(parts)?,
+        peer: peer(&parts.extensions),
+    };
+    let person = |via| Principal::Person(Person::new(via, state.install.person_id.clone()));
+    match state.verifier.verify(presented).await? {
+        Identity::Tray => Ok(person(PersonVia::Tray)),
+        Identity::Phone { phone_id } => Ok(person(PersonVia::Phone(phone_id))),
+        Identity::Agent { agent_id } => {
+            let mut tx = state.db.read().await.map_err(ServiceError::from)?;
+            let grant = grants::get(&mut tx, &agent_id).await?;
+            tx.rollback().await.map_err(ServiceError::from)?;
             let grant = grant.ok_or_else(|| {
                 ApiError::new(
                     StatusCode::FORBIDDEN,
                     "no_agent_grant",
-                    "this agent has no grant on the account",
+                    "this agent has no grant",
                 )
             })?;
             if grant.grant.revoked {
@@ -82,9 +74,7 @@ async fn authenticate(parts: &Parts, state: &AppState) -> Result<Principal, ApiE
                     "the user revoked this agent's grant",
                 ));
             }
-            Ok(Principal::Agent(accounts::agent_principal(
-                &account, &grant,
-            )))
+            Ok(Principal::Agent(grant.principal()))
         }
     }
 }
@@ -100,7 +90,7 @@ impl FromRequestParts<AppState> for Principal {
     }
 }
 
-impl FromRequestParts<AppState> for HumanUser {
+impl FromRequestParts<AppState> for Person {
     type Rejection = ApiError;
 
     async fn from_request_parts(
@@ -108,7 +98,7 @@ impl FromRequestParts<AppState> for HumanUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         match authenticate(parts, state).await? {
-            Principal::Human(h) => Ok(h),
+            Principal::Person(p) => Ok(p),
             agent @ Principal::Agent(_) => {
                 let route = parts
                     .extensions
@@ -122,7 +112,7 @@ impl FromRequestParts<AppState> for HumanUser {
                 )
                 .subject(format!("{} {route}", parts.method))
                 .detail(json!({"code": "human_only"}));
-                if let Err(e) = activity::record_alone(&state.db, agent.account_id(), entry).await {
+                if let Err(e) = activity::record_alone(&state.db, entry).await {
                     tracing::error!(error = %e, "could not log a refused human-only request");
                 }
                 Err(ApiError::human_only())

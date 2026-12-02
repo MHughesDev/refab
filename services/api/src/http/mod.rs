@@ -1,10 +1,15 @@
-//! The HTTP API: the app's front door for what a person does (architecture
-//! "Components", ADR-0021). Handlers parse, authenticate and call one
-//! application service; they hold no business rule.
+//! The HTTP API: the app's and the tray's front door (architecture
+//! "Components", ADR-0021, ADR-0028). Handlers parse, authenticate and call
+//! one application service; they hold no business rule.
 //!
-//! Human-only endpoints take a [`HumanUser`]: approve, deny, bed-clear,
-//! cancel, Stop Printer, the kill switch, settings, grants and secrets (a
-//! printer's access code). An agent credential gets `403 human_only`.
+//! Every route needs a credential (a person or an agent); without one the
+//! answer is `401`. The pairing routes M1-16 adds are the only exception.
+//! The bridge's file downloads carry a signed URL instead and are served only
+//! over loopback.
+//!
+//! Human-only endpoints take a [`Person`]: approve, deny, bed-clear, cancel,
+//! Stop Printer, the kill switch, settings changes, grants, adding a printer
+//! (its access code) and secrets. An agent credential gets `403 human_only`.
 
 pub mod error;
 pub mod extract;
@@ -13,24 +18,26 @@ use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
-use axum::http::StatusCode;
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use bytes::Bytes;
 use refab_config::GrantScope;
-use refab_protocol::{AgentId, PrinterId};
+use refab_protocol::{AgentId, PrinterId, Secret};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::auth::{HumanUser, Principal};
+use crate::activity::{self, ActorRef, Entry, Outcome};
 use crate::config::{self, ChangeRequest, Target};
 use crate::error::ServiceError;
-use crate::files::{self, LOCAL_MAX_BYTES, NewFile};
+use crate::files::{self, FileKind, FileRecord, MAX_BYTES, NewFile};
 use crate::fleet::{self, AddPrinter};
+use crate::grants::{self, NewGrant};
+use crate::principal::{Person, PersonVia, Principal};
+use crate::secrets::SecretName;
 use crate::state::AppState;
-use crate::{accounts, activity};
 use error::ApiError;
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -38,13 +45,13 @@ type JsonBody<T> = Result<Json<T>, axum::extract::rejection::JsonRejection>;
 
 /// The router with every route.
 pub fn router(state: AppState) -> Router {
-    let local_objects = Router::new()
-        .route("/v1/local-objects/{*key}", put(local_put).get(local_get))
-        .layer(DefaultBodyLimit::max(LOCAL_MAX_BYTES));
+    let uploads = Router::new()
+        .route("/v1/files", post(store_file))
+        .layer(DefaultBodyLimit::max(MAX_BYTES));
     Router::new()
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(health))
         .route("/v1/me", get(me))
-        .route("/v1/grants", get(list_grants))
+        .route("/v1/grants", get(list_grants).post(create_grant))
         .route("/v1/grants/{agent_id}", axum::routing::patch(change_grant))
         .route("/v1/devices", get(list_devices))
         .route("/v1/printers", get(list_printers).post(add_printer))
@@ -54,25 +61,35 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/printers/{printer_id}/stop", post(stop_printer))
         .route(
+            "/v1/settings/install",
+            get(get_install_settings).patch(patch_install_settings),
+        )
+        .route(
+            "/v1/settings/install/versions",
+            get(install_settings_versions),
+        )
+        .route("/v1/settings/install/revert", post(revert_install_settings))
+        .route(
             "/v1/settings/{scope}/{id}",
             get(get_settings).patch(patch_settings),
         )
         .route("/v1/settings/{scope}/{id}/versions", get(settings_versions))
         .route("/v1/settings/{scope}/{id}/revert", post(revert_settings))
-        .route("/v1/files", post(create_file))
+        .route("/v1/secrets", get(list_secrets))
+        .route("/v1/secrets/{name}", put(put_secret).delete(delete_secret))
         .route("/v1/files/{file_id}", get(get_file))
-        .route("/v1/files/{file_id}/complete", post(complete_file))
-        .route("/v1/files/{file_id}/download", get(download_file))
+        .route("/v1/files/{file_id}/content", get(file_content))
+        .route("/v1/bridge-files/{file_id}", get(bridge_file))
         .route("/v1/activity", get(list_activity))
-        // Human-only job and account controls. Their logic is built by M1-10
-        // (jobs, approvals, kill switch); the routes and the human-only gate
-        // are here so no agent credential can ever reach them.
+        // Human-only job controls and the kill switch. Their logic is built
+        // by M1-10 (jobs, approvals, kill switch); the routes and the
+        // human-only gate are here so no agent credential can ever reach them.
         .route("/v1/jobs/{job_id}/approve", post(job_approve))
         .route("/v1/jobs/{job_id}/deny", post(job_deny))
         .route("/v1/jobs/{job_id}/bed-clear", post(job_bed_clear))
         .route("/v1/jobs/{job_id}/cancel", post(job_cancel))
         .route("/v1/kill-switch", post(kill_switch))
-        .merge(local_objects)
+        .merge(uploads)
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
@@ -114,54 +131,63 @@ fn parse_printer(id: &str) -> ApiResult<PrinterId> {
     PrinterId::parse(id).map_err(|_| ServiceError::NotFound("printer").into())
 }
 
-async fn me(principal: Principal) -> ApiResult<Json<Value>> {
-    Ok(Json(match &principal {
-        Principal::Human(h) => json!({
-            "kind": "user",
-            "account_id": h.account_id(),
-            "user_id": h.user_id(),
-        }),
+async fn health(_principal: Principal) -> &'static str {
+    "ok"
+}
+
+async fn me(State(app): State<AppState>, principal: Principal) -> Json<Value> {
+    Json(match &principal {
+        Principal::Person(p) => match p.via() {
+            PersonVia::Tray => {
+                json!({"kind": "person", "via": "tray", "install_id": app.install.install_id})
+            }
+            PersonVia::Phone(id) => {
+                json!({"kind": "person", "via": "phone", "phone_id": id, "install_id": app.install.install_id})
+            }
+        },
         Principal::Agent(a) => json!({
             "kind": "agent",
-            "account_id": a.account_id(),
             "agent_id": a.agent_id(),
+            "install_id": app.install.install_id,
         }),
-    }))
+    })
 }
 
 async fn list_grants(State(app): State<AppState>, principal: Principal) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
-    let mut tx = app
-        .db
-        .tenant(principal.account_id())
-        .await
-        .map_err(ServiceError::from)?;
-    let grants = accounts::list_grants(&mut tx).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
+    let grants = grants::list(&mut tx).await?;
+    tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "grants": grants })))
+}
+
+async fn create_grant(
+    State(app): State<AppState>,
+    person: Person,
+    body: JsonBody<NewGrant>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let Json(req) = body?;
+    let record = grants::create(&app.db, &person, req).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "grant": record }))))
 }
 
 async fn change_grant(
     State(app): State<AppState>,
-    human: HumanUser,
+    person: Person,
     Path(agent_id): Path<String>,
     body: JsonBody<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
     let Json(changes) = body?;
     let agent = AgentId::parse(&agent_id).map_err(|_| ServiceError::NotFound("agent grant"))?;
-    let record = accounts::change_grant(&app.db, &human, &agent, &changes).await?;
+    let record = grants::change(&app.db, &person, &agent, &changes).await?;
     Ok(Json(json!({ "grant": record })))
 }
 
 async fn list_devices(State(app): State<AppState>, principal: Principal) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
-    let mut tx = app
-        .db
-        .tenant(principal.account_id())
-        .await
-        .map_err(ServiceError::from)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let devices = fleet::list_devices(&mut tx).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
+    tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "devices": devices })))
 }
 
@@ -170,16 +196,10 @@ async fn list_printers(
     principal: Principal,
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
-    let mut tx = app
-        .db
-        .tenant(principal.account_id())
-        .await
-        .map_err(ServiceError::from)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let mut printers = fleet::list_printers(&mut tx).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
-    if let Principal::Agent(a) = &principal {
-        printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| a.allows_printer(&id)));
-    }
+    tx.rollback().await.map_err(ServiceError::from)?;
+    printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| principal.reaches(&id)));
     Ok(Json(json!({ "printers": printers })))
 }
 
@@ -190,92 +210,88 @@ async fn get_printer(
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
     let printer = parse_printer(&printer_id)?;
-    if let Principal::Agent(a) = &principal
-        && !a.allows_printer(&printer)
-    {
+    if !principal.reaches(&printer) {
         return Err(ServiceError::NotFound("printer").into());
     }
-    let mut tx = app
-        .db
-        .tenant(principal.account_id())
-        .await
-        .map_err(ServiceError::from)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let record = fleet::get_printer(&mut tx, &printer).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
+    tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "printer": record })))
 }
 
 async fn add_printer(
     State(app): State<AppState>,
-    human: HumanUser,
+    person: Person,
     body: JsonBody<AddPrinter>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let Json(req) = body?;
-    let added = fleet::add_printer(&app, &human, req).await?;
+    let added = fleet::add_printer(&app, &person, req).await?;
     Ok((StatusCode::CREATED, Json(json!(added))))
 }
 
 async fn remove_printer(
     State(app): State<AppState>,
-    human: HumanUser,
+    person: Person,
     Path(printer_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let printer = parse_printer(&printer_id)?;
-    let relayed = fleet::remove_printer(&app, &human, &printer).await?;
+    let relayed = fleet::remove_printer(&app, &person, &printer).await?;
     Ok(Json(json!({ "removed": true, "relayed": relayed })))
 }
 
 async fn stop_printer(
     State(app): State<AppState>,
-    human: HumanUser,
+    person: Person,
     Path(printer_id): Path<String>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let printer = parse_printer(&printer_id)?;
-    fleet::stop_printer(&app, &human, &printer).await?;
+    fleet::stop_printer(&app, &person, &printer).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(json!({ "sent": "printer.emergency_stop" })),
     ))
 }
 
-async fn get_settings(
-    State(app): State<AppState>,
-    principal: Principal,
-    Path((scope, id)): Path<(String, String)>,
+// --- Settings ----------------------------------------------------------------
+
+async fn read_settings(
+    app: &AppState,
+    principal: &Principal,
+    target: Target,
 ) -> ApiResult<Json<Value>> {
-    need(&principal, GrantScope::View)?;
-    let account = principal.account_id();
-    let target = Target::parse(&scope, &id, account)?;
-    let mut tx = app.db.tenant(account).await.map_err(ServiceError::from)?;
-    let doc = config::get(&mut tx, account, &target).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
+    need(principal, GrantScope::View)?;
+    if let Target::Printer(p) = &target
+        && !principal.reaches(p)
+    {
+        return Err(ServiceError::NotFound("printer").into());
+    }
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
+    let doc = config::get(&mut tx, &target).await?;
+    tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!(doc)))
 }
 
-async fn patch_settings(
-    State(app): State<AppState>,
-    human: HumanUser,
-    Path((scope, id)): Path<(String, String)>,
+async fn read_versions(
+    app: &AppState,
+    principal: &Principal,
+    target: Target,
+) -> ApiResult<Json<Value>> {
+    need(principal, GrantScope::View)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
+    let versions = config::versions(&mut tx, &target).await?;
+    tx.rollback().await.map_err(ServiceError::from)?;
+    Ok(Json(json!({ "versions": versions })))
+}
+
+async fn write_settings(
+    app: &AppState,
+    person: &Person,
+    target: Target,
     body: JsonBody<ChangeRequest>,
 ) -> ApiResult<Json<Value>> {
     let Json(req) = body?;
-    let target = Target::parse(&scope, &id, human.account_id())?;
-    let changed = config::change_as_user(&app, &human, &target, &req).await?;
+    let changed = config::change_as_person(app, person, &target, &req).await?;
     Ok(Json(json!(changed)))
-}
-
-async fn settings_versions(
-    State(app): State<AppState>,
-    principal: Principal,
-    Path((scope, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    need(&principal, GrantScope::View)?;
-    let account = principal.account_id();
-    let target = Target::parse(&scope, &id, account)?;
-    let mut tx = app.db.tenant(account).await.map_err(ServiceError::from)?;
-    let versions = config::versions(&mut tx, account, &target).await?;
-    tx.commit().await.map_err(ServiceError::from)?;
-    Ok(Json(json!({ "versions": versions })))
 }
 
 #[derive(Deserialize)]
@@ -286,26 +302,192 @@ struct RevertRequest {
     base_version: Option<i64>,
 }
 
-async fn revert_settings(
-    State(app): State<AppState>,
-    human: HumanUser,
-    Path((scope, id)): Path<(String, String)>,
+async fn do_revert(
+    app: &AppState,
+    person: &Person,
+    target: Target,
     body: JsonBody<RevertRequest>,
 ) -> ApiResult<Json<Value>> {
     let Json(req) = body?;
-    let target = Target::parse(&scope, &id, human.account_id())?;
-    let changed = config::revert(&app, &human, &target, req.to_version, req.base_version).await?;
+    let changed = config::revert(app, person, &target, req.to_version, req.base_version).await?;
     Ok(Json(json!(changed)))
 }
 
-async fn create_file(
+async fn get_install_settings(
     State(app): State<AppState>,
     principal: Principal,
-    body: JsonBody<NewFile>,
+) -> ApiResult<Json<Value>> {
+    read_settings(&app, &principal, Target::Install).await
+}
+
+async fn patch_install_settings(
+    State(app): State<AppState>,
+    person: Person,
+    body: JsonBody<ChangeRequest>,
+) -> ApiResult<Json<Value>> {
+    write_settings(&app, &person, Target::Install, body).await
+}
+
+async fn install_settings_versions(
+    State(app): State<AppState>,
+    principal: Principal,
+) -> ApiResult<Json<Value>> {
+    read_versions(&app, &principal, Target::Install).await
+}
+
+async fn revert_install_settings(
+    State(app): State<AppState>,
+    person: Person,
+    body: JsonBody<RevertRequest>,
+) -> ApiResult<Json<Value>> {
+    do_revert(&app, &person, Target::Install, body).await
+}
+
+async fn get_settings(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path((scope, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let target = Target::parse(&scope, Some(&id))?;
+    read_settings(&app, &principal, target).await
+}
+
+async fn patch_settings(
+    State(app): State<AppState>,
+    person: Person,
+    Path((scope, id)): Path<(String, String)>,
+    body: JsonBody<ChangeRequest>,
+) -> ApiResult<Json<Value>> {
+    let target = Target::parse(&scope, Some(&id))?;
+    write_settings(&app, &person, target, body).await
+}
+
+async fn settings_versions(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path((scope, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let target = Target::parse(&scope, Some(&id))?;
+    read_versions(&app, &principal, target).await
+}
+
+async fn revert_settings(
+    State(app): State<AppState>,
+    person: Person,
+    Path((scope, id)): Path<(String, String)>,
+    body: JsonBody<RevertRequest>,
+) -> ApiResult<Json<Value>> {
+    let target = Target::parse(&scope, Some(&id))?;
+    do_revert(&app, &person, target, body).await
+}
+
+// --- Secrets (human-only; values are written, never read back) --------------
+
+fn settable_secret(name: &str) -> ApiResult<SecretName> {
+    if !SecretName::PERSON_SETTABLE.contains(&name) {
+        return Err(ServiceError::NotFound("secret").into());
+    }
+    SecretName::new(name).map_err(|_| ServiceError::NotFound("secret").into())
+}
+
+fn secret_unavailable(e: crate::secrets::SecretError) -> ApiError {
+    ServiceError::Unavailable(e.to_string()).into()
+}
+
+async fn list_secrets(State(app): State<AppState>, _person: Person) -> ApiResult<Json<Value>> {
+    let mut out = Map::new();
+    for name in SecretName::PERSON_SETTABLE {
+        let set = app
+            .secrets
+            .get(&SecretName::new(name).map_err(secret_unavailable)?)
+            .await
+            .map_err(secret_unavailable)?
+            .is_some();
+        out.insert((*name).to_owned(), json!({ "set": set }));
+    }
+    Ok(Json(json!({ "secrets": out })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretBody {
+    value: Secret,
+}
+
+async fn put_secret(
+    State(app): State<AppState>,
+    person: Person,
+    Path(name): Path<String>,
+    body: JsonBody<SecretBody>,
+) -> ApiResult<StatusCode> {
+    let name = settable_secret(&name)?;
+    let Json(SecretBody { value }) = body?;
+    if value.expose().trim().is_empty() || value.expose().len() > 4096 {
+        return Err(
+            ServiceError::BadRequest("the value must be 1 to 4096 characters".into()).into(),
+        );
+    }
+    app.secrets
+        .put(&name, &value)
+        .await
+        .map_err(secret_unavailable)?;
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(&person), "secret.set", Outcome::Ok).subject(name.as_str()),
+    )
+    .await
+    .map_err(ServiceError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_secret(
+    State(app): State<AppState>,
+    person: Person,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let name = settable_secret(&name)?;
+    let existed = app
+        .secrets
+        .delete(&name)
+        .await
+        .map_err(secret_unavailable)?;
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(&person), "secret.removed", Outcome::Ok)
+            .subject(name.as_str())
+            .detail(json!({"existed": existed})),
+    )
+    .await
+    .map_err(ServiceError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Files -------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileQuery {
+    kind: FileKind,
+    name: String,
+}
+
+async fn store_file(
+    State(app): State<AppState>,
+    principal: Principal,
+    Query(q): Query<FileQuery>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let Json(req) = body?;
-    let url = files::create_upload(&app, &principal, &req).await?;
-    Ok((StatusCode::CREATED, Json(json!(url))))
+    let req = NewFile {
+        kind: q.kind,
+        name: q.name,
+        content_type: headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned),
+    };
+    let record = files::store(&app, &principal, &req, body).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "file": record }))))
 }
 
 async fn get_file(
@@ -318,25 +500,56 @@ async fn get_file(
     ))
 }
 
-async fn complete_file(
-    State(app): State<AppState>,
-    principal: Principal,
-    Path(file_id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    Ok(Json(
-        json!({ "file": files::complete_upload(&app, &principal, &file_id).await? }),
-    ))
+fn bytes_response(record: &FileRecord, bytes: Bytes) -> Response {
+    let mut res = (StatusCode::OK, Body::from(bytes)).into_response();
+    let headers = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&record.sha256) {
+        headers.insert("x-content-sha256", v);
+    }
+    let content_type = record
+        .content_type
+        .as_deref()
+        .and_then(|c| HeaderValue::from_str(c).ok())
+        .unwrap_or(HeaderValue::from_static("application/octet-stream"));
+    headers.insert(header::CONTENT_TYPE, content_type);
+    res
 }
 
-async fn download_file(
+async fn file_content(
     State(app): State<AppState>,
     principal: Principal,
     Path(file_id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    Ok(Json(json!(
-        files::download_url(&app, &principal, &file_id).await?
-    )))
+) -> ApiResult<Response> {
+    let (record, bytes) = files::content(&app, &principal, &file_id).await?;
+    Ok(bytes_response(&record, bytes))
 }
+
+#[derive(Deserialize)]
+struct BridgeFileQuery {
+    exp: i64,
+    sig: String,
+}
+
+/// The bridge's download of a signed URL: loopback only.
+async fn bridge_file(
+    State(app): State<AppState>,
+    extensions: Extensions,
+    Path(file_id): Path<String>,
+    query: Result<Query<BridgeFileQuery>, axum::extract::rejection::QueryRejection>,
+) -> ApiResult<Response> {
+    let Ok(Query(q)) = query else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "invalid_signature",
+            "the URL is invalid, has expired, or was not used over loopback",
+        ));
+    };
+    let (record, bytes) =
+        files::serve_bridge(&app, extract::peer(&extensions), &file_id, q.exp, &q.sig).await?;
+    Ok(bytes_response(&record, bytes))
+}
+
+// --- Activity ----------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct ActivityQuery {
@@ -350,17 +563,15 @@ async fn list_activity(
     Query(q): Query<ActivityQuery>,
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
-    let mut tx = app
-        .db
-        .tenant(principal.account_id())
-        .await
-        .map_err(ServiceError::from)?;
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let entries = activity::recent(&mut tx, q.limit.unwrap_or(100))
         .await
         .map_err(ServiceError::from)?;
-    tx.commit().await.map_err(ServiceError::from)?;
+    tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "activity": entries })))
 }
+
+// --- Human-only placeholders (M1-10) -----------------------------------------
 
 fn not_built_yet(what: &str) -> ApiError {
     ApiError::new(
@@ -370,71 +581,22 @@ fn not_built_yet(what: &str) -> ApiError {
     )
 }
 
-async fn job_approve(_human: HumanUser, Path(_job): Path<String>) -> ApiError {
+async fn job_approve(_person: Person, Path(_job): Path<String>) -> ApiError {
     not_built_yet("approving a job")
 }
 
-async fn job_deny(_human: HumanUser, Path(_job): Path<String>) -> ApiError {
+async fn job_deny(_person: Person, Path(_job): Path<String>) -> ApiError {
     not_built_yet("denying a job")
 }
 
-async fn job_bed_clear(_human: HumanUser, Path(_job): Path<String>) -> ApiError {
+async fn job_bed_clear(_person: Person, Path(_job): Path<String>) -> ApiError {
     not_built_yet("confirming the bed is clear")
 }
 
-async fn job_cancel(_human: HumanUser, Path(_job): Path<String>) -> ApiError {
+async fn job_cancel(_person: Person, Path(_job): Path<String>) -> ApiError {
     not_built_yet("cancelling a job")
 }
 
-async fn kill_switch(_human: HumanUser) -> ApiError {
+async fn kill_switch(_person: Person) -> ApiError {
     not_built_yet("the kill switch")
-}
-
-#[derive(Deserialize)]
-struct LocalQuery {
-    exp: i64,
-    sig: String,
-}
-
-fn local_forbidden() -> ApiError {
-    ApiError::new(
-        StatusCode::FORBIDDEN,
-        "invalid_signature",
-        "the URL is invalid or has expired",
-    )
-}
-
-/// A presigned PUT for the local object store (local server mode, development).
-async fn local_put(
-    State(app): State<AppState>,
-    Path(key): Path<String>,
-    Query(q): Query<LocalQuery>,
-    body: Bytes,
-) -> ApiResult<StatusCode> {
-    if !files::valid_key(&key)
-        || !app
-            .files
-            .verify_local("PUT", &key, q.exp, &q.sig, app.clock.now())
-    {
-        return Err(local_forbidden());
-    }
-    app.files.put(&key, body).await?;
-    Ok(StatusCode::OK)
-}
-
-/// A presigned GET for the local object store (local server mode, development).
-async fn local_get(
-    State(app): State<AppState>,
-    Path(key): Path<String>,
-    Query(q): Query<LocalQuery>,
-) -> ApiResult<Response> {
-    if !files::valid_key(&key)
-        || !app
-            .files
-            .verify_local("GET", &key, q.exp, &q.sig, app.clock.now())
-    {
-        return Err(local_forbidden());
-    }
-    let bytes = app.files.get(&key).await?;
-    Ok((StatusCode::OK, Body::from(bytes)).into_response())
 }

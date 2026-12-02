@@ -7,8 +7,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use crate::auth::AuthError;
 use crate::error::ServiceError;
+use crate::principal::AuthError;
 
 /// An error response.
 #[derive(Debug)]
@@ -51,7 +51,7 @@ impl ApiError {
         ApiError::new(
             StatusCode::FORBIDDEN,
             "human_only",
-            "only the account's owner can do this, from the Refab app or refab.ai; agents cannot",
+            "only a person can do this, in the Refab app on a paired phone or in the tray on the PC; agents cannot",
         )
     }
 }
@@ -77,10 +77,12 @@ impl From<AuthError> for ApiError {
     fn from(e: AuthError) -> Self {
         let (status, code) = match e {
             AuthError::Missing => (StatusCode::UNAUTHORIZED, "unauthenticated"),
-            AuthError::Expired => (StatusCode::UNAUTHORIZED, "token_expired"),
-            AuthError::Invalid(_) => (StatusCode::UNAUTHORIZED, "invalid_token"),
-            AuthError::Unsupported => (StatusCode::UNAUTHORIZED, "unsupported_credential"),
-            AuthError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "identity_unavailable"),
+            AuthError::Expired => (StatusCode::UNAUTHORIZED, "credential_expired"),
+            AuthError::Invalid(_) => (StatusCode::UNAUTHORIZED, "invalid_credential"),
+            AuthError::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "credential_check_unavailable",
+            ),
         };
         ApiError::new(status, code, e.to_string())
     }
