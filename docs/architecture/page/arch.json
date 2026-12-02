@@ -689,7 +689,7 @@
    "name": "Conversations",
    "group": "Assistant",
    "where": "services/api › assistant",
-   "state": "t",
+   "state": "b",
    "text": "This install's conversations, kept in SQLite on the PC and summarised to bound context; retention by the user's setting.",
    "specs": [
     "specs/configuration.md#Assistant"
@@ -700,7 +700,7 @@
    "name": "Agent Loop",
    "group": "Assistant",
    "where": "services/api › assistant",
-   "state": "t",
+   "state": "b",
    "text": "Sends the conversation and the tool definitions to the model, runs the tool calls it asks for under the Assistant grant, and loops until it answers.",
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)"
@@ -718,7 +718,7 @@
    "name": "Card Builder",
    "group": "Assistant",
    "where": "services/api › assistant",
-   "state": "t",
+   "state": "p",
    "text": "Turns tool results into A2UI surfaces from the Refab catalog and places human-only cards by ID.",
    "specs": [
     "specs/mcp-tools.md#Behavior"
@@ -732,7 +732,7 @@
    "name": "Usage Meter",
    "group": "Assistant",
    "where": "services/api › assistant",
-   "state": "t",
+   "state": "b",
    "text": "Counts the model tokens each conversation uses on the user's own key, so the user can see what the Assistant spends.",
    "specs": [
     "specs/configuration.md#Assistant",
@@ -747,7 +747,7 @@
    "name": "Refab Assistant",
    "group": "Way in",
    "where": "services/api › assistant",
-   "state": "t",
+   "state": "p",
    "text": "The first way in. The in-app agent the user chats with: it designs, slices and prints by calling the shared tool layer, and asks the user for anything missing. It runs in the server on the PC and calls the model through its API with the user's own key.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)",

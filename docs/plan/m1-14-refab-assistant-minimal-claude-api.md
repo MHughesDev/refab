@@ -1,6 +1,6 @@
 # M1-14 · Refab Assistant (minimal, Claude API)
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M0-03](m0-03-packages-protocol-v0-types-token-schema.md)
 
 ## Goal
 The in-app agent: conversations on this install, an agent loop that sends the conversation and the tool-layer definitions to the model and runs the tool calls it asks for under the install's Assistant grant, a card builder that turns results into A2UI v1.0 messages from the Refab catalog (human-only cards by ID only), and a usage meter with a monthly cap.

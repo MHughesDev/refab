@@ -17,7 +17,7 @@ A package starts when every package it depends on is merged. Packages in the sam
 | 5 | [M1-05](m1-05-bridge-core-printers-jobs-cache-settings.md) Bridge core: printers, jobs, cache, settings, secrets, keep-awake (done), [M1-08](m1-08-device-hub.md) Device Hub (done), [M1-16](m1-16-phone-pairing-lan-listener-and-agent.md) Phone pairing, LAN listener and agent credentials (done), [M1-17](m1-17-single-install-adapt-config-and-policy.md) Single install: adapt config and policy (no accounts) (done) |
 | 6 | [M1-06](m1-06-tray-app-tauri-bridge-host-server.md) Tray app (Tauri): bridge host, server supervisor, pairing (done), [M1-10](m1-10-print-jobs-approvals-and-tokens-notifications.md) Print jobs, approvals and tokens, notifications, [M1-11](m1-11-android-app-pairing-assistant-chat-human.md) Android app: pairing, Assistant chat, human-only cards, status strip (done) |
 | 7 | [M1-13](m1-13-tool-layer-one-set-of-agent.md) Tool layer: one set of agent tools (done) |
-| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) |
+| 8 | [M1-14](m1-14-refab-assistant-minimal-claude-api.md) Refab Assistant (minimal, Claude API) (done) |
 | 9 | [M1-12](m1-12-end-to-end-slice-and-exit.md) End-to-end slice and exit criteria |
 
 Dependency order inside the bridge: protocol → config schema → gate, driver interface → marlin_usb, server link → bridge core → tray app (which also supervises the server). In the server: protocol → config schema → server foundation (SQLite), policy → phone pairing, Device Hub, single-install adaptation → jobs and approvals → tool layer → Assistant. Everything runs on the one PC (ADR-0028). The app's A2UI renderer can start in wave 2 because it needs only the scaffolding.
