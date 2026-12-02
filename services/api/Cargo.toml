@@ -26,6 +26,9 @@ path = "src/main.rs"
 #   windows-sys: MIT OR Apache-2.0
 # - SQLite through sqlx's bundled libsqlite3-sys (MIT; SQLite itself is
 #   public domain). No extension loading.
+# - rcgen, tokio-rustls: MIT OR Apache-2.0; rustls: Apache-2.0 OR ISC OR MIT;
+#   ring (rustls' and rcgen's crypto provider, never aws-lc-rs): Apache-2.0
+#   AND ISC. The LAN listener's TLS and its self-signed certificate (M1-16).
 # `log` only turns sqlx's statement logging off.
 [dependencies]
 refab-protocol.workspace = true
@@ -37,11 +40,14 @@ bytes = "1.11.1"
 getrandom = "0.4.3"
 hmac = "0.13.0"
 log = "0.4.35"
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "json"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-std", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter"] }
 
