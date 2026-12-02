@@ -9,13 +9,15 @@
 //!   and checksums, one line per `ok`, handles `Resend:` and `busy:`, reads
 //!   capabilities (`M115`) and temperatures (`M155`, or `M105` polling),
 //!   pauses, resumes, cancels and stops (`M112` ahead of everything).
+//! - [`serial::SerialTransport`] is the real port (`serialport`, MPL-2.0).
 //! - [`sim`] is the scriptable fake Marlin device the tests (and other
 //!   packages) run the driver against.
 //!
 //! Module ↔ architecture part: `framing` marlin-framing, `flow`
 //! marlin-flow, `response` (busy) marlin-busy, `temps` marlin-temps, `caps`
 //! marlin-caps, `actions` marlin-actions, `job` + `conn` marlin-streamer and
-//! marlin-estop, `driver` marlin-impl, `sim` marlin-sim.
+//! marlin-estop, `serial` marlin-serial, `driver` marlin-impl, `sim`
+//! marlin-sim.
 
 pub mod actions;
 pub mod caps;
@@ -28,9 +30,11 @@ pub mod framing;
 pub mod job;
 mod lines;
 pub mod response;
+pub mod serial;
 pub mod sim;
 pub mod temps;
 
 pub use config::MarlinConfig;
 pub use conn::{ERROR_PRINTER_PAUSED, ERROR_PROTOCOL};
 pub use driver::MarlinDriver;
+pub use serial::{SerialConfig, SerialTransport};

@@ -11,13 +11,18 @@ publish.workspace = true
 workspace = true
 
 # ADR-0018: a driver crate depends on refab-driver and nothing else of ours.
-# Licences (docs/licensing.md, the bridge is distributed): async-trait,
-# futures and tokio are MIT or MIT/Apache-2.0.
+# Licences (docs/licensing.md, the bridge is distributed): async-trait, futures
+# and tokio are MIT or MIT/Apache-2.0; serialport is MPL-2.0, used unmodified
+# (file-level copyleft, allowed in the bridge).
 [dependencies]
 refab-driver.workspace = true
 async-trait = "0.1.92"
 futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+# Default features off: the `libudev` feature links the system libudev
+# (LGPL) on Linux and only adds USB details when listing ports there. Windows,
+# the bridge's platform, is unaffected; Linux still lists ports through sysfs.
+serialport = { version = "=4.10.1", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "test-util", "time"] }
