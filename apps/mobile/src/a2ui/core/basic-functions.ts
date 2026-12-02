@@ -8,6 +8,11 @@
 // implements the functions here and reuses only the DOM-free helpers that
 // the package root exports (the expression parser, the regex-dialect safety
 // check, signals and errors).
+//
+// Behaviour and default messages deliberately match @a2ui/web_core's own
+// basic functions (Copyright Google LLC, Apache-2.0; see
+// ../vendor/a2ui/LICENSE), so an agent sees the same results from this
+// renderer as from the reference renderers.
 
 import {
   A2uiExpressionError,

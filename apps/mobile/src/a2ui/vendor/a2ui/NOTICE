@@ -22,6 +22,8 @@ What was copied, with its path in the A2UI repository:
 - conformance/core/adapter_conformance.yaml       (same path)
 - conformance/core/accessibility.yaml             (same path)
 - conformance/core/functions.yaml                 (same path)
+- conformance/test_data/catalogs/custom_catalog_v1_0.json          (same path)
+- conformance/test_data/catalogs/allowed_callers_catalog_v1_0.json (same path)
 
 One file here is derived, not copied: catalogs/basic/v1/catalog.ts holds
 the same JSON as catalogs/basic/v1/catalog.json as a TypeScript constant,
