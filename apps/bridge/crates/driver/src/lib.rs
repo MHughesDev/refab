@@ -8,6 +8,7 @@
 pub mod clock;
 pub mod driver;
 pub mod error;
+pub mod transport;
 pub mod types;
 
 pub use async_trait::async_trait;
@@ -16,6 +17,10 @@ pub use futures::stream::BoxStream;
 pub use clock::{Clock, ClockExt, Elapsed, SharedClock, TokioClock};
 pub use driver::PrinterDriver;
 pub use error::{DriverError, Result, TransportError};
+pub use transport::{
+    ByteStream, DisconnectSignal, DisconnectTrigger, Message, MessageConnection, MessageTransport,
+    RequestTransport, StreamConnection, StreamTransport, disconnect_signal,
+};
 pub use types::{
     Axes, BuildVolume, CameraKind, Capabilities, Heater, HeaterInfo, JobLocation, Jpeg, LocalJob,
     PreparedJob, PrinterEvent, PrinterState, RelativeMove, Temperature, error_code,
