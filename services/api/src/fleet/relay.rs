@@ -1,11 +1,11 @@
 //! Handing commands to a bridge. The Device Hub (M1-08) implements
 //! [`CommandRelay`]: it stamps each command with a fresh ID and an expiry,
-//! sends it once over the bridge's live session and never re-sends it
-//! (ADR-0003, ADR-0016). Until a hub is wired in, [`NoHub`] refuses every
-//! send as not connected.
+//! sends it once over the bridge's live loopback session and never re-sends
+//! it (ADR-0003, ADR-0016, ADR-0028). Until a hub is wired in, [`NoHub`]
+//! refuses every send as not connected.
 
 use async_trait::async_trait;
-use refab_protocol::{AccountId, CommandBody, DeviceId, PrinterId};
+use refab_protocol::{CommandBody, DeviceId, PrinterId};
 
 /// Why a command could not be handed over.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,10 +32,10 @@ impl std::error::Error for RelayError {}
 pub trait CommandRelay: Send + Sync + 'static {
     /// Send `body` to `device` (for `printer`, when printer-scoped), once.
     /// The body may hold a secret (`printer.add`'s access code): the relay
-    /// sends it inside the bridge's TLS session and never stores or logs it.
+    /// sends it over the bridge's loopback session and never stores or logs
+    /// it.
     async fn send(
         &self,
-        account: &AccountId,
         device: &DeviceId,
         printer: Option<&PrinterId>,
         body: CommandBody,
@@ -50,7 +50,6 @@ pub struct NoHub;
 impl CommandRelay for NoHub {
     async fn send(
         &self,
-        _account: &AccountId,
         _device: &DeviceId,
         _printer: Option<&PrinterId>,
         _body: CommandBody,

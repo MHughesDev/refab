@@ -6,26 +6,28 @@
 //! an action that rolls back leaves no entry; a refusal is written in its own
 //! transaction after the refused one rolled back. Entries never hold a
 //! secret: callers pass IDs and codes, never access codes, tokens or URLs.
+//! The table is append-only (triggers refuse UPDATE and DELETE).
 
-use refab_protocol::{AccountId, PrinterId};
+use refab_protocol::PrinterId;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::auth::Principal;
 use crate::db::{Db, Tx};
 use crate::ids;
+use crate::principal::{Person, Principal};
 
 /// Who did it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ActorRef {
-    /// `user`, `agent`, `bridge` or `system`.
+    /// `person`, `agent`, `bridge` or `system`.
     pub kind: &'static str,
-    /// The user, agent grant or device ID; none for `system`.
+    /// `tray` or `phone:<id>` for a person, the agent grant, or the device;
+    /// none for `system`.
     pub id: Option<String>,
 }
 
 impl ActorRef {
-    /// The platform itself.
+    /// The server itself.
     pub fn system() -> Self {
         ActorRef {
             kind: "system",
@@ -34,13 +36,19 @@ impl ActorRef {
     }
 }
 
+impl From<&Person> for ActorRef {
+    fn from(p: &Person) -> Self {
+        ActorRef {
+            kind: "person",
+            id: Some(p.via().actor_id()),
+        }
+    }
+}
+
 impl From<&Principal> for ActorRef {
     fn from(p: &Principal) -> Self {
         match p {
-            Principal::Human(h) => ActorRef {
-                kind: "user",
-                id: Some(h.user_id().to_string()),
-            },
+            Principal::Person(person) => ActorRef::from(person),
             Principal::Agent(a) => ActorRef {
                 kind: "agent",
                 id: Some(a.agent_id().to_string()),
@@ -120,13 +128,12 @@ impl Entry {
     }
 }
 
-/// Write an entry in the caller's tenant transaction.
-pub async fn record(tx: &mut Tx, account: &AccountId, entry: Entry) -> Result<(), sqlx::Error> {
+/// Write an entry in the caller's write transaction.
+pub async fn record(tx: &mut Tx, entry: Entry) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO activity (account_id, activity_id, actor_kind, actor_id, action, printer_id, subject, result, detail)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO activity (activity_id, at, actor_kind, actor_id, action, printer_id, subject, result, detail)
+         VALUES (?, unixepoch(), ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(account.as_str())
     .bind(ids::new_id("act"))
     .bind(entry.actor.kind)
     .bind(entry.actor.id.as_deref())
@@ -134,7 +141,7 @@ pub async fn record(tx: &mut Tx, account: &AccountId, entry: Entry) -> Result<()
     .bind(entry.printer.as_ref().map(PrinterId::as_str))
     .bind(entry.subject.as_deref())
     .bind(entry.outcome.as_str())
-    .bind(&entry.detail)
+    .bind(entry.detail.to_string())
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -142,9 +149,9 @@ pub async fn record(tx: &mut Tx, account: &AccountId, entry: Entry) -> Result<()
 
 /// Write an entry in its own transaction (for refusals, after the refused
 /// transaction rolled back).
-pub async fn record_alone(db: &Db, account: &AccountId, entry: Entry) -> Result<(), sqlx::Error> {
-    let mut tx = db.tenant(account).await?;
-    record(&mut tx, account, entry).await?;
+pub async fn record_alone(db: &Db, entry: Entry) -> Result<(), sqlx::Error> {
+    let mut tx = db.write().await?;
+    record(&mut tx, entry).await?;
     tx.commit().await
 }
 
@@ -180,15 +187,14 @@ type Row = (
     Option<String>,
     Option<String>,
     String,
-    Value,
+    String,
 );
 
-/// The newest entries of the account, newest first.
+/// The newest entries, newest first.
 pub async fn recent(tx: &mut Tx, limit: i64) -> Result<Vec<Record>, sqlx::Error> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT activity_id, extract(epoch FROM at)::bigint, actor_kind, actor_id, action,
-                printer_id, subject, result, detail
-         FROM activity ORDER BY at DESC, activity_id DESC LIMIT $1",
+        "SELECT activity_id, at, actor_kind, actor_id, action, printer_id, subject, result, detail
+         FROM activity ORDER BY seq DESC LIMIT ?",
     )
     .bind(limit.clamp(1, 500))
     .fetch_all(&mut **tx)
@@ -206,18 +212,16 @@ pub async fn recent(tx: &mut Tx, limit: i64) -> Result<Vec<Record>, sqlx::Error>
                 subject,
                 result,
                 detail,
-            )| {
-                Record {
-                    activity_id,
-                    at,
-                    actor_kind,
-                    actor_id,
-                    action,
-                    printer_id,
-                    subject,
-                    result,
-                    detail,
-                }
+            )| Record {
+                activity_id,
+                at,
+                actor_kind,
+                actor_id,
+                action,
+                printer_id,
+                subject,
+                result,
+                detail: serde_json::from_str(&detail).unwrap_or(Value::Null),
             },
         )
         .collect())

@@ -4,23 +4,32 @@
 //! A printer's access code is a secret (CLAUDE.md rule 5). It arrives once,
 //! in the person's own request to add the printer, is relayed once to the
 //! bridge inside `printer.add` (which stores it with DPAPI), and is dropped:
-//! it is never written to the database, the activity log or a log line.
+//! the server never writes it to the database, the activity log, the secret
+//! store or a log line.
 
 pub mod relay;
 
 use refab_protocol::commands::{Connection, Empty, PrinterAdd};
 use refab_protocol::events::{PrinterStateChanged, StateSnapshot};
-use refab_protocol::{AccountId, CommandBody, DeviceId, DriverName, PrinterId, Secret};
+use refab_protocol::{CommandBody, DeviceId, DriverName, PrinterId, Secret};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::activity::{self, ActorRef, Entry, Outcome};
-use crate::auth::HumanUser;
 use crate::config::{self, Target};
 use crate::db::Tx;
 use crate::error::ServiceError;
 use crate::ids;
+use crate::principal::Person;
 use crate::state::AppState;
+
+fn json_text<T: Serialize>(v: &T) -> Result<String, ServiceError> {
+    serde_json::to_string(v).map_err(ServiceError::internal)
+}
+
+fn parse_json(text: Option<String>) -> Option<Value> {
+    text.and_then(|t| serde_json::from_str(&t).ok())
+}
 
 /// A paired bridge.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -39,33 +48,31 @@ pub struct DeviceRecord {
     pub config_version: i64,
 }
 
-/// Store a newly paired bridge (called by the Device Hub's pairing, M1-08).
+/// Store a newly paired bridge (called by the Device Hub's loopback
+/// pairing, M1-08).
 pub async fn create_device(
     tx: &mut Tx,
-    account: &AccountId,
     name: &str,
     public_key: Option<&str>,
 ) -> Result<DeviceId, ServiceError> {
     let device = ids::device();
     sqlx::query(
-        "INSERT INTO devices (account_id, device_id, name, public_key) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO devices (device_id, name, public_key, created_at) VALUES (?, ?, ?, unixepoch())",
     )
-    .bind(account.as_str())
     .bind(device.as_str())
     .bind(name)
     .bind(public_key)
     .execute(&mut **tx)
     .await?;
     sqlx::query(
-        "INSERT INTO settings_layers (account_id, scope, scope_id) VALUES ($1, 'bridge', $2)",
+        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+         VALUES ('bridge', ?, '{}', 0, unixepoch())",
     )
-    .bind(account.as_str())
     .bind(device.as_str())
     .execute(&mut **tx)
     .await?;
     activity::record(
         tx,
-        account,
         Entry::new(ActorRef::system(), "bridge.paired", Outcome::Ok).subject(device.as_str()),
     )
     .await?;
@@ -78,20 +85,19 @@ pub async fn set_presence(
     device: &DeviceId,
     online: bool,
 ) -> Result<(), ServiceError> {
-    sqlx::query("UPDATE devices SET online = $2, last_seen_at = now() WHERE device_id = $1")
-        .bind(device.as_str())
+    sqlx::query("UPDATE devices SET online = ?, last_seen_at = unixepoch() WHERE device_id = ?")
         .bind(online)
+        .bind(device.as_str())
         .execute(&mut **tx)
         .await?;
     Ok(())
 }
 
-/// The account's bridges.
+/// Every bridge.
 pub async fn list_devices(tx: &mut Tx) -> Result<Vec<DeviceRecord>, ServiceError> {
     type Row = (String, String, bool, Option<i64>, bool, i64);
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT device_id, name, online, extract(epoch FROM last_seen_at)::bigint,
-                revoked_at IS NOT NULL, config_version
+        "SELECT device_id, name, online, last_seen_at, revoked_at IS NOT NULL, config_version
          FROM devices ORDER BY created_at, device_id",
     )
     .fetch_all(&mut **tx)
@@ -139,11 +145,11 @@ type PrinterRow = (
     String,
     String,
     String,
-    Value,
+    String,
     Option<String>,
-    Option<Value>,
-    Option<Value>,
-    Option<Value>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 macro_rules! printer_select {
@@ -175,15 +181,15 @@ fn printer_from_row(r: PrinterRow) -> PrinterRecord {
         device_id,
         name,
         driver,
-        connection,
+        connection: serde_json::from_str(&connection).unwrap_or(Value::Null),
         discovery_key,
-        state,
-        local_settings,
-        telemetry,
+        state: parse_json(state),
+        local_settings: parse_json(local_settings),
+        telemetry: parse_json(telemetry),
     }
 }
 
-/// The account's printers.
+/// Every printer.
 pub async fn list_printers(tx: &mut Tx) -> Result<Vec<PrinterRecord>, ServiceError> {
     let rows: Vec<PrinterRow> =
         sqlx::query_as(printer_select!("ORDER BY p.created_at, p.printer_id"))
@@ -194,7 +200,7 @@ pub async fn list_printers(tx: &mut Tx) -> Result<Vec<PrinterRecord>, ServiceErr
 
 /// One printer.
 pub async fn get_printer(tx: &mut Tx, printer: &PrinterId) -> Result<PrinterRecord, ServiceError> {
-    let row: Option<PrinterRow> = sqlx::query_as(printer_select!("AND p.printer_id = $1"))
+    let row: Option<PrinterRow> = sqlx::query_as(printer_select!("AND p.printer_id = ?"))
         .bind(printer.as_str())
         .fetch_optional(&mut **tx)
         .await?;
@@ -236,68 +242,59 @@ pub struct Added {
 /// otherwise nothing is stored and the person enters the code again later.
 pub async fn add_printer(
     app: &AppState,
-    human: &HumanUser,
+    person: &Person,
     req: AddPrinter,
 ) -> Result<Added, ServiceError> {
-    let account = human.account_id();
     let name = req.name.trim().to_owned();
     if !(1..=64).contains(&name.chars().count()) {
         return Err(ServiceError::BadRequest(
             "name must be 1 to 64 characters".into(),
         ));
     }
-    let mut tx = app.db.tenant(account).await?;
+    let mut tx = app.db.write().await?;
     let device: Option<(String,)> =
-        sqlx::query_as("SELECT device_id FROM devices WHERE device_id = $1 AND revoked_at IS NULL")
+        sqlx::query_as("SELECT device_id FROM devices WHERE device_id = ? AND revoked_at IS NULL")
             .bind(req.device_id.as_str())
             .fetch_optional(&mut *tx)
             .await?;
     device.ok_or(ServiceError::NotFound("bridge"))?;
 
     let printer = ids::printer();
-    let connection = serde_json::to_value(&req.connection).map_err(ServiceError::internal)?;
     sqlx::query(
-        "INSERT INTO printers (account_id, printer_id, device_id, name, driver, connection, discovery_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        "INSERT INTO printers (printer_id, device_id, name, driver, connection, discovery_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, unixepoch())",
     )
-    .bind(account.as_str())
     .bind(printer.as_str())
     .bind(req.device_id.as_str())
     .bind(&name)
     .bind(req.driver.as_str())
-    .bind(&connection)
+    .bind(json_text(&req.connection)?)
     .bind(req.discovery_key.as_deref())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO settings_layers (account_id, scope, scope_id) VALUES ($1, 'printer', $2)",
+        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+         VALUES ('printer', ?, '{}', 0, unixepoch())",
     )
-    .bind(account.as_str())
     .bind(printer.as_str())
     .execute(&mut *tx)
     .await?;
 
-    let code = req.access_code;
-    let has_code = code.is_some();
+    let has_code = req.access_code.is_some();
     let body = CommandBody::PrinterAdd(PrinterAdd {
         name: name.clone(),
         driver: req.driver.clone(),
         connection: req.connection.clone(),
-        access_code: code.clone(),
+        access_code: req.access_code,
         discovery_key: req.discovery_key.clone(),
     });
-    // The relay consumes `body`; `code` goes to the secret store below (the
-    // cloud's drops it) and is never bound into a query or a log line.
-    if let Err(e) = app
-        .relay
-        .send(account, &req.device_id, Some(&printer), body)
-        .await
-    {
+    // The relay consumes `body`, the only copy of the code; it is never bound
+    // into a query or a log line, and dropping it zeroes it.
+    if let Err(e) = app.relay.send(&req.device_id, Some(&printer), body).await {
         tx.rollback().await?;
         activity::record_alone(
             &app.db,
-            account,
-            Entry::new(ActorRef::from(human), "printer.add_failed", Outcome::Error)
+            Entry::new(ActorRef::from(person), "printer.add_failed", Outcome::Error)
                 .detail(json!({"device_id": req.device_id, "reason": e.to_string()})),
         )
         .await?;
@@ -307,16 +304,9 @@ pub async fn add_printer(
                 .into(),
         });
     }
-    if let Some(code) = code {
-        app.secrets
-            .keep_access_code(account, &printer, code)
-            .await
-            .map_err(|e| ServiceError::Unavailable(e.to_string()))?;
-    }
     activity::record(
         &mut tx,
-        account,
-        Entry::new(ActorRef::from(human), "printer.added", Outcome::Ok)
+        Entry::new(ActorRef::from(person), "printer.added", Outcome::Ok)
             .printer(&printer)
             .detail(json!({
                 "device_id": req.device_id,
@@ -325,11 +315,10 @@ pub async fn add_printer(
             })),
     )
     .await?;
-    let syncs =
-        config::bump_and_build_syncs(&mut tx, account, &Target::Printer(printer.clone())).await?;
+    let syncs = config::bump_and_build_syncs(&mut tx, &Target::Printer(printer.clone())).await?;
     let record = get_printer(&mut tx, &printer).await?;
     tx.commit().await?;
-    config::send_syncs(app, account, syncs).await;
+    config::send_syncs(app, syncs).await;
     Ok(Added {
         printer: record,
         access_code_relayed: has_code,
@@ -341,37 +330,30 @@ pub async fn add_printer(
 /// `config.sync`.
 pub async fn remove_printer(
     app: &AppState,
-    human: &HumanUser,
+    person: &Person,
     printer: &PrinterId,
 ) -> Result<bool, ServiceError> {
-    let account = human.account_id();
-    let mut tx = app.db.tenant(account).await?;
+    let mut tx = app.db.write().await?;
     let device = config::printer_device(&mut tx, printer).await?;
-    sqlx::query("UPDATE printers SET removed_at = now() WHERE printer_id = $1")
+    sqlx::query("UPDATE printers SET removed_at = unixepoch() WHERE printer_id = ?")
         .bind(printer.as_str())
         .execute(&mut *tx)
         .await?;
     let relayed = app
         .relay
-        .send(
-            account,
-            &device,
-            Some(printer),
-            CommandBody::PrinterRemove(Empty {}),
-        )
+        .send(&device, Some(printer), CommandBody::PrinterRemove(Empty {}))
         .await
         .is_ok();
     activity::record(
         &mut tx,
-        account,
-        Entry::new(ActorRef::from(human), "printer.removed", Outcome::Ok)
+        Entry::new(ActorRef::from(person), "printer.removed", Outcome::Ok)
             .printer(printer)
             .detail(json!({"relayed": relayed})),
     )
     .await?;
-    let syncs = config::bump_and_build_syncs(&mut tx, account, &Target::Bridge(device)).await?;
+    let syncs = config::bump_and_build_syncs(&mut tx, &Target::Bridge(device)).await?;
     tx.commit().await?;
-    config::send_syncs(app, account, syncs).await;
+    config::send_syncs(app, syncs).await;
     Ok(relayed)
 }
 
@@ -379,16 +361,14 @@ pub async fn remove_printer(
 /// `printer.emergency_stop` to the printer's bridge at once.
 pub async fn stop_printer(
     app: &AppState,
-    human: &HumanUser,
+    person: &Person,
     printer: &PrinterId,
 ) -> Result<(), ServiceError> {
-    let account = human.account_id();
-    let mut tx = app.db.tenant(account).await?;
+    let mut tx = app.db.write().await?;
     let device = config::printer_device(&mut tx, printer).await?;
     let sent = app
         .relay
         .send(
-            account,
             &device,
             Some(printer),
             CommandBody::PrinterEmergencyStop(Empty {}),
@@ -401,8 +381,7 @@ pub async fn stop_printer(
     };
     activity::record(
         &mut tx,
-        account,
-        Entry::new(ActorRef::from(human), "printer.stop", outcome).printer(printer),
+        Entry::new(ActorRef::from(person), "printer.stop", outcome).printer(printer),
     )
     .await?;
     tx.commit().await?;
@@ -413,13 +392,12 @@ pub async fn stop_printer(
 /// (ADR-0004). Printers of other bridges are ignored.
 pub async fn apply_snapshot(
     tx: &mut Tx,
-    account: &AccountId,
     device: &DeviceId,
     snapshot: &StateSnapshot,
 ) -> Result<(), ServiceError> {
     for p in &snapshot.printers {
         let owned: Option<(String,)> = sqlx::query_as(
-            "SELECT printer_id FROM printers WHERE printer_id = $1 AND device_id = $2 AND removed_at IS NULL",
+            "SELECT printer_id FROM printers WHERE printer_id = ? AND device_id = ? AND removed_at IS NULL",
         )
         .bind(p.printer_id.as_str())
         .bind(device.as_str())
@@ -429,17 +407,16 @@ pub async fn apply_snapshot(
             continue;
         }
         sqlx::query(
-            "INSERT INTO printer_shadow (account_id, printer_id, state, local_settings, telemetry, job_id, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, now())
-             ON CONFLICT (printer_id) DO UPDATE SET state = EXCLUDED.state,
-                 local_settings = EXCLUDED.local_settings, telemetry = EXCLUDED.telemetry,
-                 job_id = EXCLUDED.job_id, updated_at = now()",
+            "INSERT INTO printer_shadow (printer_id, state, local_settings, telemetry, job_id, updated_at)
+             VALUES (?, ?, ?, ?, ?, unixepoch())
+             ON CONFLICT (printer_id) DO UPDATE SET state = excluded.state,
+                 local_settings = excluded.local_settings, telemetry = excluded.telemetry,
+                 job_id = excluded.job_id, updated_at = excluded.updated_at",
         )
-        .bind(account.as_str())
         .bind(p.printer_id.as_str())
-        .bind(serde_json::to_value(&p.state).map_err(ServiceError::internal)?)
-        .bind(serde_json::to_value(&p.local_settings).map_err(ServiceError::internal)?)
-        .bind(p.telemetry.as_ref().map(serde_json::to_value).transpose().map_err(ServiceError::internal)?)
+        .bind(json_text(&p.state)?)
+        .bind(json_text(&p.local_settings)?)
+        .bind(p.telemetry.as_ref().map(json_text).transpose()?)
         .bind(p.job_id.as_ref().map(|j| j.as_str()))
         .execute(&mut **tx)
         .await?;
@@ -450,18 +427,17 @@ pub async fn apply_snapshot(
 /// Record a `printer.state` change in the shadow.
 pub async fn apply_state(
     tx: &mut Tx,
-    account: &AccountId,
     printer: &PrinterId,
     change: &PrinterStateChanged,
 ) -> Result<(), ServiceError> {
     sqlx::query(
-        "INSERT INTO printer_shadow (account_id, printer_id, state, local_settings, job_id, updated_at)
-         VALUES ($1, $2, $3, '{\"allow_auto_approve\": false}'::jsonb, $4, now())
-         ON CONFLICT (printer_id) DO UPDATE SET state = EXCLUDED.state, job_id = EXCLUDED.job_id, updated_at = now()",
+        "INSERT INTO printer_shadow (printer_id, state, local_settings, job_id, updated_at)
+         VALUES (?, ?, '{\"allow_auto_approve\": false}', ?, unixepoch())
+         ON CONFLICT (printer_id) DO UPDATE SET state = excluded.state, job_id = excluded.job_id,
+             updated_at = excluded.updated_at",
     )
-    .bind(account.as_str())
     .bind(printer.as_str())
-    .bind(serde_json::to_value(&change.state).map_err(ServiceError::internal)?)
+    .bind(json_text(&change.state)?)
     .bind(change.job_id.as_ref().map(|j| j.as_str()))
     .execute(&mut **tx)
     .await?;

@@ -1,31 +1,35 @@
 //! Settings: layers, ownership, versions and sync (configuration spec,
-//! ADR-0010). The rules live in `refab-config`; this module stores layers,
-//! runs every change through [`refab_config::apply_change`], keeps each
-//! accepted change as a version with its actor, reverts, and sends each
+//! ADR-0010, ADR-0028). The rules live in `refab-config`; this module stores
+//! layers, runs every change through [`refab_config::apply_change`], keeps
+//! each accepted change as a version with its actor, reverts, and sends each
 //! affected bridge its resolved settings as `config.sync`.
 //!
-//! v0 keeps three layers in the cloud: account, bridge and printer. The
-//! location layer is not used yet (no location exists in M1) and the job
-//! layer belongs to print jobs (M1-10).
+//! v0 keeps three layers: install, bridge and printer. The install layer is
+//! refab-config's account layer (ADR-0028: the account layer becomes the
+//! install layer). The location layer is not used yet and the job layer
+//! belongs to print jobs (M1-10).
 
 use refab_config::sync::config_sync;
 use refab_config::{Actor, Layer, LayerStack, Scope, View, Write, apply_change};
 use refab_protocol::commands::ConfigSync;
-use refab_protocol::{AccountId, CommandBody, DeviceId, PrinterId};
+use refab_protocol::{CommandBody, DeviceId, PrinterId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::activity::{self, ActorRef, Entry, Outcome};
-use crate::auth::{HumanUser, Principal};
-use crate::db::Tx;
+use crate::db::{Tx, ts};
 use crate::error::ServiceError;
+use crate::principal::{Person, Principal};
 use crate::state::AppState;
+
+/// The install layer's scope ID.
+const INSTALL: &str = "install";
 
 /// The layer a change or read is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    /// The account layer.
-    Account,
+    /// The install layer (refab-config's account layer).
+    Install,
     /// A bridge's layer.
     Bridge(DeviceId),
     /// A printer's layer.
@@ -33,14 +37,14 @@ pub enum Target {
 }
 
 impl Target {
-    /// Parse the `{scope}/{id}` of a settings URL.
-    pub fn parse(scope: &str, id: &str, account: &AccountId) -> Result<Self, ServiceError> {
-        let bad = || ServiceError::BadRequest(format!("unknown settings scope {scope}/{id}"));
-        match scope {
-            "account" if id == account.as_str() => Ok(Target::Account),
-            "account" => Err(ServiceError::NotFound("account")),
-            "bridge" => DeviceId::parse(id).map(Target::Bridge).map_err(|_| bad()),
-            "printer" => PrinterId::parse(id).map(Target::Printer).map_err(|_| bad()),
+    /// Parse the `{scope}` or `{scope}/{id}` of a settings URL:
+    /// `install`, `bridge/{device_id}` or `printer/{printer_id}`.
+    pub fn parse(scope: &str, id: Option<&str>) -> Result<Self, ServiceError> {
+        let bad = || ServiceError::BadRequest(format!("unknown settings scope {scope}"));
+        match (scope, id) {
+            ("install", None) => Ok(Target::Install),
+            ("bridge", Some(id)) => DeviceId::parse(id).map(Target::Bridge).map_err(|_| bad()),
+            ("printer", Some(id)) => PrinterId::parse(id).map(Target::Printer).map_err(|_| bad()),
             _ => Err(bad()),
         }
     }
@@ -48,7 +52,7 @@ impl Target {
     /// The `refab-config` scope.
     pub fn scope(&self) -> Scope {
         match self {
-            Target::Account => Scope::Account,
+            Target::Install => Scope::Account,
             Target::Bridge(_) => Scope::Bridge,
             Target::Printer(_) => Scope::Printer,
         }
@@ -57,16 +61,16 @@ impl Target {
     /// The scope's name as stored.
     pub fn scope_name(&self) -> &'static str {
         match self {
-            Target::Account => "account",
+            Target::Install => "install",
             Target::Bridge(_) => "bridge",
             Target::Printer(_) => "printer",
         }
     }
 
-    /// The ID of the object the layer belongs to.
-    pub fn scope_id(&self, account: &AccountId) -> String {
+    /// The ID of the object the layer belongs to (`install` for the install).
+    pub fn scope_id(&self) -> String {
         match self {
-            Target::Account => account.to_string(),
+            Target::Install => INSTALL.into(),
             Target::Bridge(d) => d.to_string(),
             Target::Printer(p) => p.to_string(),
         }
@@ -74,22 +78,15 @@ impl Target {
 
     fn view(&self) -> View {
         match self {
-            Target::Account => View::Account,
+            Target::Install => View::Account,
             Target::Bridge(_) => View::Bridge,
             Target::Printer(_) => View::Printer,
         }
     }
-}
 
-/// The page where a person changes these settings (for refusals given to an
-/// agent: `settings_change_refused` comes with a link the user can open).
-pub fn settings_url(web_url: &str, account: &AccountId, target: &Target) -> String {
-    format!(
-        "{}/settings/{}/{}",
-        web_url.trim_end_matches('/'),
-        target.scope_name(),
-        target.scope_id(account)
-    )
+    fn subject(&self) -> String {
+        format!("{}:{}", self.scope_name(), self.scope_id())
+    }
 }
 
 /// A change: keys to set, keys to unset (inherit again), and optionally the
@@ -124,9 +121,9 @@ impl ChangeRequest {
 /// A layer and what it resolves to.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SettingsDoc {
-    /// `account`, `bridge` or `printer`.
+    /// `install`, `bridge` or `printer`.
     pub scope: &'static str,
-    /// The account, device or printer.
+    /// `install`, the device or the printer.
     pub id: String,
     /// The layer's version (0 before the first change).
     pub version: i64,
@@ -137,7 +134,7 @@ pub struct SettingsDoc {
     /// Rules the resolved view breaks (normally none).
     pub violations: Vec<String>,
     /// For a printer: its bridge-local settings as last reported
-    /// (read-only; `allow_auto_approve`).
+    /// (read-only; `allow_auto_approve` is set only in the tray).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local: Option<Value>,
 }
@@ -151,9 +148,9 @@ pub struct VersionRecord {
     pub layer: Value,
     /// The writes made.
     pub writes: Value,
-    /// `user`, `agent`, `detection` or `system`.
+    /// `person`, `agent`, `detection` or `system`.
     pub actor_kind: String,
-    /// The user or agent grant.
+    /// `tray`, `phone:<id>` or the agent grant.
     pub actor_id: Option<String>,
     /// The version this change reverted to, if it was a revert.
     pub reverts_version: Option<i64>,
@@ -161,74 +158,76 @@ pub struct VersionRecord {
     pub at: i64,
 }
 
+fn parse_object(text: &str) -> Map<String, Value> {
+    match serde_json::from_str(text) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
 struct StoredLayer {
     settings: Map<String, Value>,
     version: i64,
 }
 
-async fn load_layer(
+async fn load_layer(tx: &mut Tx, target: &Target) -> Result<Option<StoredLayer>, ServiceError> {
+    load_scope(tx, target.scope_name(), &target.scope_id()).await
+}
+
+async fn load_scope(
     tx: &mut Tx,
     scope: &str,
     scope_id: &str,
-    lock: bool,
 ) -> Result<Option<StoredLayer>, ServiceError> {
-    let sql = if lock {
-        "SELECT settings, version FROM settings_layers WHERE scope = $1 AND scope_id = $2 FOR UPDATE"
-    } else {
-        "SELECT settings, version FROM settings_layers WHERE scope = $1 AND scope_id = $2"
-    };
-    let row: Option<(Value, i64)> = sqlx::query_as(sql)
-        .bind(scope)
-        .bind(scope_id)
-        .fetch_optional(&mut **tx)
-        .await?;
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT settings, version FROM settings_layers WHERE scope = ? AND scope_id = ?",
+    )
+    .bind(scope)
+    .bind(scope_id)
+    .fetch_optional(&mut **tx)
+    .await?;
     Ok(row.map(|(settings, version)| StoredLayer {
-        settings: match settings {
-            Value::Object(m) => m,
-            _ => Map::new(),
-        },
+        settings: parse_object(&settings),
         version,
     }))
 }
 
 /// Make sure the layer row exists (a bridge or printer layer is created on
-/// first use) and that its object belongs to this account.
-async fn ensure_layer(
-    tx: &mut Tx,
-    account: &AccountId,
-    target: &Target,
-) -> Result<(), ServiceError> {
-    match target {
-        Target::Account => {}
-        Target::Bridge(d) => {
-            let exists: Option<(String,)> = sqlx::query_as(
-                "SELECT device_id FROM devices WHERE device_id = $1 AND revoked_at IS NULL",
-            )
-            .bind(d.as_str())
-            .fetch_optional(&mut **tx)
-            .await?;
-            exists.ok_or(ServiceError::NotFound("bridge"))?;
-        }
-        Target::Printer(p) => {
-            printer_device(tx, p).await?;
-        }
-    }
+/// first use) and that its object exists.
+async fn ensure_layer(tx: &mut Tx, target: &Target) -> Result<(), ServiceError> {
+    ensure_target_exists(tx, target).await?;
     sqlx::query(
-        "INSERT INTO settings_layers (account_id, scope, scope_id) VALUES ($1, $2, $3)
+        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+         VALUES (?, ?, '{}', 0, unixepoch())
          ON CONFLICT (scope, scope_id) DO NOTHING",
     )
-    .bind(account.as_str())
     .bind(target.scope_name())
-    .bind(target.scope_id(account))
+    .bind(target.scope_id())
     .execute(&mut **tx)
     .await?;
     Ok(())
 }
 
+async fn ensure_target_exists(tx: &mut Tx, target: &Target) -> Result<(), ServiceError> {
+    match target {
+        Target::Install => Ok(()),
+        Target::Bridge(d) => {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT device_id FROM devices WHERE device_id = ? AND revoked_at IS NULL",
+            )
+            .bind(d.as_str())
+            .fetch_optional(&mut **tx)
+            .await?;
+            row.map(|_| ()).ok_or(ServiceError::NotFound("bridge"))
+        }
+        Target::Printer(p) => printer_device(tx, p).await.map(|_| ()),
+    }
+}
+
 /// The bridge a printer is on.
 pub async fn printer_device(tx: &mut Tx, printer: &PrinterId) -> Result<DeviceId, ServiceError> {
     let row: Option<(String,)> = sqlx::query_as(
-        "SELECT device_id FROM printers WHERE printer_id = $1 AND removed_at IS NULL",
+        "SELECT device_id FROM printers WHERE printer_id = ? AND removed_at IS NULL",
     )
     .bind(printer.as_str())
     .fetch_optional(&mut **tx)
@@ -247,21 +246,17 @@ fn to_layer(
         .map_err(|r| ServiceError::Internal(format!("stored layer is invalid: {r}")))
 }
 
-/// The layer stack that applies to `target`: account; account and bridge; or
-/// account, bridge and printer.
-async fn stack_for(
-    tx: &mut Tx,
-    account: &AccountId,
-    target: &Target,
-) -> Result<LayerStack, ServiceError> {
-    let account_layer = to_layer(
+/// The layer stack that applies to `target`: install; install and bridge;
+/// or install, bridge and printer.
+async fn stack_for(tx: &mut Tx, target: &Target) -> Result<LayerStack, ServiceError> {
+    let install = to_layer(
         Scope::Account,
         None,
-        load_layer(tx, "account", account.as_str(), false).await?,
+        load_scope(tx, "install", INSTALL).await?,
     )?;
-    let mut layers = vec![account_layer];
+    let mut layers = vec![install];
     let device = match target {
-        Target::Account => None,
+        Target::Install => None,
         Target::Bridge(d) => Some(d.clone()),
         Target::Printer(p) => Some(printer_device(tx, p).await?),
     };
@@ -269,33 +264,28 @@ async fn stack_for(
         layers.push(to_layer(
             Scope::Bridge,
             None,
-            load_layer(tx, "bridge", d.as_str(), false).await?,
+            load_scope(tx, "bridge", d.as_str()).await?,
         )?);
     }
     if let Target::Printer(p) = target {
         layers.push(to_layer(
             Scope::Printer,
             Some(p.clone()),
-            load_layer(tx, "printer", p.as_str(), false).await?,
+            load_scope(tx, "printer", p.as_str()).await?,
         )?);
     }
     LayerStack::new(layers).map_err(ServiceError::internal)
 }
 
 /// Read a layer and its resolved view.
-pub async fn get(
-    tx: &mut Tx,
-    account: &AccountId,
-    target: &Target,
-) -> Result<SettingsDoc, ServiceError> {
+pub async fn get(tx: &mut Tx, target: &Target) -> Result<SettingsDoc, ServiceError> {
     ensure_target_exists(tx, target).await?;
-    let stored = load_layer(tx, target.scope_name(), &target.scope_id(account), false).await?;
+    let stored = load_layer(tx, target).await?;
     let version = stored.as_ref().map_or(0, |s| s.version);
     let layer = stored.map(|s| s.settings).unwrap_or_default();
-    let stack = stack_for(tx, account, target).await?;
-    let resolved = stack.resolve();
+    let resolved = stack_for(tx, target).await?.resolve();
     let violations = match target {
-        Target::Account => resolved.account().err(),
+        Target::Install => resolved.account().err(),
         Target::Bridge(_) => resolved.bridge().err(),
         Target::Printer(_) => resolved.printer().err(),
     }
@@ -305,18 +295,20 @@ pub async fn get(
     .collect();
     let local = match target {
         Target::Printer(p) => {
-            let row: Option<(Value,)> =
-                sqlx::query_as("SELECT local_settings FROM printer_shadow WHERE printer_id = $1")
+            let row: Option<(String,)> =
+                sqlx::query_as("SELECT local_settings FROM printer_shadow WHERE printer_id = ?")
                     .bind(p.as_str())
                     .fetch_optional(&mut **tx)
                     .await?;
-            Some(row.map_or(json!({"allow_auto_approve": false}), |(v,)| v))
+            Some(row.map_or(json!({"allow_auto_approve": false}), |(v,)| {
+                serde_json::from_str(&v).unwrap_or(Value::Null)
+            }))
         }
         _ => None,
     };
     Ok(SettingsDoc {
         scope: target.scope_name(),
-        id: target.scope_id(account),
+        id: target.scope_id(),
         version,
         layer,
         resolved: resolved.view_json(target.view()),
@@ -325,35 +317,24 @@ pub async fn get(
     })
 }
 
-async fn ensure_target_exists(tx: &mut Tx, target: &Target) -> Result<(), ServiceError> {
-    match target {
-        Target::Account => Ok(()),
-        Target::Bridge(d) => {
-            let row: Option<(String,)> =
-                sqlx::query_as("SELECT device_id FROM devices WHERE device_id = $1")
-                    .bind(d.as_str())
-                    .fetch_optional(&mut **tx)
-                    .await?;
-            row.map(|_| ()).ok_or(ServiceError::NotFound("bridge"))
-        }
-        Target::Printer(p) => printer_device(tx, p).await.map(|_| ()),
-    }
-}
-
 /// The versions of a layer, newest first.
-pub async fn versions(
-    tx: &mut Tx,
-    account: &AccountId,
-    target: &Target,
-) -> Result<Vec<VersionRecord>, ServiceError> {
-    type Row = (i64, Value, Value, String, Option<String>, Option<i64>, i64);
+pub async fn versions(tx: &mut Tx, target: &Target) -> Result<Vec<VersionRecord>, ServiceError> {
+    ensure_target_exists(tx, target).await?;
+    type Row = (
+        i64,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        i64,
+    );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT version, settings, writes, actor_kind, actor_id, reverts_version,
-                extract(epoch FROM created_at)::bigint
-         FROM settings_versions WHERE scope = $1 AND scope_id = $2 ORDER BY version DESC",
+        "SELECT version, settings, writes, actor_kind, actor_id, reverts_version, created_at
+         FROM settings_versions WHERE scope = ? AND scope_id = ? ORDER BY version DESC",
     )
     .bind(target.scope_name())
-    .bind(target.scope_id(account))
+    .bind(target.scope_id())
     .fetch_all(&mut **tx)
     .await?;
     Ok(rows
@@ -361,8 +342,8 @@ pub async fn versions(
         .map(
             |(version, layer, writes, actor_kind, actor_id, reverts_version, at)| VersionRecord {
                 version,
-                layer,
-                writes,
+                layer: serde_json::from_str(&layer).unwrap_or(Value::Null),
+                writes: serde_json::from_str(&writes).unwrap_or(Value::Null),
                 actor_kind,
                 actor_id,
                 reverts_version,
@@ -383,37 +364,6 @@ pub struct Changed {
     pub settings: SettingsDoc,
 }
 
-fn actor_columns(actor: &Actor) -> Result<(&'static str, Option<String>), ServiceError> {
-    match actor {
-        Actor::User(u) => Ok(("user", Some(u.to_string()))),
-        Actor::Agent(a) => Ok(("agent", Some(a.to_string()))),
-        Actor::Detection => Ok(("detection", None)),
-        Actor::System => Ok(("system", None)),
-        Actor::LocalTray => Err(ServiceError::Forbidden {
-            code: "settings_change_refused",
-            message: "bridge-local settings are set only in the bridge tray".into(),
-        }),
-    }
-}
-
-fn activity_actor(actor: &Actor) -> ActorRef {
-    match actor {
-        Actor::User(u) => ActorRef {
-            kind: "user",
-            id: Some(u.to_string()),
-        },
-        Actor::Agent(a) => ActorRef {
-            kind: "agent",
-            id: Some(a.to_string()),
-        },
-        Actor::Detection | Actor::LocalTray => ActorRef {
-            kind: "bridge",
-            id: None,
-        },
-        Actor::System => ActorRef::system(),
-    }
-}
-
 fn writes_json(writes: &[Write]) -> Value {
     Value::Array(
         writes
@@ -426,17 +376,17 @@ fn writes_json(writes: &[Write]) -> Value {
     )
 }
 
-/// Change settings as a person (human-only settings UI).
-pub async fn change_as_user(
+/// Change settings as a person (human-only settings UI in the app or tray).
+pub async fn change_as_person(
     app: &AppState,
-    human: &HumanUser,
+    person: &Person,
     target: &Target,
     request: &ChangeRequest,
 ) -> Result<Changed, ServiceError> {
     apply(
         app,
-        human.account_id(),
-        &human.actor(),
+        &person.actor(),
+        ActorRef::from(person),
         target,
         request,
         None,
@@ -444,10 +394,10 @@ pub async fn change_as_user(
     .await
 }
 
-/// Change settings as any principal. An agent needs the `prepare` scope and
-/// the printer in its allow-list, and may write only `agent_bounded` fields
-/// within their bounds (`save_calibration`); anything else is refused with
-/// `settings_change_refused` and nothing changes.
+/// Change settings as any principal (the tool layer's path). An agent needs
+/// the `prepare` scope and the printer in its allow-list, and may write only
+/// `agent_bounded` fields within their bounds (`save_calibration`); anything
+/// else is refused with `settings_change_refused` and nothing changes.
 pub async fn change(
     app: &AppState,
     principal: &Principal,
@@ -467,17 +417,12 @@ pub async fn change(
             };
             activity::record_alone(
                 &app.db,
-                agent.account_id(),
                 Entry::new(
                     ActorRef::from(principal),
                     "settings.change_refused",
                     Outcome::Refused,
                 )
-                .subject(format!(
-                    "{}:{}",
-                    target.scope_name(),
-                    target.scope_id(agent.account_id())
-                ))
+                .subject(target.subject())
                 .detail(err.detail()),
             )
             .await?;
@@ -486,8 +431,8 @@ pub async fn change(
     }
     apply(
         app,
-        principal.account_id(),
         &principal.actor(),
+        ActorRef::from(principal),
         target,
         request,
         None,
@@ -500,37 +445,30 @@ pub async fn change(
 /// acknowledgment (configuration spec, "Versions and revert").
 pub async fn revert(
     app: &AppState,
-    human: &HumanUser,
+    person: &Person,
     target: &Target,
     to_version: i64,
     base_version: Option<i64>,
 ) -> Result<Changed, ServiceError> {
-    let account = human.account_id();
-    let mut tx = app.db.tenant(account).await?;
+    let mut tx = app.db.read().await?;
     ensure_target_exists(&mut tx, target).await?;
-    let old: Option<(Value,)> = sqlx::query_as(
-        "SELECT settings FROM settings_versions WHERE scope = $1 AND scope_id = $2 AND version = $3",
+    let old: Option<(String,)> = sqlx::query_as(
+        "SELECT settings FROM settings_versions WHERE scope = ? AND scope_id = ? AND version = ?",
     )
     .bind(target.scope_name())
-    .bind(target.scope_id(account))
+    .bind(target.scope_id())
     .bind(to_version)
     .fetch_optional(&mut *tx)
     .await?;
     let old = match old {
-        Some((Value::Object(m),)) => m,
-        Some(_) => return Err(ServiceError::internal("stored version is not an object")),
+        Some((text,)) => parse_object(&text),
         None if to_version == 0 => Map::new(),
         None => return Err(ServiceError::NotFound("settings version")),
     };
-    let current = load_layer(
-        &mut tx,
-        target.scope_name(),
-        &target.scope_id(account),
-        false,
-    )
-    .await?
-    .map(|s| s.settings)
-    .unwrap_or_default();
+    let current = load_layer(&mut tx, target)
+        .await?
+        .map(|s| s.settings)
+        .unwrap_or_default();
     tx.rollback().await?;
     let mut request = ChangeRequest {
         base_version,
@@ -548,8 +486,8 @@ pub async fn revert(
     }
     apply(
         app,
-        account,
-        &human.actor(),
+        &person.actor(),
+        ActorRef::from(person),
         target,
         &request,
         Some(to_version),
@@ -557,33 +495,41 @@ pub async fn revert(
     .await
 }
 
+/// The `actor_kind` stored with a version.
+fn version_actor_kind(actor: &Actor) -> Result<&'static str, ServiceError> {
+    match actor {
+        Actor::User(_) => Ok("person"),
+        Actor::Agent(_) => Ok("agent"),
+        Actor::Detection => Ok("detection"),
+        Actor::System => Ok("system"),
+        Actor::LocalTray => Err(ServiceError::Forbidden {
+            code: "settings_change_refused",
+            message: "bridge-local settings are set only in the tray".into(),
+        }),
+    }
+}
+
 async fn apply(
     app: &AppState,
-    account: &AccountId,
     actor: &Actor,
+    who: ActorRef,
     target: &Target,
     request: &ChangeRequest,
     reverts: Option<i64>,
 ) -> Result<Changed, ServiceError> {
-    let (actor_kind, actor_id) = actor_columns(actor)?;
-    let who = activity_actor(actor);
-    let subject = format!("{}:{}", target.scope_name(), target.scope_id(account));
+    let actor_kind = version_actor_kind(actor)?;
+    let subject = target.subject();
     let action = if reverts.is_some() {
         "settings.reverted"
     } else {
         "settings.changed"
     };
 
-    let mut tx = app.db.tenant(account).await?;
-    ensure_layer(&mut tx, account, target).await?;
-    let current = load_layer(
-        &mut tx,
-        target.scope_name(),
-        &target.scope_id(account),
-        true,
-    )
-    .await?
-    .ok_or_else(|| ServiceError::internal("layer row vanished"))?;
+    let mut tx = app.db.write().await?;
+    ensure_layer(&mut tx, target).await?;
+    let current = load_layer(&mut tx, target)
+        .await?
+        .ok_or_else(|| ServiceError::internal("layer row vanished"))?;
 
     if let Some(base) = request.base_version
         && base != current.version
@@ -593,7 +539,7 @@ async fn apply(
             code: "version_conflict",
             message: format!("the layer is at version {}, not {base}", current.version),
         };
-        return Err(refused(app, account, &who, &subject, err).await);
+        return Err(refused(app, &who, &subject, err).await);
     }
     let writes = request.writes();
     if writes.is_empty() {
@@ -601,14 +547,13 @@ async fn apply(
         return Err(ServiceError::BadRequest("the change is empty".into()));
     }
 
-    let stack = stack_for(&mut tx, account, target).await?;
-    let applied = match apply_change(&stack, target.scope(), actor, app.clock.now(), &writes) {
+    let now = app.clock.now();
+    let stack = stack_for(&mut tx, target).await?;
+    let applied = match apply_change(&stack, target.scope(), actor, now, &writes) {
         Ok(a) => a,
         Err(refusal) => {
             tx.rollback().await?;
-            return Err(
-                refused(app, account, &who, &subject, ServiceError::Refused(refusal)).await,
-            );
+            return Err(refused(app, &who, &subject, ServiceError::Refused(refusal)).await);
         }
     };
 
@@ -616,29 +561,30 @@ async fn apply(
     let layer = Value::Object(applied.layer.to_map());
     let writes = writes_json(&applied.writes);
     sqlx::query(
-        "UPDATE settings_layers SET settings = $3, version = $4, updated_at = now()
-         WHERE scope = $1 AND scope_id = $2",
+        "UPDATE settings_layers SET settings = ?, version = ?, updated_at = ?
+         WHERE scope = ? AND scope_id = ?",
     )
-    .bind(target.scope_name())
-    .bind(target.scope_id(account))
-    .bind(&layer)
+    .bind(layer.to_string())
     .bind(version)
+    .bind(ts(now))
+    .bind(target.scope_name())
+    .bind(target.scope_id())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO settings_versions (account_id, scope, scope_id, version, settings, writes,
-                                        actor_kind, actor_id, reverts_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "INSERT INTO settings_versions (scope, scope_id, version, settings, writes,
+                                        actor_kind, actor_id, reverts_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(account.as_str())
     .bind(target.scope_name())
-    .bind(target.scope_id(account))
+    .bind(target.scope_id())
     .bind(version)
-    .bind(&layer)
-    .bind(&writes)
+    .bind(layer.to_string())
+    .bind(writes.to_string())
     .bind(actor_kind)
-    .bind(actor_id.as_deref())
+    .bind(who.id.as_deref())
     .bind(reverts)
+    .bind(ts(now))
     .execute(&mut *tx)
     .await?;
     let keys: Vec<&str> = applied.writes.iter().map(|w| w.key.as_str()).collect();
@@ -648,12 +594,12 @@ async fn apply(
     if let Target::Printer(p) = target {
         entry = entry.printer(p);
     }
-    activity::record(&mut tx, account, entry).await?;
+    activity::record(&mut tx, entry).await?;
 
-    let syncs = bump_and_build_syncs(&mut tx, account, target).await?;
-    let settings = get(&mut tx, account, target).await?;
+    let syncs = bump_and_build_syncs(&mut tx, target).await?;
+    let settings = get(&mut tx, target).await?;
     tx.commit().await?;
-    send_syncs(app, account, syncs).await;
+    send_syncs(app, syncs).await;
     Ok(Changed {
         version,
         writes,
@@ -662,17 +608,11 @@ async fn apply(
 }
 
 /// Log a refused change in its own transaction and hand the error back.
-async fn refused(
-    app: &AppState,
-    account: &AccountId,
-    who: &ActorRef,
-    subject: &str,
-    err: ServiceError,
-) -> ServiceError {
+async fn refused(app: &AppState, who: &ActorRef, subject: &str, err: ServiceError) -> ServiceError {
     let entry = Entry::new(who.clone(), "settings.change_refused", Outcome::Refused)
         .subject(subject)
         .detail(err.detail());
-    match activity::record_alone(&app.db, account, entry).await {
+    match activity::record_alone(&app.db, entry).await {
         Ok(()) => err,
         Err(e) => ServiceError::Sql(e),
     }
@@ -681,7 +621,7 @@ async fn refused(
 /// The bridges a change to `target` reaches.
 async fn affected_devices(tx: &mut Tx, target: &Target) -> Result<Vec<DeviceId>, ServiceError> {
     match target {
-        Target::Account => {
+        Target::Install => {
             let rows: Vec<(String,)> = sqlx::query_as(
                 "SELECT device_id FROM devices WHERE revoked_at IS NULL ORDER BY device_id",
             )
@@ -700,16 +640,15 @@ async fn affected_devices(tx: &mut Tx, target: &Target) -> Result<Vec<DeviceId>,
 /// `config.sync`.
 pub async fn bump_and_build_syncs(
     tx: &mut Tx,
-    account: &AccountId,
     target: &Target,
 ) -> Result<Vec<(DeviceId, ConfigSync)>, ServiceError> {
     let mut out = Vec::new();
     for device in affected_devices(tx, target).await? {
-        sqlx::query("UPDATE devices SET config_version = config_version + 1 WHERE device_id = $1")
+        sqlx::query("UPDATE devices SET config_version = config_version + 1 WHERE device_id = ?")
             .bind(device.as_str())
             .execute(&mut **tx)
             .await?;
-        let sync = build_sync(tx, account, &device).await?;
+        let sync = build_sync(tx, &device).await?;
         out.push((device, sync));
     }
     Ok(out)
@@ -718,18 +657,14 @@ pub async fn bump_and_build_syncs(
 /// The resolved settings of a bridge and its printers, as `config.sync`
 /// (the Device Hub also sends this on connect). Never holds a `local` field
 /// or a secret.
-pub async fn build_sync(
-    tx: &mut Tx,
-    account: &AccountId,
-    device: &DeviceId,
-) -> Result<ConfigSync, ServiceError> {
+pub async fn build_sync(tx: &mut Tx, device: &DeviceId) -> Result<ConfigSync, ServiceError> {
     let row: Option<(i64,)> =
-        sqlx::query_as("SELECT config_version FROM devices WHERE device_id = $1")
+        sqlx::query_as("SELECT config_version FROM devices WHERE device_id = ?")
             .bind(device.as_str())
             .fetch_optional(&mut **tx)
             .await?;
     let (version,) = row.ok_or(ServiceError::NotFound("bridge"))?;
-    let bridge = stack_for(tx, account, &Target::Bridge(device.clone()))
+    let bridge = stack_for(tx, &Target::Bridge(device.clone()))
         .await?
         .resolve()
         .bridge()
@@ -737,7 +672,7 @@ pub async fn build_sync(
             ServiceError::Internal(format!("bridge settings break {} rule(s)", v.len()))
         })?;
     let printers: Vec<(String,)> = sqlx::query_as(
-        "SELECT printer_id FROM printers WHERE device_id = $1 AND removed_at IS NULL ORDER BY printer_id",
+        "SELECT printer_id FROM printers WHERE device_id = ? AND removed_at IS NULL ORDER BY printer_id",
     )
     .bind(device.as_str())
     .fetch_all(&mut **tx)
@@ -745,7 +680,7 @@ pub async fn build_sync(
     let mut resolved = Vec::new();
     for (p,) in printers {
         let p = PrinterId::parse(&p).map_err(ServiceError::internal)?;
-        let view = stack_for(tx, account, &Target::Printer(p.clone()))
+        let view = stack_for(tx, &Target::Printer(p.clone()))
             .await?
             .resolve()
             .printer()
@@ -759,12 +694,12 @@ pub async fn build_sync(
 
 /// Hand each `config.sync` to the Device Hub. A bridge that is offline gets
 /// the full sync when it connects, so a failure here is only logged.
-pub async fn send_syncs(app: &AppState, account: &AccountId, syncs: Vec<(DeviceId, ConfigSync)>) {
+pub async fn send_syncs(app: &AppState, syncs: Vec<(DeviceId, ConfigSync)>) {
     for (device, sync) in syncs {
         let version = sync.config_version;
         if let Err(e) = app
             .relay
-            .send(account, &device, None, CommandBody::ConfigSync(sync))
+            .send(&device, None, CommandBody::ConfigSync(sync))
             .await
         {
             tracing::info!(device = %device, config_version = version, error = %e, "config.sync not sent now; the bridge gets it on connect");
