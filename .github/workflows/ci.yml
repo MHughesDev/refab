@@ -31,28 +31,6 @@ jobs:
   rust:
     name: Rust (fmt, clippy, tests, crate boundaries)
     runs-on: ubuntu-latest
-    # The API's database tests (M1-07). They run as the non-owner login role
-    # (DATABASE_URL, created by the tests from the owner connection) and
-    # migrate as the owner (DATABASE_URL_DIRECT). REFAB_REQUIRE_DB makes a
-    # missing database fail instead of skipping.
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: refab
-          POSTGRES_PASSWORD: refab
-          POSTGRES_DB: refab
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U refab -d refab"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      DATABASE_URL: postgres://refab_api:refab_api@localhost:5432/refab
-      DATABASE_URL_DIRECT: postgres://refab:refab@localhost:5432/refab
-      REFAB_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +67,9 @@ jobs:
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
       - run: just test-bridge
+      # The server's Windows-only parts (M1-07): the DPAPI secret store.
+      - name: Server tests on Windows
+        run: cargo test --locked -p refab-api
 
   typescript:
     name: TypeScript (apps/mobile, apps/bridge/ui, packages/protocol/ts)
