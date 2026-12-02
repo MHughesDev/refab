@@ -13,7 +13,7 @@
    "id": "M0-02",
    "title": "CI: lint, tests, licences, drift checks",
    "milestone": "M0",
-   "status": "planned",
+   "status": "done",
    "file": "m0-02-ci-lint-tests-licences-drift-checks.md",
    "depends": [
     "M0-01"

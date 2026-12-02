@@ -49,6 +49,8 @@ Dependency order inside the bridge: protocol → config schema → gate, driver 
 Clarifications the orchestrator made while reviewing packages. They read accepted ADRs; they do not change them.
 - **ADR-0018, `refab-bridge-core` "may depend on all bridge crates"** (M0-01 review): this includes `refab-protocol` and `refab-config`. The boundary that matters is that only bridge-core names driver crates and driver crates depend on `refab-driver` only. M0-02 encodes the table in a check that `just check` runs.
 - **ADR-0018, `refab-gate` is pure**: the rules do no I/O and read no clock; the file-backed dedupe store behind its trait is the one exception, as the ADR's table says.
+- **Licences, npm** (M0-02 review): the npm check covers dev dependencies too. Packages that end up in a shipped app (the Android bundle, the tray UI) must be on the permissive allow-list. A dev-only tool that is never shipped may also be 0BSD, BlueOak-1.0.0, Python-2.0 or CC-BY-4.0 (data, such as caniuse-lite); never GPL, LGPL or AGPL. The package that first needs this adds a dev-only allow-list to the checker and shows which packages use it.
+- **The architecture page in CI** (M0-02): `just page-check` fails when `RefabArchitecture.html` is not the build of its sources, so every change to `arch.json` is committed with the rebuilt page.
 - **M1-06** may add its `apps/bridge/src-tauri` member line to the root `Cargo.toml`.
 
 ## Owner actions

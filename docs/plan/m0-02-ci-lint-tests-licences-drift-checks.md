@@ -1,6 +1,6 @@
 # M0-02 · CI: lint, tests, licences, drift checks
 
-**Milestone:** M0 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
+**Milestone:** M0 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
 
 ## Goal
 One GitHub Actions workflow that runs the `just` recipes on every push and PR: Rust on Linux and the bridge crates also on Windows, TypeScript, Python, licence checks encoding docs/licensing.md, protocol schema drift, and the architecture page build.
@@ -35,7 +35,7 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] Windows job: `cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core` on windows-latest
 - [ ] Drift: `just schema && git diff --exit-code` (no-op until M0-03 lands)
 - [ ] Boundaries: `just deps` reads `cargo metadata` and fails on any edge between our crates that the ADR-0018 table does not allow (the table encoded in tools/check_boundaries.py with a pointer to the ADR); a scratch edge `refab-gate → refab-link` makes it fail (show the output; do not commit it); `just check` runs it
-- [ ] Page: `python3 docs/architecture/page/build.py /tmp/page.html` passes and the committed RefabArchitecture.html equals the build
+- [ ] Page: `just page-check` builds the page and the committed RefabArchitecture.html equals the build
 - [ ] `just check` passes; no new warnings
 - [ ] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint
 
