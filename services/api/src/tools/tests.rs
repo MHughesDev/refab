@@ -1481,6 +1481,21 @@ async fn request_print_returns_awaiting_approval_with_reason() {
     )
     .await
     .unwrap();
+    // The bridge reports the printer idle, with the local "Allow
+    // auto-approve" tick on (ADR-0023), so only the bed limit asks.
+    let snapshot: refab_protocol::events::StateSnapshot = serde_json::from_value(json!({
+        "printers": [{
+            "printer_id": p,
+            "state": {"kind": "idle"},
+            "local_settings": {"allow_auto_approve": true},
+        }],
+    }))
+    .unwrap();
+    let mut tx = w.app.db.write().await.unwrap();
+    crate::fleet::apply_snapshot(&mut tx, &w.device, &snapshot)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     // A PETG G-code file that heats the bed to 80 °C.
     let up = w
         .real(
