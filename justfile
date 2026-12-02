@@ -66,18 +66,6 @@ schema:
         --use-standard-collections --use-union-operator --use-field-description \
         --use-schema-description --use-tag-as-union-variant-name
 
-# Start the local dev services (Postgres 16, dev identity issuer); see docker-compose.yml
-dev-up:
-    docker compose up -d
-
-# Stop the local dev services; the database stays in the db-data volume
-dev-down:
-    docker compose down
-
-# Check that DATABASE_URL (default: the compose database) reaches PostgreSQL 16. Needs psql on PATH
-db-check url=env('DATABASE_URL', 'postgres://refab:refab@localhost:5432/refab'):
-    @psql -X -w -q -A -t -v ON_ERROR_STOP=1 -d '{{ url }}' -c "SELECT CASE WHEN current_setting('server_version_num')::int / 10000 = 16 THEN 'db-check ok: ' || version() ELSE ('db-check failed: expected PostgreSQL 16, got ' || version())::int::text END"
-
 # Check every dependency licence against docs/licensing.md (Rust, npm, Python)
 licenses: licenses-selftest licenses-rust licenses-npm licenses-py
 
