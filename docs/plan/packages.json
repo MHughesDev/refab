@@ -426,6 +426,18 @@
     "M1-13"
    ],
    "parts": []
+  },
+  {
+   "id": "M1-19",
+   "title": "Add a USB printer from the phone",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-19-add-a-usb-printer-from-the.md",
+   "depends": [
+    "M1-08",
+    "M1-11"
+   ],
+   "parts": []
   }
  ]
 }
