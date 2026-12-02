@@ -1,0 +1,31 @@
+A2UI specification, catalog and conformance fixtures
+=====================================================
+
+The files in this directory (apart from this NOTICE) are copied unmodified
+from the A2UI project, https://github.com/google/A2UI (also published as
+https://github.com/a2ui-project/a2ui), at commit
+9319cedd44ba9b0739afc5d2cf65460c9abe63b4 (2026-12-02).
+
+Copyright 2024 Google LLC. Licensed under the Apache License, Version 2.0;
+the full licence text is in LICENSE in this directory.
+
+What was copied, with its path in the A2UI repository:
+
+- LICENSE                                         (LICENSE)
+- specification/v1_0/json/common_types.json       (same path)
+- specification/v1_0/json/agent_to_renderer.json  (same path)
+- specification/v1_0/json/renderer_to_agent.json  (same path)
+- specification/v1_0/json/catalog_definition.json (same path)
+- specification/v1_0/json/renderer_capabilities.json (same path)
+- catalogs/basic/v1/catalog.json                  (same path)
+- conformance/core/adapter_conformance.yaml       (same path)
+- conformance/core/accessibility.yaml             (same path)
+- conformance/core/functions.yaml                 (same path)
+
+Why: Refab's React Native renderer (apps/mobile/src/a2ui) implements A2UI
+v1.0. The JSON schemas and the basic catalog are the contract it renders
+against, and the YAML suites are the A2UI conformance cases its tests run
+(apps/mobile/src/a2ui/tests/conformance.*.test.ts).
+
+The renderer's own source code is not copied from A2UI. It uses the
+published npm package @a2ui/web_core (Apache-2.0) as a dependency.
