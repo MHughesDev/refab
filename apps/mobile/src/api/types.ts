@@ -83,6 +83,27 @@ export interface PrinterResponse {
   printer: PrinterRecord;
 }
 
+/** `POST /v1/printers/{printer_id}/temperature` (jobs-api.md "Printer controls"): 0 turns the heater off. */
+export interface TemperatureRequest {
+  heater: 'nozzle' | 'bed';
+  index?: number;
+  target_c: number;
+}
+
+export type HomeAxis = 'x' | 'y' | 'z';
+
+/** `POST /v1/printers/{printer_id}/home`: at least one axis, each at most once. */
+export interface HomeRequest {
+  axes: HomeAxis[];
+}
+
+/** `202` answer to the temperature and home routes: the command sent to the bridge, once. */
+export interface ControlSentResponse {
+  sent:
+    | { type: 'printer.set_temperature'; heater: 'nozzle' | 'bed'; index: number; target_c: number }
+    | { type: 'printer.home'; axes: HomeAxis[] };
+}
+
 /** `202` answer to `POST /v1/printers/{printer_id}/stop` (human-only). */
 export interface StopResponse {
   sent: 'printer.emergency_stop';

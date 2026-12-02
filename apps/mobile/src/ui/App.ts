@@ -1,8 +1,9 @@
 // The app: an unpaired phone shows only pairing; a paired phone shows the
-// status strip, Stop and the kill switch, the Assistant chat with its cards,
+// status strip, Stop and the kill switch, the person's manual controls
+// (pause, resume, heat, home), the Assistant chat with its cards,
 // the in-app events, and the human-only settings.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CertificateMismatchError, PC_UNREACHABLE_MESSAGE, PcUnreachableError, RefabApiError, RefabClient } from '../api/client.ts';
 import type { PairedServer } from '../api/client.ts';
 import { RefabHumanOnlyApi } from '../api/human-only.ts';
@@ -11,6 +12,8 @@ import { PairingStore } from '../pairing/store.ts';
 import { loadFleet } from '../status/strip.ts';
 import type { Fleet } from '../status/strip.ts';
 import { Chat } from './Chat.ts';
+import { loadControls, PrinterControls } from './Controls.ts';
+import type { ControlTarget } from './Controls.ts';
 import { Button, h, Notice, PlatformContext, styles, usePlatform } from './kit.ts';
 import type { Platform } from './kit.ts';
 import { NoticesScreen } from './Notices.ts';
@@ -36,6 +39,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     () => link.snapshot(),
   );
   const [fleet, setFleet] = useState<Fleet & { loaded: boolean }>({ items: [], networkPrinterIds: new Set(), loaded: false });
+  const [controls, setControls] = useState<ControlTarget[]>([]);
   const [connection, setConnection] = useState<Connection>('ok');
   const [screen, setScreen] = useState<Screen>('chat');
   const unpaired = useRef(onUnpaired);
@@ -46,10 +50,29 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     return () => link.dispose();
   }, [link]);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // The manual controls follow the printers' and jobs' state; refreshed with
+  // the strip, and again after each of their taps.
+  const reloadControls = useCallback((): void => {
+    loadControls(client).then(
+      c => {
+        if (mounted.current) setControls(c);
+      },
+      () => undefined,
+    );
+  }, [client]);
+
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = (): void => {
+      reloadControls();
       loadFleet(client, Math.floor(platform.now() / 1000)).then(
         f => {
           if (!live) return;
@@ -73,7 +96,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       live = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [client, platform]);
+  }, [client, platform, reloadControls]);
 
   const unreachable = connection === 'unreachable' || snapshot.link === 'unreachable';
   const mismatch = connection === 'certificate_mismatch' || snapshot.link === 'certificate_mismatch';
@@ -91,6 +114,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         : null,
     h(StatusStrip, { items: fleet.items, loaded: fleet.loaded }),
     h(SafetyControls, { gate: link.session.humanOnly, printers: fleet.items.map(i => ({ printerId: i.printerId, name: i.name })) }),
+    h(PrinterControls, { client, targets: controls, onChanged: reloadControls }),
     screen === 'chat'
       ? h(Chat, { link, snapshot, client })
       : screen === 'settings'

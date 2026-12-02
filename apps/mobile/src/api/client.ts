@@ -29,11 +29,13 @@ import type {
   ChangeResponse,
   ClaimRequest,
   ClaimResponse,
+  ControlSentResponse,
   DeviceRecord,
   DevicesResponse,
   FileKind,
   FileRecord,
   FileResponse,
+  HomeRequest,
   MeResponse,
   PrinterRecord,
   PrinterResponse,
@@ -42,6 +44,7 @@ import type {
   SecretBody,
   SecretName,
   StopResponse,
+  TemperatureRequest,
 } from './types.ts';
 
 /** What pairing leaves on the phone (kept in secure storage, pairing/store.ts). */
@@ -213,6 +216,35 @@ export class RefabClient {
   /** PENDING route (M1-10). */
   async getJob(jobId: JobId): Promise<JobRecord> {
     return (await this.call<JobResponse>('GET', `/v1/jobs/${seg(jobId)}`)).job;
+  }
+
+  /** `GET /v1/jobs?active_only=true`: jobs not yet completed, failed, cancelled or not delivered. */
+  async listActiveJobs(): Promise<JobRecord[]> {
+    return (await this.call<{ jobs: JobRecord[] }>('GET', '/v1/jobs?active_only=true')).jobs;
+  }
+
+  // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----
+  // Not human-only actions (an agent with `control` has its own tools), but
+  // these routes take a person: called only from the person's own buttons.
+
+  /** `job.pause`, sent once; the job shows `paused` when the printer reports it. */
+  pauseJob(jobId: JobId): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/pause`);
+  }
+
+  /** `job.resume`; after a fault pause the server adds the person's token. */
+  resumeJob(jobId: JobId): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/resume`);
+  }
+
+  /** A heater target in °C (0 = off). The server and the bridge decide the caps. */
+  setTemperature(printerId: PrinterId, body: TemperatureRequest): Promise<ControlSentResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/temperature`, body);
+  }
+
+  /** Home the axes. */
+  homePrinter(printerId: PrinterId, body: HomeRequest): Promise<ControlSentResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/home`, body);
   }
 
   // --- Human-only actions: called only from a person's tap ----------------------
