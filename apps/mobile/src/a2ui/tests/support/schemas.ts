@@ -36,7 +36,14 @@ function instance(): InstanceType<typeof Ajv2020> {
     // component or function is accepted at those two points.
     ajv.addSchema({
       $id: `${A2UI_SCHEMA_BASE}catalog.json`,
-      $defs: { anyComponent: { type: 'object' }, anyFunction: { type: 'object' } },
+      $defs: {
+        anyComponent: { type: 'object', additionalProperties: true },
+        anyFunction: {
+          type: 'object',
+          properties: { '@call': { type: 'string', not: { const: '@index' } } },
+          additionalProperties: true,
+        },
+      },
     });
   }
   return ajv;
