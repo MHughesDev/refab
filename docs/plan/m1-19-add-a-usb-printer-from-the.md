@@ -1,6 +1,6 @@
 # M1-19 · Add a USB printer from the phone
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-08](m1-08-device-hub.md), [M1-11](m1-11-android-app-pairing-assistant-chat-human.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-08](m1-08-device-hub.md), [M1-11](m1-11-android-app-pairing-assistant-chat-human.md)
 
 ## Goal
 Let a person add the Ender 3 from the app: the server asks the bridge to scan (`discovery.scan`), returns the USB ports it found, and the app adds the chosen one with `POST /v1/printers` (`marlin_usb`, the port, 115200 baud), optionally with an "Ender 3 (stock)" machine profile so the temperature caps and the facts the policy checks are known. Today the tray says "Add one from the phone app" and the app has no such screen.

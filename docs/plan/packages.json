@@ -431,7 +431,7 @@
    "id": "M1-19",
    "title": "Add a USB printer from the phone",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-19-add-a-usb-printer-from-the.md",
    "depends": [
     "M1-08",
