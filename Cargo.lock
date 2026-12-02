@@ -590,7 +590,11 @@ dependencies = [
 name = "refab-config"
 version = "0.0.0"
 dependencies = [
+ "proptest",
  "refab-protocol",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
