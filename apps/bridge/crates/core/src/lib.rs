@@ -5,12 +5,15 @@
 //!
 //! Being built by M1-05.
 
+mod blocking;
+pub mod cache;
 pub mod keep_awake;
 pub mod local;
 pub mod pause;
 mod persist;
 pub mod secrets;
 
+pub use cache::{Downloader, HttpDownloader, JobCache};
 pub use keep_awake::{KeepAwake, PowerControl};
 pub use local::LocalSettingsStore;
 pub use secrets::{AccessCodeStore, ProtectedAccessCodeStore, ProtectedKeyStore};
