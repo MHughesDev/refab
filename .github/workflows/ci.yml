@@ -237,6 +237,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          # Keep Gradle's downloads between runs: fewer requests to Maven
+          # Central, which rate-limits (429) busy CI runners.
+          cache: gradle
+          cache-dependency-path: |
+            apps/mobile/modules/refab-pinned-http/**/*.gradle*
+            apps/mobile/package.json
+            pnpm-lock.yaml
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
