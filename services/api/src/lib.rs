@@ -1,8 +1,8 @@
 //! The Refab server on the control PC (ADR-0001, ADR-0018, ADR-0028): one
 //! process the tray app supervises, holding the modules `http`, `install`,
-//! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), with `hub`,
-//! `jobs`, `approvals`, `notifications`, `mcp`, and `auth`, `pairing` and
-//! `listen` (M1-16) added by later work packages.
+//! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), and `hub`,
+//! the Device Hub (M1-08), with `jobs`, `approvals`, `notifications`, `mcp`,
+//! and `auth`, `pairing` and `listen` (M1-16) added by later work packages.
 //!
 //! One install, one data set: SQLite and a files folder in the data folder
 //! (`db`, `files`), no accounts. A request comes from a person (the tray or
@@ -78,6 +78,22 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
     })
 }
 
+/// Build the application state with the Device Hub (M1-08) as its bridge
+/// relay. Returns the hub too: its routes ([`router_with_hub`]), its
+/// pairing codes and token key set (the tray's supervision channel, M1-16).
+pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>), String> {
+    let mut state = build_state(config).await?;
+    let hub = hub::Hub::start(&state).await?;
+    state.relay = hub.clone();
+    Ok((state, hub))
+}
+
+/// Every route: the API's and the hub's (`/devices/…`, `/hub`), which
+/// answer loopback peers only.
+pub fn router_with_hub(state: AppState, hub: Arc<hub::Hub>) -> axum::Router {
+    http::router(state).merge(hub::routes(hub))
+}
+
 /// Bind the listener, refusing any address but loopback or a private
 /// network one (CLAUDE.md rule 4).
 pub async fn listen(addr: SocketAddr) -> Result<tokio::net::TcpListener, String> {
@@ -94,9 +110,19 @@ pub async fn serve(
     state: AppState,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
+    serve_router(listener, http::router(state), shutdown).await
+}
+
+/// Serve `router` on `listener` until `shutdown` completes, with each
+/// request's peer address (the hub's loopback check needs it).
+pub async fn serve_router(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
     axum::serve(
         listener,
-        http::router(state).into_make_service_with_connect_info::<SocketAddr>(),
+        router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
     .await

@@ -460,3 +460,61 @@ async fn hub_listens_on_loopback_only() {
     assert!(!is_loopback_peer(Some(LAN.parse().unwrap())));
     assert!(!is_loopback_peer(None));
 }
+
+/// The server as `main` builds it: the hub is the relay, and the hub's
+/// routes are in the server's router, for loopback peers only.
+#[tokio::test]
+async fn server_wires_the_hub() {
+    let dir = super::TempDir::new();
+    let config = crate::app_config::AppConfig {
+        data_dir: dir.0.clone(),
+        listen_addr: "127.0.0.1:0".parse().unwrap(),
+    };
+    let (state, hub) = crate::build_server(&config).await.unwrap();
+    let device = {
+        let mut tx = state.db.write().await.unwrap();
+        let d = crate::fleet::create_device(&mut tx, "PC", None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        d
+    };
+    assert_eq!(
+        state
+            .relay
+            .send(
+                &device,
+                None,
+                CommandBody::DiscoveryScan(Default::default())
+            )
+            .await,
+        Err(crate::fleet::relay::RelayError::NotConnected)
+    );
+    assert!(
+        !crate::hub::TokenKeySource::token_keys(hub.as_ref())
+            .keys
+            .is_empty()
+    );
+    let router = crate::router_with_hub(state, hub);
+    let at = |peer: &str| {
+        router
+            .clone()
+            .layer(axum::extract::connect_info::MockConnectInfo(
+                peer.parse::<SocketAddr>().unwrap(),
+            ))
+    };
+    let (status, body) = call(
+        &at(LOOPBACK),
+        Method::POST,
+        "/devices/pair",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body, json!({"error": "malformed"}));
+    let (status, _) = call(&at(LAN), Method::POST, "/devices/pair", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The API's own routes are still there.
+    let (status, _) = call(&at(LOOPBACK), Method::GET, "/healthz", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
