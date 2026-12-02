@@ -49,7 +49,7 @@ fn auto_stack(prn: PrinterId) -> LayerStack {
             .clone(),
     )
     .unwrap();
-    let stack = LayerStack::new(vec![Layer::new(Scope::Account), printer_layer]).unwrap();
+    let stack = LayerStack::new(vec![Layer::new(Scope::Install), printer_layer]).unwrap();
     let on = refab_config::apply_change(
         &stack,
         Scope::Printer,
@@ -146,7 +146,7 @@ fn kill_switch_turns_off_auto_approve_everywhere_and_clears_ack_policy() {
     }
     // A printer already in always_ask is left alone.
     let plain = LayerStack::new(vec![
-        Layer::new(Scope::Account),
+        Layer::new(Scope::Install),
         Layer::for_printer(printer(3)),
     ])
     .unwrap();
@@ -170,7 +170,7 @@ fn kill_switch_turns_off_a_stored_mode_it_cannot_read() {
             .clone(),
     )
     .unwrap();
-    let stack = LayerStack::new(vec![Layer::new(Scope::Account), layer]).unwrap();
+    let stack = LayerStack::new(vec![Layer::new(Scope::Install), layer]).unwrap();
     let plan = kill(&user(), &[stack], &[], &[], &[]).unwrap();
     assert_eq!(plan.printers.len(), 1);
     assert_eq!(

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::fields::FIELDS;
 use crate::grant::{AgentGrant, GRANT_FIELD_OWNER, GRANT_FIELDS};
 use crate::views::{
-    LocalPrinterSettings, ResolvedAccount, ResolvedBridge, ResolvedJob, ResolvedLocation,
+    LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
     ResolvedPrinter,
 };
 
@@ -53,7 +53,7 @@ pub fn settings_schema() -> Value {
     let mut generator: SchemaGenerator =
         SchemaSettings::draft07().for_deserialize().into_generator();
     let roots = [
-        generator.subschema_for::<ResolvedAccount>().to_value(),
+        generator.subschema_for::<ResolvedInstall>().to_value(),
         generator.subschema_for::<ResolvedLocation>().to_value(),
         generator.subschema_for::<ResolvedBridge>().to_value(),
         generator.subschema_for::<ResolvedPrinter>().to_value(),

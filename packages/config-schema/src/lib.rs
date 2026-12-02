@@ -4,7 +4,7 @@
 //! - [`FIELDS`]: every field's key, owner (`user`, `agent_bounded`,
 //!   `detected`, `system`, `local`), the layers that may set it and what it
 //!   inherits; types and defaults are the typed views' ([`views`]);
-//! - [`LayerStack::resolve`]: account → location → bridge → printer → job,
+//! - [`LayerStack::resolve`]: install → location → bridge → printer → job,
 //!   the latest layer wins and an unset field inherits;
 //! - [`apply_change`]: the ownership rule (no agent changes a user field:
 //!   `settings_change_refused`), agent bounds, the auto-approve
@@ -37,6 +37,6 @@ pub use layer::{Layer, LayerStack, Resolved, StackError};
 pub use owner::{Actor, AgentBounds, Owner, Scope, View};
 pub use values::*;
 pub use views::{
-    LocalPrinterSettings, ResolvedAccount, ResolvedBridge, ResolvedJob, ResolvedLocation,
+    LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
     ResolvedPrinter, SettingsView,
 };

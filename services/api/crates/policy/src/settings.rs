@@ -53,7 +53,7 @@ impl fmt::Display for SettingsLink {
 
 fn scope_name(s: Scope) -> &'static str {
     match s {
-        Scope::Account => "account",
+        Scope::Install => "install",
         Scope::Location => "location",
         Scope::Bridge => "bridge",
         Scope::Printer => "printers",
@@ -190,7 +190,7 @@ pub fn decide_grant_change(
             Reason::SettingsChangeRefused {
                 key: r.key.clone(),
                 link: SettingsLink {
-                    scope: Scope::Account,
+                    scope: Scope::Install,
                     printer: None,
                     agent: Some(grant.agent_id.clone()),
                     key: r.key.clone(),

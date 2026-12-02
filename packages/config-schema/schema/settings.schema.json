@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "anyOf": [
     {
-      "$ref": "#/definitions/ResolvedAccount"
+      "$ref": "#/definitions/ResolvedInstall"
     },
     {
       "$ref": "#/definitions/ResolvedLocation"
@@ -1297,80 +1297,6 @@
         }
       ]
     },
-    "ResolvedAccount": {
-      "description": "Resolved account settings.",
-      "properties": {
-        "default_approval_mode": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/ApprovalMode"
-            }
-          ],
-          "description": "Approval mode for new printers; only `always_ask` in v0."
-        },
-        "default_material": {
-          "description": "Default material for new jobs.",
-          "type": "string"
-        },
-        "default_quality": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Quality"
-            }
-          ],
-          "description": "Default quality for new jobs."
-        },
-        "notifications": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Notifications"
-            }
-          ],
-          "description": "Notification channels × events."
-        },
-        "retention": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Retention"
-            }
-          ],
-          "description": "Retention."
-        },
-        "security": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Security"
-            }
-          ],
-          "description": "Security."
-        },
-        "time_zone": {
-          "description": "IANA time zone; `null` until the phone sets it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "units": {
-          "allOf": [
-            {
-              "$ref": "#/definitions/Units"
-            }
-          ],
-          "description": "Length units."
-        }
-      },
-      "required": [
-        "units",
-        "default_material",
-        "default_quality",
-        "default_approval_mode",
-        "notifications",
-        "retention",
-        "security"
-      ],
-      "type": "object"
-    },
     "ResolvedBridge": {
       "description": "Resolved bridge settings (keys `bridge.*`): the `bridge` object of `config.sync`.",
       "properties": {
@@ -1468,6 +1394,80 @@
         "auto_update",
         "on_cloud_disconnect",
         "diagnostics"
+      ],
+      "type": "object"
+    },
+    "ResolvedInstall": {
+      "description": "Resolved install settings: the settings for the whole install (ADR-0028).",
+      "properties": {
+        "default_approval_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ApprovalMode"
+            }
+          ],
+          "description": "Approval mode for new printers; only `always_ask` in v0."
+        },
+        "default_material": {
+          "description": "Default material for new jobs.",
+          "type": "string"
+        },
+        "default_quality": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Quality"
+            }
+          ],
+          "description": "Default quality for new jobs."
+        },
+        "notifications": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Notifications"
+            }
+          ],
+          "description": "Notification channels × events."
+        },
+        "retention": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Retention"
+            }
+          ],
+          "description": "Retention."
+        },
+        "security": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Security"
+            }
+          ],
+          "description": "Security."
+        },
+        "time_zone": {
+          "description": "IANA time zone; `null` until the phone sets it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Units"
+            }
+          ],
+          "description": "Length units."
+        }
+      },
+      "required": [
+        "units",
+        "default_material",
+        "default_quality",
+        "default_approval_mode",
+        "notifications",
+        "retention",
+        "security"
       ],
       "type": "object"
     },
@@ -1953,45 +1953,45 @@
       "key": "units",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": null,
       "key": "time_zone",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "PLA",
       "key": "default_material",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "standard",
       "key": "default_quality",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": "always_ask",
       "key": "default_approval_mode",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": [
@@ -2003,63 +2003,63 @@
       "key": "notifications.push",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": [],
       "key": "notifications.email",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": 90,
       "key": "retention.photos_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": 90,
       "key": "retention.scans_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": 90,
       "key": "retention.gcode_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": null,
       "key": "retention.cad_days",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": true,
       "key": "security.prompt_2fa",
       "owner": "user",
       "scopes": [
-        "account"
+        "install"
       ],
-      "view": "account"
+      "view": "install"
     },
     {
       "default": null,
@@ -2722,7 +2722,7 @@
       "key": "command_expiry_s",
       "owner": "user",
       "scopes": [
-        "account",
+        "install",
         "printer"
       ],
       "view": "printer"

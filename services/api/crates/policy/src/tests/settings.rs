@@ -26,7 +26,7 @@ fn stack() -> LayerStack {
     )
     .unwrap();
     LayerStack::new(vec![
-        Layer::new(Scope::Account),
+        Layer::new(Scope::Install),
         Layer::new(Scope::Location),
         Layer::new(Scope::Bridge),
         printer,
@@ -254,7 +254,7 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
 #[test]
 fn settings_change_needs_an_authenticated_actor_of_the_account() {
     let writes = [Write::set("units", "in")];
-    let d = change(&Actor::Unauthenticated, &account(), Scope::Account, &writes);
+    let d = change(&Actor::Unauthenticated, &account(), Scope::Install, &writes);
     assert_eq!(
         (d.check, d.outcome.unwrap_err().code()),
         (Check::Actor, "unauthenticated")
@@ -263,10 +263,10 @@ fn settings_change_needs_an_authenticated_actor_of_the_account() {
         user: user_id(),
         account: other_account_id(),
     };
-    let d = change(&other, &account(), Scope::Account, &writes);
+    let d = change(&other, &account(), Scope::Install, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "other_account");
     assert!(
-        change(&user(), &account(), Scope::Account, &writes)
+        change(&user(), &account(), Scope::Install, &writes)
             .outcome
             .is_ok()
     );

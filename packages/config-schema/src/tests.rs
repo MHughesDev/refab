@@ -68,10 +68,10 @@ fn non_user_actors() -> Vec<Actor> {
     ]
 }
 
-/// A full stack: account, location, bridge, printer, job (all empty).
+/// A full stack: install, location, bridge, printer, job (all empty).
 fn stack() -> LayerStack {
     LayerStack::new(vec![
-        Layer::new(Scope::Account),
+        Layer::new(Scope::Install),
         Layer::new(Scope::Location),
         Layer::new(Scope::Bridge),
         Layer::for_printer(printer_id()),
@@ -161,7 +161,7 @@ fn printer_with_maxima() -> LayerStack {
 #[test]
 fn defaults_match_spec() {
     let spec: &[(&str, Value)] = &[
-        // Account
+        // Install
         ("units", json!("mm")),
         ("time_zone", json!(null)), // "from phone": set by the app at sign-up
         ("default_material", json!("PLA")),
@@ -329,7 +329,7 @@ fn defaults_match_spec() {
 
     // Resolving no layers gives exactly the defaults, and every view is valid.
     let empty = LayerStack::new(vec![]).unwrap().resolve();
-    assert_eq!(empty.account().unwrap(), ResolvedAccount::default());
+    assert_eq!(empty.install().unwrap(), ResolvedInstall::default());
     assert_eq!(empty.location().unwrap(), ResolvedLocation::default());
     assert_eq!(empty.bridge().unwrap(), ResolvedBridge::default());
     assert_eq!(empty.printer().unwrap(), ResolvedPrinter::default());
@@ -380,7 +380,7 @@ fn registry_covers_every_view_field_once() {
         }
     }
     for view in [
-        View::Account,
+        View::Install,
         View::Location,
         View::Bridge,
         View::Printer,
@@ -463,11 +463,11 @@ fn approval_mode_and_limits_are_user_owned() {
         ),
         "settings_change_refused",
     );
-    // A new printer never starts in auto_approve via the account default.
+    // A new printer never starts in auto_approve via the install default.
     assert_refused(
         apply(
             &stack(),
-            Scope::Account,
+            Scope::Install,
             &as_user(),
             &[Write::set(
                 "default_approval_mode",
@@ -1225,13 +1225,13 @@ fn job_layer_cannot_override_safety() {
 
 #[test]
 fn layer_stack_must_be_in_order() {
-    assert!(LayerStack::new(vec![Layer::new(Scope::Printer), Layer::new(Scope::Account)]).is_err());
-    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Account)]).is_err());
-    assert!(LayerStack::new(vec![Layer::new(Scope::Account), Layer::new(Scope::Job)]).is_ok());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Printer), Layer::new(Scope::Install)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Install), Layer::new(Scope::Install)]).is_err());
+    assert!(LayerStack::new(vec![Layer::new(Scope::Install), Layer::new(Scope::Job)]).is_ok());
     let mut map = Map::new();
     map.insert("no.such.field".into(), json!(1));
     assert_eq!(
-        Layer::from_map(Scope::Account, None, map)
+        Layer::from_map(Scope::Install, None, map)
             .unwrap_err()
             .reason,
         RefusalReason::UnknownField
@@ -1242,7 +1242,7 @@ fn layer_stack_must_be_in_order() {
 fn unset_fields_inherit() {
     let s = commit(
         &stack(),
-        Scope::Account,
+        Scope::Install,
         &as_user(),
         &[
             Write::set("default_material", "PETG"),
@@ -1278,7 +1278,7 @@ fn unset_fields_inherit() {
     );
     assert_eq!(s3.resolve().job().unwrap().material, "PETG");
 
-    // The printer overrides the account's command expiry.
+    // The printer overrides the install's command expiry.
     let s4 = commit(
         &s,
         Scope::Printer,
@@ -1416,8 +1416,8 @@ fn command_expiry_clamped_to_10_min() {
     ] {
         let mut map = Map::new();
         map.insert("command_expiry_s".into(), json!(stored));
-        let account = Layer::from_map(Scope::Account, None, map).unwrap();
-        let s = LayerStack::new(vec![account]).unwrap();
+        let install = Layer::from_map(Scope::Install, None, map).unwrap();
+        let s = LayerStack::new(vec![install]).unwrap();
         let p = printer(&s);
         assert_eq!(p.command_expiry_s, expected, "{stored}");
         assert!(p.command_lifetime() <= MAX_COMMAND_LIFETIME);
@@ -1430,7 +1430,7 @@ fn command_expiry_clamped_to_10_min() {
     assert_eq!(p.command_lifetime(), MAX_COMMAND_LIFETIME);
 
     // Writes over 600 s are refused; 600 s is accepted.
-    for scope in [Scope::Account, Scope::Printer] {
+    for scope in [Scope::Install, Scope::Printer] {
         assert_refused(
             apply(
                 &stack(),
@@ -1651,5 +1651,72 @@ fn schema_lists_owners_for_the_app() {
         schema["definitions"]["ResolvedPrinter"]["properties"]
             .get("allow_auto_approve")
             .is_none()
+    );
+}
+
+// ---------------------------------------------------------------- ADR-0028
+
+/// The account layer became the install layer (ADR-0028): the first layer
+/// of every stack holds the settings for the whole install, under the same
+/// unprefixed keys.
+#[test]
+fn install_layer_replaces_account_layer() {
+    assert_eq!(Scope::ALL[0], Scope::Install);
+    assert_eq!(serde_json::to_value(Scope::Install).unwrap(), "install");
+    assert_eq!(serde_json::to_value(View::Install).unwrap(), "install");
+    assert_eq!(View::Install.prefix(), "");
+
+    // The install layer sets the install fields, unprefixed, and
+    // `command_expiry_s`, which a printer may override.
+    let install = Layer::from_map(
+        Scope::Install,
+        None,
+        json!({"units": "in", "time_zone": "Europe/Berlin", "command_expiry_s": 120})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    let s = LayerStack::new(vec![install, Layer::for_printer(printer_id())]).unwrap();
+    let r = s.resolve();
+    let i = r.install().unwrap();
+    assert_eq!(i.units, Units::In);
+    assert_eq!(i.time_zone.as_deref(), Some("Europe/Berlin"));
+    assert_eq!(r.printer().unwrap().command_expiry_s, 120);
+    for f in FIELDS.iter().filter(|f| f.view == View::Install) {
+        assert_eq!(f.scopes, &[Scope::Install], "{}", f.key);
+    }
+
+    // A printer field is still refused in the install layer.
+    let r = Layer::from_map(
+        Scope::Install,
+        None,
+        json!({"approval_mode": "auto_approve"})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        r.reason,
+        RefusalReason::NotSettableHere {
+            scope: Scope::Install
+        }
+    );
+
+    // The order error and the exported schema say install.
+    assert!(
+        StackError
+            .to_string()
+            .starts_with("layers must be in the order install, ")
+    );
+    let schema = schema::settings_schema();
+    assert!(schema["definitions"]["ResolvedInstall"].is_object());
+    assert!(schema["definitions"].get("ResolvedAccount").is_none());
+    let rows = schema["x-refab-fields"].as_array().unwrap();
+    let units = rows.iter().find(|r| r["key"] == "units").unwrap();
+    assert_eq!(
+        (&units["view"], &units["scopes"]),
+        (&json!("install"), &json!(["install"]))
     );
 }

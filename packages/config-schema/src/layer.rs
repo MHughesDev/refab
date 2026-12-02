@@ -1,4 +1,4 @@
-//! Layers and the resolver (ADR-0010): account → location → bridge →
+//! Layers and the resolver (ADR-0010): install → location → bridge →
 //! printer → job. Each layer stores only the keys it overrides; for each
 //! field the latest layer that sets it wins, and an unset field inherits
 //! (its `inherits` field, else its default).
@@ -12,7 +12,7 @@ use crate::error::{Refusal, RefusalReason};
 use crate::fields::{FIELDS, FieldSpec, field, set_path, view_default};
 use crate::owner::{Owner, Scope, View};
 use crate::views::{
-    MAX_COMMAND_EXPIRY_S, ResolvedAccount, ResolvedBridge, ResolvedJob, ResolvedLocation,
+    MAX_COMMAND_EXPIRY_S, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
     ResolvedPrinter, SettingsView,
 };
 
@@ -99,7 +99,7 @@ pub(crate) fn check_key(key: &str, scope: Scope) -> Result<&'static FieldSpec, R
 }
 
 /// The layers that apply to one object, in resolver order, each scope at
-/// most once (e.g. account, location, bridge, printer, job for a job).
+/// most once (e.g. install, location, bridge, printer, job for a job).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerStack {
     layers: Vec<Layer>,
@@ -111,7 +111,7 @@ pub struct StackError;
 
 impl std::fmt::Display for StackError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("layers must be in the order account, location, bridge, printer, job, each at most once")
+        f.write_str("layers must be in the order install, location, bridge, printer, job, each at most once")
     }
 }
 
@@ -238,8 +238,8 @@ impl Resolved {
         }
     }
 
-    /// The account view.
-    pub fn account(&self) -> Result<ResolvedAccount, Vec<Refusal>> {
+    /// The install view.
+    pub fn install(&self) -> Result<ResolvedInstall, Vec<Refusal>> {
         self.view()
     }
 
@@ -273,7 +273,7 @@ impl Resolved {
                 Err(e) => e,
             }
         }
-        let mut out = of::<ResolvedAccount>(self, with_cap_rules);
+        let mut out = of::<ResolvedInstall>(self, with_cap_rules);
         out.extend(of::<ResolvedLocation>(self, with_cap_rules));
         out.extend(of::<ResolvedBridge>(self, with_cap_rules));
         out.extend(of::<ResolvedPrinter>(self, with_cap_rules));
@@ -319,7 +319,7 @@ pub(crate) fn type_check(spec: &FieldSpec, value: &Value) -> Result<(), Refusal>
     let mut json = view_default(spec.view).clone();
     set_path(&mut json, spec.path(), value.clone());
     match spec.view {
-        View::Account => check::<ResolvedAccount>(spec, json),
+        View::Install => check::<ResolvedInstall>(spec, json),
         View::Location => check::<ResolvedLocation>(spec, json),
         View::Bridge => check::<ResolvedBridge>(spec, json),
         View::Printer => check::<ResolvedPrinter>(spec, json),

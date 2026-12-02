@@ -171,7 +171,7 @@ fn url_has_credentials(url: &str) -> bool {
     authority.contains('@')
 }
 
-// ---------------------------------------------------------------- account
+// ---------------------------------------------------------------- install
 
 /// Notification channels × events.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -202,9 +202,9 @@ pub struct Security {
     pub prompt_2fa: bool,
 }
 
-/// Resolved account settings.
+/// Resolved install settings: the settings for the whole install (ADR-0028).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ResolvedAccount {
+pub struct ResolvedInstall {
     /// Length units.
     pub units: Units,
     /// IANA time zone; `null` until the phone sets it.
@@ -223,9 +223,9 @@ pub struct ResolvedAccount {
     pub security: Security,
 }
 
-impl Default for ResolvedAccount {
+impl Default for ResolvedInstall {
     fn default() -> Self {
-        ResolvedAccount {
+        ResolvedInstall {
             units: Units::Mm,
             time_zone: None,
             default_material: "PLA".into(),
@@ -251,8 +251,8 @@ impl Default for ResolvedAccount {
     }
 }
 
-impl SettingsView for ResolvedAccount {
-    const VIEW: View = View::Account;
+impl SettingsView for ResolvedInstall {
+    const VIEW: View = View::Install;
 
     fn violations(&self) -> Vec<Violation> {
         let mut c = Checker::new(Self::VIEW);
