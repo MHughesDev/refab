@@ -52,7 +52,12 @@ export class A2uiOutbound {
   constructor(send: OutboundSend) {
     this.send = send;
     this.listener = message => {
-      const m = message as RendererToAgentMessage;
+      let m = message as RendererToAgentMessage;
+      if (m && typeof m === 'object' && m.action && typeof m.action === 'object' && 'catalogId' in m.action) {
+        // ActionPayload.catalogId is renderer-local; the wire action omits it.
+        const { catalogId: _local, ...action } = m.action as Record<string, unknown>;
+        m = { ...m, action };
+      }
       if (this.processing > 0 && m && typeof m === 'object' && 'error' in m) {
         const e = m.error as { code?: unknown; message?: unknown };
         this.reportedWhileProcessing.push(errorKey(e.code, e.message));
