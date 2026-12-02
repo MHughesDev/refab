@@ -17,6 +17,7 @@
 
 pub mod activity;
 pub mod app_config;
+pub mod approvals;
 pub mod auth;
 pub mod clock;
 pub mod config;
@@ -30,6 +31,7 @@ pub mod hub;
 pub mod ids;
 pub mod install;
 pub mod jobs;
+pub mod kill_switch;
 pub mod listen;
 pub mod notifications;
 pub mod pairing;
@@ -100,6 +102,8 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
     let mut state = build_state(config).await?;
     let hub = hub::Hub::start(&state).await?;
     state.relay = hub.clone();
+    let jobs = jobs::Runtime::start(&state, hub.clone()).await?;
+    let _ = state.jobs.set(jobs);
     Ok((state, hub))
 }
 
