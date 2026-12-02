@@ -64,7 +64,7 @@ The application's own database role, with row-level security enforced (ADR-0009)
 1. Sign up at clerk.com and create an application named **Refab**. Choose the sign-in methods (email plus Google is a good start). This creates a **Development** instance.
 2. Open **Configure → API keys** and note the **Publishable key** (`pk_test_…`), the **Frontend API URL** (this is the token issuer) and the JWKS URL shown there. Copy the **Secret key** (`sk_test_…`) but do not send it.
 3. Put the secret into Fly secrets: `CLERK_SECRET_KEY=<secret key>`, and `OIDC_ISSUER_URL=<Frontend API URL>` (not secret, but the API reads it from the environment).
-4. Open **OAuth applications → Settings** and check that the **access token format is JWT** (the default for applications created since January 2026). The API verifies tokens through OIDC discovery and JWKS, which needs JWTs. Leave the dynamic client registration ("Publish DCR support") toggle off for now: the MCP package (M1-13) turns on what agent connectors need, and Clerk recommends Client ID Metadata Documents over DCR where clients support them.
+4. Open **OAuth applications → Settings** and check that the **access token format is JWT** (the default for applications created since January 2026). The API verifies tokens through OIDC discovery and JWKS, which needs JWTs. Leave the dynamic client registration ("Publish DCR support") toggle off for now: the MCP server package (M3) turns on what agent connectors need, and Clerk recommends Client ID Metadata Documents over DCR where clients support them.
 5. A **Production** instance needs the `refab.ai` domain and DNS records; it is created before launch, not now.
 6. **Send back:** the Publishable key, the Frontend API URL, and "token format is JWT".
 

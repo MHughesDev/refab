@@ -63,7 +63,7 @@
    "id": "M0-05",
    "title": "Managed services and dev environment",
    "milestone": "M0",
-   "status": "planned",
+   "status": "done",
    "file": "m0-05-managed-services-and-dev-environment.md",
    "depends": [
     "M0-01"

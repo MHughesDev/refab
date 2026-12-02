@@ -3922,8 +3922,8 @@
    "name": "Postgres",
    "group": "Storage",
    "where": "managed Postgres",
-   "state": "t",
-   "text": "The system of record: accounts, grants, fleet, settings versions, designs, jobs, the queue, approvals and the activity log.",
+   "state": "p",
+   "text": "The system of record: accounts, grants, fleet, settings versions, designs, jobs, the queue, approvals and the activity log. Today: a local Postgres 16 stand-in in docker-compose.yml; the Neon project waits on the owner.",
    "specs": [
     "architecture.md#5. Deployment (v1)"
    ],
@@ -3943,8 +3943,8 @@
    "name": "Object Storage",
    "group": "Storage",
    "where": "Cloudflare R2 or S3",
-   "state": "t",
-   "text": "Photos, meshes, CAD scripts, STEP, STL, G-code, renders and snapshots, by version and hash, through presigned URLs.",
+   "state": "p",
+   "text": "Photos, meshes, CAD scripts, STEP, STL, G-code, renders and snapshots, by version and hash, through presigned URLs. Today: the local filesystem in development; the R2 bucket waits on the owner.",
    "specs": [
     "architecture.md#5. Deployment (v1)",
     "specs/job-lifecycle.md#Rules"
@@ -3965,8 +3965,8 @@
    "name": "Cloud Secrets Manager",
    "group": "Secrets",
    "where": "the host's secrets manager",
-   "state": "t",
-   "text": "The cloud's own secrets: the approval-token signing key, API keys for KIRI and the model, database credentials.",
+   "state": "p",
+   "text": "The cloud's own secrets: the approval-token signing key, API keys for KIRI and the model, database credentials. Today: .env locally; Fly secrets wait on the owner.",
    "specs": [
     "architecture.md#5. Deployment (v1)"
    ],

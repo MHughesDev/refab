@@ -1,6 +1,6 @@
 # M0-05 · Managed services and dev environment
 
-**Milestone:** M0 · **Status:** planned · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
+**Milestone:** M0 · **Status:** done · **Depends on:** [M0-01](m0-01-monorepo-scaffolding.md)
 
 ## Goal
 Record the hosting, Postgres, object storage, identity and secrets choices, and give every developer and agent a local stack: Postgres in Docker, local-filesystem object storage, a dev identity issuer and env-based secrets, all behind the same interfaces production uses.
