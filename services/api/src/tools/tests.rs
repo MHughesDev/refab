@@ -654,7 +654,8 @@ fn every_schema_keyword_is_supported() {
 /// tools: schemas"): each tool's JSON block and the shared definitions.
 #[test]
 fn schemas_match_spec() {
-    let spec = include_str!("../../../../docs/specs/mcp-tools.md");
+    // Windows checkouts may turn the spec's line endings into CRLF.
+    let spec = include_str!("../../../../docs/specs/mcp-tools.md").replace("\r\n", "\n");
     let section = spec
         .split("\n## Slice tools: schemas\n")
         .nth(1)
