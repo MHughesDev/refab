@@ -49,6 +49,14 @@ Checks, in order: authenticated actor → agent grant scopes (and not suspended 
 
 Outcomes: `allow`, `needs_human` (with the reason, e.g. "bed temperature 80 °C is over the 70 °C auto-approve limit"), or `refuse` (with the reason). Every outcome is written to the activity log.
 
+**What each check covers (v0, `refab-policy`).** The engine is pure. The API passes in the actor, the action, the printer's resolved settings, its last reported state and local auto-approve opt-in, whether the kill switch is engaged, `now`, and the UTC offset of the account's time zone at `now`. The first check that does not pass decides the outcome; its reason names the setting or limit involved.
+1. **Authenticated actor:** a signed-in user of this account, or a grant of this account that is not revoked.
+2. **Scopes:** the grant's effective scopes hold the action's scope: `view` to observe, `design`, `prepare`, `print` to start, `control` to pause, cancel, resume, heat and move, `raw_gcode`. A suspended grant, and every grant while the kill switch is engaged, keeps only `view` (`suspended_by_kill_switch`). Human-only actions are refused to every agent (`human_only`); a settings or grant change gets `settings_change_refused` with a link. A user holds every scope on their own account.
+3. **Allow-list:** the printer belongs to the account and is in the grant's `printers` (`null` = every printer).
+4. **Enabled and schedule:** a start, resume, heat, move or raw G-code needs `identity.enabled`. Heat, move and raw G-code need the printer idle or paused, and a resume needs it paused. A start needs the local time inside `queue.schedule` (if set) and outside quiet hours that have `no_starts`; with such a window set and no time zone known, the start is refused. A start is not refused because the printer is busy: the queue waits, and the token is minted only once the printer is idle (below).
+5. **Fits the printer:** the action is in `safety.allowed_remote_actions` (raw G-code: `safety.raw_gcode_allowed`). A heater target is within its effective cap; an unknown cap refuses heating and starts, and a target of 0 (off) is always within it. A job's temperatures are within the caps, its nozzle diameter is the printer's, its extents fit the build volume, and its material is loaded. A job over a cap, too large or sliced for another nozzle is refused; a material that is not loaded, or a size, nozzle or loaded material that is not known, needs a person.
+6. **Approval mode:** a start, or a resume after a fault, is allowed with a person's approval of it (or when the actor is the user). Otherwise a start is `needs_human`, unless the printer is in `auto_approve` with its acknowledgment, the agent is on its list, the local opt-in is ticked, and the material, temperatures, duration and the local hour are inside the limits; then it is allowed with a `standing` approval naming those limits. If the time zone is unknown, allowed hours cannot hold. A resume after a fault is `needs_human` in every mode; a resume after a plain pause needs only `control`.
+
 **Approval tokens (ADR-0015, ADR-0023).** Approving a job lets it be queued. The **approval token** is minted when the job is about to start: the file is in the bridge cache with a matching hash and the printer is idle. Then:
 - under `always_ask`, after the user's tap, and, if the printer requires it, a fresh "bed is clear" confirmation;
 - under `auto_approve`, from the standing policy, with no tap.
@@ -94,7 +102,7 @@ Thermal runaway protection and endstops are the printer's job. The onboarding wa
 - Several agents may use one account at once. The queue runs one job per printer at a time, in order, and each job is checked against its own agent's grant and auto-approve membership.
 
 ## Required test cases
-Every rule above has its own unit test: the cloud checks in `refab-policy` (M1-09, M1-10) and the gate rules in `refab-gate` (M1-01). In addition, these scenario tests are required (scenario numbers refer to the architecture page's walks):
+Every rule above has its own unit test: the cloud checks in `refab-policy` (M1-09, M1-10) and the gate rules in `refab-gate` (M1-01). In addition, these scenario tests are required (scenario numbers refer to the architecture page's walks). Where a cloud scenario also needs the API (a job requeued, an approval request created, a running job cancelled), `refab-policy` holds the policy half as `<test name>_policy`, and the API package that owns the rest holds the test under its own name:
 
 | Scenario | Layer | Test |
 |---|---|---|

@@ -1,0 +1,634 @@
+//! One test per check, in the spec's order, and the first failing check is
+//! the one reported.
+
+use refab_config::{GrantScope, QuietHours, RemoteAction, TimeWindow};
+use refab_protocol::events::{Heater, PauseReason, PrinterState};
+
+use super::fixtures::*;
+use crate::{Action, Actor, Check, Grounds, HumanOnlyAction, Reason, UnknownFact};
+
+// ---------------------------------------------------------------- 1. actor
+
+#[test]
+fn check_1_actor_unauthenticated_refused() {
+    let w = World::always_ask();
+    let d = w.decide(&Actor::Unauthenticated, &Action::View);
+    assert_eq!(d.check, Check::Actor);
+    assert!(d.is_refuse());
+    assert_eq!(d.reason(), Some(&Reason::Unauthenticated));
+}
+
+#[test]
+fn check_1_actor_of_another_account_refused() {
+    let w = World::always_ask();
+    for actor in [
+        Actor::User {
+            user: user_id(),
+            account: other_account_id(),
+        },
+        Actor::Agent {
+            account: other_account_id(),
+            grant: claude_grant(),
+        },
+    ] {
+        let d = w.decide(&actor, &Action::View);
+        assert_eq!((d.check, code(&d)), (Check::Actor, "other_account"));
+    }
+}
+
+#[test]
+fn check_1_actor_revoked_grant_refused() {
+    let w = World::always_ask();
+    let mut g = claude_grant();
+    g.revoked = true;
+    let d = w.decide(&agent(g), &Action::View);
+    assert_eq!((d.check, code(&d)), (Check::Actor, "grant_revoked"));
+    assert!(d.is_refuse());
+}
+
+// ---------------------------------------------------------------- 2. scopes
+
+#[test]
+fn check_2_scopes_missing_scope_refused() {
+    let w = World::always_ask();
+    let mut g = claude_grant();
+    g.scopes = vec![GrantScope::View];
+    let d = w.decide(&agent(g), &start(pla_job()));
+    assert_eq!(d.check, Check::Scopes);
+    assert_eq!(
+        d.reason(),
+        Some(&Reason::MissingScope {
+            scope: GrantScope::Print
+        })
+    );
+    assert!(d.reason().unwrap().to_string().contains("print scope"));
+}
+
+#[test]
+fn check_2_scopes_each_action_needs_its_scope() {
+    let w = World::always_ask();
+    let cases = [
+        (Action::View, GrantScope::View),
+        (Action::Design, GrantScope::Design),
+        (Action::Prepare, GrantScope::Prepare),
+        (start(pla_job()), GrantScope::Print),
+        (Action::Pause, GrantScope::Control),
+        (Action::Cancel, GrantScope::Control),
+        (Action::Home, GrantScope::Control),
+        (Action::RawGcode, GrantScope::RawGcode),
+    ];
+    for (action, scope) in cases {
+        let mut g = claude_grant();
+        g.scopes = vec![GrantScope::View, GrantScope::RawGcode];
+        g.scopes.retain(|s| *s != scope);
+        let d = w.decide(&agent(g), &action);
+        assert_eq!(d.check, Check::Scopes, "{action:?}");
+        assert_eq!(
+            d.reason(),
+            Some(&Reason::MissingScope { scope }),
+            "{action:?}"
+        );
+    }
+}
+
+#[test]
+fn check_2_scopes_human_only_actions_refused_to_agents() {
+    let w = World::always_ask();
+    for a in [
+        HumanOnlyAction::Approve,
+        HumanOnlyAction::Deny,
+        HumanOnlyAction::ConfirmBedClear,
+        HumanOnlyAction::StopPrinter,
+        HumanOnlyAction::KillSwitch,
+        HumanOnlyAction::Secret,
+        HumanOnlyAction::Account,
+    ] {
+        let mut g = claude_grant();
+        g.scopes.push(GrantScope::RawGcode);
+        let d = w.decide(&agent(g), &Action::HumanOnly(a));
+        assert_eq!((d.check, code(&d)), (Check::Scopes, "human_only"), "{a:?}");
+        let d = w.decide(&user(), &Action::HumanOnly(a));
+        assert!(d.is_allow(), "{a:?}: {d:?}");
+    }
+}
+
+// ---------------------------------------------------------------- 3. allow-list
+
+#[test]
+fn check_3_allow_list_printer_not_in_grant_refused() {
+    let w = World::always_ask();
+    let mut g = claude_grant();
+    g.printers = Some(vec![other_printer_id()]);
+    let d = w.decide(&agent(g.clone()), &Action::View);
+    assert_eq!(
+        (d.check, code(&d)),
+        (Check::AllowList, "printer_not_allowed")
+    );
+
+    g.printers = Some(vec![printer_id()]);
+    assert!(w.decide(&agent(g.clone()), &Action::View).is_allow());
+    g.printers = None;
+    assert!(
+        w.decide(&agent(g), &Action::View).is_allow(),
+        "null = every printer"
+    );
+}
+
+#[test]
+fn check_3_allow_list_printer_of_another_account_refused() {
+    let mut w = World::always_ask();
+    w.printer_account = other_account_id();
+    for actor in [user(), agent(claude_grant())] {
+        let d = w.decide(&actor, &Action::View);
+        assert_eq!(
+            (d.check, code(&d)),
+            (Check::AllowList, "printer_not_in_account")
+        );
+    }
+}
+
+#[test]
+fn check_3_allow_list_printer_required() {
+    let w = World::always_ask();
+    let d = w.decide_no_printer(&agent(claude_grant()), &start(pla_job()));
+    assert_eq!((d.check, code(&d)), (Check::AllowList, "printer_required"));
+    assert!(
+        w.decide_no_printer(&agent(claude_grant()), &Action::Design)
+            .is_allow()
+    );
+}
+
+// ---------------------------------------------------------------- 4. schedule
+
+#[test]
+fn check_4_schedule_disabled_printer_refused() {
+    let mut w = World::always_ask();
+    w.settings.identity.enabled = false;
+    for action in [
+        start(pla_job()),
+        Action::Home,
+        Action::SetTemperature {
+            heater: Heater::Nozzle,
+            target_c: 200.0,
+        },
+    ] {
+        let d = w.decide(&user(), &action);
+        assert_eq!((d.check, code(&d)), (Check::Schedule, "printer_disabled"));
+    }
+    // Observing and stopping a disabled printer stay allowed.
+    assert!(w.decide(&user(), &Action::View).is_allow());
+    assert!(w.decide(&agent(claude_grant()), &Action::Cancel).is_allow());
+}
+
+#[test]
+fn check_4_schedule_outside_schedule_refused() {
+    let mut w = World::always_ask();
+    w.settings.queue.schedule = Some(TimeWindow {
+        start: hm(8, 0),
+        end: hm(20, 0),
+    });
+    let d = w.decide(&user(), &start(pla_job()));
+    assert_eq!((d.check, code(&d)), (Check::Schedule, "outside_schedule"));
+    let r = d.reason().unwrap();
+    assert!(r.clears_with_time());
+    assert_eq!(r.limit(), Some("queue.schedule"));
+    assert_eq!(
+        r.to_string(),
+        "it is 22:30, outside the printer's start schedule 08:00–20:00"
+    );
+    w.now = afternoon();
+    assert!(w.decide(&user(), &start(pla_job())).is_allow());
+}
+
+#[test]
+fn check_4_schedule_uses_the_account_time_zone() {
+    let mut w = World::always_ask();
+    w.settings.queue.schedule = Some(TimeWindow {
+        start: hm(8, 0),
+        end: hm(20, 0),
+    });
+    w.now = at("2026-12-02T21:00:00Z");
+    assert!(w.decide(&user(), &start(pla_job())).is_refuse());
+    // UTC−5: 16:00 local.
+    w.account.utc_offset_s = Some(-5 * 3600);
+    assert!(w.decide(&user(), &start(pla_job())).is_allow());
+    // No time zone: a set window cannot be checked.
+    w.account.utc_offset_s = None;
+    let d = w.decide(&user(), &start(pla_job()));
+    assert_eq!((d.check, code(&d)), (Check::Schedule, "time_zone_unknown"));
+}
+
+#[test]
+fn quiet_hours_block_start() {
+    let mut w = World::always_ask();
+    w.settings.quiet_hours = Some(QuietHours {
+        start: hm(22, 0),
+        end: hm(7, 0),
+        no_starts: true,
+        no_notifications: true,
+    });
+    for actor in [user(), agent(claude_grant())] {
+        let d = w.decide(&actor, &approved_start(pla_job()));
+        assert_eq!((d.check, code(&d)), (Check::Schedule, "quiet_hours"));
+        assert!(d.is_refuse());
+        assert_eq!(d.reason().unwrap().limit(), Some("quiet_hours"));
+        assert!(d.reason().unwrap().clears_with_time());
+    }
+    // Quiet hours stop starts only: pausing, heating and resuming are not starts.
+    assert!(w.decide(&agent(claude_grant()), &Action::Pause).is_allow());
+    // Quiet hours without `no_starts` do not block.
+    w.settings.quiet_hours.as_mut().unwrap().no_starts = false;
+    assert!(w.decide(&user(), &start(pla_job())).is_allow());
+    // Outside them, a start goes ahead.
+    w.settings.quiet_hours.as_mut().unwrap().no_starts = true;
+    w.now = afternoon();
+    assert!(w.decide(&user(), &start(pla_job())).is_allow());
+}
+
+#[test]
+fn check_4_heat_and_move_need_idle_or_paused() {
+    let mut w = World::always_ask();
+    let actions = [
+        Action::Home,
+        Action::Move,
+        Action::SetTemperature {
+            heater: Heater::Bed,
+            target_c: 60.0,
+        },
+    ];
+    for state in [
+        PrinterState::Printing,
+        PrinterState::Busy,
+        PrinterState::Offline,
+        PrinterState::Preparing,
+    ] {
+        w.state = state;
+        for a in &actions {
+            let d = w.decide(&agent(claude_grant()), a);
+            assert_eq!((d.check, code(&d)), (Check::Schedule, "printer_not_idle"));
+        }
+    }
+    for state in [
+        PrinterState::Idle,
+        PrinterState::Paused {
+            reason: PauseReason::Runout,
+        },
+    ] {
+        w.state = state;
+        for a in &actions {
+            assert!(w.decide(&agent(claude_grant()), a).is_allow(), "{a:?}");
+        }
+    }
+}
+
+#[test]
+fn check_4_resume_needs_paused() {
+    let mut w = World::always_ask();
+    w.state = PrinterState::Printing;
+    let d = w.decide(
+        &agent(claude_grant()),
+        &Action::Resume {
+            human_approval: None,
+        },
+    );
+    assert_eq!((d.check, code(&d)), (Check::Schedule, "not_paused"));
+}
+
+#[test]
+fn check_4_start_is_not_refused_for_a_busy_printer() {
+    // The queue waits for idle; the token is minted only then (M1-10).
+    let mut w = World::always_ask();
+    w.state = PrinterState::Printing;
+    assert!(w.decide(&user(), &start(pla_job())).is_allow());
+}
+
+// ---------------------------------------------------------------- 5. fit
+
+#[test]
+fn check_5_fit_action_not_allowed_refused() {
+    let mut w = World::always_ask();
+    w.settings.safety.allowed_remote_actions = vec![RemoteAction::Camera];
+    for (action, remote) in [
+        (start(pla_job()), RemoteAction::Start),
+        (Action::Home, RemoteAction::Move),
+        (
+            Action::SetTemperature {
+                heater: Heater::Nozzle,
+                target_c: 0.0,
+            },
+            RemoteAction::Heat,
+        ),
+    ] {
+        let d = w.decide(&user(), &action);
+        assert_eq!(d.check, Check::Fit);
+        assert_eq!(
+            d.reason(),
+            Some(&Reason::ActionNotAllowed { action: remote })
+        );
+    }
+    w.settings.safety.allowed_remote_actions.clear();
+    let d = w.decide(&user(), &Action::Camera);
+    assert_eq!((d.check, code(&d)), (Check::Fit, "action_not_allowed"));
+    // Stop-direction actions are always allowed.
+    assert!(w.decide(&agent(claude_grant()), &Action::Pause).is_allow());
+    assert!(w.decide(&agent(claude_grant()), &Action::Cancel).is_allow());
+}
+
+#[test]
+fn check_5_fit_heat_over_cap_refused() {
+    let mut w = World::always_ask();
+    w.settings.safety.max_bed_c = Some(100);
+    let heat = |c| Action::SetTemperature {
+        heater: Heater::Bed,
+        target_c: c,
+    };
+    let d = w.decide(&agent(claude_grant()), &heat(105.0));
+    assert_eq!(d.check, Check::Fit);
+    assert_eq!(
+        d.reason().unwrap().to_string(),
+        "bed temperature 105 °C is over the 100 °C cap"
+    );
+    assert_eq!(d.reason().unwrap().limit(), Some("safety.max_bed_c"));
+    assert!(w.decide(&agent(claude_grant()), &heat(100.0)).is_allow());
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        let d = w.decide(&agent(claude_grant()), &heat(bad));
+        assert_eq!(code(&d), "invalid_target");
+    }
+}
+
+#[test]
+fn check_5_fit_unknown_cap_refuses_heat_and_start() {
+    let mut w = World::always_ask();
+    w.settings.machine.max_nozzle_c = None;
+    let heat = Action::SetTemperature {
+        heater: Heater::Nozzle,
+        target_c: 200.0,
+    };
+    for action in [heat, approved_start(pla_job())] {
+        let d = w.decide(&user(), &action);
+        assert_eq!(d.check, Check::Fit);
+        assert_eq!(
+            d.reason(),
+            Some(&Reason::CapUnknown {
+                heater: Heater::Nozzle
+            })
+        );
+    }
+    // Turning a heater off is always within its cap.
+    let off = Action::SetTemperature {
+        heater: Heater::Nozzle,
+        target_c: 0.0,
+    };
+    assert!(w.decide(&user(), &off).is_allow());
+    // No chamber cap exists: chamber heating is refused.
+    let chamber = Action::SetTemperature {
+        heater: Heater::Chamber,
+        target_c: 40.0,
+    };
+    assert_eq!(code(&w.decide(&user(), &chamber)), "cap_unknown");
+}
+
+#[test]
+fn check_5_fit_job_over_cap_refused_even_when_approved() {
+    let mut w = World::always_ask();
+    w.settings.safety.max_nozzle_c = Some(230);
+    let d = w.decide(&user(), &approved_start(petg_job()));
+    assert_eq!((d.check, code(&d)), (Check::Fit, "over_cap"));
+    assert_eq!(
+        d.reason().unwrap().to_string(),
+        "nozzle temperature 240 °C is over the 230 °C cap"
+    );
+}
+
+#[test]
+fn check_5_fit_job_too_large_or_other_nozzle_refused() {
+    let w = World::always_ask();
+    let mut job = pla_job();
+    job.extents_mm.as_mut().unwrap().z = 300.0;
+    let d = w.decide(&user(), &start(job));
+    assert_eq!((d.check, code(&d)), (Check::Fit, "too_large"));
+    assert_eq!(
+        d.reason().unwrap().to_string(),
+        "the job is 300 mm in z, over the printer's 250 mm"
+    );
+
+    let mut job = pla_job();
+    job.nozzle_diameter_mm = Some(0.6);
+    let d = w.decide(&user(), &start(job));
+    assert_eq!((d.check, code(&d)), (Check::Fit, "nozzle_mismatch"));
+}
+
+#[test]
+fn check_5_fit_material_not_loaded_needs_human() {
+    let w = World::auto(&[claude()]);
+    let mut job = petg_job();
+    job.bed_c = 70;
+    let d = w.decide(&agent(claude_grant()), &start(job.clone()));
+    assert_eq!(d.check, Check::Fit);
+    assert!(d.is_needs_human());
+    assert_eq!(
+        d.reason().unwrap().to_string(),
+        "PETG is not loaded (loaded: PLA)"
+    );
+    // A person who saw that can still approve it.
+    assert!(matches!(
+        w.decide(&agent(claude_grant()), &approved_start(job))
+            .grounds(),
+        Some(Grounds::Person { .. })
+    ));
+}
+
+/// Changes the world or the job for one case.
+type Tweak = fn(&mut World, &mut crate::JobFacts);
+
+#[test]
+fn check_5_fit_unknown_facts_need_human() {
+    let w0 = World::auto(&[claude()]);
+    let cases: [(Tweak, UnknownFact); 5] = [
+        (
+            |w, _| w.settings.machine.build_volume_mm = None,
+            UnknownFact::PrinterBuildVolume,
+        ),
+        (
+            |w, _| w.settings.machine.nozzle_diameter_mm = None,
+            UnknownFact::PrinterNozzle,
+        ),
+        (
+            |w, _| w.settings.materials_loaded.clear(),
+            UnknownFact::LoadedMaterial,
+        ),
+        (|_, j| j.extents_mm = None, UnknownFact::JobSize),
+        (|_, j| j.nozzle_diameter_mm = None, UnknownFact::JobNozzle),
+    ];
+    assert!(
+        w0.decide(&agent(claude_grant()), &start(pla_job()))
+            .is_allow()
+    );
+    for (change, fact) in cases {
+        let (mut w, mut job) = (w0.clone(), pla_job());
+        change(&mut w, &mut job);
+        let d = w.decide(&agent(claude_grant()), &start(job));
+        assert_eq!(d.check, Check::Fit, "{fact:?}");
+        assert!(d.is_needs_human(), "{fact:?}");
+        assert_eq!(d.reason(), Some(&Reason::Unknown { fact }));
+    }
+}
+
+#[test]
+fn check_5_fit_detected_build_volume_counts() {
+    let mut w = World::always_ask();
+    w.settings.capabilities.build_volume_mm = Some(refab_config::BuildVolume {
+        x: 220.0,
+        y: 220.0,
+        z: 40.0,
+    });
+    let d = w.decide(&user(), &start(pla_job()));
+    assert_eq!(code(&d), "too_large", "the smaller of profile and detected");
+}
+
+#[test]
+fn check_5_fit_raw_gcode_off_refused() {
+    let w = World::always_ask();
+    let mut g = claude_grant();
+    g.scopes.push(GrantScope::RawGcode);
+    let d = w.decide(&agent(g), &Action::RawGcode);
+    assert_eq!((d.check, code(&d)), (Check::Fit, "raw_gcode_off"));
+}
+
+// ---------------------------------------------------------------- 6. approval mode
+
+#[test]
+fn check_6_approval_mode_always_ask_needs_human() {
+    let w = World::always_ask();
+    let d = w.decide(&agent(claude_grant()), &start(pla_job()));
+    assert_eq!(d.check, Check::ApprovalMode);
+    assert_eq!(d.reason(), Some(&Reason::AlwaysAsk));
+    assert_eq!(d.reason().unwrap().limit(), Some("approval_mode"));
+}
+
+#[test]
+fn check_6_approval_mode_person_approval_allows() {
+    let w = World::always_ask();
+    let d = w.decide(&agent(claude_grant()), &approved_start(pla_job()));
+    assert_eq!(d.check, Check::ApprovalMode);
+    assert_eq!(
+        d.grounds(),
+        Some(&Grounds::Person {
+            by_user: user_id(),
+            at: night(),
+            confirm_bed_clear: true,
+        })
+    );
+    // A user's own start is a person's approval.
+    let d = w.decide(&user(), &start(pla_job()));
+    assert!(matches!(d.grounds(), Some(Grounds::Person { by_user, .. }) if *by_user == user_id()));
+}
+
+#[test]
+fn check_6_approval_mode_local_opt_in_required() {
+    let mut w = World::auto(&[claude()]);
+    w.local.allow_auto_approve = false;
+    let d = w.decide(&agent(claude_grant()), &start(pla_job()));
+    assert_eq!(d.check, Check::ApprovalMode);
+    assert_eq!(d.reason(), Some(&Reason::AutoApproveNotAllowedLocally));
+}
+
+#[test]
+fn check_6_approval_mode_ack_required() {
+    let mut w = World::auto(&[claude()]);
+    w.settings.auto_approve.bed_clear_ack = None;
+    let d = w.decide(&agent(claude_grant()), &start(pla_job()));
+    assert_eq!(d.reason(), Some(&Reason::AutoApproveAckMissing));
+    assert!(d.is_needs_human());
+}
+
+// ---------------------------------------------------------------- order
+
+/// A request that fails every check; fixing them one at a time moves the
+/// reported check forward in the spec's order.
+#[test]
+fn first_failing_check_is_reported() {
+    let mut w = World::always_ask();
+    // 3: not in the allow-list; 4: disabled; 5: over the cap; 6: always_ask.
+    w.settings.identity.enabled = false;
+    w.settings.safety.max_bed_c = Some(50);
+    let mut g = claude_grant();
+    g.printers = Some(vec![other_printer_id()]);
+    // 2: no print scope.
+    g.scopes = vec![GrantScope::View];
+    // 1: revoked.
+    g.revoked = true;
+
+    let mut seen = Vec::new();
+    let mut d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!((d.check, code(&d)), (Check::Actor, "grant_revoked"));
+
+    g.revoked = false;
+    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!((d.check, code(&d)), (Check::Scopes, "missing_scope"));
+
+    g.scopes = DEFAULT_SCOPES.to_vec();
+    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!(
+        (d.check, code(&d)),
+        (Check::AllowList, "printer_not_allowed")
+    );
+
+    g.printers = None;
+    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!((d.check, code(&d)), (Check::Schedule, "printer_disabled"));
+
+    w.settings.identity.enabled = true;
+    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!((d.check, code(&d)), (Check::Fit, "over_cap"));
+
+    w.settings.safety.max_bed_c = None;
+    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    seen.push(d.check);
+    assert_eq!(
+        (d.check, code(&d)),
+        (Check::ApprovalMode, "approval_required")
+    );
+
+    assert_eq!(
+        seen,
+        Check::ALL.to_vec(),
+        "every check, in the spec's order"
+    );
+    assert!(d.is_needs_human());
+}
+
+#[test]
+fn record_names_actor_action_printer_and_limit() {
+    let w = World::auto(&[claude()]);
+    let actor = agent(claude_grant());
+    let action = start(petg_job());
+    let mut w2 = w.clone();
+    load(&mut w2.settings, "PETG");
+    let req = crate::Request {
+        actor: &actor,
+        account: &w2.account,
+        printer: Some(w2.printer()),
+        action: &action,
+        now: w2.now,
+    };
+    let d = crate::decide(&req);
+    let rec = d.record(&req);
+    assert_eq!(rec.actor, crate::ActorRef::Agent(claude()));
+    assert_eq!(rec.action, "start");
+    assert_eq!(rec.printer, Some(printer_id()));
+    assert_eq!(rec.job, Some(job_id()));
+    assert_eq!(rec.outcome, "needs_human");
+    assert_eq!(rec.check, "approval_mode");
+    assert_eq!(rec.code, Some("auto_approve_limit"));
+    assert_eq!(rec.limit.as_deref(), Some("auto_approve.max_bed_c"));
+    assert_eq!(
+        rec.reason.as_deref(),
+        Some("bed temperature 80 °C is over the 70 °C auto-approve limit")
+    );
+}
