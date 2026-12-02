@@ -31,17 +31,34 @@ Existing tools already let agents control printers remotely. This product goes f
 - Research: [printer integrations](docs/research/printer-integrations.md), [landscape](docs/research/landscape.md)
 
 ## Planned repository layout
+Crate names and the dependencies allowed between them are in [ADR-0018](docs/decisions/0018-crate-layout-and-module-boundaries.md); tooling is in [ADR-0017](docs/decisions/0017-monorepo-tooling.md). Every crate and package below except `apps/bridge/src-tauri/` exists as a skeleton with one smoke test; `just check` builds, lints and tests all of them.
 ```
 apps/
-  mobile/          Android app (React Native / Expo)
-  bridge/          Windows bridge (Rust core + Tauri tray UI)
+  mobile/                  @refab/mobile: Android app (React Native / Expo)
+  bridge/                  Windows bridge (Rust core + Tauri tray UI)
+    crates/
+      gate/                refab-gate: layer-2 local safety gate and G-code scanner (pure)
+      driver/              refab-driver: PrinterDriver and Transport traits, conformance kit
+      drivers/
+        marlin_usb/        refab-driver-marlin-usb: Marlin over USB serial, with its simulator
+      link/                refab-link: outbound cloud link (identity, socket, backoff, clock)
+      core/                refab-bridge-core: printer manager, job runner, settings, secret store
+    ui/                    @refab/bridge-ui: tray UI front end (React)
+    src-tauri/             refab-bridge: Tauri tray app hosting the core (added in M1-06)
 services/
-  api/             Main backend: REST/WebSocket API, MCP server, Device Hub (Rust)
-  workers/         Python workers: photogrammetry, mesh cleanup, CAD agent, slicing, renders
+  api/                     refab-api: cloud binary: REST/WebSocket API, MCP server, Device Hub
+    crates/
+      policy/              refab-policy: layer-1 cloud policy checks (pure)
+  workers/                 refab-workers: Python workers: photogrammetry, mesh cleanup, CAD, slicing
 packages/
-  protocol/        Shared message types (Rust source → JSON Schema → TypeScript)
-  config-schema/   Settings schema and resolver rules
-docs/              This documentation
+  protocol/                refab-protocol: shared message types (Rust → JSON Schema → TypeScript)
+    ts/                    @refab/protocol: generated TypeScript types
+  config-schema/           refab-config: settings schema and resolver
+docs/                      This documentation
+Cargo.toml                 Cargo workspace (Rust toolchain pinned in rust-toolchain.toml)
+package.json               pnpm workspace root (pnpm-workspace.yaml, Node pinned in .nvmrc)
+pyproject.toml             uv workspace root (Python pinned in .python-version)
+justfile                   Tasks: `just check`, `just fmt`, `just lint`, `just test`, `just schema`
 ```
 
 ## Status
