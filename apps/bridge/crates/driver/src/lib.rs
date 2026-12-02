@@ -9,6 +9,7 @@ pub mod clock;
 pub mod conformance;
 pub mod driver;
 pub mod error;
+pub mod null;
 pub mod transport;
 pub mod types;
 
