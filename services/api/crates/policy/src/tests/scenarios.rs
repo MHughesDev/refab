@@ -1,4 +1,4 @@
-//! The cloud-layer scenario tests of the safety policy ("Required test
+//! The server-layer scenario tests of the safety policy ("Required test
 //! cases"). A `_policy` suffix marks the policy half of a scenario whose
 //! other half (requeue, approval request) is the API's. S10 is in
 //! `settings.rs`, S11 in `kill_switch.rs`.
@@ -73,7 +73,7 @@ fn auto_approve_outside_allowed_hours_needs_human() {
     );
     // Without a known time zone, allowed hours cannot hold either.
     w.now = night();
-    w.account.utc_offset_s = None;
+    w.install.utc_offset_s = None;
     let d = w.decide(&agent(claude_grant()), &start(pla_job_loaded_petg()));
     assert!(d.is_needs_human());
     assert_eq!(code(&d), "time_zone_unknown");
@@ -344,7 +344,7 @@ fn assistant_grant_same_rules_as_mcp_agent() {
         World::auto(&[]),
     ];
     let mut killed = World::auto(&[claude(), assistant()]);
-    killed.account.kill_switch = true;
+    killed.install.kill_switch = true;
     worlds.push(killed);
     let mut faulted = World::auto(&[claude(), assistant()]);
     faulted.state = PrinterState::Paused {

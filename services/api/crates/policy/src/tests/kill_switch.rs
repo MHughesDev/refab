@@ -97,7 +97,6 @@ fn kill(
 ) -> Result<crate::KillSwitchPlan, Reason> {
     plan_kill_switch(&KillSwitchRequest {
         actor,
-        account: &account(),
         now: night(),
         printers,
         running_jobs: running,
@@ -193,7 +192,7 @@ fn kill_switch_suspends_agent_write_scopes_keeps_view() {
 
     // Once engaged, every agent keeps only `view`.
     let mut w = World::auto(&[claude(), assistant()]);
-    w.account.kill_switch = true;
+    w.install.kill_switch = true;
     for g in grants {
         let a = agent(g);
         assert!(w.decide(&a, &Action::View).is_allow());
@@ -220,7 +219,7 @@ fn kill_switch_suspends_agent_write_scopes_keeps_view() {
 #[test]
 fn after_kill_switch_agent_start_refused() {
     let mut w = s3();
-    w.account.kill_switch = true;
+    w.install.kill_switch = true;
     for g in [claude_grant(), assistant_grant()] {
         for action in [
             start(petg_inside_limits()),
@@ -253,4 +252,25 @@ fn kill_switch_is_human_only() {
         kill(&Actor::Unauthenticated, &[], &[], &[], &[]).unwrap_err(),
         Reason::Unauthenticated
     );
+    assert_eq!(
+        kill(&removed_phone(), &[], &[], &[], &[])
+            .unwrap_err()
+            .code(),
+        "phone_removed"
+    );
+}
+
+/// A person presses it in the app or in the tray: a paired phone has all
+/// four effects too.
+#[test]
+fn kill_switch_from_the_tray_or_a_phone() {
+    let grants = [claude_grant(), assistant_grant()];
+    for p in people() {
+        let plan = kill(&p, &[auto_stack(printer(1))], &[job(1)], &[job(2)], &grants).unwrap();
+        assert_eq!(plan.cancel, [job(1)]);
+        assert_eq!(plan.hold, [job(2)]);
+        assert_eq!(plan.printers.len(), 1);
+        assert!(plan.grants.iter().all(|g| g.suspended));
+        assert_eq!(plan.grants.len(), 2);
+    }
 }

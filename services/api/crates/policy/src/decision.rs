@@ -1,24 +1,26 @@
 //! The outcome of a decision and its record for the activity log
-//! (safety policy, "Cloud policy (layer 1)": every outcome is logged).
+//! (safety policy, "Server policy (layer 1)": every outcome is logged).
 
 use std::fmt;
 
 use refab_config::BedClearAck;
-use refab_protocol::{AccountId, AgentId, AutoApproveLimits, JobId, PrinterId, Timestamp, UserId};
+use refab_protocol::{AgentId, AutoApproveLimits, JobId, PrinterId, Timestamp, UserId};
 
 use crate::action::Action;
-use crate::facts::{Actor, Request};
+use crate::facts::{Actor, Request, Via};
 use crate::reason::Reason;
 
 /// The checks, in the order the spec runs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Check {
-    /// 1. A signed-in user or a live agent grant of this account.
+    /// 1. A person (the tray, or a paired phone not removed) or an agent
+    ///    grant not revoked.
     Actor,
     /// 2. The grant's scopes, not suspended by the kill switch; human-only
-    ///    actions and settings for people only.
+    ///    actions and settings for people only, tray-only ones for the tray.
     Scopes,
-    /// 3. The printer is on the account and in the grant's allow-list.
+    /// 3. The printer exists on this install and is in the grant's
+    ///    allow-list.
     AllowList,
     /// 4. The printer is enabled, in a state for the action, and the
     ///    schedule and quiet hours allow a start now.
@@ -61,12 +63,12 @@ pub enum Grounds {
     /// A person approved it (a start, or a resume after a fault): the API
     /// mints a `human` token.
     Person {
-        /// The user.
+        /// The person (the tray's ID or the phone's).
         by_user: UserId,
         /// When they approved.
         at: Timestamp,
-        /// A start on a printer that requires bed-clear: the user confirms
-        /// it in the app before the token is minted (ADR-0015).
+        /// A start on a printer that requires bed-clear: a person confirms
+        /// it in the app or the tray before the token is minted (ADR-0015).
         confirm_bed_clear: bool,
     },
     /// The printer's auto-approve policy (ADR-0023): the API mints a
@@ -166,10 +168,9 @@ impl Decision {
     pub fn record(&self, req: &Request<'_>) -> DecisionRecord {
         DecisionRecord {
             at: req.now,
-            account: req.account.account_id.clone(),
             actor: ActorRef::of(req.actor),
             action: req.action.name(),
-            printer: req.printer.map(|p| p.printer_id.clone()),
+            printer: req.printer.id().cloned(),
             job: match req.action {
                 Action::Start(s) => Some(s.job.job_id.clone()),
                 _ => None,
@@ -186,10 +187,15 @@ impl Decision {
 /// Who acted, for the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActorRef {
-    /// Not signed in.
+    /// No valid credential.
     Unauthenticated,
-    /// A person.
-    User(UserId),
+    /// A person, in the tray or on a paired phone.
+    Person {
+        /// The person's ID.
+        user: UserId,
+        /// The tray or a phone.
+        via: Via,
+    },
     /// An agent grant.
     Agent(AgentId),
 }
@@ -199,8 +205,11 @@ impl ActorRef {
     pub fn of(actor: &Actor) -> Self {
         match actor {
             Actor::Unauthenticated => ActorRef::Unauthenticated,
-            Actor::User { user, .. } => ActorRef::User(user.clone()),
-            Actor::Agent { grant, .. } => ActorRef::Agent(grant.agent_id.clone()),
+            Actor::Person { user, via } => ActorRef::Person {
+                user: user.clone(),
+                via: *via,
+            },
+            Actor::Agent(grant) => ActorRef::Agent(grant.agent_id.clone()),
         }
     }
 }
@@ -209,7 +218,14 @@ impl fmt::Display for ActorRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ActorRef::Unauthenticated => write!(f, "unauthenticated"),
-            ActorRef::User(u) => write!(f, "{u}"),
+            ActorRef::Person {
+                user,
+                via: Via::Tray,
+            } => write!(f, "{user} (tray)"),
+            ActorRef::Person {
+                user,
+                via: Via::Phone { .. },
+            } => write!(f, "{user} (phone)"),
             ActorRef::Agent(a) => write!(f, "{a}"),
         }
     }
@@ -222,8 +238,6 @@ impl fmt::Display for ActorRef {
 pub struct DecisionRecord {
     /// When.
     pub at: Timestamp,
-    /// The account.
-    pub account: AccountId,
     /// Who.
     pub actor: ActorRef,
     /// What, e.g. `start`.

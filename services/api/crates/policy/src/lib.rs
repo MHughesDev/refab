@@ -1,15 +1,19 @@
-//! Layer-1 cloud policy checks for Refab (ADR-0005, ADR-0018).
+//! Layer-1 server policy checks for Refab (ADR-0005, ADR-0018, ADR-0028).
 //!
 //! Pure: this crate does no I/O and reads no clock. Every check is a function
 //! of its inputs, and the caller passes the current time in as `now`.
 //!
-//! [`decide`] runs the checks of `docs/specs/safety-policy.md`, "Cloud policy
+//! [`decide`] runs the checks of `docs/specs/safety-policy.md`, "Server policy
 //! (layer 1)", in order, for every tool call and every human action, and
 //! returns `allow`, `needs_human` or `refuse` with a reason naming the limit:
-//! 1. authenticated actor: a user of the account or a live agent grant;
+//! 1. authenticated actor: a person (the tray, or a paired phone that has
+//!    not been removed) or an agent grant that is not revoked; there are no
+//!    accounts (ADR-0028);
 //! 2. scopes: the grant's effective scopes (the kill switch leaves `view`);
-//!    human-only actions are refused to every agent;
-//! 3. allow-list: the printer is on the account and in the grant's list;
+//!    human-only actions are refused to every agent, and tray-only ones to
+//!    a paired phone; a person holds every scope;
+//! 3. allow-list: the printer exists on this install and is in the grant's
+//!    list;
 //! 4. schedule: the printer is enabled and in a state for the action, and
 //!    the schedule and quiet hours allow a start now;
 //! 5. fit: the action is allowed on the printer, within its caps, and a job
@@ -37,7 +41,7 @@ mod tests;
 pub use action::{Action, ActionClass, HumanApproval, HumanOnlyAction, JobFacts, StartRequest};
 pub use decision::{ActorRef, Check, Decision, DecisionRecord, Grounds, Outcome};
 pub use engine::{decide, effective_scopes};
-pub use facts::{AccountFacts, Actor, PrinterFacts, Request};
+pub use facts::{Actor, InstallFacts, PrinterFacts, PrinterRef, Request, Via};
 pub use kill_switch::{KillSwitchPlan, KillSwitchRequest, plan_kill_switch};
 pub use reason::{Reason, UnknownFact};
 pub use settings::{

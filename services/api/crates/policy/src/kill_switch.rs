@@ -1,6 +1,6 @@
 //! The kill switch (safety policy, "Agent-specific protections"; ADR-0023):
 //! what engaging it changes, worked out purely. The API stores the changes,
-//! cancels and holds the jobs, sends `config.sync`, and records the account
+//! cancels and holds the jobs, sends `config.sync`, and records the install
 //! as engaged, after which [`crate::decide`] keeps every agent to `view`.
 
 use refab_config::{
@@ -12,25 +12,23 @@ use serde_json::Value;
 
 use crate::action::HumanOnlyAction;
 use crate::engine::check_actor;
-use crate::facts::{AccountFacts, Actor};
+use crate::facts::Actor;
 use crate::reason::Reason;
 
 /// What the kill switch applies to.
 #[derive(Clone, Copy, Debug)]
 pub struct KillSwitchRequest<'a> {
-    /// Who pressed it: only a person may.
+    /// Who pressed it: only a person may, in the app or the tray.
     pub actor: &'a Actor,
-    /// The account.
-    pub account: &'a AccountFacts,
     /// Now.
     pub now: Timestamp,
-    /// Every printer's settings stack on the account.
+    /// Every printer's settings stack on the install.
     pub printers: &'a [LayerStack],
     /// Every running job (delivered to or on a printer).
     pub running_jobs: &'a [JobId],
     /// Every job waiting in the queue.
     pub queued_jobs: &'a [JobId],
-    /// Every agent grant on the account, the Refab Assistant's included.
+    /// Every agent grant on the install, the Refab Assistant's included.
     pub grants: &'a [AgentGrant],
 }
 
@@ -39,7 +37,7 @@ pub struct KillSwitchRequest<'a> {
 pub struct KillSwitchPlan {
     /// Cancel every running job.
     pub cancel: Vec<JobId>,
-    /// Hold every queued job until the user releases the queue.
+    /// Hold every queued job until a person releases the queue.
     pub hold: Vec<JobId>,
     /// Auto-approve off on every printer that had it, with the standing
     /// acknowledgment cleared: the printer layers to store.
@@ -49,10 +47,11 @@ pub struct KillSwitchPlan {
     pub grants: Vec<AgentGrant>,
 }
 
-/// Work out the kill switch. Refused to anyone but a person on this account.
+/// Work out the kill switch. Refused to anyone but a person: the tray, or a
+/// paired phone that has not been removed.
 pub fn plan_kill_switch(req: &KillSwitchRequest<'_>) -> Result<KillSwitchPlan, Reason> {
-    check_actor(req.actor, req.account)?;
-    let Actor::User { user, .. } = req.actor else {
+    check_actor(req.actor)?;
+    let Actor::Person { user, .. } = req.actor else {
         return Err(Reason::HumanOnly {
             action: HumanOnlyAction::KillSwitch,
         });

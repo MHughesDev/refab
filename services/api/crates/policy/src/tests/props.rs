@@ -135,8 +135,8 @@ prop_compose! {
             3 => PrinterState::Paused { reason: PauseReason::Command },
             _ => PrinterState::Paused { reason: PauseReason::Runout },
         };
-        w.account.kill_switch = kill_switch;
-        w.account.utc_offset_s = offset.map(|h| h * 3600);
+        w.install.kill_switch = kill_switch;
+        w.install.utc_offset_s = offset.map(|h| h * 3600);
         w.now = Timestamp::from_unix_seconds(1_796_169_600 + secs).unwrap();
         w
     }
@@ -184,7 +184,7 @@ proptest! {
             prop_assert_eq!(s.approval_mode, ApprovalMode::AutoApprove);
             prop_assert_eq!(Some(ack), s.auto_approve.bed_clear_ack.as_ref());
             prop_assert!(w.local.allow_auto_approve);
-            prop_assert!(!w.account.kill_switch);
+            prop_assert!(!w.install.kill_switch);
             prop_assert!(!g.suspended && !g.revoked && g.scopes.contains(&GrantScope::Print));
             prop_assert!(s.auto_approve.allowed_agents.contains(&g.agent_id));
             prop_assert_eq!(&limits.agent_id, &g.agent_id);
@@ -202,7 +202,7 @@ proptest! {
     fn proptest_kill_switch_leaves_agents_only_observe(
         mut w in world(), g in grant(), job in job(), which in 0usize..9,
     ) {
-        w.account.kill_switch = true;
+        w.install.kill_switch = true;
         let actions = [
             Action::View, Action::Camera, Action::Design, Action::Prepare,
             agent_start(job.clone()), approved_start(job), Action::Pause, Action::Home,

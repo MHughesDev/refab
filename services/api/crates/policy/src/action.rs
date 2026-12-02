@@ -23,14 +23,15 @@ pub enum ActionClass {
     /// Raw G-code: off unless the user enabled it for the printer.
     RawGcode,
     /// Approve, deny, bed-clear, Stop Printer, the kill switch, secrets,
-    /// the account: never through any agent.
+    /// and the tray-only actions: never through any agent.
     HumanOnly,
 }
 
 /// An action only a person may take, in human-only UI (safety policy,
-/// "Human-only actions"; ADR-0021, ADR-0022). Settings and grant changes
-/// have their own entry points ([`crate::decide_settings_change`],
-/// [`crate::decide_grant_change`]).
+/// "Human-only actions"; ADR-0021, ADR-0022). The tray-only ones
+/// ([`HumanOnlyAction::is_tray_only`]) are for a person at the PC, never a
+/// paired phone. Settings and grant changes have their own entry points
+/// ([`crate::decide_settings_change`], [`crate::decide_grant_change`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HumanOnlyAction {
     /// Approve a job.
@@ -45,8 +46,14 @@ pub enum HumanOnlyAction {
     KillSwitch,
     /// Enter or read a printer access code, pairing code or other secret.
     Secret,
-    /// Account and subscription.
-    Account,
+    /// Tick or untick "Allow auto-approve" for a printer (tray only).
+    AllowAutoApprove,
+    /// Pair a phone: show the QR code (tray only).
+    PairPhone,
+    /// Remove a paired phone (tray only).
+    RemovePhone,
+    /// Create, edit or revoke an agent grant (tray only).
+    ManageGrants,
 }
 
 impl HumanOnlyAction {
@@ -58,8 +65,24 @@ impl HumanOnlyAction {
             HumanOnlyAction::StopPrinter => "Stop Printer",
             HumanOnlyAction::KillSwitch => "the kill switch",
             HumanOnlyAction::Secret => "entering or reading a secret",
-            HumanOnlyAction::Account => "changing the account or subscription",
+            HumanOnlyAction::AllowAutoApprove => "ticking \"Allow auto-approve\"",
+            HumanOnlyAction::PairPhone => "pairing a phone",
+            HumanOnlyAction::RemovePhone => "removing a paired phone",
+            HumanOnlyAction::ManageGrants => "creating, editing or revoking an agent grant",
         }
+    }
+
+    /// Done only in the tray on the PC, never from a paired phone (safety
+    /// policy, "Human-only actions": the "Allow auto-approve" tick, pairing
+    /// and removing phones, and agent grants).
+    pub fn is_tray_only(self) -> bool {
+        matches!(
+            self,
+            HumanOnlyAction::AllowAutoApprove
+                | HumanOnlyAction::PairPhone
+                | HumanOnlyAction::RemovePhone
+                | HumanOnlyAction::ManageGrants
+        )
     }
 }
 
@@ -68,7 +91,7 @@ impl HumanOnlyAction {
 /// the token the API then mints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HumanApproval {
-    /// The user who tapped.
+    /// The person who tapped (the tray's ID or the phone's).
     pub by_user: UserId,
     /// When.
     pub at: Timestamp,
@@ -236,7 +259,10 @@ impl Action {
                 HumanOnlyAction::StopPrinter => "stop_printer",
                 HumanOnlyAction::KillSwitch => "kill_switch",
                 HumanOnlyAction::Secret => "secret",
-                HumanOnlyAction::Account => "account",
+                HumanOnlyAction::AllowAutoApprove => "allow_auto_approve",
+                HumanOnlyAction::PairPhone => "pair_phone",
+                HumanOnlyAction::RemovePhone => "remove_phone",
+                HumanOnlyAction::ManageGrants => "manage_grants",
             },
         }
     }

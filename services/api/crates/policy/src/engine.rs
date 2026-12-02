@@ -1,4 +1,4 @@
-//! The layer-1 checks, in the spec's order (safety policy, "Cloud policy
+//! The layer-1 checks, in the spec's order (safety policy, "Server policy
 //! (layer 1)"). Each check is its own function; [`decide`] runs them in
 //! order and the first that does not pass decides.
 
@@ -7,13 +7,13 @@ use refab_protocol::events::{Heater, PrinterState};
 
 use crate::action::{Action, HumanApproval, JobFacts, StartRequest};
 use crate::decision::{Check, Decision, Grounds};
-use crate::facts::{AccountFacts, Actor, PrinterFacts, Request, state_name};
+use crate::facts::{Actor, InstallFacts, PrinterFacts, PrinterRef, Request, Via, state_name};
 use crate::reason::{Reason, UnknownFact};
 
 /// Decide one request: `allow`, `needs_human` or `refuse`, with the reason
 /// and the check that decided it.
 pub fn decide(req: &Request<'_>) -> Decision {
-    if let Err(r) = check_actor(req.actor, req.account) {
+    if let Err(r) = check_actor(req.actor) {
         return Decision::refuse(Check::Actor, r);
     }
     if let Err(r) = check_scopes(req) {
@@ -38,16 +38,20 @@ pub fn decide(req: &Request<'_>) -> Decision {
 
 // ---------------------------------------------------------------- 1. actor
 
-/// Check 1: A signed-in user of this account, or a grant of this account that is
-/// not revoked.
-pub(crate) fn check_actor(actor: &Actor, account: &AccountFacts) -> Result<(), Reason> {
+/// Check 1: A person (the tray, or a paired phone that has not been
+/// removed), or an agent grant that is not revoked. There are no accounts
+/// (ADR-0028): every credential the API accepts is of this install.
+pub(crate) fn check_actor(actor: &Actor) -> Result<(), Reason> {
     match actor {
         Actor::Unauthenticated => Err(Reason::Unauthenticated),
-        a if a.account() != Some(&account.account_id) => Err(Reason::OtherAccount),
-        Actor::Agent { grant, .. } if grant.revoked => Err(Reason::GrantRevoked {
+        Actor::Person {
+            via: Via::Phone { removed: true },
+            user,
+        } => Err(Reason::PhoneRemoved { user: user.clone() }),
+        Actor::Agent(grant) if grant.revoked => Err(Reason::GrantRevoked {
             agent: grant.agent_id.clone(),
         }),
-        _ => Ok(()),
+        Actor::Person { .. } | Actor::Agent(_) => Ok(()),
     }
 }
 
@@ -55,9 +59,9 @@ pub(crate) fn check_actor(actor: &Actor, account: &AccountFacts) -> Result<(), R
 
 /// The scopes in effect for a grant: none if revoked, `view` only if
 /// suspended or while the kill switch is engaged.
-pub fn effective_scopes(grant: &AgentGrant, account: &AccountFacts) -> Vec<GrantScope> {
+pub fn effective_scopes(grant: &AgentGrant, install: &InstallFacts) -> Vec<GrantScope> {
     let mut scopes = grant.effective_scopes();
-    if account.kill_switch {
+    if install.kill_switch {
         scopes.retain(|s| *s == GrantScope::View);
     }
     scopes
@@ -66,49 +70,58 @@ pub fn effective_scopes(grant: &AgentGrant, account: &AccountFacts) -> Vec<Grant
 /// An agent needs `scope` in effect on its grant.
 pub(crate) fn require_scope(
     grant: &AgentGrant,
-    account: &AccountFacts,
+    install: &InstallFacts,
     scope: GrantScope,
 ) -> Result<(), Reason> {
     if !grant.scopes.contains(&scope) {
         return Err(Reason::MissingScope { scope });
     }
-    if !effective_scopes(grant, account).contains(&scope) {
+    if !effective_scopes(grant, install).contains(&scope) {
         return Err(Reason::SuspendedByKillSwitch { scope });
     }
     Ok(())
 }
 
-/// Check 2: The grant's effective scopes hold the action's scope; a human-only
-/// action is refused to every agent. A user holds every scope on their own
-/// account.
+/// Check 2: The grant's effective scopes hold the action's scope; a
+/// human-only action is refused to every agent. A person holds every scope,
+/// but a tray-only action is refused to a paired phone.
 fn check_scopes(req: &Request<'_>) -> Result<(), Reason> {
-    let Actor::Agent { grant, .. } = req.actor else {
-        return Ok(());
-    };
-    match req.action.required_scope() {
-        Ok(scope) => require_scope(grant, req.account, scope),
-        Err(action) => Err(Reason::HumanOnly { action }),
+    match req.actor {
+        Actor::Agent(grant) => match req.action.required_scope() {
+            Ok(scope) => require_scope(grant, req.install, scope),
+            Err(action) => Err(Reason::HumanOnly { action }),
+        },
+        Actor::Person {
+            via: Via::Phone { .. },
+            ..
+        } => match req.action {
+            Action::HumanOnly(action) if action.is_tray_only() => {
+                Err(Reason::TrayOnly { action: *action })
+            }
+            _ => Ok(()),
+        },
+        Actor::Person { via: Via::Tray, .. } | Actor::Unauthenticated => Ok(()),
     }
 }
 
 // ---------------------------------------------------------------- 3. allow-list
 
-/// Check 3: The printer is on the account and, for an agent, in its grant's
-/// allow-list (`null` = every printer).
+/// Check 3: The printer exists on this install and, for an agent, is in its
+/// grant's allow-list (`null` = every printer).
 fn check_allow_list<'a>(req: &Request<'a>) -> Result<Option<PrinterFacts<'a>>, Reason> {
-    let Some(p) = req.printer else {
-        return if req.action.needs_printer() {
-            Err(Reason::PrinterRequired)
-        } else {
-            Ok(None)
-        };
+    let p = match req.printer {
+        PrinterRef::NotNamed if req.action.needs_printer() => {
+            return Err(Reason::PrinterRequired);
+        }
+        PrinterRef::NotNamed => return Ok(None),
+        PrinterRef::NotOnInstall(id) => {
+            return Err(Reason::PrinterNotOnInstall {
+                printer: id.clone(),
+            });
+        }
+        PrinterRef::OnInstall(p) => p,
     };
-    if *p.account_id != req.account.account_id {
-        return Err(Reason::PrinterNotInAccount {
-            printer: p.printer_id.clone(),
-        });
-    }
-    if let Actor::Agent { grant, .. } = req.actor
+    if let Actor::Agent(grant) = req.actor
         && !grant.allows_printer(p.printer_id)
     {
         return Err(Reason::PrinterNotAllowed {
@@ -144,7 +157,7 @@ fn check_schedule(req: &Request<'_>, p: PrinterFacts<'_>) -> Result<(), Reason> 
             }
         }
         Action::Start(_) => {
-            let local = req.account.local_time(req.now);
+            let local = req.install.local_time(req.now);
             if let Some(window) = s.queue.schedule {
                 let local = local.ok_or(Reason::TimeZoneUnknown {
                     limit: "queue.schedule",
@@ -313,11 +326,11 @@ fn job_fits(p: PrinterFacts<'_>, job: &JobFacts) -> Result<Option<Reason>, Reaso
 
 // ---------------------------------------------------------------- 6. approval mode
 
-/// The person behind a start or resume: the user themself, or a person's
-/// approval passed in for an agent's request.
+/// The person behind a start or resume: the person asking (tray or paired
+/// phone), or a person's approval passed in for an agent's request.
 fn person<'a>(req: &'a Request<'_>, approval: &'a Option<HumanApproval>) -> Option<HumanApproval> {
     match req.actor {
-        Actor::User { user, .. } => Some(HumanApproval {
+        Actor::Person { user, .. } => Some(HumanApproval {
             by_user: user.clone(),
             at: req.now,
         }),
@@ -359,8 +372,8 @@ fn start_approval(
     if let Some(r) = ask {
         return Decision::needs_human(Check::Fit, r);
     }
-    let Actor::Agent { grant, .. } = req.actor else {
-        // A user always has a person's approval; anything else asks one.
+    let Actor::Agent(grant) = req.actor else {
+        // A person always has a person's approval; anything else asks one.
         return Decision::needs_human(Check::ApprovalMode, Reason::AlwaysAsk);
     };
     match auto_approve(req, p, &start.job, grant) {
@@ -429,7 +442,7 @@ fn auto_approve(
     if !p.local.allow_auto_approve || !s.auto_approve_in_effect(p.local) {
         return Err(Reason::AutoApproveNotAllowedLocally);
     }
-    if req.account.kill_switch {
+    if req.install.kill_switch {
         // Unreachable: the kill switch suspends `print` (check 2). Never a
         // standing approval while it is engaged, whatever the caller did.
         return Err(Reason::SuspendedByKillSwitch {
@@ -476,7 +489,7 @@ fn auto_approve(
     }
     if let Some(window) = a.allowed_hours {
         let local = req
-            .account
+            .install
             .local_time(req.now)
             .ok_or(Reason::TimeZoneUnknown {
                 limit: "auto_approve.allowed_hours",

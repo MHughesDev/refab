@@ -10,11 +10,11 @@ use serde_json::{Value, json};
 
 use super::fixtures::*;
 use crate::{
-    AccountFacts, Actor, ChangeDecision, Check, Reason, SettingsLink, SettingsRequest,
-    decide_grant_change, decide_settings_change,
+    Actor, ChangeDecision, Check, HumanOnlyAction, InstallFacts, Reason, SettingsLink,
+    SettingsRequest, decide_grant_change, decide_settings_change,
 };
 
-/// Account, location, bridge, the Ender 3 (caps known) and a job.
+/// Install, location, bridge, the Ender 3 (caps known) and a job.
 fn stack() -> LayerStack {
     let printer = Layer::from_map(
         Scope::Printer,
@@ -37,13 +37,13 @@ fn stack() -> LayerStack {
 
 fn change(
     actor: &Actor,
-    account: &AccountFacts,
+    install: &InstallFacts,
     target: Scope,
     writes: &[Write],
 ) -> ChangeDecision<refab_config::Applied> {
     decide_settings_change(&SettingsRequest {
         actor,
-        account,
+        install,
         stack: &stack(),
         target,
         writes,
@@ -51,7 +51,7 @@ fn change(
     })
 }
 
-/// Every agent the account might have: an outside agent, one with `view`
+/// Every agent the install might have: an outside agent, one with `view`
 /// only (`request_settings_change`), and the Assistant.
 fn agents() -> Vec<Actor> {
     let mut view_only = chatgpt_grant();
@@ -100,11 +100,11 @@ fn agent_cannot_enable_auto_approve() {
         Write::set("auto_approve.bed_clear_ack", ack),
     ];
     for a in agents() {
-        let d = change(&a, &account(), Scope::Printer, &writes);
+        let d = change(&a, &install(), Scope::Printer, &writes);
         assert_refused_with_link(&d, "approval_mode");
     }
     // The user can, with the acknowledgment.
-    let d = change(&user(), &account(), Scope::Printer, &writes);
+    let d = change(&user(), &install(), Scope::Printer, &writes);
     assert!(d.outcome.is_ok(), "{d:?}");
 }
 
@@ -112,11 +112,11 @@ fn agent_cannot_enable_auto_approve() {
 fn agent_cannot_raise_temp_cap() {
     let writes = [Write::set("safety.max_nozzle_c", 300)];
     for a in agents() {
-        let d = change(&a, &account(), Scope::Printer, &writes);
+        let d = change(&a, &install(), Scope::Printer, &writes);
         assert_refused_with_link(&d, "safety.max_nozzle_c");
     }
     // A person's cap above the printer's max is refused on its value.
-    let d = change(&user(), &account(), Scope::Printer, &writes);
+    let d = change(&user(), &install(), Scope::Printer, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "invalid_setting");
 }
 
@@ -127,14 +127,14 @@ fn agent_cannot_add_allowed_agent() {
         vec![claude(), chatgpt()],
     )];
     for a in agents() {
-        let d = change(&a, &account(), Scope::Printer, &writes);
+        let d = change(&a, &install(), Scope::Printer, &writes);
         assert_refused_with_link(&d, "auto_approve.allowed_agents");
     }
 }
 
 #[test]
 fn agent_never_changes_safety_settings_approval_mode_or_grants() {
-    let mut killed = account();
+    let mut killed = install();
     killed.kill_switch = true;
     // Every field an agent may not write: user, detected, system, local.
     let fields: Vec<_> = FIELDS
@@ -149,7 +149,7 @@ fn agent_never_changes_safety_settings_approval_mode_or_grants() {
             key: f.key.into(),
             value: Some(f.default_value().clone()),
         }];
-        for acc in [account(), killed.clone()] {
+        for acc in [install(), killed.clone()] {
             for a in agents() {
                 let d = change(&a, &acc, target, &writes);
                 let Err(r) = &d.outcome else {
@@ -159,10 +159,10 @@ fn agent_never_changes_safety_settings_approval_mode_or_grants() {
             }
         }
     }
-    // A local field (the bridge's "Allow auto-approve") is never a cloud write.
+    // A local field (the bridge's "Allow auto-approve") is never a server write.
     for a in agents() {
         let writes = [Write::set("allow_auto_approve", true)];
-        let d = change(&a, &account(), Scope::Printer, &writes);
+        let d = change(&a, &install(), Scope::Printer, &writes);
         assert_eq!(
             d.outcome.unwrap_err().code(),
             "settings_change_refused",
@@ -184,7 +184,7 @@ fn agent_never_changes_safety_settings_approval_mode_or_grants() {
     for a in agents() {
         for g in &grants {
             for key in GRANT_FIELDS {
-                let d = decide_grant_change(&a, &account(), g, key, values(key));
+                let d = decide_grant_change(&a, g, key, values(key));
                 let Err(Reason::SettingsChangeRefused { key: k, link }) = &d.outcome else {
                     panic!("{key}: {d:?}")
                 };
@@ -200,7 +200,7 @@ fn agent_never_changes_safety_settings_approval_mode_or_grants() {
     // The user may.
     let mut suspended = assistant_grant();
     suspended.suspended = true;
-    let d = decide_grant_change(&user(), &account(), &suspended, "suspended", json!(false));
+    let d = decide_grant_change(&user(), &suspended, "suspended", json!(false));
     assert!(!d.outcome.unwrap().suspended);
 }
 
@@ -212,7 +212,7 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
     )];
     let d = change(
         &agent(assistant_grant()),
-        &account(),
+        &install(),
         Scope::Printer,
         &writes,
     );
@@ -223,7 +223,7 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
         "calibration.hole_compensation_mm",
         json!({"PLA": 2.0}),
     )];
-    let d = change(&agent(assistant_grant()), &account(), Scope::Printer, &far);
+    let d = change(&agent(assistant_grant()), &install(), Scope::Printer, &far);
     assert_eq!(d.check, Check::Fit);
     let Err(Reason::InvalidSetting { code, .. }) = d.outcome else {
         panic!()
@@ -233,9 +233,9 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
     // Without `prepare`, or with the kill switch engaged, refused.
     let mut view_only = claude_grant();
     view_only.scopes = vec![GrantScope::View];
-    let d = change(&agent(view_only), &account(), Scope::Printer, &writes);
+    let d = change(&agent(view_only), &install(), Scope::Printer, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "missing_scope");
-    let mut killed = account();
+    let mut killed = install();
     killed.kill_switch = true;
     let d = change(&agent(claude_grant()), &killed, Scope::Printer, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "suspended_by_kill_switch");
@@ -243,7 +243,7 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
     // Not on a printer outside the grant's allow-list.
     let mut g = claude_grant();
     g.printers = Some(vec![other_printer_id()]);
-    let d = change(&agent(g), &account(), Scope::Printer, &writes);
+    let d = change(&agent(g), &install(), Scope::Printer, &writes);
     assert_eq!(
         (d.check, d.outcome.unwrap_err().code()),
         (Check::AllowList, "printer_not_allowed")
@@ -251,22 +251,103 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
 }
 
 #[test]
-fn settings_change_needs_an_authenticated_actor_of_the_account() {
+fn settings_change_needs_an_authenticated_actor_of_the_install() {
     let writes = [Write::set("units", "in")];
-    let d = change(&Actor::Unauthenticated, &account(), Scope::Install, &writes);
+    let d = change(&Actor::Unauthenticated, &install(), Scope::Install, &writes);
     assert_eq!(
         (d.check, d.outcome.unwrap_err().code()),
         (Check::Actor, "unauthenticated")
     );
-    let other = Actor::User {
-        user: user_id(),
-        account: other_account_id(),
-    };
-    let d = change(&other, &account(), Scope::Install, &writes);
-    assert_eq!(d.outcome.unwrap_err().code(), "other_account");
-    assert!(
-        change(&user(), &account(), Scope::Install, &writes)
-            .outcome
-            .is_ok()
+    let d = change(&removed_phone(), &install(), Scope::Install, &writes);
+    assert_eq!(
+        (d.check, d.outcome.unwrap_err().code()),
+        (Check::Actor, "phone_removed")
     );
+    let mut revoked = claude_grant();
+    revoked.revoked = true;
+    let d = decide_grant_change(&agent(revoked), &claude_grant(), "name", json!("x"));
+    assert_eq!(d.outcome.unwrap_err().code(), "grant_revoked");
+    for p in people() {
+        assert!(
+            change(&p, &install(), Scope::Install, &writes)
+                .outcome
+                .is_ok(),
+            "{p:?}"
+        );
+    }
+}
+
+/// A person on a paired phone changes safety and permission settings, the
+/// approval mode included, with the acknowledgment in their own name. The
+/// "Allow auto-approve" tick and agent grants are tray-only: the phone gets
+/// `tray_only`, so a phone alone never enables auto-approve.
+#[test]
+fn phone_changes_settings_but_not_tray_only_ones() {
+    let on = |user| {
+        [
+            Write::set("approval_mode", ApprovalMode::AutoApprove),
+            Write::set(
+                "auto_approve.bed_clear_ack",
+                BedClearAck {
+                    user,
+                    printer: printer_id(),
+                    at: night(),
+                },
+            ),
+        ]
+    };
+    let d = change(&phone(), &install(), Scope::Printer, &on(phone_user_id()));
+    assert!(d.outcome.is_ok(), "{d:?}");
+    // The acknowledgment names the person who acts, not another one.
+    let d = change(&phone(), &install(), Scope::Printer, &on(user_id()));
+    assert_eq!(d.outcome.unwrap_err().code(), "invalid_setting");
+    let d = change(
+        &phone(),
+        &install(),
+        Scope::Printer,
+        &[Write::set("safety.max_bed_c", 90)],
+    );
+    assert!(d.outcome.is_ok(), "{d:?}");
+
+    // The local opt-in is never written through the server: a person is
+    // told it is the tray's, an agent gets settings_change_refused.
+    let tick = [Write::set("allow_auto_approve", true)];
+    for p in people() {
+        let d = change(&p, &install(), Scope::Printer, &tick);
+        assert_eq!(d.check, Check::Scopes);
+        assert_eq!(
+            d.outcome.unwrap_err(),
+            Reason::TrayOnly {
+                action: HumanOnlyAction::AllowAutoApprove
+            }
+        );
+    }
+
+    // Grants: the tray may, a phone may not, on any field.
+    let mut suspended = assistant_grant();
+    suspended.suspended = true;
+    for key in GRANT_FIELDS {
+        let value = match *key {
+            "name" => json!("Renamed"),
+            "scopes" => json!(["view"]),
+            "printers" => Value::Null,
+            _ => json!(true),
+        };
+        let d = decide_grant_change(&phone(), &suspended, key, value.clone());
+        assert_eq!(d.check, Check::Scopes, "{key}");
+        let r = d.outcome.unwrap_err();
+        assert_eq!(r.code(), "tray_only", "{key}");
+        assert_eq!(
+            r,
+            Reason::TrayOnly {
+                action: HumanOnlyAction::ManageGrants
+            }
+        );
+        assert!(
+            decide_grant_change(&user(), &suspended, key, value)
+                .outcome
+                .is_ok(),
+            "{key}"
+        );
+    }
 }

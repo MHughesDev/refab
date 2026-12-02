@@ -4,23 +4,28 @@
 //!
 //! Ownership is `refab-config`'s rule, not re-implemented here: the policy
 //! calls [`refab_config::apply_change`] and [`AgentGrant::change`] and turns
-//! an ownership refusal into `settings_change_refused` with a link the user
+//! an ownership refusal into `settings_change_refused` with a link a person
 //! can open. No agent, the Refab Assistant included, changes a safety
-//! setting, the approval mode or its limits, a grant or a scope.
+//! setting, the approval mode or its limits, a grant or a scope. Grants and
+//! the "Allow auto-approve" tick are tray-only: a paired phone gets
+//! `tray_only`.
 
 use std::fmt;
 
-use refab_config::{AgentGrant, Applied, GrantScope, LayerStack, Refusal, Scope, Write};
+use refab_config::{
+    AgentGrant, Applied, GrantScope, LayerStack, Refusal, RefusalReason, Scope, Write,
+};
 use refab_protocol::{AgentId, PrinterId, Timestamp};
 use serde_json::Value;
 
+use crate::action::HumanOnlyAction;
 use crate::decision::Check;
 use crate::engine::{check_actor, require_scope};
-use crate::facts::{AccountFacts, Actor};
+use crate::facts::{Actor, InstallFacts, Via};
 use crate::reason::Reason;
 
-/// Where the user can make a change an agent was refused: a path on
-/// refab.ai (and the same screen in the app), relative to the site's root.
+/// Where a person can make a change an agent was refused: the settings
+/// screen in the app (and the same screen in the tray), as a path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsLink {
     /// The settings layer of the field.
@@ -77,9 +82,9 @@ fn invalid(r: &Refusal) -> Reason {
 pub struct SettingsRequest<'a> {
     /// Who asks.
     pub actor: &'a Actor,
-    /// The account.
-    pub account: &'a AccountFacts,
-    /// The account's layers as stored now.
+    /// The install.
+    pub install: &'a InstallFacts,
+    /// The layers that apply, as stored now.
     pub stack: &'a LayerStack,
     /// The layer to write.
     pub target: Scope,
@@ -107,13 +112,15 @@ impl<T> ChangeDecision<T> {
     }
 }
 
-/// Decide a settings change. A person may change what `refab-config` lets a
-/// user change. An agent may change only `agent_bounded` fields, within their
-/// bounds, with `prepare` in effect and the printer in its allow-list; any
-/// other field gets `settings_change_refused` with a link, whatever the
-/// agent's scopes.
+/// Decide a settings change. A person (tray or paired phone) may change
+/// what `refab-config` lets a user change. An agent may change only
+/// `agent_bounded` fields, within their bounds, with `prepare` in effect and
+/// the printer in its allow-list; any other field gets
+/// `settings_change_refused` with a link, whatever the agent's scopes. The
+/// bridge-local "Allow auto-approve" is never written through the server: a
+/// person gets `tray_only`, an agent `settings_change_refused`.
 pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Applied> {
-    if let Err(r) = check_actor(req.actor, req.account) {
+    if let Err(r) = check_actor(req.actor) {
         return ChangeDecision::refuse(Check::Actor, r);
     }
     let Some(actor) = req.actor.config_actor() else {
@@ -125,6 +132,16 @@ pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Appli
         .and_then(|l| l.printer().cloned());
     let result = refab_config::apply_change(req.stack, req.target, &actor, req.now, req.writes);
 
+    if let (Err(r), Actor::Person { .. }) = (&result, req.actor)
+        && r.reason == RefusalReason::LocalOnly
+    {
+        return ChangeDecision::refuse(
+            Check::Scopes,
+            Reason::TrayOnly {
+                action: HumanOnlyAction::AllowAutoApprove,
+            },
+        );
+    }
     if let Err(r) = &result
         && r.code() == SETTINGS_CHANGE_REFUSED
     {
@@ -141,8 +158,8 @@ pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Appli
             },
         );
     }
-    if let Actor::Agent { grant, .. } = req.actor {
-        if let Err(r) = require_scope(grant, req.account, GrantScope::Prepare) {
+    if let Actor::Agent(grant) = req.actor {
+        if let Err(r) = require_scope(grant, req.install, GrantScope::Prepare) {
             return ChangeDecision::refuse(Check::Scopes, r);
         }
         if let Some(p) = &printer
@@ -163,20 +180,33 @@ pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Appli
     }
 }
 
-/// Decide a change to one field of an agent grant (the caller has checked
-/// the grant is on `account`). Every grant field is user-owned: an agent,
-/// the Refab Assistant included, gets `settings_change_refused` with a link,
-/// even for its own grant.
+/// Decide a change to one field of an agent grant (editing or revoking it).
+/// Every grant field is user-owned: an agent, the Refab Assistant included,
+/// gets `settings_change_refused` with a link, even for its own grant.
+/// Grants are managed only in the tray on the PC: a paired phone gets
+/// `tray_only`.
 pub fn decide_grant_change(
     actor: &Actor,
-    account: &AccountFacts,
     grant: &AgentGrant,
     key: &str,
     value: Value,
 ) -> ChangeDecision<AgentGrant> {
-    if let Err(r) = check_actor(actor, account) {
+    if let Err(r) = check_actor(actor) {
         return ChangeDecision::refuse(Check::Actor, r);
     }
+    if let Actor::Person {
+        via: Via::Phone { .. },
+        ..
+    } = actor
+    {
+        return ChangeDecision::refuse(
+            Check::Scopes,
+            Reason::TrayOnly {
+                action: HumanOnlyAction::ManageGrants,
+            },
+        );
+    }
+
     let Some(config_actor) = actor.config_actor() else {
         return ChangeDecision::refuse(Check::Actor, Reason::Unauthenticated);
     };

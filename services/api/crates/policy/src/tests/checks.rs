@@ -5,7 +5,9 @@ use refab_config::{GrantScope, QuietHours, RemoteAction, TimeWindow};
 use refab_protocol::events::{Heater, PauseReason, PrinterState};
 
 use super::fixtures::*;
-use crate::{Action, Actor, Check, Grounds, HumanOnlyAction, Reason, UnknownFact};
+use crate::{
+    Action, Actor, ActorRef, Check, Grounds, HumanOnlyAction, PrinterRef, Reason, UnknownFact, Via,
+};
 
 // ---------------------------------------------------------------- 1. actor
 
@@ -19,21 +21,66 @@ fn check_1_actor_unauthenticated_refused() {
 }
 
 #[test]
-fn check_1_actor_of_another_account_refused() {
+fn check_1_actor_removed_phone_refused() {
     let w = World::always_ask();
-    for actor in [
-        Actor::User {
-            user: user_id(),
-            account: other_account_id(),
-        },
-        Actor::Agent {
-            account: other_account_id(),
-            grant: claude_grant(),
-        },
-    ] {
-        let d = w.decide(&actor, &Action::View);
-        assert_eq!((d.check, code(&d)), (Check::Actor, "other_account"));
+    for action in [Action::View, Action::Pause, approved_start(pla_job())] {
+        let d = w.decide(&removed_phone(), &action);
+        assert_eq!((d.check, code(&d)), (Check::Actor, "phone_removed"));
+        assert!(d.is_refuse());
+        assert_eq!(
+            d.reason(),
+            Some(&Reason::PhoneRemoved {
+                user: phone_user_id()
+            })
+        );
     }
+}
+
+/// Check 1 (ADR-0028): only the tray, a paired phone that has not been
+/// removed, or an agent grant that is not revoked. There are no accounts:
+/// every credential the API accepts is of this install, and nothing else
+/// passes.
+#[test]
+fn person_or_grant_of_this_install_only() {
+    let w = World::always_ask();
+    let mut revoked = claude_grant();
+    revoked.revoked = true;
+    let mut revoked_assistant = assistant_grant();
+    revoked_assistant.revoked = true;
+    let refused = [
+        (Actor::Unauthenticated, "unauthenticated"),
+        (removed_phone(), "phone_removed"),
+        (agent(revoked), "grant_revoked"),
+        (agent(revoked_assistant), "grant_revoked"),
+    ];
+    let allowed = [
+        user(),
+        phone(),
+        agent(claude_grant()),
+        agent(assistant_grant()),
+    ];
+    for action in [Action::View, Action::Pause, Action::Prepare] {
+        for (actor, want) in &refused {
+            let d = w.decide(actor, &action);
+            assert_eq!((d.check, code(&d)), (Check::Actor, *want), "{actor:?}");
+            let d = w.decide_no_printer(actor, &Action::Design);
+            assert_eq!((d.check, code(&d)), (Check::Actor, *want), "{actor:?}");
+        }
+        for actor in &allowed {
+            assert!(w.decide(actor, &action).is_allow(), "{actor:?} {action:?}");
+        }
+    }
+
+    // A person is the tray or a phone: both approve a start themselves; a
+    // removed phone approves nothing.
+    for (actor, by) in [(user(), user_id()), (phone(), phone_user_id())] {
+        let d = w.decide(&actor, &start(pla_job()));
+        let Some(Grounds::Person { by_user, .. }) = d.grounds() else {
+            panic!("{actor:?}: {d:?}")
+        };
+        assert_eq!(by_user, &by);
+    }
+    assert!(w.decide(&removed_phone(), &start(pla_job())).is_refuse());
 }
 
 #[test]
@@ -101,7 +148,10 @@ fn check_2_scopes_human_only_actions_refused_to_agents() {
         HumanOnlyAction::StopPrinter,
         HumanOnlyAction::KillSwitch,
         HumanOnlyAction::Secret,
-        HumanOnlyAction::Account,
+        HumanOnlyAction::AllowAutoApprove,
+        HumanOnlyAction::PairPhone,
+        HumanOnlyAction::RemovePhone,
+        HumanOnlyAction::ManageGrants,
     ] {
         let mut g = claude_grant();
         g.scopes.push(GrantScope::RawGcode);
@@ -109,6 +159,62 @@ fn check_2_scopes_human_only_actions_refused_to_agents() {
         assert_eq!((d.check, code(&d)), (Check::Scopes, "human_only"), "{a:?}");
         let d = w.decide(&user(), &Action::HumanOnly(a));
         assert!(d.is_allow(), "{a:?}: {d:?}");
+    }
+}
+
+/// Tray-only actions: the "Allow auto-approve" tick, pairing and removing
+/// phones, and agent grants. A person at the PC may; a paired phone gets
+/// `tray_only`; every other human-only action is open to a phone too.
+#[test]
+fn check_2_scopes_tray_only_actions_refused_to_phones() {
+    let w = World::always_ask();
+    let tray_only = [
+        HumanOnlyAction::AllowAutoApprove,
+        HumanOnlyAction::PairPhone,
+        HumanOnlyAction::RemovePhone,
+        HumanOnlyAction::ManageGrants,
+    ];
+    for a in tray_only {
+        assert!(a.is_tray_only());
+        let d = w.decide(&phone(), &Action::HumanOnly(a));
+        assert_eq!((d.check, code(&d)), (Check::Scopes, "tray_only"), "{a:?}");
+        assert_eq!(d.reason(), Some(&Reason::TrayOnly { action: a }));
+        assert!(
+            d.reason()
+                .unwrap()
+                .to_string()
+                .ends_with("only in the tray on the PC, not from a phone")
+        );
+        let d = w.decide_no_printer(&phone(), &Action::HumanOnly(a));
+        assert_eq!(code(&d), "tray_only", "{a:?}");
+        assert!(w.decide(&user(), &Action::HumanOnly(a)).is_allow(), "{a:?}");
+    }
+    for a in [
+        HumanOnlyAction::Approve,
+        HumanOnlyAction::Deny,
+        HumanOnlyAction::ConfirmBedClear,
+        HumanOnlyAction::StopPrinter,
+        HumanOnlyAction::KillSwitch,
+        HumanOnlyAction::Secret,
+    ] {
+        assert!(!a.is_tray_only());
+        assert!(
+            w.decide(&phone(), &Action::HumanOnly(a)).is_allow(),
+            "{a:?}"
+        );
+    }
+    // A person holds every scope, on a phone too.
+    for action in [
+        Action::RawGcode,
+        Action::Home,
+        Action::Pause,
+        Action::Design,
+    ] {
+        let mut w = w.clone();
+        w.settings.safety.raw_gcode_allowed = true;
+        for p in people() {
+            assert!(w.decide(&p, &action).is_allow(), "{p:?} {action:?}");
+        }
     }
 }
 
@@ -135,15 +241,21 @@ fn check_3_allow_list_printer_not_in_grant_refused() {
 }
 
 #[test]
-fn check_3_allow_list_printer_of_another_account_refused() {
-    let mut w = World::always_ask();
-    w.printer_account = other_account_id();
-    for actor in [user(), agent(claude_grant())] {
-        let d = w.decide(&actor, &Action::View);
-        assert_eq!(
-            (d.check, code(&d)),
-            (Check::AllowList, "printer_not_in_account")
-        );
+fn check_3_allow_list_printer_not_on_install_refused() {
+    let w = World::always_ask();
+    let unknown = other_printer_id();
+    for actor in [user(), phone(), agent(claude_grant())] {
+        for action in [Action::View, Action::Design, start(pla_job())] {
+            let d = w.decide_on(&actor, PrinterRef::NotOnInstall(&unknown), &action);
+            assert_eq!(
+                (d.check, code(&d)),
+                (Check::AllowList, "printer_not_on_install")
+            );
+            assert_eq!(
+                d.reason().unwrap().to_string(),
+                format!("printer {unknown} is not on this install")
+            );
+        }
     }
 }
 
@@ -201,7 +313,7 @@ fn check_4_schedule_outside_schedule_refused() {
 }
 
 #[test]
-fn check_4_schedule_uses_the_account_time_zone() {
+fn check_4_schedule_uses_the_install_time_zone() {
     let mut w = World::always_ask();
     w.settings.queue.schedule = Some(TimeWindow {
         start: hm(8, 0),
@@ -210,10 +322,10 @@ fn check_4_schedule_uses_the_account_time_zone() {
     w.now = at("2026-12-02T21:00:00Z");
     assert!(w.decide(&user(), &start(pla_job())).is_refuse());
     // UTC−5: 16:00 local.
-    w.account.utc_offset_s = Some(-5 * 3600);
+    w.install.utc_offset_s = Some(-5 * 3600);
     assert!(w.decide(&user(), &start(pla_job())).is_allow());
     // No time zone: a set window cannot be checked.
-    w.account.utc_offset_s = None;
+    w.install.utc_offset_s = None;
     let d = w.decide(&user(), &start(pla_job()));
     assert_eq!((d.check, code(&d)), (Check::Schedule, "time_zone_unknown"));
 }
@@ -612,14 +724,14 @@ fn record_names_actor_action_printer_and_limit() {
     load(&mut w2.settings, "PETG");
     let req = crate::Request {
         actor: &actor,
-        account: &w2.account,
-        printer: Some(w2.printer()),
+        install: &w2.install,
+        printer: PrinterRef::OnInstall(w2.printer()),
         action: &action,
         now: w2.now,
     };
     let d = crate::decide(&req);
     let rec = d.record(&req);
-    assert_eq!(rec.actor, crate::ActorRef::Agent(claude()));
+    assert_eq!(rec.actor, ActorRef::Agent(claude()));
     assert_eq!(rec.action, "start");
     assert_eq!(rec.printer, Some(printer_id()));
     assert_eq!(rec.job, Some(job_id()));
@@ -631,4 +743,33 @@ fn record_names_actor_action_printer_and_limit() {
         rec.reason.as_deref(),
         Some("bed temperature 80 °C is over the 70 °C auto-approve limit")
     );
+
+    // A person is logged as the tray or the phone; an unknown printer is
+    // logged by the ID that was asked for.
+    let unknown = other_printer_id();
+    for (actor, via, shown) in [
+        (user(), Via::Tray, format!("{} (tray)", user_id())),
+        (
+            phone(),
+            Via::Phone { removed: false },
+            format!("{} (phone)", phone_user_id()),
+        ),
+    ] {
+        let req = crate::Request {
+            actor: &actor,
+            install: &w.install,
+            printer: PrinterRef::NotOnInstall(&unknown),
+            action: &Action::View,
+            now: w.now,
+        };
+        let rec = crate::decide(&req).record(&req);
+        let user = match &actor {
+            Actor::Person { user, .. } => user.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(rec.actor, ActorRef::Person { user, via });
+        assert_eq!(rec.actor.to_string(), shown);
+        assert_eq!(rec.printer, Some(unknown.clone()));
+        assert_eq!(rec.code, Some("printer_not_on_install"));
+    }
 }
