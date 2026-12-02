@@ -1,0 +1,63 @@
+# cargo-deny configuration (docs/licensing.md "Policy", ADR-0013, ADR-0018).
+# Run with `just licenses-rust` (CI: the `licenses` job).
+#
+# The Rust workspace builds the distributed bridge (apps/bridge) and the cloud
+# (services/api) from one dependency graph, so every crate is held to the
+# "allowed anywhere" list. The same SPDX ids are in
+# .github/license-allowlists/permissive.txt; `just licenses` fails if the two
+# lists drift apart. A crate outside this list needs an ADR first
+# (docs/licensing.md, item 6); a cloud-only GPL crate would then be added under
+# [[licenses.exceptions]] by name, never to `allow`.
+
+[graph]
+# Check the graph for every platform we build on, not only the host.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-linux-android",
+]
+all-features = true
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "Unlicense",
+]
+# Entries are the policy, not a record of what is in use today.
+unused-allowed-license = "allow"
+confidence-threshold = 0.93
+exceptions = []
+
+[licenses.private]
+# Our own crates are `publish = false` and LicenseRef-Proprietary.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# A `*` version requirement is never allowed for a registry crate; our own
+# path dependencies have no version and are allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+# The crate-to-crate boundaries of ADR-0018 (which of our crates may use
+# which, and that refab-gate and refab-policy pull in no I/O crate) are
+# checked by tools/check_boundaries.py (`just deps`), because cargo-deny
+# cannot express "crate A may not depend on crate B".
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

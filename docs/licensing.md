@@ -17,7 +17,12 @@ The product is sold as a **subscription**. This doc records which licenses are s
 3. **Cloud only, unmodified, run as a separate process (CLI), with a source/notice link:** AGPL. Never link AGPL code into our services, never modify it without a decision record.
 4. **Never:** non-commercial licenses (e.g. CC-BY-NC), "source-available" licenses that forbid competing services, unknown licenses.
 5. **Third-party APIs** need written commercial or business terms that allow use inside a paid product.
-6. CI checks licenses: `cargo-deny` (Rust), a license checker for npm, `pip-licenses` for Python. A new dependency outside the policy needs an ADR.
+6. CI checks licenses on every push and PR (`just licenses`, the `licenses` job in `.github/workflows/ci.yml`). The allow-list is `.github/license-allowlists/permissive.txt`: the SPDX ids MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, MPL-2.0, Unicode-3.0, Unicode-DFS-2016, CC0-1.0 and Unlicense. Licences are read as SPDX expressions (`A OR B` passes if either side is allowed); anything else, including an unknown licence, fails.
+   - **Rust** (whole workspace, bridge and cloud): `cargo-deny` (`cargo deny check licenses bans sources`, config in `deny.toml`). `deny.toml`'s allow-list must equal `permissive.txt`; the check fails if they differ.
+   - **npm** (`apps/mobile`, `apps/bridge/ui`, dependencies and dev dependencies): `pnpm licenses list --json`, checked against `permissive.txt` by `.github/license-allowlists/check_licenses.py`.
+   - **Python** (`services/workers`): `pip-licenses` over the uv environment, checked by the same script against `permissive.txt`; GPL or LGPL only for a package named in `.github/license-allowlists/workers-copyleft.txt` (item 2); AGPL never as a Python dependency (item 3).
+
+   A new dependency outside the policy needs an ADR.
 7. Ship a third-party notices file with the bridge and mobile app.
 
 ## Planned dependencies

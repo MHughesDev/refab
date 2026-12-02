@@ -50,3 +50,27 @@ check: fmt-check lint test deps
 # Regenerate the protocol exports (JSON Schema, TypeScript, Python)
 schema:
     @echo "schema: nothing to generate yet (M0-03 adds the protocol exports)"
+
+# Check every dependency licence against docs/licensing.md (Rust, npm, Python)
+licenses: licenses-selftest licenses-rust licenses-npm licenses-py
+
+alias licences := licenses
+
+# Unit tests of the licence checker
+licenses-selftest:
+    python3 .github/license-allowlists/check_licenses.py --self-test
+
+# Rust: deny.toml equals the allow-list; cargo-deny licences, bans and sources
+licenses-rust:
+    python3 .github/license-allowlists/check_licenses.py deny-sync deny.toml
+    cargo deny --locked check licenses bans sources
+
+# npm: apps/mobile and apps/bridge/ui (distributed), permissive allow-list only
+licenses-npm:
+    pnpm install --frozen-lockfile
+    python3 .github/license-allowlists/check_licenses.py npm -- pnpm --filter @refab/mobile --filter @refab/bridge-ui licenses list --json
+
+# Python: services/workers (cloud); GPL/LGPL only by name in workers-copyleft.txt
+licenses-py:
+    uv sync --locked --all-packages
+    python3 .github/license-allowlists/check_licenses.py python -- uvx --from pip-licenses==5.5.5 pip-licenses --python .venv/bin/python --format=json --from=all
