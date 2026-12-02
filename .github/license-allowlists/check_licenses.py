@@ -8,7 +8,9 @@
 
 `npm` and `python` run the command after `--`, fail if it fails, and check every
 package it reports:
-  - npm (apps/mobile, apps/bridge/ui; distributed): every licence in permissive.txt.
+  - npm (apps/mobile, apps/bridge/ui; distributed): every licence in permissive.txt,
+    except that a package named in npm-build-only.txt (a build tool, never in the
+    app's bundle) may also carry the licence listed for it there.
   - python (services/workers; cloud): every licence in permissive.txt, except that a
     package named in workers-copyleft.txt may also be GPL or LGPL. AGPL never.
 `deny-sync` fails unless deny.toml [licenses].allow equals permissive.txt.
@@ -33,6 +35,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PERMISSIVE_FILE = HERE / "permissive.txt"
 COPYLEFT_FILE = HERE / "workers-copyleft.txt"
+BUILD_ONLY_FILE = HERE / "npm-build-only.txt"
+
+# The only licences npm-build-only.txt may name (docs/licensing.md, item 6).
+BUILD_ONLY_LICENCES = ("BlueOak-1.0.0", "CC-BY-4.0", "0BSD", "Unlicense", "Python-2.0")
 
 
 def read_list(path: Path) -> list[str]:
@@ -42,6 +48,27 @@ def read_list(path: Path) -> list[str]:
         line = line.split("#", 1)[0].strip()
         if line:
             out.append(line.split()[0])
+    return out
+
+
+def read_build_only(path: Path) -> dict[str, str]:
+    """npm-build-only.txt: {package name: its licence}. Fails on a licence outside
+    BUILD_ONLY_LICENCES, a line without a licence, or a name listed twice."""
+    out: dict[str, str] = {}
+    allowed = {lid.lower(): lid for lid in BUILD_ONLY_LICENCES}
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        words = line.split()
+        if len(words) < 2:
+            raise ValueError(f"{path.name}:{n}: expected '<package> <licence> <why>'")
+        name, licence = words[0], words[1]
+        if licence.lower() not in allowed:
+            raise ValueError(f"{path.name}:{n}: {name}: {licence} may not be listed (only {', '.join(BUILD_ONLY_LICENCES)})")
+        if name in out:
+            raise ValueError(f"{path.name}:{n}: {name} is listed twice")
+        out[name] = allowed[licence.lower()]
     return out
 
 
@@ -154,9 +181,11 @@ def licence_ok(text: str, allowed) -> tuple[bool, str]:
 # --- npm ------------------------------------------------------------------------
 
 
-def check_npm(report: dict, permissive: list[str]) -> list[str]:
-    """`pnpm licenses list --json`: {licence: [{name, versions, ...}]}."""
+def check_npm(report: dict, permissive: list[str], build_only: dict[str, str] | None = None) -> list[str]:
+    """`pnpm licenses list --json`: {licence: [{name, versions, ...}]}. A package
+    named in `build_only` may also carry the one licence listed for it."""
     allowed = permissive_predicate(permissive)
+    build_only = build_only or {}
     problems = []
     for licence, pkgs in report.items():
         ok, why = licence_ok(licence, allowed)
@@ -165,8 +194,14 @@ def check_npm(report: dict, permissive: list[str]) -> list[str]:
         for p in pkgs:
             if p["name"].startswith("@refab/"):
                 continue
+            listed = build_only.get(p["name"])
+            if listed is not None and not why:
+                named = lambda lid, listed=listed: allowed(lid) or lid.lower() == listed.lower()  # noqa: E731
+                if licence_ok(licence, named)[0]:
+                    continue
             versions = ",".join(p.get("versions", []))
-            problems.append(f"{p['name']}@{versions}: {licence} is not allowed in apps/ {why}".rstrip())
+            where = "in apps/ (build tools only by name in npm-build-only.txt)"
+            problems.append(f"{p['name']}@{versions}: {licence} is not allowed {where} {why}".rstrip())
     return problems
 
 
@@ -297,7 +332,8 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 4 and argv[1] == "npm" and argv[2] == "--":
         report = parse_pnpm_output(run(argv[3:]))
         count = sum(len(v) for v in report.values())
-        return finish("npm (apps/mobile, apps/bridge/ui)", f"{count} package(s) checked", check_npm(report, permissive))
+        problems = check_npm(report, permissive, read_build_only(BUILD_ONLY_FILE))
+        return finish("npm (apps/mobile, apps/bridge/ui)", f"{count} package(s) checked", problems)
     if len(argv) >= 4 and argv[1] == "python" and argv[2] == "--":
         report = json.loads(run(argv[3:]))
         problems = check_python(report, permissive, read_list(COPYLEFT_FILE), workspace_python_names())
@@ -386,6 +422,27 @@ class Npm(unittest.TestCase):
     def test_empty_pnpm_output(self):
         self.assertEqual(parse_pnpm_output("No licenses in packages found\n"), {})
 
+    def test_build_only_licence_fails_unless_named(self):
+        report = npm_report(**{"caniuse-lite": "CC-BY-4.0", "sax": "BlueOak-1.0.0"})
+        self.assertEqual(len(check_npm(report, POLICY)), 2)
+        self.assertEqual(check_npm(report, POLICY, {"caniuse-lite": "CC-BY-4.0", "sax": "BlueOak-1.0.0"}), [])
+
+    def test_naming_one_package_does_not_allow_its_licence_in_another(self):
+        report = npm_report(**{"sax": "BlueOak-1.0.0", "sneaky": "BlueOak-1.0.0"})
+        problems = check_npm(report, POLICY, {"sax": "BlueOak-1.0.0"})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("sneaky", problems[0])
+
+    def test_named_package_may_carry_only_its_listed_licence(self):
+        listed = {"jsc-safe-url": "0BSD"}
+        self.assertEqual(len(check_npm(npm_report(**{"jsc-safe-url": "CC-BY-4.0"}), POLICY, listed)), 1)
+        self.assertEqual(len(check_npm(npm_report(**{"jsc-safe-url": "GPL-3.0-only"}), POLICY, listed)), 1)
+        self.assertEqual(len(check_npm(npm_report(**{"jsc-safe-url": "0BSD AND GPL-2.0-only"}), POLICY, listed)), 1)
+        self.assertEqual(check_npm(npm_report(**{"jsc-safe-url": "0BSD OR MIT"}), POLICY, listed), [])
+
+    def test_named_package_with_unknown_licence_fails(self):
+        self.assertEqual(len(check_npm(npm_report(**{"sax": "UNKNOWN"}), POLICY, {"sax": "BlueOak-1.0.0"})), 1)
+
 
 class Python(unittest.TestCase):
     def check(self, pkgs, copyleft=()):
@@ -443,6 +500,26 @@ class Files(unittest.TestCase):
         for line in text.splitlines():
             if not line.lstrip().startswith("#"):
                 self.assertNotIn("AGPL", line.upper())
+
+    def test_build_only_file_names_only_build_only_licences(self):
+        listed = read_build_only(BUILD_ONLY_FILE)
+        self.assertTrue(listed)
+        for name, licence in listed.items():
+            with self.subTest(name=name):
+                self.assertIn(licence, BUILD_ONLY_LICENCES)
+
+    def test_build_only_licences_are_never_copyleft(self):
+        for lid in BUILD_ONLY_LICENCES:
+            self.assertFalse(is_gpl_or_lgpl(lid) or is_agpl(lid))
+
+    def test_build_only_file_refuses_other_licences(self):
+        import tempfile
+        for bad in ("left-pad GPL-3.0-only build", "left-pad MIT build", "left-pad", "a 0BSD x\na 0BSD y"):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "npm-build-only.txt"
+                p.write_text(bad + "\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    read_build_only(p)
 
     def test_deny_toml_matches_permissive_file(self):
         self.assertEqual(check_deny_sync(REPO / "deny.toml", read_list(PERMISSIVE_FILE)), [])
