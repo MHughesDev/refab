@@ -6,14 +6,15 @@ use refab_protocol::CommandBody;
 /// The class of a command, for the gate rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActionClass {
-    /// Pause, cancel, emergency stop: the safe direction. Never refused for
-    /// clock skew or missing settings; expiry and dedupe still apply.
+    /// Pause, cancel, emergency stop, and a heater set to 0 (off): the safe
+    /// direction. Rules 3, 4, 5, 8 and 9 never refuse them; expiry and
+    /// dedupe still apply.
     Stop,
     /// `job.start`.
     Start,
     /// `job.resume`.
     Resume,
-    /// `printer.set_temperature`.
+    /// `printer.set_temperature` with a target other than 0.
     Heat,
     /// `printer.home`, `printer.move`.
     Move,
@@ -36,6 +37,7 @@ impl ActionClass {
             | CommandBody::PrinterEmergencyStop(_) => ActionClass::Stop,
             CommandBody::JobStart(_) => ActionClass::Start,
             CommandBody::JobResume(_) => ActionClass::Resume,
+            CommandBody::PrinterSetTemperature(t) if t.target_c == 0.0 => ActionClass::Stop,
             CommandBody::PrinterSetTemperature(_) => ActionClass::Heat,
             CommandBody::PrinterHome(_) | CommandBody::PrinterMove(_) => ActionClass::Move,
             CommandBody::PrinterGcode(_) => ActionClass::RawGcode,

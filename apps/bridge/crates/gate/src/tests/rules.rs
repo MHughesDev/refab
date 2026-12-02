@@ -1297,6 +1297,7 @@ mod rule10_scan {
 
 mod stop_direction {
     use super::*;
+    use crate::ActionClass;
 
     #[test]
     fn stale_cancel_rejected() {
@@ -1322,5 +1323,53 @@ mod stop_direction {
         let pause = w.pause();
         assert_accepted(&w.check(&mut gate, &pause));
         assert_status(&w.check(&mut gate, &pause), AckStatus::Duplicate);
+    }
+
+    #[test]
+    fn heater_off_allowed_while_printing_and_before_sync() {
+        let mut w = World::new();
+        let mut gate = World::gate();
+        w.state = Some(PrinterState::Printing);
+        w.sync = None;
+        w.offset = None;
+        for heater in [Heater::Nozzle, Heater::Bed, Heater::Chamber] {
+            let off = w.heat(heater, 0.0);
+            assert_eq!(ActionClass::of(off.body()), ActionClass::Stop);
+            assert_accepted(&w.check(&mut gate, &off));
+        }
+        // With heat not in the allowed actions, and the caps unknown.
+        w.set_printer(|p| {
+            p.safety.allowed_remote_actions = vec![];
+            p.safety.max_nozzle_c = None;
+            p.machine.max_nozzle_c = None;
+        });
+        w.offset = Some(3600);
+        let off = w.heat(Heater::Nozzle, 0.0);
+        let off = w.cmd_at(off.body().clone(), at(3600), at(3660));
+        assert_accepted(&w.check(&mut gate, &off));
+        // Heating is still refused in the same situation.
+        w.offset = Some(0);
+        let on = w.heat(Heater::Nozzle, 1.0);
+        assert_eq!(ActionClass::of(on.body()), ActionClass::Heat);
+        assert!(!w.check(&mut gate, &on).is_accepted());
+    }
+
+    #[test]
+    fn heater_off_still_expires() {
+        let mut w = World::new();
+        let mut gate = World::gate();
+        w.state = Some(PrinterState::Printing);
+        let body = w.heat(Heater::Nozzle, 0.0).body().clone();
+        let stale = w.cmd_at(body.clone(), at(-120), at(-60));
+        assert_status(&w.check(&mut gate, &stale), AckStatus::Expired);
+        let too_long = w.cmd_at(body.clone(), at(0), at(601));
+        assert_rejected(
+            &w.check(&mut gate, &too_long),
+            Rule::Expiry,
+            RejectReason::LifetimeTooLong,
+        );
+        let off = w.cmd(body);
+        assert_accepted(&w.check(&mut gate, &off));
+        assert_status(&w.check(&mut gate, &off), AckStatus::Duplicate);
     }
 }
