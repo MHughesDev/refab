@@ -8,8 +8,8 @@
 //!   address; unset means none) with the server's own certificate
 //!   ([`tls`]), for phones. It accepts only phone credentials and the
 //!   pairing request, and serves only `/healthz` and the `/v1/…` API: never
-//!   the hub (`/devices/…`, `/hub`), the MCP endpoint or the bridge's file
-//!   downloads.
+//!   the hub (`/devices/…`, `/hub`), the MCP endpoint, the bridge's file
+//!   downloads or agents' one-time upload URLs.
 //!
 //! Neither ever binds `0.0.0.0`, `::`, a link-local, shared (100.64/10) or
 //! public address. [`run`] is the server process: both listeners, the
@@ -115,12 +115,14 @@ pub fn lan_addr_from_env() -> Result<Option<SocketAddr>, String> {
 }
 
 /// Is `path` served on the local-network listener? `/healthz` and `/v1/…`,
-/// except the bridge's file downloads and anything MCP. The hub
-/// (`/devices/…`, `/hub`) and every other path are not.
+/// except the bridge's file downloads, agents' one-time upload URLs and
+/// anything MCP. The hub (`/devices/…`, `/hub`) and every other path are
+/// not.
 pub fn served_on_lan(path: &str) -> bool {
     path == "/healthz"
         || (path.starts_with("/v1/")
             && !path.starts_with("/v1/bridge-files")
+            && !path.starts_with("/v1/uploads")
             && !path.starts_with("/v1/mcp"))
 }
 

@@ -116,6 +116,7 @@ async fn mcp_and_hub_not_served_on_lan() {
         ("/v1/mcp", false),
         ("/v1/mcp/x", false),
         ("/v1/bridge-files/fil_1", false),
+        ("/v1/uploads/00ff", false),
         ("/", false),
         ("/v1", false),
         ("/healthz/x", false),
