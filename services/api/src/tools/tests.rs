@@ -1458,7 +1458,6 @@ async fn get_settings_and_activity_through_the_real_services() {
 /// limit, asks to print a job at 80 °C: the answer is `awaiting_approval`
 /// with the reason, said plainly, not an error.
 #[tokio::test]
-#[ignore = "needs M1-10"]
 async fn request_print_returns_awaiting_approval_with_reason() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
@@ -1470,10 +1469,20 @@ async fn request_print_returns_awaiting_approval_with_reason() {
         &Target::Printer(p.clone()),
         &ChangeRequest {
             set: serde_json::from_value(json!({
+                // Every fact the policy checks is known, so the only thing
+                // that asks is the auto-approve bed limit.
+                "machine.build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+                "machine.nozzle_diameter_mm": 0.4,
+                "machine.max_nozzle_c": 260,
+                "machine.max_bed_c": 110,
+                "materials_loaded": [
+                    {"slot": 0, "material": "PETG", "color": null, "brand": null, "remaining_g": null}
+                ],
                 "safety.max_bed_c": 110,
                 "approval_mode": "auto_approve",
                 "auto_approve.bed_clear_ack": ack,
                 "auto_approve.allowed_agents": [agent],
+                "auto_approve.materials": ["PETG"],
                 "auto_approve.max_bed_c": 70,
             }))
             .unwrap(),
@@ -1518,7 +1527,7 @@ async fn request_print_returns_awaiting_approval_with_reason() {
         Some("127.0.0.1:5000".parse().unwrap()),
         &token,
         None,
-        bytes::Bytes::from(";FILAMENT_TYPE: PETG\nM140 S80\nM190 S80\nM104 S240\nM109 S240\nG28\n"),
+        bytes::Bytes::from(";FILAMENT_TYPE: PETG\n; nozzle_diameter = 0.4\nM140 S80\nM190 S80\nM104 S240\nM109 S240\nG28\nG1 X100 Y100 Z0.2\nG1 Z50\n"),
     )
     .await
     .unwrap();
@@ -1554,7 +1563,6 @@ async fn request_print_returns_awaiting_approval_with_reason() {
 /// S13: several agents at once; `get_job` and `list_jobs` show every job on
 /// the install, with who queued each.
 #[tokio::test]
-#[ignore = "needs M1-10"]
 async fn get_job_lists_every_agents_jobs_with_actor() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;

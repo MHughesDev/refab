@@ -33,7 +33,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "hub",
         sql: include_str!("../../migrations/0002_hub.sql"),
     },
-    // 0003 is M1-10's (jobs).
+    Migration {
+        version: 3,
+        name: "jobs",
+        sql: include_str!("../../migrations/0003_jobs.sql"),
+    },
     Migration {
         version: 4,
         name: "assistant",

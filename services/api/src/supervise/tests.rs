@@ -139,3 +139,63 @@ async fn no_hub_yet() {
     );
     assert!(NoHubYet.token_keys().await.unwrap().keys.is_empty());
 }
+
+/// Codes with the server's Windows notifications, without a hub.
+struct CodesWithNotifications(Arc<crate::notifications::Notifier>);
+
+#[async_trait]
+impl BridgePairingCodes for CodesWithNotifications {
+    async fn new_code(&self) -> Result<(PairingCode, Timestamp), String> {
+        Err("none".into())
+    }
+
+    fn tray_notifications(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<crate::notifications::TrayNotification>> {
+        Some(self.0.subscribe_tray())
+    }
+}
+
+/// The server's Windows notifications reach the tray as `notification`
+/// messages while the channel is open.
+#[tokio::test]
+async fn forwards_notifications_to_the_tray() {
+    let notifier = Arc::new(crate::notifications::Notifier::default());
+    let codes: Arc<dyn BridgePairingCodes> = Arc::new(CodesWithNotifications(notifier.clone()));
+    let (mut tray_in, server_in) = duplex(1 << 20);
+    let (server_out, tray_out) = duplex(1 << 20);
+    let channel = Arc::new(Channel::new(server_out));
+    let task = tokio::spawn(serve(BufReader::new(server_in), channel, codes));
+    let mut lines = BufReader::new(tray_out).lines();
+    // One request and its answer: the channel is being served.
+    tray_in
+        .write_all(b"{\"type\":\"bridge_pairing_code\",\"id\":\"1\"}\n")
+        .await
+        .unwrap();
+    let answer: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(answer["error"], "unavailable");
+
+    notifier.publish_tray(crate::notifications::TrayNotification {
+        event_id: "evt_1".into(),
+        title: "Bracket paused on Ender 3: the filament ran out".into(),
+        detail: Some("Resuming needs a person".into()),
+        kind: refab_config::NotifyEvent::NeedsAttention,
+    });
+    let m: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(
+        m,
+        json!({
+            "type": "notification",
+            "v": 1,
+            "event_id": "evt_1",
+            "title": "Bracket paused on Ender 3: the filament ran out",
+            "detail": "Resuming needs a person",
+            "kind": "needs_attention",
+        })
+    );
+    tray_in
+        .write_all(b"{\"type\":\"shutdown\"}\n")
+        .await
+        .unwrap();
+    assert!(matches!(task.await.unwrap(), End::Shutdown));
+}

@@ -128,7 +128,11 @@ async fn phone_credential_is_a_person_agent_token_is_not() {
     for (method, path, body) in &human_only {
         let (status, res) = call(&w.lan, method.clone(), path, Some(&phone), body.clone()).await;
         assert!(
-            status.is_success() || status == StatusCode::NOT_IMPLEMENTED,
+            // Past the human-only gate: done, or refused for the made-up
+            // job or the missing body (M1-10 built the job routes).
+            status.is_success()
+                || status == StatusCode::NOT_FOUND
+                || status == StatusCode::BAD_REQUEST,
             "phone, {method} {path}: {status} {res}"
         );
         let (status, res) = call(

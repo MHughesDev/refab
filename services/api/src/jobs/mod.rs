@@ -14,13 +14,34 @@
 //! fault resume and the kill switch are human-only and are not part of
 //! this agent-facing API.
 
-use refab_protocol::{JobId, PrinterId, Timestamp};
+use std::sync::Arc;
+
+use refab_config::GrantScope;
+use refab_policy::{Action, Actor, Grounds, HumanApproval, PrinterFacts, PrinterRef, StartRequest};
+use refab_protocol::events::PrinterState;
+use refab_protocol::{JobId, PrinterId, Sha256Hex, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::ActorRef;
+use crate::db::{Tx, ts};
 use crate::error::ServiceError;
+use crate::notifications::{self, EventKind, NewEvent};
 use crate::principal::Principal;
 use crate::state::AppState;
+
+pub(crate) mod facts;
+pub mod gcode;
+pub mod machine;
+pub(crate) mod policy;
+mod runtime;
+pub(crate) mod store;
+#[cfg(test)]
+mod tests;
+
+pub use runtime::{BED_CLEAR_FRESH_S, RETRY_AFTER, Runtime};
+
+use machine::Event;
+use store::{Change, JobRow};
 
 /// A print job's state (job-lifecycle spec). Serialized in snake_case,
 /// exactly as the spec names the states.
@@ -145,6 +166,201 @@ pub fn not_built() -> ServiceError {
     ServiceError::Unavailable("print jobs are not available yet (work package M1-10)".into())
 }
 
+/// The approval code when the policy would auto-approve: standing tokens
+/// come with M2, so a person is asked instead (jobs-api spec).
+pub(crate) fn standing_not_available() -> (&'static str, &'static str) {
+    (
+        "auto_approve_not_available",
+        "auto-approve arrives in a later version; a person approves this print",
+    )
+}
+
+/// The job runtime, once the hub has started.
+pub(crate) fn runtime(app: &AppState) -> Option<Arc<Runtime>> {
+    app.jobs.get().cloned()
+}
+
+/// Run `printer`'s queue now (no-op before the runtime starts).
+pub(crate) fn wake(app: &AppState, printer: &PrinterId) {
+    if let Some(rt) = runtime(app) {
+        rt.wake(printer);
+    }
+}
+
+fn require(who: &Principal, scope: GrantScope) -> Result<(), ServiceError> {
+    if who.may(scope) {
+        Ok(())
+    } else {
+        Err(ServiceError::Forbidden {
+            code: "scope_missing",
+            message: format!("the agent grant lacks the {scope:?} scope"),
+        })
+    }
+}
+
+fn now_s(app: &AppState) -> i64 {
+    app.clock.now().unix_seconds()
+}
+
+/// A refused or person-needing decision as the caller's error.
+pub(crate) fn refusal(decision: &refab_policy::Decision) -> ServiceError {
+    match &decision.outcome {
+        refab_policy::Outcome::NeedsHuman(r) => ServiceError::Forbidden {
+            code: "needs_human",
+            message: r.to_string(),
+        },
+        refab_policy::Outcome::Refuse(r) => ServiceError::Forbidden {
+            code: r.code(),
+            message: r.to_string(),
+        },
+        refab_policy::Outcome::Allow(_) => ServiceError::internal("an allowed decision"),
+    }
+}
+
+/// Decide `action` on `printer` for `actor` now, and log it.
+pub(crate) async fn decide(
+    app: &AppState,
+    actor: &Actor,
+    printer: Option<&PrinterId>,
+    ctx: Option<&facts::PrinterCtx>,
+    action: &Action,
+) -> Result<refab_policy::Decision, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let install = facts::install_facts(&mut tx).await?;
+    tx.rollback().await?;
+    let printer = match (ctx, printer) {
+        (Some(c), _) => PrinterRef::OnInstall(PrinterFacts {
+            printer_id: &c.printer_id,
+            settings: &c.settings,
+            local: &c.local,
+            state: &c.state,
+        }),
+        (None, Some(p)) => PrinterRef::NotOnInstall(p),
+        (None, None) => PrinterRef::NotNamed,
+    };
+    Ok(policy::decide_and_log(app, actor, &install, printer, action).await)
+}
+
+pub(crate) async fn ctx_of(
+    app: &AppState,
+    printer: &PrinterId,
+) -> Result<Option<facts::PrinterCtx>, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let ctx = facts::printer_ctx(&mut tx, printer).await;
+    tx.rollback().await?;
+    ctx
+}
+
+pub(crate) async fn load(app: &AppState, job: &JobId) -> Result<JobRow, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let row = store::load(&mut tx, job).await;
+    tx.rollback().await?;
+    row
+}
+
+pub(crate) async fn view_of(app: &AppState, job: &JobId) -> Result<JobView, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let row = store::load(&mut tx, job).await?;
+    let view = store::view(&mut tx, &row).await?;
+    tx.rollback().await?;
+    Ok(view)
+}
+
+/// Hold a job that is queued while the kill switch is engaged.
+pub(crate) async fn hold_if_engaged(tx: &mut Tx, job: &JobId) -> Result<(), ServiceError> {
+    sqlx::query(
+        "UPDATE jobs SET held = 1 WHERE job_id = ?
+         AND (SELECT engaged FROM kill_switch WHERE singleton = 1) = 1",
+    )
+    .bind(job.as_str())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Expire the job's pending approval request, if any (it left
+/// `awaiting_approval` another way).
+pub(crate) async fn expire_pending(tx: &mut Tx, job: &JobId, now: i64) -> Result<(), ServiceError> {
+    sqlx::query(
+        "UPDATE approval_requests SET status = 'expired', decided_at = ?
+         WHERE job_id = ? AND status = 'pending'",
+    )
+    .bind(now)
+    .bind(job.as_str())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Move a job to `awaiting_approval` with a new approval request, and tell
+/// the app and the PC. Returns the request's ID.
+pub(crate) async fn ask_approval(
+    app: &AppState,
+    job: &JobRow,
+    code: &str,
+    message: &str,
+    actor: ActorRef,
+) -> Result<String, ServiceError> {
+    let now = now_s(app);
+    let id = crate::ids::new_id("apr");
+    let mut tx = app.db.write().await?;
+    store::transition(
+        &mut tx,
+        &job.job_id,
+        &Change::new(Event::AskApproval, actor.clone()),
+        now,
+    )
+    .await?;
+    sqlx::query("UPDATE jobs SET approval_code = ?, approval_message = ? WHERE job_id = ?")
+        .bind(code)
+        .bind(message)
+        .bind(job.job_id.as_str())
+        .execute(&mut *tx)
+        .await?;
+    expire_pending(&mut tx, &job.job_id, now).await?;
+    let kind = match job.requested_by_kind.as_deref() {
+        Some("agent") => "agent",
+        Some("person") => "person",
+        _ if actor.kind == "agent" => "agent",
+        _ => "person",
+    };
+    let id_of = job.requested_by_id.as_deref().or(actor.id.as_deref());
+    let name = facts::requester_name(&mut tx, kind, id_of).await?;
+    sqlx::query(
+        "INSERT INTO approval_requests (approval_request_id, job_id, reason_code, reason_message,
+                                        requested_by_kind, requested_by_name, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(job.job_id.as_str())
+    .bind(code)
+    .bind(message)
+    .bind(kind)
+    .bind(&name)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let printer_name: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM printers WHERE printer_id = ?")
+            .bind(job.printer_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let on = printer_name.map_or_else(String::new, |(n,)| format!(" on {n}"));
+    notifications::notify(
+        app,
+        NewEvent::new(
+            EventKind::JobAwaitingApproval,
+            format!("Approve {}{on}?", job.name),
+        )
+        .detail(message)
+        .job(&job.job_id, &job.printer_id)
+        .approval(&id),
+    )
+    .await;
+    Ok(id)
+}
+
 /// Create a job (`prepare`). It starts in `ready` (ready G-code) and is not
 /// started until [`request_print`].
 pub async fn queue(
@@ -152,8 +368,80 @@ pub async fn queue(
     who: &Principal,
     req: QueueJob,
 ) -> Result<JobView, ServiceError> {
-    let _ = (app, who, req);
-    Err(not_built())
+    let actor = facts::actor(app, who).await?;
+    let ctx = ctx_of(app, &req.printer_id).await?;
+    let decision = decide(
+        app,
+        &actor,
+        Some(&req.printer_id),
+        ctx.as_ref(),
+        &Action::Prepare,
+    )
+    .await?;
+    if !decision.is_allow() {
+        return Err(refusal(&decision));
+    }
+    if ctx.is_none() {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let file = crate::files::get_file(app, who, &req.file_id).await?;
+    let name = req.name.as_deref().unwrap_or(&file.name).trim().to_owned();
+    if !(1..=255).contains(&name.chars().count()) {
+        return Err(ServiceError::BadRequest(
+            "name must be 1 to 255 characters".into(),
+        ));
+    }
+    let is_gcode = file.kind == "gcode";
+    let gcode = if is_gcode {
+        let (_, bytes) = crate::files::content(app, who, &req.file_id).await?;
+        gcode::read(&bytes)
+    } else {
+        gcode::GcodeFacts::default()
+    };
+    let sha = Sha256Hex::parse(&file.sha256).map_err(ServiceError::internal)?;
+    let job_id = JobId::parse(&crate::ids::new_id("job")).map_err(ServiceError::internal)?;
+    let by = ActorRef::from(who);
+    let now = now_s(app);
+    let mut tx = app.db.write().await?;
+    sqlx::query(
+        "INSERT INTO jobs (job_id, printer_id, file_id, name, state, gcode_sha256, facts,
+                           queued_by_kind, queued_by_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(job_id.as_str())
+    .bind(req.printer_id.as_str())
+    .bind(&file.file_id)
+    .bind(&name)
+    .bind(sha.as_str())
+    .bind(serde_json::to_string(&gcode).map_err(ServiceError::internal)?)
+    .bind(by.kind)
+    .bind(by.id.as_deref())
+    .bind(now)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO job_transitions (job_id, from_state, to_state, event, actor_kind, actor_id, at)
+         VALUES (?, NULL, 'draft', 'create', ?, ?, ?)",
+    )
+    .bind(job_id.as_str())
+    .bind(by.kind)
+    .bind(by.id.as_deref())
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let change = if is_gcode {
+        Change::new(Event::Prepared, by.clone())
+    } else {
+        Change::new(Event::SliceFailed, by.clone()).reason(format!(
+            "a {} file needs slicing, and slicing arrives later",
+            file.kind
+        ))
+    };
+    store::transition(&mut tx, &job_id, &change, now).await?;
+    hold_if_engaged(&mut tx, &job_id).await?;
+    tx.commit().await?;
+    view_of(app, &job_id).await
 }
 
 /// Ask to start a job (`print`). Returns the job in `awaiting_approval`
@@ -164,14 +452,71 @@ pub async fn request_print(
     who: &Principal,
     job: &JobId,
 ) -> Result<JobView, ServiceError> {
-    let _ = (app, who, job);
-    Err(not_built())
+    let row = load(app, job).await?;
+    let actor = facts::actor(app, who).await?;
+    let ctx = ctx_of(app, &row.printer_id).await?;
+    let action = Action::Start(StartRequest {
+        job: runtime::job_facts(&row),
+        human_approval: None,
+    });
+    let decision = decide(app, &actor, Some(&row.printer_id), ctx.as_ref(), &action).await?;
+    if decision.is_refuse() {
+        return Err(refusal(&decision));
+    }
+    if row.state != JobState::Ready {
+        return Err(ServiceError::Conflict {
+            code: "job_not_ready",
+            message: format!("the job is {}, not ready", machine::state_name(row.state)),
+        });
+    }
+    let by = ActorRef::from(who);
+    let now = now_s(app);
+    let mut tx = app.db.write().await?;
+    sqlx::query("UPDATE jobs SET requested_by_kind = ?, requested_by_id = ? WHERE job_id = ?")
+        .bind(by.kind)
+        .bind(by.id.as_deref())
+        .bind(job.as_str())
+        .execute(&mut *tx)
+        .await?;
+    let ask = match decision.outcome {
+        refab_policy::Outcome::Allow(Grounds::Person { by_user, at, .. }) => {
+            sqlx::query(
+                "UPDATE jobs SET approved_by_user = ?, approved_by_id = ?, approved_at = ?,
+                        approval_code = NULL, approval_message = NULL
+                 WHERE job_id = ?",
+            )
+            .bind(by_user.as_str())
+            .bind(by.id.as_deref())
+            .bind(ts(at))
+            .bind(job.as_str())
+            .execute(&mut *tx)
+            .await?;
+            store::transition(&mut tx, job, &Change::new(Event::Approve, by.clone()), now).await?;
+            hold_if_engaged(&mut tx, job).await?;
+            None
+        }
+        refab_policy::Outcome::NeedsHuman(r) => Some((r.code(), r.to_string())),
+        refab_policy::Outcome::Allow(_) => {
+            let (code, message) = standing_not_available();
+            Some((code, message.to_owned()))
+        }
+        refab_policy::Outcome::Refuse(_) => None,
+    };
+    tx.commit().await?;
+    match ask {
+        Some((code, message)) => {
+            let row = load(app, job).await?;
+            ask_approval(app, &row, code, &message, by).await?;
+        }
+        None => wake(app, &row.printer_id),
+    }
+    view_of(app, job).await
 }
 
 /// One job (`view`).
 pub async fn get(app: &AppState, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
-    let _ = (app, who, job);
-    Err(not_built())
+    require(who, GrantScope::View)?;
+    view_of(app, job).await
 }
 
 /// Jobs, newest first (`view`).
@@ -180,12 +525,197 @@ pub async fn list(
     who: &Principal,
     filter: ListJobs,
 ) -> Result<Vec<JobView>, ServiceError> {
-    let _ = (app, who, filter);
-    Err(not_built())
+    require(who, GrantScope::View)?;
+    let limit = filter.limit.unwrap_or(50).clamp(1, 200);
+    let mut tx = app.db.read().await?;
+    let rows = store::list(
+        &mut tx,
+        filter.printer_id.as_ref(),
+        filter.active_only,
+        limit,
+    )
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        out.push(store::view(&mut tx, row).await?);
+    }
+    tx.rollback().await?;
+    Ok(out)
 }
 
 /// Cancel a job from any active state (`control` for an agent; any person).
 pub async fn cancel(app: &AppState, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
-    let _ = (app, who, job);
-    Err(not_built())
+    let row = load(app, job).await?;
+    let actor = facts::actor(app, who).await?;
+    let ctx = ctx_of(app, &row.printer_id).await?;
+    // A person may always cancel (the stop direction), even on a printer
+    // that was removed; anyone else goes through the policy.
+    let person_on_removed = ctx.is_none() && matches!(who, Principal::Person(_));
+    if !person_on_removed {
+        let decision = decide(
+            app,
+            &actor,
+            Some(&row.printer_id),
+            ctx.as_ref(),
+            &Action::Cancel,
+        )
+        .await?;
+        if !decision.is_allow() {
+            return Err(refusal(&decision));
+        }
+    }
+    if row.state.is_final() {
+        return Err(ServiceError::Conflict {
+            code: "job_final",
+            message: format!("the job is already {}", machine::state_name(row.state)),
+        });
+    }
+    let reason = match who {
+        Principal::Person(_) => "cancelled by a person",
+        Principal::Agent(_) => "cancelled by an agent",
+    };
+    cancel_row(app, &row, ctx.as_ref(), ActorRef::from(who), reason).await?;
+    view_of(app, job).await
+}
+
+/// Cancel one job: the transition, its pending approval request expired,
+/// `job.cancel` to the bridge if the job reached it, and the event.
+pub(crate) async fn cancel_row(
+    app: &AppState,
+    row: &JobRow,
+    ctx: Option<&facts::PrinterCtx>,
+    by: ActorRef,
+    reason: &str,
+) -> Result<(), ServiceError> {
+    let now = now_s(app);
+    let mut tx = app.db.write().await?;
+    let from = cancel_in(&mut tx, &row.job_id, by, reason, now).await?;
+    tx.commit().await?;
+    after_cancel(app, row, from, ctx, reason).await;
+    Ok(())
+}
+
+/// The stored half of a cancel, inside the caller's transaction: the
+/// transition and the pending approval request expired. Returns the state
+/// it left.
+pub(crate) async fn cancel_in(
+    tx: &mut Tx,
+    job: &JobId,
+    by: ActorRef,
+    reason: &str,
+    now: i64,
+) -> Result<JobState, ServiceError> {
+    let (from, _) =
+        store::transition(tx, job, &Change::new(Event::Cancel, by).reason(reason), now).await?;
+    expire_pending(tx, job, now).await?;
+    Ok(from)
+}
+
+/// The rest of a cancel, once stored: `job.cancel` to the bridge if the job
+/// reached it, the event, and the printer's queue run.
+pub(crate) async fn after_cancel(
+    app: &AppState,
+    row: &JobRow,
+    from: JobState,
+    ctx: Option<&facts::PrinterCtx>,
+    reason: &str,
+) {
+    if machine::on_printer(from)
+        && let (Some(ctx), Some(rt)) = (ctx, runtime(app))
+    {
+        rt.send_cancel(ctx, &row.job_id).await;
+    }
+    notifications::notify(
+        app,
+        NewEvent::new(
+            EventKind::JobCancelled,
+            format!("{} was cancelled", row.name),
+        )
+        .detail(reason)
+        .job(&row.job_id, &row.printer_id),
+    )
+    .await;
+    wake(app, &row.printer_id);
+}
+
+/// Resume a paused job. After a fault pause only a person may (in every
+/// approval mode), and the server sends a `human` approval token with
+/// `job.resume` (gate rule 8); an agent is answered `needs_human`. After a
+/// plain pause, `control` is enough and no token is sent.
+pub async fn resume(app: &AppState, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
+    let row = load(app, job).await?;
+    let actor = facts::actor(app, who).await?;
+    let ctx = ctx_of(app, &row.printer_id).await?;
+    let decision = decide(
+        app,
+        &actor,
+        Some(&row.printer_id),
+        ctx.as_ref(),
+        &Action::Resume {
+            human_approval: None,
+        },
+    )
+    .await?;
+    let human = match decision.grounds() {
+        Some(Grounds::Person { by_user, at, .. }) => Some(HumanApproval {
+            by_user: by_user.clone(),
+            at: *at,
+        }),
+        Some(_) => None,
+        None => return Err(refusal(&decision)),
+    };
+    if row.state != JobState::Paused {
+        return Err(ServiceError::Conflict {
+            code: "job_not_paused",
+            message: format!("the job is {}, not paused", machine::state_name(row.state)),
+        });
+    }
+    let (Some(ctx), Some(rt)) = (ctx, runtime(app)) else {
+        return Err(ServiceError::Unavailable(
+            "the printer is not reachable".into(),
+        ));
+    };
+    if !matches!(ctx.state, PrinterState::Paused { .. }) {
+        return Err(ServiceError::Conflict {
+            code: "printer_not_paused",
+            message: "the printer does not report a pause".into(),
+        });
+    }
+    rt.send_resume(&ctx, &row, human).await?;
+    view_of(app, job).await
+}
+
+/// A job as the app shows it: the view, its printer's name and its open
+/// approval request (jobs-api spec, "Job").
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct JobRecord {
+    /// The job.
+    #[serde(flatten)]
+    pub job: JobView,
+    /// The printer's name.
+    pub printer_name: Option<String>,
+    /// The pending approval request, while `awaiting_approval`.
+    pub approval_request_id: Option<String>,
+}
+
+/// The app's record of a job view.
+pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let printer: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM printers WHERE printer_id = ?")
+            .bind(job.printer_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await?;
+    let apr: Option<(String,)> = sqlx::query_as(
+        "SELECT approval_request_id FROM approval_requests WHERE job_id = ? AND status = 'pending'",
+    )
+    .bind(job.job_id.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(JobRecord {
+        job,
+        printer_name: printer.map(|(n,)| n),
+        approval_request_id: apr.map(|(a,)| a),
+    })
 }

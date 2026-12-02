@@ -15,9 +15,15 @@
 //! did on a human-only card: agents learn outcomes from the job and
 //! settings APIs (mcp-tools spec, Behavior).
 
+use refab_config::NotifyEvent;
 use refab_protocol::{JobId, PrinterId, Timestamp};
 use serde::Serialize;
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
+
+use crate::db::from_epoch;
+use crate::error::ServiceError;
+use crate::state::AppState;
 
 /// How many unread events a slow subscriber may fall behind by before it
 /// misses some (it then re-reads state from the API).
@@ -89,12 +95,14 @@ pub struct AppEvent {
 #[derive(Debug)]
 pub struct Notifier {
     tx: broadcast::Sender<AppEvent>,
+    tray: broadcast::Sender<TrayNotification>,
 }
 
 impl Default for Notifier {
     fn default() -> Self {
         Notifier {
             tx: broadcast::channel(CAPACITY).0,
+            tray: broadcast::channel(CAPACITY).0,
         }
     }
 }
@@ -109,6 +117,306 @@ impl Notifier {
     pub fn subscribe(&self) -> broadcast::Receiver<AppEvent> {
         self.tx.subscribe()
     }
+
+    /// Send a Windows notification to the tray (if it listens).
+    pub fn publish_tray(&self, n: TrayNotification) {
+        let _ = self.tray.send(n);
+    }
+
+    /// The Windows notifications for the tray, from now on
+    /// (supervision-channel spec, `notification`).
+    pub fn subscribe_tray(&self) -> broadcast::Receiver<TrayNotification> {
+        self.tray.subscribe()
+    }
+}
+
+/// A Windows notification for the tray: the supervision channel's
+/// `notification` message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayNotification {
+    /// The event.
+    pub event_id: String,
+    /// One line.
+    pub title: String,
+    /// More words, if any.
+    pub detail: Option<String>,
+    /// The `notifications.windows` event it belongs to.
+    pub kind: NotifyEvent,
+}
+
+impl TrayNotification {
+    /// The supervision channel's `notification` message.
+    pub fn message(&self) -> Value {
+        let mut m = json!({
+            "type": "notification",
+            "v": 1,
+            "event_id": self.event_id,
+            "title": self.title,
+            "kind": self.kind,
+        });
+        if let Some(d) = &self.detail {
+            m["detail"] = json!(d);
+        }
+        m
+    }
+}
+
+/// How many events `GET /v1/notifications` returns at most.
+pub const RECENT: i64 = 200;
+/// How many events the server keeps.
+const KEEP: i64 = 1000;
+
+impl EventKind {
+    /// The stored name (the app's `kind`).
+    pub fn name(self) -> &'static str {
+        match self {
+            EventKind::JobAwaitingApproval => "job.awaiting_approval",
+            EventKind::JobAwaitingBedClear => "job.awaiting_bed_clear",
+            EventKind::JobStarted => "job.started",
+            EventKind::JobCompleted => "job.completed",
+            EventKind::JobFailed => "job.failed",
+            EventKind::JobCancelled => "job.cancelled",
+            EventKind::JobNeedsAttention => "job.needs_attention",
+            EventKind::PrinterChanged => "printer.changed",
+            EventKind::SettingsChanged => "settings.changed",
+            EventKind::KillSwitchEngaged => "kill_switch.engaged",
+        }
+    }
+
+    const ALL: [EventKind; 10] = [
+        EventKind::JobAwaitingApproval,
+        EventKind::JobAwaitingBedClear,
+        EventKind::JobStarted,
+        EventKind::JobCompleted,
+        EventKind::JobFailed,
+        EventKind::JobCancelled,
+        EventKind::JobNeedsAttention,
+        EventKind::PrinterChanged,
+        EventKind::SettingsChanged,
+        EventKind::KillSwitchEngaged,
+    ];
+
+    fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == s)
+    }
+
+    /// The `notifications.windows` event this kind belongs to, if any.
+    pub fn windows(self) -> Option<NotifyEvent> {
+        match self {
+            EventKind::JobAwaitingApproval | EventKind::JobAwaitingBedClear => {
+                Some(NotifyEvent::Approval)
+            }
+            EventKind::JobCompleted => Some(NotifyEvent::Done),
+            EventKind::JobFailed => Some(NotifyEvent::Failed),
+            EventKind::JobNeedsAttention | EventKind::KillSwitchEngaged => {
+                Some(NotifyEvent::NeedsAttention)
+            }
+            EventKind::JobStarted
+            | EventKind::JobCancelled
+            | EventKind::PrinterChanged
+            | EventKind::SettingsChanged => None,
+        }
+    }
+}
+
+/// An event to send.
+#[derive(Clone, Debug)]
+pub struct NewEvent {
+    /// What happened.
+    pub kind: EventKind,
+    /// One line for people.
+    pub title: String,
+    /// More words.
+    pub detail: Option<String>,
+    /// The job.
+    pub job_id: Option<JobId>,
+    /// The printer.
+    pub printer_id: Option<PrinterId>,
+    /// The approval request.
+    pub approval_request_id: Option<String>,
+}
+
+impl NewEvent {
+    /// An event with a title only.
+    pub fn new(kind: EventKind, title: impl Into<String>) -> Self {
+        NewEvent {
+            kind,
+            title: title.into(),
+            detail: None,
+            job_id: None,
+            printer_id: None,
+            approval_request_id: None,
+        }
+    }
+
+    /// Add the detail.
+    pub fn detail(mut self, d: impl Into<String>) -> Self {
+        self.detail = Some(d.into());
+        self
+    }
+
+    /// Add the job and its printer.
+    pub fn job(mut self, job: &JobId, printer: &PrinterId) -> Self {
+        self.job_id = Some(job.clone());
+        self.printer_id = Some(printer.clone());
+        self
+    }
+
+    /// Add the approval request.
+    pub fn approval(mut self, id: impl Into<String>) -> Self {
+        self.approval_request_id = Some(id.into());
+        self
+    }
+}
+
+/// Should the tray show `kind` for `printer` now? Only the kinds
+/// `notifications.windows` lists, and none during the printer's quiet hours
+/// with `no_notifications` (sent when the local time cannot be known).
+async fn windows_allowed(
+    app: &AppState,
+    kind: NotifyEvent,
+    printer: Option<&PrinterId>,
+) -> Result<bool, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let install = crate::jobs::facts::install_settings(&mut tx).await?;
+    if !install.notifications.windows.contains(&kind) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let quiet = match printer {
+        Some(p) => match crate::jobs::facts::printer_ctx(&mut tx, p).await {
+            Ok(Some(ctx)) => ctx.settings.quiet_hours,
+            _ => None,
+        },
+        None => None,
+    };
+    tx.rollback().await?;
+    let Some(q) = quiet.filter(|q| q.no_notifications) else {
+        return Ok(true);
+    };
+    let facts = refab_policy::InstallFacts {
+        kill_switch: false,
+        utc_offset_s: crate::jobs::facts::utc_offset_s(install.time_zone.as_deref()),
+    };
+    let Some(local) = facts.local_time(app.clock.now()) else {
+        return Ok(true);
+    };
+    let window = refab_config::TimeWindow {
+        start: q.start,
+        end: q.end,
+    };
+    Ok(!window.contains(local))
+}
+
+/// Keep an event, show it in the app (live) and, where the settings allow,
+/// on the PC. Never fails the caller: an event that cannot be kept is still
+/// published, and the failure logged.
+pub async fn notify(app: &AppState, new: NewEvent) -> AppEvent {
+    let event = AppEvent {
+        event_id: crate::ids::new_id("evt"),
+        at: app.clock.now(),
+        kind: new.kind,
+        title: new.title,
+        detail: new.detail,
+        job_id: new.job_id,
+        printer_id: new.printer_id,
+        approval_request_id: new.approval_request_id,
+    };
+    let kept = async {
+        let mut tx = app.db.write().await?;
+        sqlx::query(
+            "INSERT INTO notifications (event_id, at, kind, title, detail, job_id, printer_id,
+                                        approval_request_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&event.event_id)
+        .bind(event.at.unix_seconds())
+        .bind(event.kind.name())
+        .bind(&event.title)
+        .bind(event.detail.as_deref())
+        .bind(event.job_id.as_ref().map(|j| j.as_str()))
+        .bind(event.printer_id.as_ref().map(PrinterId::as_str))
+        .bind(event.approval_request_id.as_deref())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM notifications WHERE seq <= (SELECT MAX(seq) FROM notifications) - ?",
+        )
+        .bind(KEEP)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(e) = kept {
+        tracing::error!(error = %e, kind = event.kind.name(), "cannot keep an event");
+    }
+    app.notifier.publish(event.clone());
+    if let Some(kind) = event.kind.windows() {
+        match windows_allowed(app, kind, event.printer_id.as_ref()).await {
+            Ok(true) => app.notifier.publish_tray(TrayNotification {
+                event_id: event.event_id.clone(),
+                title: event.title.clone(),
+                detail: event.detail.clone(),
+                kind,
+            }),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "cannot check the Windows notification settings"),
+        }
+    }
+    event
+}
+
+type EventRow = (
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The newest [`RECENT`] events, oldest first; with `after`, only the ones
+/// after that event (an unknown `after` gives the newest [`RECENT`]).
+pub async fn recent(app: &AppState, after: Option<&str>) -> Result<Vec<AppEvent>, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let after_seq: Option<i64> = match after {
+        Some(id) => sqlx::query_as::<_, (i64,)>("SELECT seq FROM notifications WHERE event_id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .map(|(s,)| s),
+        None => None,
+    };
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "SELECT event_id, at, kind, title, detail, job_id, printer_id, approval_request_id
+         FROM notifications WHERE seq > ? ORDER BY seq DESC LIMIT ?",
+    )
+    .bind(after_seq.unwrap_or(0))
+    .bind(RECENT)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows
+        .into_iter()
+        .rev()
+        .filter_map(
+            |(event_id, at, kind, title, detail, job_id, printer_id, approval_request_id)| {
+                Some(AppEvent {
+                    event_id,
+                    at: from_epoch(at),
+                    kind: EventKind::parse(&kind)?,
+                    title,
+                    detail,
+                    job_id: job_id.and_then(|j| JobId::parse(&j).ok()),
+                    printer_id: printer_id.and_then(|p| PrinterId::parse(&p).ok()),
+                    approval_request_id,
+                })
+            },
+        )
+        .collect())
 }
 
 #[cfg(test)]

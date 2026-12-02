@@ -59,6 +59,22 @@ The tray sets the environment:
 
 `error` is `malformed` (the line is not a JSON object with a known shape, or is too long), `unknown_type`, or `unavailable` (the server could not do it now). A message never holds a secret.
 
+**`notification`**: an event a person at the PC should see, for the tray to show as a Windows notification (ADR-0028: no push). Sent unasked, whenever it happens.
+
+```json
+{"type": "notification", "v": 1, "event_id": "evt_01J…", "title": "Bracket needs approval on Ender 3", "detail": "…", "kind": "approval"}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | The message's version, `1`. |
+| `event_id` | The event (`jobs-api.md`, "Notifications"); the tray may open the app's view of it. |
+| `title` | One line for people. |
+| `detail` | Optional. More words for people. |
+| `kind` | The `notifications.windows` event it belongs to: `approval` (an approval or a bed-clear confirmation is waiting), `done`, `failed` (failed or not delivered), or `needs_attention` (a fault pause, the kill switch). |
+
+The server sends only kinds listed in the install's `notifications.windows`, and none during the printer's quiet hours with `no_notifications` (when the install's time zone is not known, quiet hours cannot be checked and the notification is sent). It never holds a secret.
+
 ## Tray → server
 
 | `type` | Fields | Answer |

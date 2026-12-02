@@ -333,15 +333,38 @@ async fn human_only_endpoints_refuse_agent_credentials() {
             .all(|e| e["actor_kind"] == "agent" && e["result"] == "refused")
     );
 
-    // A person reaches the same endpoints: the tray and a paired phone.
-    for token in [&h.tray, &h.phone] {
-        for path in [
-            "/v1/jobs/job_x/approve",
-            "/v1/jobs/job_x/bed-clear",
-            "/v1/kill-switch",
+    // A person reaches the same endpoints: the tray and a paired phone. The
+    // job services look the phone up in the phone store (its person ID), so
+    // this one is paired there.
+    let (paired, _) = refab_api::pairing::Phones::new(
+        h.app.secrets.clone(),
+        h.app.clock.clone(),
+        std::sync::Arc::new(refab_api::listen::conns::Connections::default()),
+    )
+    .add("Pixel 8")
+    .await
+    .unwrap();
+    let phone = h.verifier.issue(refab_api::principal::Identity::Phone {
+        phone_id: paired.phone_id,
+    });
+    for token in [&h.tray, &phone] {
+        // Past the human-only gate (M1-10): the made-up job is not found,
+        // and the kill switch is pressed.
+        for (path, body, want) in [
+            (
+                "/v1/jobs/job_x/approve",
+                Some(json!({"approval_request_id": "apr_x", "bed_clear_confirmed": false})),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "/v1/jobs/job_x/bed-clear",
+                Some(json!({"confirmed": true})),
+                StatusCode::NOT_FOUND,
+            ),
+            ("/v1/kill-switch", None, StatusCode::OK),
         ] {
-            let (status, res) = h.call(Method::POST, path, Some(token), None).await;
-            assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}: {res}");
+            let (status, res) = h.call(Method::POST, path, Some(token), body).await;
+            assert_eq!(status, want, "{path}: {res}");
         }
         let (status, res) = h
             .call(
