@@ -15,7 +15,12 @@ pub struct CopyError;
 
 /// Copy `text`; returns the clipboard's sequence number after the copy,
 /// which [`clear_if_unchanged`] compares.
+///
+/// `unsafe_code` stays denied for the crate (workspace lints); the Win32
+/// clipboard has no safe binding, so only this function and
+/// [`clear_if_unchanged`] allow it, each block with its reason.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn copy_excluded(text: &str) -> Result<u32, CopyError> {
     use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
@@ -96,6 +101,7 @@ pub fn copy_excluded(text: &str) -> Result<u32, CopyError> {
 
 /// Empty the clipboard if nothing was copied since `sequence`.
 #[cfg(windows)]
+#[allow(unsafe_code)]
 pub fn clear_if_unchanged(sequence: u32) {
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
