@@ -25,6 +25,7 @@ use tokio::time::Instant;
 use crate::caps::M115Report;
 use crate::config::MarlinConfig;
 use crate::conn::{Cmd, Conn, Reader, Reply, Shared, Writer};
+use crate::detect::{self, M420Report, M503Report};
 use crate::flow::{Flow, Framed};
 use crate::framing::{check_line, command_word, strip_comment};
 use crate::job::{JobFile, scan};
@@ -119,6 +120,43 @@ impl MarlinDriver {
             reply,
         })
         .await
+    }
+
+    /// Sends one read-only query (one of [`detect::QUERIES`]) and returns
+    /// the lines the printer answered before its `ok`.
+    pub(crate) async fn query(&self, line: &str) -> Result<Vec<String>> {
+        let conn = self.conn.as_ref().ok_or(DriverError::NotConnected)?;
+        let (tx, rx) = oneshot::channel();
+        conn.cmds
+            .send(Cmd::Query {
+                line: line.to_owned(),
+                reply: tx,
+            })
+            .await
+            .map_err(|_| DriverError::Disconnected)?;
+        rx.await.map_err(|_| DriverError::Disconnected)?
+    }
+
+    /// [`Self::query`] if the gate let it through (`allowed`); `Ok(None)` if
+    /// it did not.
+    /// A query the printer could not answer in a usable way (`Unsupported`,
+    /// a refusal of its own) is `Ok(None)` too; a lost connection or a
+    /// change of state ends detection.
+    async fn ask(&self, line: &'static str, allowed: bool) -> Result<Option<Vec<String>>> {
+        if !allowed {
+            self.shared.log(format!(
+                "detection: {line} not allowed by the gate; skipped"
+            ));
+            return Ok(None);
+        }
+        match self.query(line).await {
+            Ok(lines) => Ok(Some(lines)),
+            Err(e @ (DriverError::InvalidArgument(_) | DriverError::Unsupported(_))) => {
+                self.shared.log(format!("detection: {line}: {e}"));
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn shut_down_connection(&mut self) {
@@ -391,6 +429,43 @@ impl PrinterDriver for MarlinDriver {
         self.conn = Some(Connection { cmds, estop, task });
         self.caps = Some(caps.clone());
         self.report = Some(report);
+        Ok(caps)
+    }
+
+    async fn detect(
+        &mut self,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<Capabilities> {
+        let mut caps = self.live()?.clone();
+        let state = self.shared.state();
+        if state != PrinterState::Idle {
+            return Err(DriverError::WrongState {
+                action: "read the printer's settings",
+                state,
+            });
+        }
+        // M115 again: what the firmware says now about itself.
+        let mut m115 = self.report.clone().unwrap_or_default();
+        if let Some(lines) = self.ask(detect::M115, allow(detect::M115)).await?
+            && let Some(r) = M115Report::parse(lines.iter().map(String::as_str))
+        {
+            m115 = r;
+        }
+        let m503 = self
+            .ask(detect::M503, allow(detect::M503))
+            .await?
+            .map(|lines| M503Report::parse(lines.iter().map(String::as_str)));
+        // `M420 V` only where the settings show levelling (elsewhere it is an
+        // unknown command).
+        let m420 = match &m503 {
+            Some(s) if s.leveling.is_some() => self
+                .ask(detect::M420_V, allow(detect::M420_V))
+                .await?
+                .map(|lines| M420Report::parse(lines.iter().map(String::as_str))),
+            _ => None,
+        };
+        caps.detected = detect::profile(&m115, m503.as_ref(), m420.as_ref());
+        self.caps = Some(caps.clone());
         Ok(caps)
     }
 

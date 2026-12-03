@@ -137,6 +137,7 @@ impl M115Report {
             camera: CameraKind::None,
             material_slots: 0,
             supports_raw_gcode: config.supports_raw_gcode,
+            detected: crate::detect::from_m115(self),
         }
     }
 }

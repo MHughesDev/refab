@@ -2,13 +2,15 @@
 //! `packages/config-schema/schema/settings.schema.json`: one definition per
 //! resolved view and the agent grant, plus the field table (key, view,
 //! layers, owner, agent bounds, inheritance) under `x-refab-fields`, so the
-//! app knows which fields are human-only.
+//! app knows which fields are human-only. It also writes
+//! `printer-profile.schema.json`, the effective printer profile.
 
 use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Value, json};
 
 use crate::fields::FIELDS;
 use crate::grant::{AgentGrant, GRANT_FIELD_OWNER, GRANT_FIELDS};
+use crate::profile::EffectiveProfile;
 use crate::views::{
     LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
     ResolvedPrinter,
@@ -16,6 +18,8 @@ use crate::views::{
 
 /// The schema file name.
 pub const SCHEMA_FILE: &str = "settings.schema.json";
+/// The printer profile's schema file name.
+pub const PROFILE_SCHEMA_FILE: &str = "printer-profile.schema.json";
 
 fn field_table() -> Value {
     let mut rows: Vec<Value> = FIELDS
@@ -72,9 +76,23 @@ pub fn settings_schema() -> Value {
     })
 }
 
+/// The effective printer profile as `GET /v1/printers/{id}/profile` serves
+/// it (`printers-api.md`, "Printer profile"), without its `printer_id`.
+pub fn profile_schema() -> Value {
+    let mut generator: SchemaGenerator = SchemaSettings::draft07().for_serialize().into_generator();
+    let mut root = generator.root_schema_for::<EffectiveProfile>().to_value();
+    root["description"] = json!(
+        "A printer's effective profile (printers-api spec, \"Printer profile\"). Generated from packages/config-schema (Rust); do not edit."
+    );
+    root
+}
+
 /// Every schema file: `(file name, schema)`.
 pub fn schema_files() -> Vec<(&'static str, Value)> {
-    vec![(SCHEMA_FILE, settings_schema())]
+    vec![
+        (SCHEMA_FILE, settings_schema()),
+        (PROFILE_SCHEMA_FILE, profile_schema()),
+    ]
 }
 
 /// A schema file's exact bytes: pretty JSON with a trailing newline.

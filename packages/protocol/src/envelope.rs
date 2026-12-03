@@ -22,8 +22,8 @@ use crate::commands::{
     UpdateAvailable,
 };
 use crate::events::{
-    CameraSnapshot, Hello, JobFailed, JobFinished, JobProgress, LocalSettings, Log, Ping,
-    PrinterDiscovered, PrinterStateChanged, StateSnapshot, Telemetry,
+    CameraSnapshot, CapabilitiesReport, Hello, JobFailed, JobFinished, JobProgress, LocalSettings,
+    Log, Ping, PrinterDiscovered, PrinterStateChanged, StateSnapshot, Telemetry,
 };
 use crate::ids::{MessageId, PrinterId};
 use crate::time::Timestamp;
@@ -174,6 +174,8 @@ body_enum! {
         "printer.discovered", Device => PrinterDiscovered(PrinterDiscovered),
         /// Read-only report of `local`-owned settings.
         "printer.local_settings", Printer => PrinterLocalSettings(LocalSettings),
+        /// What the printer reported about itself (ADR-0033).
+        "printer.capabilities", Printer => PrinterCapabilities(Box<CapabilitiesReport>),
         /// Job progress.
         "job.progress", Printer => JobProgress(JobProgress),
         /// Job finished.

@@ -12,10 +12,15 @@
 //! one exception is the dedupe store ([`DedupeStore`]), whose file-backed
 //! implementation ([`FileStore`]) is the only code here that touches the file
 //! system. It fails closed.
+//!
+//! [`detection`] holds the one thing the bridge sends a printer on its own
+//! rather than for a command: the read-only queries that learn what the
+//! printer is (ADR-0033), allowed only by exact line and only while idle.
 
 pub mod action;
 pub mod config;
 pub mod dedupe;
+pub mod detection;
 pub mod gate;
 pub mod scan;
 pub mod verdict;
@@ -26,6 +31,7 @@ mod tests;
 pub use action::ActionClass;
 pub use config::{PrinterSettings, SyncedConfig};
 pub use dedupe::{DedupeKey, DedupeStore, FileStore, MemoryStore, StoreError, StoreStart};
+pub use detection::{DETECTION_QUERIES, QueryRefusal, check_query};
 pub use gate::{Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreparedJob};
 pub use scan::{ScanError, ScanPolicy, TempLimits, Violation, check_line, scan_file};
 pub use verdict::{Rule, Verdict};

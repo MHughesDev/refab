@@ -10,6 +10,7 @@
 
 mod blocking;
 pub mod cache;
+mod capabilities;
 mod core;
 pub mod drivers;
 pub mod keep_awake;

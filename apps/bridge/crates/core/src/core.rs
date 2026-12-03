@@ -31,7 +31,7 @@ use refab_protocol::commands::{
     Axis, ConfigSync, JobPrepare, LOCAL_ONLY_FIELDS, PrinterAdd, PrinterUpdate, Settings,
     UpdateAvailable,
 };
-use refab_protocol::events::{Heater, PrinterSnapshot, StateSnapshot};
+use refab_protocol::events::{CapabilitiesReport, Heater, PrinterSnapshot, StateSnapshot};
 use refab_protocol::token::TokenVerifier;
 use refab_protocol::{
     Ack, AckStatus, BridgeBody, Command, CommandBody, CommandResult, DeviceId, MessageId, Outcome,
@@ -811,6 +811,21 @@ impl BridgeCore {
         }
     }
 
+    /// Send `printer.capabilities` again for every printer that has
+    /// reported some (after each `state.snapshot`).
+    pub fn send_capabilities(&self) {
+        let reports: Vec<(PrinterId, CapabilitiesReport)> = lock(&self.inner.printers)
+            .iter()
+            .filter_map(|(id, handle)| {
+                let view = lock(&handle.view);
+                view.capabilities_report.clone().map(|r| (id.clone(), r))
+            })
+            .collect();
+        for (id, report) in reports {
+            self.send(Some(id), BridgeBody::PrinterCapabilities(Box::new(report)));
+        }
+    }
+
     /// The printers the bridge knows.
     pub fn printer_ids(&self) -> Vec<PrinterId> {
         lock(&self.inner.printers).keys().cloned().collect()
@@ -938,6 +953,10 @@ impl CommandHandler for BridgeCore {
 impl SnapshotProvider for BridgeCore {
     fn snapshot(&self) -> impl std::future::Future<Output = StateSnapshot> + Send {
         let snapshot = self.snapshot_now();
+        // Queued now, so they follow the snapshot: what each printer last
+        // reported about itself (ADR-0033; bridge-hub protocol, "Delivery
+        // rules").
+        self.send_capabilities();
         async move { snapshot }
     }
 }

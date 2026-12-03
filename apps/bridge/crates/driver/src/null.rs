@@ -306,6 +306,7 @@ impl NullDriver {
             camera: CameraKind::None,
             material_slots: 0,
             supports_raw_gcode: self.config.supports_raw_gcode,
+            detected: Default::default(),
         }
     }
 

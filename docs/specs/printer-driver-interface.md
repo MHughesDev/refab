@@ -8,6 +8,10 @@ pub trait PrinterDriver: Send + Sync {
     /// Static info + what this printer can do. Re-detected on connect.
     async fn connect(&mut self) -> Result<Capabilities>;
     async fn disconnect(&mut self) -> Result<()>;
+    /// Reads everything the printer reports about itself, through
+    /// read-only queries only, each one passed to `allow` (the bridge's
+    /// gate) before it is sent. Default: `Unsupported`.
+    async fn detect(&mut self, allow: &(dyn Fn(&str) -> bool + Send + Sync)) -> Result<Capabilities>;
 
     /// Stream of normalized state/telemetry updates.
     fn events(&self) -> BoxStream<'static, PrinterEvent>;
@@ -37,7 +41,7 @@ pub trait PrinterDriver: Send + Sync {
 All of these are in `refab_driver` and are plain data (`Clone + Debug + PartialEq`). `Result<T>` is `Result<T, DriverError>`; `BoxStream` is `futures::stream::BoxStream`.
 
 - `Capabilities`: firmware name/version, build volume, nozzle count, heaters (+ max temps), sd_upload, auto_temp_report, filament_sensor, auto_bed_leveling, camera kind, multi-material slots, supports_raw_gcode.
-  - Fields: `firmware_name: String`, `firmware_version: String`, `build_volume: BuildVolume { x_mm, y_mm, z_mm }`, `nozzle_count: u8`, `heaters: Vec<HeaterInfo { heater, max_temp_c }>`, `sd_upload`, `auto_temp_report`, `filament_sensor`, `auto_bed_leveling: bool`, `camera: CameraKind (None | Snapshot | Stream)`, `material_slots: u8` (0 = no multi-material unit), `supports_raw_gcode: bool`.
+  - Fields: `firmware_name: String`, `firmware_version: String`, `build_volume: BuildVolume { x_mm, y_mm, z_mm }`, `nozzle_count: u8`, `heaters: Vec<HeaterInfo { heater, max_temp_c }>`, `sd_upload`, `auto_temp_report`, `filament_sensor`, `auto_bed_leveling: bool`, `camera: CameraKind (None | Snapshot | Stream)`, `material_slots: u8` (0 = no multi-material unit), `supports_raw_gcode: bool`, `detected: DetectedProfile` (see "Detection").
   - `max_temp_c` is the printer's own maximum for that heater. It is a hard ceiling the driver enforces; the user's lower caps are the safety gate's job.
 - `PrinterState`: `Offline | Idle | Preparing | Printing | Paused | Finishing | Error{code,message} | Busy`.
   - `Error.code` is a short machine-readable string. Codes every driver uses where they apply: `disconnected` (the transport was lost, e.g. USB unplugged), `timeout` (the printer stopped answering), `emergency_stop` (after `emergency_stop`), `firmware` (the printer reported a fatal error). A driver may add its own codes.
@@ -47,6 +51,19 @@ All of these are in `refab_driver` and are plain data (`Clone + Debug + PartialE
   - `Log` carries printer output for diagnostics. It never contains a secret (access codes, API keys): drivers drop or redact any line that could.
 - Other types used by the trait: `Heater (Nozzle(u8) | Bed | Chamber)`; `Axes { x, y, z: bool }` (`Axes::ALL`); `RelativeMove { x_mm, y_mm, z_mm: f32, feedrate_mm_min: f32 }`; `Jpeg(Vec<u8>)`; `LocalJob { job_id, name, path }` (the G-code file in the bridge's local cache, already hash-checked by the core); `PreparedJob { job_id, location: Local(PathBuf) | Remote(String), size_bytes }`.
 - `DriverError`: `NotConnected`, `Unsupported`, `WrongState { action, state }`, `InvalidArgument`, `Timeout`, `Disconnected`, `Printer { code, message }`, `Protocol`, `Transport(TransportError)`, `Io`.
+
+## Detection
+`Capabilities` holds what the driver needs to drive the printer, filled with the driver's defaults where the printer is silent (Marlin's build volume and maximum temperatures). `Capabilities.detected` (`DetectedProfile`, all `Default`) holds only what the printer itself reported, which the bridge core reports to the server (`bridge-hub-protocol.md`, "Printer capabilities"; ADR-0033):
+- `machine_type: Option<String>`; `build_volume: Option<BuildVolume>`; `max_nozzle_c`, `max_bed_c: Option<f32>`;
+- `leveling: Option<Leveling (None | Abl | Mesh)>` (`Mesh` for bilinear, unified or manual mesh levelling; `Abl` for probe levelling without a mesh); `mesh_saved: Option<bool>`; `heated_bed: Option<bool>` (`Some(true)` only where the printer shows one; never `Some(false)` from silence);
+- `probe_offset: Option<ProbeOffset { x_mm: Option<f32>, y_mm: Option<f32>, z_mm: f32 }>`;
+- `max_feedrate_mm_s`, `max_accel_mm_s2: Option<AxisLimits { x, y, z: f32, e: Option<f32> }>`.
+
+`connect` fills what its handshake learns. `detect` reads the rest, only while the printer is `Idle` with no job (otherwise `WrongState`), and only with queries that read: it never moves, heats, starts, levels or writes the printer's settings or EEPROM. Every query goes first to `allow`; a query `allow` refuses is not sent, and `detect` returns what it learned without it. A query that fails leaves its part unknown rather than failing the connection. The bridge core runs `detect` after each connect, through its gate, which lets through only these queries (exactly these bytes):
+
+| Driver | Queries | Never |
+|---|---|---|
+| `marlin_usb` | `M115`, `M503`, `M420 V` | `M500`, `M501`, `M502` (EEPROM), `G29`, `M420 S…`, `M851 …` with values, `M503` with parameters, anything that moves or heats |
 
 ## Behaviour every driver guarantees
 The conformance suite (see Testing) checks each of these against the driver's simulator.
@@ -91,6 +108,7 @@ What the bridge core can rely on beyond the shared behaviour above.
 - **Emergency stop.** `M112` is written at once, unnumbered, ahead of the line in flight and anything queued; the driver sends nothing more until a reconnect (which resets the board). Firmware without the emergency parser (`Cap:EMERGENCY_PARSER:0`, as on stock Ender 3 Marlin 1.1.x) acts on `M112` only after the command it is running; the driver logs this at connect.
 - **Faults from the printer.** A `//action:` runout (`out_of_filament`, or a pause naming filament or runout) is `FilamentRunout`, then `State(Paused)`. Any other pause the printer reports or asks for (its screen, `M600`, a prompt) is `PrinterError{code:"printer_paused"}`, then `State(Paused)`: the cause is unknown, so it counts as a fault. `//action:resume` from the printer is only logged: the driver never resumes on its own. `//action:cancel` is `JobFailed`, then `Idle`. An `Error:` naming a heater (thermal runaway, heating failed, MINTEMP/MAXTEMP) is `ThermalWarning`; other non-fatal `Error:` lines are `PrinterError{code:"firmware"}`. The printer halting (`kill()`) or restarting (`start`) mid-session is `Error{code:"firmware"}` (after `JobFailed` if a job ran); nothing more is sent until a reconnect.
 - **Checks of its own.** `prepare_job` reads the file once and refuses (`InvalidArgument`) a file with no G-code, a line longer than 80 characters or containing `*` (it could not be framed), or a heater command above that heater's `max_temp_c`. `send_gcode` refuses `M110` (line numbers are the driver's) and `M112` (stopping is `emergency_stop`, a human-only control). `move_axes` sends `G91`, the move, then puts back the positioning modes the job (or the idle printer) had: `G90`/`G91`, and `M82`/`M83` once one was sent.
+- **Detection.** `M115` gives the firmware, the machine type and, where the firmware reports it (`area:` in the extended capabilities report, Marlin 2), the build volume. `M503` gives the maximum feed rates (`M203`) and accelerations (`M201`), the probe offset (`M851`), the levelling system (its section heading: auto, unified or mesh bed levelling, with a grid where there is one), whether levelling is on and a mesh saved (`M420 S`, mesh lines), and a heated bed (`M304` bed PID values). `M420 V` is sent only when `M503` shows levelling, to confirm the mesh. Each runs as one numbered line with the driver's other traffic, only while idle; replies up to its `ok` belong to it. Stock Ender 3 firmware (Marlin 1.1.x) reports no build volume and no probe; those stay unknown.
 - **Not yet.** Upload to the SD card (Marlin binary file transfer) is not implemented: `sd_upload` is `false` and every job streams.
 
 ## Testing

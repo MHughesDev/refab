@@ -187,6 +187,40 @@
       ],
       "type": "object"
     },
+    "AxisLimits": {
+      "description": "Per-axis limits as the printer reported them: maximum feed rates (mm/s)\nor maximum accelerations (mm/s²).",
+      "properties": {
+        "e": {
+          "description": "The extruder, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "X.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
     "BedClearAck": {
       "description": "The standing bed-clear acknowledgment (ADR-0023): \"I'm responsible for\nkeeping this printer's bed clear.\"",
       "properties": {
@@ -427,12 +461,55 @@
             "null"
           ]
         },
+        "firmware_version": {
+          "description": "Firmware version alone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heated_bed": {
+          "description": "Has a heated bed (`true` only; silence is `null`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bed levelling in the firmware: `none`, `abl` or `mesh` (never\n`manual`, which cannot be detected)."
+        },
+        "machine_type": {
+          "description": "The machine type the firmware names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "material_slots": {
           "description": "Material slots.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "max_accel_mm_s2": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum accelerations, mm/s²."
         },
         "max_bed_c": {
           "description": "Hottest bed temperature it reports, °C.",
@@ -444,6 +521,17 @@
             "null"
           ]
         },
+        "max_feedrate_mm_s": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum feed rates, mm/s."
+        },
         "max_nozzle_c": {
           "description": "Hottest nozzle temperature it reports, °C.",
           "format": "uint16",
@@ -453,6 +541,24 @@
             "integer",
             "null"
           ]
+        },
+        "mesh_saved": {
+          "description": "A levelling mesh is stored.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "probe_offset_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProbeOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The probe's offset from the nozzle, mm."
         },
         "sd_upload": {
           "description": "Can store a file on its SD card or storage.",
@@ -466,6 +572,129 @@
         "abl",
         "camera",
         "material_slots"
+      ],
+      "type": "object"
+    },
+    "CatalogProfile": {
+      "additionalProperties": false,
+      "description": "The catalog profile a person picked in the app (ADR-0033): which one,\nand the values it gave. The catalog lives in the app; this is the\nserver's record of the pick. Its values fill the effective profile only\nwhere neither the person nor the printer gives one, and never set a cap.",
+      "properties": {
+        "build_volume_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BuildVolume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Build volume."
+        },
+        "extruder": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Extruder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extruder type."
+        },
+        "heated_bed": {
+          "default": null,
+          "description": "Has a heated bed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The catalog's ID for it, e.g. `creality_ender_3`.",
+          "type": "string"
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Levelling."
+        },
+        "max_accel_mm_s2": {
+          "default": null,
+          "description": "Max acceleration, mm/s².",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bed_c": {
+          "default": null,
+          "description": "Max bed temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_nozzle_c": {
+          "default": null,
+          "description": "Max nozzle temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_speed_mm_s": {
+          "default": null,
+          "description": "Max speed, mm/s.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name as the app showed it.",
+          "type": "string"
+        },
+        "nozzle_diameter_mm": {
+          "default": null,
+          "description": "Nozzle diameter, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "nozzle_material": {
+          "default": null,
+          "description": "Nozzle material.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ],
       "type": "object"
     },
@@ -893,6 +1122,17 @@
           ],
           "description": "Build volume."
         },
+        "catalog_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The catalog profile the person picked, with its values."
+        },
         "end_gcode": {
           "description": "End G-code.",
           "type": [
@@ -910,6 +1150,13 @@
             }
           ],
           "description": "Extruder type."
+        },
+        "heated_bed": {
+          "description": "Has a heated bed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "leveling": {
           "anyOf": [
@@ -1126,6 +1373,36 @@
           "type": "string"
         }
       ]
+    },
+    "ProbeOffset": {
+      "description": "The bed probe's offset from the nozzle, mm, as the printer reported it.\nSome firmware reports only Z.",
+      "properties": {
+        "x": {
+          "description": "X, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "description": "Y, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "z"
+      ],
+      "type": "object"
     },
     "Quality": {
       "description": "Print quality tier.",
@@ -2304,6 +2581,78 @@
     },
     {
       "default": null,
+      "key": "capabilities.firmware_version",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.machine_type",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.leveling",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.mesh_saved",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.heated_bed",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.probe_offset_mm",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.max_feedrate_mm_s",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "capabilities.max_accel_mm_s2",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
       "key": "machine.build_volume_mm",
       "owner": "user",
       "scopes": [
@@ -2395,6 +2744,24 @@
     {
       "default": null,
       "key": "machine.max_accel_mm_s2",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "machine.heated_bed",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "default": null,
+      "key": "machine.catalog_profile",
       "owner": "user",
       "scopes": [
         "printer"

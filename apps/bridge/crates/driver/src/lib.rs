@@ -24,8 +24,9 @@ pub use transport::{
     RequestTransport, StreamConnection, StreamTransport, disconnect_signal,
 };
 pub use types::{
-    Axes, BuildVolume, CameraKind, Capabilities, Heater, HeaterInfo, JobLocation, Jpeg, LocalJob,
-    PreparedJob, PrinterEvent, PrinterState, RelativeMove, Temperature, error_code,
+    Axes, AxisLimits, BuildVolume, CameraKind, Capabilities, DetectedProfile, Heater, HeaterInfo,
+    JobLocation, Jpeg, Leveling, LocalJob, PreparedJob, PrinterEvent, PrinterState, ProbeOffset,
+    RelativeMove, Temperature, error_code,
 };
 
 #[cfg(test)]

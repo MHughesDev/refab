@@ -552,6 +552,25 @@ impl<'a> Session<'a> {
                 }
                 return Ok(());
             }
+            "M503" | "M420" => {
+                let fw = &self.dev.config.firmware;
+                let reply = match word.as_str() {
+                    "M503" => fw.m503.clone(),
+                    _ => fw.m420_v.clone(),
+                };
+                let Some(text) = reply else {
+                    self.write(&format!("echo:Unknown command: \"{gcode}\""))
+                        .await?;
+                    return self.write("ok").await;
+                };
+                for line in text.lines() {
+                    self.write(line).await?;
+                }
+                if !text.lines().any(|l| l.trim() == "ok") {
+                    self.write("ok").await?;
+                }
+                return Ok(());
+            }
             "M114" => {
                 self.write("X:0.00 Y:0.00 Z:0.00 E:0.00 Count X:0 Y:0 Z:0")
                     .await?;
@@ -643,6 +662,8 @@ fn is_known(word: &str) -> bool {
             | "M220"
             | "M221"
             | "M400"
+            | "M420"
+            | "M503"
             | "T0"
     )
 }

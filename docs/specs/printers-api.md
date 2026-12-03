@@ -47,6 +47,7 @@ Pairing and removing a bridge happen only in the tray, over the hub's loopback e
 |---|---|---|---|
 | `GET /v1/printers` | `view` | | `200 {printers: [printer]}`, oldest first; an agent sees only the printers in its grant's allow-list |
 | `GET /v1/printers/{printer_id}` | `view` | | `200 {printer}`; `404 not_found` if unknown, removed, or outside an agent's allow-list |
+| `GET /v1/printers/{printer_id}/profile` | `view` | | `200 {profile}` (see "Printer profile"); `404 not_found` as above |
 | `POST /v1/printers/scan` | human-only | `{}` or none | `200 {found: [found printer], note?}` (see "Finding printers") |
 | `POST /v1/printers` | human-only | add printer | `201 {printer, access_code_relayed}` |
 | `DELETE /v1/printers/{printer_id}` | human-only | | `200 {removed: true, relayed}` |
@@ -54,7 +55,7 @@ Pairing and removing a bridge happen only in the tray, over the hub's loopback e
 
 **Adding a printer.** Body: `{device_id, name, driver, connection, access_code?, discovery_key?}`. `name` is trimmed and must be 1–64 characters (`400 bad_request`); `driver` is `[a-z0-9_]{1,32}`; `connection` as in `printer.add`. The bridge must be paired and not revoked (`404 not_found`). The server stores the printer, with an empty printer settings layer, only if `printer.add` reached the bridge's live session; otherwise nothing is stored and the answer is `409 bridge_offline`. Then it sends the bridge a fresh `config.sync`. The access code is relayed once inside `printer.add` and never stored, logged or answered; `access_code_relayed` says whether one was sent. The activity log records `printer.added` (or `printer.add_failed`) with the person, never the code.
 - A new printer starts in `always_ask`: its layer sets nothing, the field's default is `always_ask`, and `approval_mode` never inherits the install's `default_approval_mode` (`configuration.md`).
-- Its machine profile is unset (`machine.*` `null`), so its temperature caps are unknown and the policy and the bridge refuse heating and starts until a person fills the profile or the caps. The app does this right after adding, as an ordinary settings change by the person (see "Machine profiles").
+- Its machine profile is unset (`machine.*` `null`), so its temperature caps are unknown and the policy and the bridge refuse heating and starts until a person fills the profile or the caps. The app does this right after adding, as an ordinary settings change by the person (see "Printer profile").
 
 **Removing a printer** marks it removed, sends `printer.remove` when the bridge is connected (`relayed`), and a fresh `config.sync` without it. `404 not_found` if it is unknown or already removed.
 
@@ -92,14 +93,43 @@ The route itself is the person's: an agent credential gets `403 human_only`. Age
 
 **Adding a found printer.** The app adds the chosen entry with `POST /v1/printers`: its `device_id`, `driver` and `discovery_key`, the name the person gives, and for a USB port `connection: {kind: "usb", port: <address>, baud: 115200}`. An entry with `added_printer_id` is shown as already added and is not offered.
 
-## Machine profiles
-A machine profile is a set of printer settings the app fills in for a known printer, so the temperature caps and the facts the policy checks (build volume, nozzle) are known from the start. Profiles live in the app, not the server: the app applies one right after adding the printer, as one ordinary settings change by the person (`PATCH /v1/settings/printer/{printer_id}`), which the person can change later like any other setting. v0 has one:
+## Printer profile
+A printer's profile is what Refab knows about the machine itself: the facts the policy checks (build volume, nozzle), slicing uses, and design uses to split a part too large for the bed (ADR-0033). Each value has three possible sources, and the **effective** value is the first one known:
+1. **the person**: `machine.*` (owner `user`), what they saved in the app's profile form;
+2. **the printer**: `capabilities.*` (owner `detected`), what the bridge read from the printer through read-only queries and reported (`bridge-hub-protocol.md`, "Printer capabilities"; `printer-driver-interface.md`, "Detection");
+3. **the catalog**: the catalog profile the person picked, as recorded in `machine.catalog_profile`.
 
-| Profile | Settings |
+**Profile** (`{profile}`): `{printer_id, catalog_profile, values, temperature_caps}`.
+- `catalog_profile`: `{id, name}` of the catalog profile the person picked, or `null`.
+- `values`: every field below, each `{value, source}` with `source` `person`, `detected` or `catalog`; a field no source knows is `{value: null, source: null}`.
+- `temperature_caps`: `{nozzle_c, bed_c}`, the caps the policy and the bridge enforce (`configuration.md`, `safety.max_*_c`), `null` where unknown. A catalog value never sets a cap: it shows in `values`, but the caps come only from the person's settings and what the printer reported.
+
+| Field | The person | The printer | The catalog |
+|---|---|---|---|
+| `build_volume_mm` `{x, y, z}` | `machine.build_volume_mm` | `capabilities.build_volume_mm` | yes |
+| `nozzle_diameter_mm` | `machine.nozzle_diameter_mm` | (not reported) | yes |
+| `nozzle_material` | `machine.nozzle_material` | (not reported) | yes |
+| `extruder` | `machine.extruder` | (not reported) | yes |
+| `leveling` | `machine.leveling` | `capabilities.leveling` | yes |
+| `mesh_saved` | | `capabilities.mesh_saved` | |
+| `heated_bed` | `machine.heated_bed` | `capabilities.heated_bed` | yes |
+| `probe_offset_mm` `{x?, y?, z}` | | `capabilities.probe_offset_mm` | |
+| `max_nozzle_c`, `max_bed_c` | `machine.max_nozzle_c`, `machine.max_bed_c` | `capabilities.max_nozzle_c`, `capabilities.max_bed_c` | yes |
+| `max_speed_mm_s` | `machine.max_speed_mm_s` | the lower of the X and Y maximum feed rates (`capabilities.max_feedrate_mm_s`), rounded down | yes |
+| `max_accel_mm_s2` | `machine.max_accel_mm_s2` | the lower of the X and Y maximum accelerations (`capabilities.max_accel_mm_s2`), rounded down | yes |
+| `firmware` | | `capabilities.firmware` | |
+
+**Who writes what.**
+- Only a person writes `machine.*`, through `PATCH /v1/settings/printer/{printer_id}`; an agent gets `403 settings_change_refused` (rule 6). The profile is read-only for agents: they read it with `get_printer_profile` (scope `view`), and no tool writes it.
+- Only the bridge's reports write `capabilities.*` (actor `detection`); a person or an agent writing one gets `403 settings_change_refused`. A report that changes the stored values is one version of the printer's layer (`actor_kind: detection`), logged as `printer.capabilities_detected` with the system as the actor, and the bridge then gets a fresh `config.sync`; a report that changes nothing writes nothing. A value the printer no longer reports is unset, and one outside its field's range is left out.
+
+**The catalog** lives in the app, not the server. When the person picks a catalog profile (right after adding the printer, or later in its settings), the app saves, as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}`): `machine.catalog_profile`, the picked profile's `id`, `name` and values, so the server knows which one was picked and what it said; and the values the person confirmed in the form as `machine.*`. v0 has one:
+
+| Profile (`id`) | Values |
 |---|---|
-| Creality Ender 3 (stock firmware) | `machine.build_volume_mm` `{x: 220, y: 220, z: 250}` · `machine.nozzle_diameter_mm` `0.4` · `machine.max_nozzle_c` `260` · `machine.max_bed_c` `110` · `identity.make` `"Creality"` · `identity.model` `"Ender 3"` |
+| Creality Ender 3 (stock firmware) (`creality_ender_3`) | `build_volume_mm` `{x: 220, y: 220, z: 250}` · `nozzle_diameter_mm` `0.4` · `max_nozzle_c` `260` · `max_bed_c` `110` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3"` |
 
-With it, the effective caps are 260 °C (nozzle) and 110 °C (bed) until a person lowers them with `safety.max_nozzle_c` / `safety.max_bed_c`. If the change is refused, the printer stays added without a profile and the app shows the server's error.
+Saved as the person's values, the caps are 260 °C (nozzle) and 110 °C (bed) until a person lowers them with `safety.max_nozzle_c` / `safety.max_bed_c`. If the change is refused, the printer stays added without a profile and the app shows the server's error.
 
 ## Settings
 | Route | Who | Body | Answer |

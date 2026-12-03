@@ -60,7 +60,9 @@
 //!
 //! Firmware: [`Firmware::ender3_marlin_2`] (emergency parser, host actions,
 //! automatic temperature reports) is the default;
-//! [`Firmware::ender3_marlin_1_1`] has no emergency parser. A `Cap:` value can
+//! [`Firmware::ender3_marlin_1_1`] has no emergency parser;
+//! [`Firmware::ender3_bltouch`] has a probe and a saved bilinear mesh. Each
+//! answers `M503` (and the BLTouch build `M420 V`) from its fixture. A `Cap:` value can
 //! be changed with [`Firmware::with_cap`].
 
 mod device;
@@ -86,6 +88,12 @@ pub struct Firmware {
     pub m115: String,
     /// The same, parsed.
     pub report: M115Report,
+    /// The full `M503` reply, `ok` included; `None` answers
+    /// `Unknown command`.
+    pub m503: Option<String>,
+    /// The full `M420 V` reply, `ok` included; `None` (firmware without
+    /// levelling) answers `Unknown command`.
+    pub m420_v: Option<String>,
 }
 
 impl Firmware {
@@ -96,17 +104,38 @@ impl Firmware {
         Firmware {
             m115: m115.to_owned(),
             report,
+            m503: None,
+            m420_v: None,
         }
+    }
+
+    /// The same firmware answering `M503` (and `M420 V`, if `Some`) with
+    /// these replies.
+    pub fn with_settings(mut self, m503: &str, m420_v: Option<&str>) -> Firmware {
+        self.m503 = Some(m503.to_owned());
+        self.m420_v = m420_v.map(str::to_owned);
+        self
     }
 
     /// Stock Ender 3, Marlin 1.1.x: no emergency parser.
     pub fn ender3_marlin_1_1() -> Firmware {
         Firmware::from_m115(fixtures::M115_ENDER3_MARLIN_1_1)
+            .with_settings(fixtures::M503_ENDER3_MARLIN_1_1, None)
     }
 
     /// Stock Ender 3, Marlin 2.x: emergency parser and host actions.
     pub fn ender3_marlin_2() -> Firmware {
         Firmware::from_m115(fixtures::M115_ENDER3_MARLIN_2)
+            .with_settings(fixtures::M503_ENDER3_MARLIN_2, None)
+    }
+
+    /// An Ender 3 with a BLTouch, Marlin 2.x: bilinear levelling with a
+    /// saved mesh, a probe offset and bed PID.
+    pub fn ender3_bltouch() -> Firmware {
+        Firmware::from_m115(fixtures::M115_ENDER3_BLTOUCH).with_settings(
+            fixtures::M503_ENDER3_BLTOUCH,
+            Some(fixtures::M420V_ENDER3_BLTOUCH),
+        )
     }
 
     /// The same firmware with `Cap:<name>` set to `on` (added if missing).
@@ -126,7 +155,11 @@ impl Firmware {
         }
         let mut text = lines.join("\n");
         text.push('\n');
-        Firmware::from_m115(&text)
+        Firmware {
+            m503: self.m503,
+            m420_v: self.m420_v,
+            ..Firmware::from_m115(&text)
+        }
     }
 
     pub(crate) fn extruders(&self) -> u8 {

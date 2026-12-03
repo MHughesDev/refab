@@ -78,6 +78,8 @@ pub fn router(state: AppState) -> Router {
             get(get_printer).delete(remove_printer),
         )
         .route("/v1/printers/{printer_id}/stop", post(stop_printer))
+        // The printer profile (ADR-0033, printers-api spec): read-only.
+        .route("/v1/printers/{printer_id}/profile", get(printer_profile))
         .route(
             "/v1/settings/install",
             get(get_install_settings).patch(patch_install_settings),
@@ -234,6 +236,19 @@ async fn get_printer(
     let record = fleet::get_printer(&mut tx, &printer).await?;
     tx.rollback().await.map_err(ServiceError::from)?;
     Ok(Json(json!({ "printer": record })))
+}
+
+/// `GET /v1/printers/{printer_id}/profile`: the printer's effective profile,
+/// each value with its source (printers-api spec, "Printer profile").
+async fn printer_profile(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path(printer_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    need(&principal, GrantScope::View)?;
+    let printer = parse_printer(&printer_id)?;
+    let profile = fleet::profile::printer_profile(&app, &principal, &printer).await?;
+    Ok(Json(json!({ "profile": profile })))
 }
 
 /// `POST /v1/printers/scan`: ask every connected bridge for the printers it

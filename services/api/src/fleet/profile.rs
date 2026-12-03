@@ -1,0 +1,455 @@
+//! The printer profile (ADR-0033; spec `printers-api.md`, "Printer
+//! profile"): storing what a printer reported about itself, and serving the
+//! effective profile.
+//!
+//! A `printer.capabilities` report is stored as the printer layer's
+//! `capabilities.*` keys, applied as [`Actor::Detection`] through the same
+//! change rules as every other settings change, so it can write nothing but
+//! detected keys. The profile is read-only: nothing here writes `machine.*`
+//! (only a person does, through the settings routes).
+
+use refab_config::{
+    Actor, EffectiveProfile, Layer, LayerStack, ResolvedPrinter, Scope, Write, apply_change,
+    capability_writes,
+};
+use refab_protocol::commands::ConfigSync;
+use refab_protocol::events::CapabilitiesReport;
+use refab_protocol::{DeviceId, PrinterId, Timestamp};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::config::{self, Target};
+use crate::db::{Tx, ts};
+use crate::error::ServiceError;
+use crate::principal::Principal;
+use crate::state::AppState;
+
+/// A stored layer: its settings and version (0 before the first change).
+async fn load(
+    tx: &mut Tx,
+    scope: &str,
+    scope_id: &str,
+) -> Result<(Map<String, Value>, i64), ServiceError> {
+    let row: Option<(String, i64)> = sqlx::query_as(
+        "SELECT settings, version FROM settings_layers WHERE scope = ? AND scope_id = ?",
+    )
+    .bind(scope)
+    .bind(scope_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(match row {
+        Some((text, version)) => match serde_json::from_str(&text) {
+            Ok(Value::Object(m)) => (m, version),
+            _ => (Map::new(), version),
+        },
+        None => (Map::new(), 0),
+    })
+}
+
+fn layer(
+    scope: Scope,
+    printer: Option<PrinterId>,
+    map: Map<String, Value>,
+) -> Result<Layer, ServiceError> {
+    Layer::from_map(scope, printer, map)
+        .map_err(|r| ServiceError::Internal(format!("stored layer is invalid: {r}")))
+}
+
+fn writes_json(writes: &[Write]) -> Value {
+    Value::Array(
+        writes
+            .iter()
+            .map(|w| match &w.value {
+                Some(v) => json!({"key": w.key, "value": v}),
+                None => json!({"key": w.key, "unset": true}),
+            })
+            .collect(),
+    )
+}
+
+/// Store a `printer.capabilities` report from `device` as the printer's
+/// detected settings (`capabilities.*`, actor `detection`). A report that
+/// changes nothing writes nothing and answers `None`; one that changes
+/// something is one version of the printer's layer, logged as
+/// `printer.capabilities_detected` with the system as the actor, and
+/// answers the `config.sync` each affected bridge now needs.
+///
+/// The caller checked that the printer is `device`'s.
+pub async fn store_capabilities(
+    tx: &mut Tx,
+    device: &DeviceId,
+    printer: &PrinterId,
+    report: &CapabilitiesReport,
+    now: Timestamp,
+) -> Result<Option<Vec<(DeviceId, ConfigSync)>>, ServiceError> {
+    let (install, _) = load(tx, "install", "install").await?;
+    let (bridge, _) = load(tx, "bridge", device.as_str()).await?;
+    let (current, version) = load(tx, "printer", printer.as_str()).await?;
+    let current = layer(Scope::Printer, Some(printer.clone()), current)?;
+
+    let writes = capability_writes(&current, report);
+    if writes.is_empty() {
+        return Ok(None);
+    }
+    let stack = LayerStack::new(vec![
+        layer(Scope::Install, None, install)?,
+        layer(Scope::Bridge, None, bridge)?,
+        current,
+    ])
+    .map_err(ServiceError::internal)?;
+    // The owner rule lets detection write only `detected` keys; a refusal
+    // here is a bug in the writes, never a reason to store part of them.
+    let applied = apply_change(&stack, Scope::Printer, &Actor::Detection, now, &writes)
+        .map_err(|r| ServiceError::Internal(format!("detected settings refused: {r}")))?;
+
+    let version = version + 1;
+    let settings = Value::Object(applied.layer.to_map()).to_string();
+    let writes = writes_json(&applied.writes);
+    sqlx::query(
+        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+         VALUES ('printer', ?, ?, ?, ?)
+         ON CONFLICT (scope, scope_id) DO UPDATE SET settings = excluded.settings,
+             version = excluded.version, updated_at = excluded.updated_at",
+    )
+    .bind(printer.as_str())
+    .bind(&settings)
+    .bind(version)
+    .bind(ts(now))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO settings_versions (scope, scope_id, version, settings, writes,
+                                        actor_kind, actor_id, reverts_version, created_at)
+         VALUES ('printer', ?, ?, ?, ?, 'detection', NULL, NULL, ?)",
+    )
+    .bind(printer.as_str())
+    .bind(version)
+    .bind(&settings)
+    .bind(writes.to_string())
+    .bind(ts(now))
+    .execute(&mut **tx)
+    .await?;
+    let keys: Vec<&str> = applied.writes.iter().map(|w| w.key.as_str()).collect();
+    activity::record(
+        tx,
+        Entry::new(
+            ActorRef::system(),
+            "printer.capabilities_detected",
+            Outcome::Ok,
+        )
+        .printer(printer)
+        .subject(format!("printer:{printer}"))
+        .detail(json!({"version": version, "keys": keys})),
+    )
+    .await?;
+    let syncs = config::bump_and_build_syncs(tx, &Target::Printer(printer.clone())).await?;
+    Ok(Some(syncs))
+}
+
+/// A printer's effective profile (`{profile}` of the printers-api spec).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PrinterProfile {
+    /// `prn_…`.
+    pub printer_id: String,
+    /// The catalog profile, the values with their sources, and the caps.
+    #[serde(flatten)]
+    pub profile: EffectiveProfile,
+}
+
+/// Read a printer's effective profile. Anyone who may view the printer may
+/// read it; a printer `who` does not reach is not found.
+pub async fn printer_profile(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<PrinterProfile, ServiceError> {
+    if !who.reaches(printer) {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let mut tx = app.db.read().await?;
+    let doc = config::get(&mut tx, &Target::Printer(printer.clone())).await?;
+    tx.rollback().await?;
+    // The resolved view as stored; read even if it breaks a rule (the
+    // profile shows what is known, the policy refuses what is unsafe).
+    let view: ResolvedPrinter =
+        serde_json::from_value(doc.resolved).map_err(ServiceError::internal)?;
+    Ok(PrinterProfile {
+        printer_id: printer.to_string(),
+        profile: view.effective_profile(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Storing reports and serving the profile, through the real database,
+    //! the change rules and both listeners with real credentials.
+
+    use axum::http::{Method, StatusCode};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::listen::testing::{World, call};
+
+    /// An Ender 3 with a BLTouch, as its bridge reports it.
+    fn bltouch() -> CapabilitiesReport {
+        serde_json::from_value(json!({
+            "firmware": "Marlin 2.0.8.2", "firmware_version": "2.0.8.2",
+            "machine_type": "Ender-3",
+            "sd_upload": true, "auto_temp_report": true, "filament_sensor": false,
+            "abl": true, "camera": false, "material_slots": 1,
+            "leveling": "mesh", "mesh_saved": true, "heated_bed": true,
+            "probe_offset_mm": {"x": -44.0, "y": -6.0, "z": -2.05},
+            "max_feedrate_mm_s": {"x": 500.0, "y": 450.5, "z": 5.0, "e": 25.0},
+            "max_accel_mm_s2": {"x": 500.0, "y": 500.0, "z": 100.0, "e": 5000.0},
+        }))
+        .unwrap()
+    }
+
+    /// A bridge with one printer, stored directly.
+    async fn printer(w: &World) -> (DeviceId, PrinterId) {
+        let mut tx = w.app.db.write().await.unwrap();
+        let device = crate::fleet::create_device(&mut tx, "Workshop PC", None)
+            .await
+            .unwrap();
+        let printer = crate::ids::printer();
+        sqlx::query(
+            "INSERT INTO printers (printer_id, device_id, name, driver, connection, created_at)
+             VALUES (?, ?, 'Ender 3', 'marlin_usb', '{\"kind\":\"usb\",\"port\":\"COM3\"}', unixepoch())",
+        )
+        .bind(printer.as_str())
+        .bind(device.as_str())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (device, printer)
+    }
+
+    async fn store(
+        w: &World,
+        device: &DeviceId,
+        printer: &PrinterId,
+        report: &CapabilitiesReport,
+    ) -> Option<Vec<(DeviceId, ConfigSync)>> {
+        let mut tx = w.app.db.write().await.unwrap();
+        let out = store_capabilities(&mut tx, device, printer, report, w.app.clock.now())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        out
+    }
+
+    async fn layer(w: &World, printer: &PrinterId) -> (Value, i64) {
+        let (settings, version): (String, i64) = sqlx::query_as(
+            "SELECT settings, version FROM settings_layers WHERE scope = 'printer' AND scope_id = ?",
+        )
+        .bind(printer.as_str())
+        .fetch_one(w.app.db.pool())
+        .await
+        .unwrap();
+        (serde_json::from_str(&settings).unwrap(), version)
+    }
+
+    /// `(actor_kind, actor_id)` of every version of the printer's layer.
+    async fn version_actors(w: &World, printer: &PrinterId) -> Vec<(String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT actor_kind, actor_id FROM settings_versions
+             WHERE scope = 'printer' AND scope_id = ? ORDER BY version",
+        )
+        .bind(printer.as_str())
+        .fetch_all(w.app.db.pool())
+        .await
+        .unwrap()
+    }
+
+    /// `(actor_kind, actor_id, detail)` of every `printer.capabilities_detected`.
+    async fn detected_log(w: &World) -> Vec<(String, Option<String>, Value)> {
+        let rows: Vec<(String, Option<String>, String)> = sqlx::query_as(
+            "SELECT actor_kind, actor_id, detail FROM activity
+             WHERE action = 'printer.capabilities_detected' ORDER BY seq",
+        )
+        .fetch_all(w.app.db.pool())
+        .await
+        .unwrap();
+        rows.into_iter()
+            .map(|(k, id, d)| (k, id, serde_json::from_str(&d).unwrap()))
+            .collect()
+    }
+
+    /// A report is stored as `capabilities.*` by detection, logged with the
+    /// system as the actor, and the bridge gets a fresh `config.sync`; the
+    /// same report again writes nothing; a value no longer reported is
+    /// unset, and one out of range is left out. A person cannot write a
+    /// detected key either.
+    #[tokio::test]
+    async fn server_stores_detected_capabilities_as_system() {
+        let w = World::new().await;
+        let (device, p) = printer(&w).await;
+
+        let syncs = store(&w, &device, &p, &bltouch()).await.expect("changed");
+        let (stored, version) = layer(&w, &p).await;
+        assert_eq!(version, 1);
+        assert_eq!(stored["capabilities.firmware"], "Marlin 2.0.8.2");
+        assert_eq!(stored["capabilities.leveling"], "mesh");
+        assert_eq!(stored["capabilities.mesh_saved"], true);
+        assert_eq!(
+            stored["capabilities.probe_offset_mm"],
+            json!({"x": -44.0, "y": -6.0, "z": -2.05})
+        );
+        assert!(
+            stored
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| k.starts_with("capabilities.")),
+            "a report writes only detected keys: {stored}"
+        );
+        assert_eq!(version_actors(&w, &p).await, [("detection".into(), None)]);
+        let log = detected_log(&w).await;
+        assert_eq!(log.len(), 1);
+        assert_eq!((log[0].0.as_str(), log[0].1.as_deref()), ("system", None));
+        assert_eq!(log[0].2["version"], 1);
+        // The bridge's fresh config.sync carries the detected values.
+        assert_eq!(syncs.len(), 1);
+        let (to, sync) = &syncs[0];
+        assert_eq!(to, &device);
+        let settings = serde_json::to_value(&sync.printers[0].settings).unwrap();
+        assert_eq!(settings["capabilities"]["leveling"], "mesh", "{settings}");
+
+        // Nothing changed: nothing written, nothing logged, no sync.
+        assert!(store(&w, &device, &p, &bltouch()).await.is_none());
+        assert_eq!(layer(&w, &p).await.1, 1);
+        assert_eq!(detected_log(&w).await.len(), 1);
+
+        // Re-detected without the probe offset, and with a feed rate out of
+        // range: the offset is unset, the feed rate left out.
+        let mut report = bltouch();
+        report.probe_offset_mm = None;
+        report.max_feedrate_mm_s.as_mut().unwrap().x = 1.0e9;
+        store(&w, &device, &p, &report).await.expect("changed");
+        let (stored, version) = layer(&w, &p).await;
+        assert_eq!(version, 2);
+        assert!(stored.get("capabilities.probe_offset_mm").is_none());
+        assert!(stored.get("capabilities.max_feedrate_mm_s").is_none());
+        assert_eq!(stored["capabilities.leveling"], "mesh");
+
+        // A person (the tray) writing a detected key is refused.
+        let (status, res) = call(
+            &w.loopback,
+            Method::PATCH,
+            &format!("/v1/settings/printer/{p}"),
+            Some(w.tray()),
+            Some(json!({"set": {"capabilities.leveling": "none"}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+        assert_eq!(res["error"]["code"], "settings_change_refused", "{res}");
+        assert_eq!(layer(&w, &p).await.1, 2);
+        assert_eq!(
+            version_actors(&w, &p).await,
+            [("detection".into(), None), ("detection".into(), None)]
+        );
+    }
+
+    /// `GET /v1/printers/{printer_id}/profile` lists each value with its
+    /// source: the person's first, then the printer's, then the catalog's;
+    /// the caps never come from the catalog. An agent with `view` reads the
+    /// same; a printer outside its allow-list is not found to it.
+    #[tokio::test]
+    async fn profile_endpoint_lists_value_and_source() {
+        let w = World::new().await;
+        let (device, p) = printer(&w).await;
+        let (_, phone) = w.pair_phone("Pixel").await;
+        store(&w, &device, &p, &bltouch()).await.expect("changed");
+        // The person picks the catalog profile and confirms a build volume.
+        let (status, res) = call(
+            &w.lan,
+            Method::PATCH,
+            &format!("/v1/settings/printer/{p}"),
+            Some(&phone),
+            Some(json!({"set": {
+                "machine.build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+                "machine.catalog_profile": {
+                    "id": "creality_ender_3", "name": "Creality Ender 3 (stock firmware)",
+                    "build_volume_mm": {"x": 235.0, "y": 235.0, "z": 250.0},
+                    "nozzle_diameter_mm": 0.4, "max_nozzle_c": 260, "max_bed_c": 110,
+                    "heated_bed": false, "leveling": "manual",
+                },
+                "safety.max_bed_c": 100,
+            }})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+
+        let path = format!("/v1/printers/{p}/profile");
+        let (status, res) = call(&w.lan, Method::GET, &path, Some(&phone), None).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let profile = &res["profile"];
+        assert_eq!(profile["printer_id"], json!(p));
+        assert_eq!(
+            profile["catalog_profile"],
+            json!({"id": "creality_ender_3", "name": "Creality Ender 3 (stock firmware)"})
+        );
+        let v = &profile["values"];
+        assert_eq!(
+            v["build_volume_mm"],
+            json!({"value": {"x": 220.0, "y": 220.0, "z": 250.0}, "source": "person"})
+        );
+        // The printer's word beats the catalog's.
+        assert_eq!(
+            v["leveling"],
+            json!({"value": "mesh", "source": "detected"})
+        );
+        assert_eq!(
+            v["heated_bed"],
+            json!({"value": true, "source": "detected"})
+        );
+        assert_eq!(
+            v["nozzle_diameter_mm"],
+            json!({"value": 0.4, "source": "catalog"})
+        );
+        assert_eq!(
+            v["max_nozzle_c"],
+            json!({"value": 260, "source": "catalog"})
+        );
+        assert_eq!(
+            v["max_speed_mm_s"],
+            json!({"value": 450, "source": "detected"})
+        );
+        assert_eq!(
+            v["max_accel_mm_s2"],
+            json!({"value": 500, "source": "detected"})
+        );
+        assert_eq!(v["firmware"]["source"], "detected");
+        assert_eq!(v["mesh_saved"]["source"], "detected");
+        assert_eq!(v["extruder"], json!({"value": null, "source": null}));
+        // The caps: the person's bed cap; no nozzle cap (the catalog's
+        // 260 °C is shown, never enforced).
+        assert_eq!(
+            profile["temperature_caps"],
+            json!({"nozzle_c": null, "bed_c": 100})
+        );
+
+        // An agent with `view` reads the same profile; one limited to other
+        // printers gets 404; nobody unpaired gets anything.
+        let (_, token) = w.grant(json!(["view"])).await;
+        let (status, agent_res) = call(&w.loopback, Method::GET, &path, Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK, "{agent_res}");
+        assert_eq!(agent_res, res);
+        let (agent, token) = w.grant(json!(["view"])).await;
+        let (status, res) = call(
+            &w.loopback,
+            Method::PATCH,
+            &format!("/v1/grants/{agent}"),
+            Some(w.tray()),
+            Some(json!({"printers": [crate::ids::printer()]})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let (status, _) = call(&w.loopback, Method::GET, &path, Some(&token), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = call(&w.lan, Method::GET, &path, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}

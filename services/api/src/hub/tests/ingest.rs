@@ -192,3 +192,48 @@ async fn snapshot_replaces_shadow() {
     h.until(async || h.shadow_kind(&p1).await.as_deref() == Some("busy"))
         .await;
 }
+
+/// `printer.capabilities` (ADR-0033): the hub stores the report as the
+/// printer's detected settings and sends the bridge a fresh `config.sync`,
+/// even though it already had one on connect; the same report again
+/// changes nothing and sends nothing.
+#[tokio::test]
+async fn capabilities_report_stored_and_synced() {
+    let h = H::new().await;
+    let a = h.pair().await;
+    let p = h.add_printer(&a.device_id).await;
+    let mut client = h.online(&a, std::slice::from_ref(&p)).await;
+    let report: refab_protocol::events::CapabilitiesReport =
+        serde_json::from_value(serde_json::json!({
+            "firmware": "Marlin 2.0.8.2", "sd_upload": true, "auto_temp_report": true,
+            "filament_sensor": false, "abl": true, "camera": false, "material_slots": 1,
+            "leveling": "mesh", "mesh_saved": true,
+        }))
+        .unwrap();
+    client
+        .send(
+            Some(p.clone()),
+            BridgeBody::PrinterCapabilities(Box::new(report.clone())),
+        )
+        .await;
+    let sync = client.command().await;
+    assert_eq!(sync.body().type_name(), "config.sync");
+    let (settings, version): (String, i64) = sqlx::query_as(
+        "SELECT settings, version FROM settings_layers WHERE scope = 'printer' AND scope_id = ?",
+    )
+    .bind(p.as_str())
+    .fetch_one(h.db.pool())
+    .await
+    .unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    assert_eq!(settings["capabilities.leveling"], "mesh");
+    assert_eq!(version, 1);
+
+    client
+        .send(
+            Some(p.clone()),
+            BridgeBody::PrinterCapabilities(Box::new(report)),
+        )
+        .await;
+    assert!(client.quiet_for(300).await, "nothing changed: no sync");
+}

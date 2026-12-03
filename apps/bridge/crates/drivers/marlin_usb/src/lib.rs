@@ -7,7 +7,8 @@
 //!
 //! - [`MarlinDriver`] streams a job from the local cache with line numbers
 //!   and checksums, one line per `ok`, handles `Resend:` and `busy:`, reads
-//!   capabilities (`M115`) and temperatures (`M155`, or `M105` polling),
+//!   capabilities (`M115`, and on request `M503`/`M420 V` for the
+//!   detected profile, [`detect`]) and temperatures (`M155`, or `M105` polling),
 //!   pauses, resumes, cancels and stops (`M112` ahead of everything).
 //! - [`serial::SerialTransport`] is the real port (`serialport`, MPL-2.0).
 //! - [`sim`] is the scriptable fake Marlin device the tests (and other
@@ -23,6 +24,7 @@ pub mod actions;
 pub mod caps;
 mod config;
 mod conn;
+pub mod detect;
 mod driver;
 pub mod fixtures;
 pub mod flow;

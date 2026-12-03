@@ -127,6 +127,28 @@ impl Checker {
         }
     }
 
+    /// Per-axis limits: each finite, above 0 and at most `max`.
+    fn limits(&mut self, key: &str, v: &Option<AxisLimits>, max: f64) {
+        if let Some(l) = v {
+            let axes = [
+                ("x", Some(l.x)),
+                ("y", Some(l.y)),
+                ("z", Some(l.z)),
+                ("e", l.e),
+            ];
+            for (axis, n) in axes {
+                if let Some(n) = n
+                    && !(n > 0.0 && n <= max)
+                {
+                    self.invalid(
+                        &format!("{key}.{axis}"),
+                        format!("{n} is outside 0 (exclusive)..={max}"),
+                    );
+                }
+            }
+        }
+    }
+
     fn materials(&mut self, key: &str, names: &[String], max: usize) {
         self.list(key, names, max);
         for name in names {
@@ -143,6 +165,12 @@ const MATERIAL_NAME_MAX: usize = 32;
 const NAME_MAX: usize = 64;
 const MAX_NOZZLE_C: u16 = 500;
 const MAX_BED_C: u16 = 200;
+/// Largest probe offset a printer may report, mm, either way.
+const PROBE_OFFSET_MAX_MM: f64 = 500.0;
+/// Largest maximum feed rate a printer may report, mm/s.
+const MAX_FEEDRATE_MM_S: f64 = 10_000.0;
+/// Largest maximum acceleration a printer may report, mm/s².
+const MAX_ACCEL_MM_S2: f64 = 1_000_000.0;
 const MAX_DURATION_S: u32 = 7 * 24 * 3600;
 const GCODE_MAX: usize = 65_536;
 /// Upper bound of any calibration value, mm.
@@ -453,6 +481,23 @@ pub struct Capabilities {
     pub camera: bool,
     /// Material slots.
     pub material_slots: u8,
+    /// Firmware version alone.
+    pub firmware_version: Option<String>,
+    /// The machine type the firmware names.
+    pub machine_type: Option<String>,
+    /// Bed levelling in the firmware: `none`, `abl` or `mesh` (never
+    /// `manual`, which cannot be detected).
+    pub leveling: Option<Leveling>,
+    /// A levelling mesh is stored.
+    pub mesh_saved: Option<bool>,
+    /// Has a heated bed (`true` only; silence is `null`).
+    pub heated_bed: Option<bool>,
+    /// The probe's offset from the nozzle, mm.
+    pub probe_offset_mm: Option<ProbeOffset>,
+    /// Maximum feed rates, mm/s.
+    pub max_feedrate_mm_s: Option<AxisLimits>,
+    /// Maximum accelerations, mm/s².
+    pub max_accel_mm_s2: Option<AxisLimits>,
 }
 
 /// The machine profile (user, pre-filled from the template).
@@ -480,6 +525,10 @@ pub struct Machine {
     pub max_speed_mm_s: Option<u16>,
     /// Max acceleration, mm/s².
     pub max_accel_mm_s2: Option<u32>,
+    /// Has a heated bed.
+    pub heated_bed: Option<bool>,
+    /// The catalog profile the person picked, with its values.
+    pub catalog_profile: Option<CatalogProfile>,
 }
 
 /// Calibration values.
@@ -659,6 +708,14 @@ impl Default for ResolvedPrinter {
                 abl: false,
                 camera: false,
                 material_slots: 1,
+                firmware_version: None,
+                machine_type: None,
+                leveling: None,
+                mesh_saved: None,
+                heated_bed: None,
+                probe_offset_mm: None,
+                max_feedrate_mm_s: None,
+                max_accel_mm_s2: None,
             },
             machine: Machine {
                 build_volume_mm: None,
@@ -672,6 +729,8 @@ impl Default for ResolvedPrinter {
                 leveling: None,
                 max_speed_mm_s: None,
                 max_accel_mm_s2: None,
+                heated_bed: None,
+                catalog_profile: None,
             },
             materials_loaded: Vec::new(),
             calibration: Calibration {
@@ -918,6 +977,45 @@ impl SettingsView for ResolvedPrinter {
         c.opt_range("capabilities.max_nozzle_c", p.max_nozzle_c, 0, MAX_NOZZLE_C);
         c.opt_range("capabilities.max_bed_c", p.max_bed_c, 0, MAX_BED_C);
         c.range("capabilities.material_slots", p.material_slots, 1, 16);
+        c.opt_text("capabilities.firmware_version", &p.firmware_version, 64);
+        c.opt_text("capabilities.machine_type", &p.machine_type, NAME_MAX);
+        if p.leveling == Some(Leveling::Manual) {
+            c.invalid(
+                "capabilities.leveling",
+                "manual levelling cannot be detected".into(),
+            );
+        }
+        if let Some(o) = &p.probe_offset_mm {
+            let key = "capabilities.probe_offset_mm";
+            c.opt_range(
+                &format!("{key}.x"),
+                o.x,
+                -PROBE_OFFSET_MAX_MM,
+                PROBE_OFFSET_MAX_MM,
+            );
+            c.opt_range(
+                &format!("{key}.y"),
+                o.y,
+                -PROBE_OFFSET_MAX_MM,
+                PROBE_OFFSET_MAX_MM,
+            );
+            c.range(
+                &format!("{key}.z"),
+                o.z,
+                -PROBE_OFFSET_MAX_MM,
+                PROBE_OFFSET_MAX_MM,
+            );
+        }
+        c.limits(
+            "capabilities.max_feedrate_mm_s",
+            &p.max_feedrate_mm_s,
+            MAX_FEEDRATE_MM_S,
+        );
+        c.limits(
+            "capabilities.max_accel_mm_s2",
+            &p.max_accel_mm_s2,
+            MAX_ACCEL_MM_S2,
+        );
 
         let m = &self.machine;
         c.volume("machine.build_volume_mm", &m.build_volume_mm);
@@ -929,6 +1027,48 @@ impl SettingsView for ResolvedPrinter {
         c.opt_text("machine.end_gcode", &m.end_gcode, GCODE_MAX);
         c.opt_range("machine.max_speed_mm_s", m.max_speed_mm_s, 1, 2000);
         c.opt_range("machine.max_accel_mm_s2", m.max_accel_mm_s2, 1, 100_000);
+        if let Some(cat) = &m.catalog_profile {
+            let key = "machine.catalog_profile";
+            let id_ok = (1..=64).contains(&cat.id.len())
+                && cat
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b));
+            if !id_ok {
+                c.invalid(
+                    &format!("{key}.id"),
+                    "expected 1 to 64 of a-z, 0-9, _, . and -".into(),
+                );
+            }
+            c.text(&format!("{key}.name"), &cat.name, 1, NAME_MAX);
+            c.volume(&format!("{key}.build_volume_mm"), &cat.build_volume_mm);
+            c.opt_range(
+                &format!("{key}.nozzle_diameter_mm"),
+                cat.nozzle_diameter_mm,
+                0.1,
+                2.0,
+            );
+            c.opt_text(&format!("{key}.nozzle_material"), &cat.nozzle_material, 32);
+            c.opt_range(
+                &format!("{key}.max_nozzle_c"),
+                cat.max_nozzle_c,
+                0,
+                MAX_NOZZLE_C,
+            );
+            c.opt_range(&format!("{key}.max_bed_c"), cat.max_bed_c, 0, MAX_BED_C);
+            c.opt_range(
+                &format!("{key}.max_speed_mm_s"),
+                cat.max_speed_mm_s,
+                1,
+                2000,
+            );
+            c.opt_range(
+                &format!("{key}.max_accel_mm_s2"),
+                cat.max_accel_mm_s2,
+                1,
+                100_000,
+            );
+        }
 
         if self.materials_loaded.len() > 16 {
             c.invalid("materials_loaded", "at most 16 slots".into());

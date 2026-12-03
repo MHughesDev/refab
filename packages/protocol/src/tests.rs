@@ -61,7 +61,8 @@ fn bridge_bodies() -> Vec<BoxedStrategy<BridgeBody>> {
     strategies!(BridgeBody:
         Hello(Hello), Ping(Ping), StateSnapshot(StateSnapshot), PrinterState(PrinterStateChanged),
         PrinterTelemetry(Telemetry), PrinterDiscovered(PrinterDiscovered),
-        PrinterLocalSettings(LocalSettings), JobProgress(JobProgress), JobFinished(JobFinished),
+        PrinterLocalSettings(LocalSettings), PrinterCapabilities(Box<CapabilitiesReport>),
+        JobProgress(JobProgress), JobFinished(JobFinished),
         JobFailed(JobFailed), CameraSnapshot(CameraSnapshot), Ack(Ack), Result(CommandResult),
         Log(Log),
     )
@@ -232,6 +233,67 @@ fn s(
     }
 }
 
+/// A `printer.capabilities` payload: a BLTouch Ender 3 on Marlin 2.x.
+fn capabilities_sample() -> Value {
+    json!({
+        "firmware": "Marlin 2.0.8.2", "firmware_version": "2.0.8.2", "machine_type": "Ender-3",
+        "build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+        "sd_upload": false, "auto_temp_report": true, "filament_sensor": false, "abl": true,
+        "camera": false, "material_slots": 1, "leveling": "mesh", "mesh_saved": true,
+        "heated_bed": true,
+        "probe_offset_mm": {"x": -44.0, "y": -6.0, "z": -2.05},
+        "max_feedrate_mm_s": {"x": 500.0, "y": 500.0, "z": 5.0, "e": 25.0},
+        "max_accel_mm_s2": {"x": 500.0, "y": 500.0, "z": 100.0, "e": 5000.0}
+    })
+}
+
+/// `printer.capabilities` (ADR-0033) survives JSON both ways, on a full
+/// report and on one with only the fields every printer reports; a field
+/// that was not reported stays absent rather than becoming a default.
+#[test]
+fn capabilities_report_round_trips() {
+    let full: CapabilitiesReport = serde_json::from_value(capabilities_sample()).unwrap();
+    assert_eq!(full.leveling, Some(DetectedLeveling::Mesh));
+    assert_eq!(
+        full.probe_offset_mm,
+        Some(ProbeOffset {
+            x: Some(-44.0),
+            y: Some(-6.0),
+            z: -2.05
+        })
+    );
+    assert_eq!(serde_json::to_value(&full).unwrap(), capabilities_sample());
+    roundtrip(&full).unwrap();
+
+    let bare = json!({
+        "firmware": "Marlin 1.1.6", "sd_upload": false, "auto_temp_report": true,
+        "filament_sensor": false, "abl": false, "camera": false, "material_slots": 1
+    });
+    let report: CapabilitiesReport = serde_json::from_value(bare.clone()).unwrap();
+    assert_eq!(report.build_volume_mm, None);
+    assert_eq!(report.max_nozzle_c, None);
+    assert_eq!(report.leveling, None);
+    assert_eq!(serde_json::to_value(&report).unwrap(), bare);
+
+    let printer = PrinterId::parse(&id("prn")).unwrap();
+    let msg = BridgeMessage::new(
+        MessageId::parse(&id("evt")).unwrap(),
+        Timestamp::from_unix_seconds(1_796_292_000).unwrap(),
+        Some(printer),
+        BridgeBody::PrinterCapabilities(Box::new(full)),
+    )
+    .unwrap();
+    roundtrip(&msg).unwrap();
+    let text = serde_json::to_value(&msg).unwrap();
+    assert_eq!(text["type"], "printer.capabilities");
+    // Printer-scoped: without a printer it does not parse.
+    let mut unscoped = text.clone();
+    unscoped.as_object_mut().unwrap().remove("printer_id");
+    assert!(serde_json::from_value::<BridgeMessage>(unscoped).is_err());
+
+    proptest!(|(r in any::<CapabilitiesReport>())| { roundtrip(&r)?; });
+}
+
 fn samples() -> Vec<Sample> {
     use Dir::*;
     let usb = json!({"kind": "usb", "port": "COM3", "baud": 115200});
@@ -285,6 +347,31 @@ fn samples() -> Vec<Sample> {
             "printer.state",
             json!({"state": {"kind": "error", "code": "E1", "message": "thermal runaway"}, "job_id": id("job")}),
             &["state", "state.kind", "state.code", "state.message"],
+        ),
+        s(
+            "printer_events",
+            B2C,
+            "printer.capabilities",
+            capabilities_sample(),
+            &[
+                "firmware",
+                "sd_upload",
+                "auto_temp_report",
+                "filament_sensor",
+                "abl",
+                "camera",
+                "material_slots",
+                "probe_offset_mm.z",
+                "max_feedrate_mm_s.x",
+                "max_feedrate_mm_s.y",
+                "max_feedrate_mm_s.z",
+                "max_accel_mm_s2.x",
+                "max_accel_mm_s2.y",
+                "max_accel_mm_s2.z",
+                "build_volume_mm.x",
+                "build_volume_mm.y",
+                "build_volume_mm.z",
+            ],
         ),
         s(
             "printer_events",
