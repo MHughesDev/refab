@@ -394,7 +394,10 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
     }
   }
   // And every row of the table is an action of the frame (the list is complete both ways).
-  assert.deepEqual([...rows.keys()].sort(), FRAME_ACTIONS.map(a => a.row).sort());
+  // Rows marked (P1) are the Projects and Photos → CAD actions, built by P1 packages; the
+  // frame gains them with those screens (P1-14), so they are not the frame's yet.
+  const built = [...rows.keys()].filter(row => !/\(P1\)$/.test(row));
+  assert.deepEqual(built.sort(), FRAME_ACTIONS.map(a => a.row).sort());
   for (const e of NOT_FROM_CHAT) assert.ok(notFromChat.includes(e.named), `"${e.named}" is in the spec's "Not from the chat" line`);
 
   // Walk every frame screen and classify every control it draws.
