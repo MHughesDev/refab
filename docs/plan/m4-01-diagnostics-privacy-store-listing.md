@@ -1,6 +1,6 @@
 # M4-01 · Support diagnostics, the privacy policy for M2 and P1, and the Play listing and Data safety answers
 
-**Milestone:** M4 · **Status:** planned · **Depends on:** M1, P1, W as merged; M2-01 (specs)
+**Milestone:** M4 · **Status:** done · **Depends on:** M1, P1, W as merged; M2-01 (specs)
 
 ## Goal
 The launch-readiness pieces that need no owner decision:

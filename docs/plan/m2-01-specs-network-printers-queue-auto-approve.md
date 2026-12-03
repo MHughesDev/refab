@@ -1,6 +1,6 @@
 # M2-01 · Specs: network printers, discovery, the queue with routing, and auto-approve
 
-**Milestone:** M2 · **Status:** planned · **Depends on:** M1 and P1 as merged
+**Milestone:** M2 · **Status:** done · **Depends on:** M1 and P1 as merged
 
 ## Goal
 Write the contract for the rest of M2 before any code, so M2-04 (add a network printer), M2-05 (queue and routing) and M2-06 (auto-approve) can be built in parallel from it. Specs only, plus ADRs where a decision is significant. Today the specs mention M2 in passing (`jobs-api.md` "Auto-approve (M1)", `desktop-app.md` "greyed until M2", the driver list, `configuration.md` "Routing rules"), but nothing says how a network printer is found, added and kept safe, how the queue picks a printer, or exactly how a standing token is minted and checked.

@@ -1,6 +1,6 @@
 # M2-04 · Add a network printer: discovery, probe, the key as a bridge secret, identity, Add printer on the phone and PC
 
-**Milestone:** M2 · **Status:** planned · **Depends on:** M2-01 (ADR-0045, printers-api.md and bridge-hub-protocol.md "Network printers (M2)"), M2-02 (moonraker), M2-03 (octoprint)
+**Milestone:** M2 · **Status:** done · **Depends on:** M2-01 (ADR-0045, printers-api.md and bridge-hub-protocol.md "Network printers (M2)"), M2-02 (moonraker), M2-03 (octoprint)
 
 ## Goal
 Make Klipper (Moonraker) and OctoPrint printers addable and drivable, safely, as ADR-0045 and the M2 sections of the specs say:

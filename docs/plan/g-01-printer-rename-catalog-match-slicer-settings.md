@@ -1,6 +1,6 @@
 # G-01 · Rename a printer, match the catalog by machine type, and Settings › Slicer
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** M1-19, M1-22, M1-23, P1-10, W-03, W-04
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** M1-19, M1-22, M1-23, P1-10, W-03, W-04
 
 ## Goal
 Close three gaps found in review:

@@ -1,6 +1,6 @@
 # G-02 · Real time zones for allowed hours, and the Assistant slices per piece
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** M1-10, M1-17, P1-10, P1-21
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** M1-10, M1-17, P1-10, P1-21
 
 ## Goal
 1. **Time zones.** The policy knows only `UTC` and `Etc/GMT±N`; any other IANA zone refuses starts while an allowed-hours or schedule limit is set (`time_zone_unknown`, fails closed). Add a time-zone database so the install's `time_zone` (default from the PC) works for every IANA zone, including daylight-saving changes. Prefer `jiff` with its bundled tzdb (check the licence and the tzdb data licence against docs/licensing.md; pin versions; if Windows can supply the zone through the OS instead, compare and choose, writing the reason in an ADR if it is a new dependency of note). The policy's `Facts` keep receiving a worked-out local time from the caller; the caller does the conversion. Keep failing closed for an unknown zone name.

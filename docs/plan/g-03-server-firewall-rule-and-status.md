@@ -1,6 +1,6 @@
 # G-03 · The server's private-network firewall rule in the same administrator prompt, and the firewall status
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** P1-22 (the workers' firewall rules, ADR-0042)
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** P1-22 (the workers' firewall rules, ADR-0042)
 
 ## Goal
 ADR-0032 says the installer adds an inbound rule for the server; nothing does (ADR-0042 notes it). Today the phone can reach the PC only after the person accepts Windows' own prompt, which may offer Public networks too. Add, in the same single administrator prompt P1-22 built (ADR-0042), one inbound rule for `refab-api.exe`, TCP on the LAN listener's port, **Private profile only**, local subnet as the remote addresses, never Public or Domain (rule 4), removed on uninstall (not during an update). If the person declines the prompt, everything else still works on the PC and the phone pairing screen says why the phone cannot connect and how to allow it. Add the firewall status (each rule present and correct, or missing, or not checkable) to `GET /v1/compute` or, better, a `firewall` object in the PC status the window's Home → This PC reads, and show it there with a `Fix` button that runs the one administrator prompt again (a press, tray only).

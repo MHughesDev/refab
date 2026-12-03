@@ -1,6 +1,6 @@
 # M2-06 · Auto-approve: the standing decision, the 7-day acknowledgment, standing tokens and the bridge's own checks
 
-**Milestone:** M2 · **Status:** planned · **Depends on:** M2-01 (the contract: ADR-0047, safety-policy.md "Approval modes", jobs-api.md "Auto-approve (M2)", bridge-hub-protocol.md "Auto-approve at the bridge (M2)")
+**Milestone:** M2 · **Status:** done · **Depends on:** M2-01 (the contract: ADR-0047, safety-policy.md "Approval modes", jobs-api.md "Auto-approve (M2)", bridge-hub-protocol.md "Auto-approve at the bridge (M2)")
 
 ## Goal
 Build auto-approve exactly as ADR-0047 and the M2 sections of the specs say, in the server **and** again in the bridge's gate (CLAUDE.md rules 1-3, 6):
