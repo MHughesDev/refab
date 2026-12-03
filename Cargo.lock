@@ -3949,6 +3949,8 @@ dependencies = [
  "refab-bridge-core",
  "refab-driver",
  "refab-driver-marlin-usb",
+ "refab-driver-moonraker",
+ "refab-driver-octoprint",
  "refab-link",
  "refab-protocol",
  "reqwest",

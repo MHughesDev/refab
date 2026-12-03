@@ -15,11 +15,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use refab_bridge_core::drivers::{Identified, ServiceFound};
 use refab_bridge_core::link::cloud::ApiBase;
 use refab_bridge_core::link::{
     Clock, Cloud, DeviceKeyStore, Link, LinkConfig, LinkExit, LinkHandle, LinkStatus,
     MemoryKeyStore, SystemWallClock,
 };
+use refab_bridge_core::network::{NetFailure, code};
+use refab_bridge_core::protocol::commands::Connection;
 use refab_bridge_core::protocol::events::{Hello, PrinterDiscovered, PrinterState};
 use refab_bridge_core::protocol::{
     DeviceId, DriverName, PairingCode, PrinterId, Secret, TokenKeySet,
@@ -34,6 +39,8 @@ use refab_driver_marlin_usb::MarlinConfig;
 use refab_driver_marlin_usb::sim::{self, FakeMarlinConfig, FakeMarlinHandle};
 use tokio::task::JoinHandle;
 
+use crate::net::NetPrinter;
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -41,9 +48,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// `marlin_usb` printers on fake Marlin devices: each time the core builds
 /// a driver (a printer added, a bridge restart) a new device is wired to it;
 /// the newest per printer is kept for the test to script and read.
+///
+/// From M2 (M2-07) also `moonraker` and `octoprint` printers on the fakes
+/// in [`crate::net`], each at the private address a test put it at.
 pub struct SimDrivers {
     pub device: FakeMarlinConfig,
     devices: Mutex<BTreeMap<PrinterId, Vec<FakeMarlinHandle>>>,
+    network: Mutex<BTreeMap<(String, u16), NetPrinter>>,
 }
 
 impl SimDrivers {
@@ -51,7 +62,17 @@ impl SimDrivers {
         SimDrivers {
             device,
             devices: Mutex::default(),
+            network: Mutex::default(),
         }
+    }
+
+    /// Put a network printer at `host:port` on the "home network".
+    pub fn put_network(&self, host: &str, port: u16, printer: NetPrinter) {
+        lock(&self.network).insert((host.to_owned(), port), printer);
+    }
+
+    fn network_at(&self, host: &str, port: u16) -> Option<NetPrinter> {
+        lock(&self.network).get(&(host.to_owned(), port)).cloned()
     }
 
     /// The printer's newest device.
@@ -73,15 +94,29 @@ impl SimDrivers {
 
 impl DriverFactory for SimDrivers {
     fn supports(&self, name: &DriverName) -> bool {
-        name.as_str() == "marlin_usb"
+        matches!(name.as_str(), "marlin_usb" | "moonraker" | "octoprint")
     }
 
     fn create(
         &self,
         printer: &PrinterId,
-        _config: &PrinterConfig,
-        _access_code: Option<Secret>,
+        config: &PrinterConfig,
+        access_code: Option<Secret>,
     ) -> Result<Box<dyn PrinterDriver>, String> {
+        if let Connection::Network { host, port, tls } = &config.connection {
+            // The bridge core checked the address before asking; the fake
+            // is found by it.
+            if *tls {
+                return Err("unreachable: https is not supported yet".into());
+            }
+            let port = port
+                .or_else(|| self.default_port(&config.driver, false))
+                .unwrap_or(80);
+            return match self.network_at(host, port) {
+                Some(p) => p.create(config, access_code),
+                None => Err(format!("unreachable: nothing answers at {host}:{port}")),
+            };
+        }
         let sim::Wired { driver, device } = sim::wire(self.device.clone(), MarlinConfig::default());
         lock(&self.devices)
             .entry(printer.clone())
@@ -92,6 +127,59 @@ impl DriverFactory for SimDrivers {
 
     fn discover(&self) -> Vec<PrinterDiscovered> {
         Vec::new()
+    }
+
+    fn network_drivers(&self) -> Vec<DriverName> {
+        ["moonraker", "octoprint"]
+            .iter()
+            .filter_map(|d| DriverName::parse(d).ok())
+            .collect()
+    }
+
+    fn default_port(&self, driver: &DriverName, tls: bool) -> Option<u16> {
+        match (driver.as_str(), tls) {
+            ("moonraker", _) => Some(refab_driver_moonraker::DEFAULT_PORT),
+            ("octoprint", false) => Some(80),
+            ("octoprint", true) => Some(443),
+            _ => None,
+        }
+    }
+
+    fn identify(
+        &self,
+        driver: &DriverName,
+        host: &str,
+        port: u16,
+        _tls: bool,
+    ) -> BoxFuture<'static, Result<Identified, NetFailure>> {
+        let found = self.network_at(host, port);
+        let driver = driver.as_str().to_owned();
+        async move {
+            match found {
+                Some(p) => p.identify(&driver).await,
+                None => Err(NetFailure::new(
+                    code::UNREACHABLE,
+                    "nothing answers at this address",
+                )),
+            }
+        }
+        .boxed()
+    }
+
+    /// The one-shot mDNS scan: every fake printer advertises itself.
+    fn browse(&self, _networks: &[String]) -> BoxFuture<'static, Vec<ServiceFound>> {
+        let found: Vec<ServiceFound> = lock(&self.network)
+            .iter()
+            .filter_map(|((host, port), p)| {
+                Some(ServiceFound {
+                    driver: DriverName::parse(p.driver_name()).ok()?,
+                    instance: format!("{} on {host}", p.driver_name()),
+                    host: host.clone(),
+                    port: *port,
+                })
+            })
+            .collect();
+        async move { found }.boxed()
     }
 }
 

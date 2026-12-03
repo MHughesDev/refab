@@ -215,6 +215,14 @@ impl World {
     /// `printer.add`, as the app's secure input does.
     pub async fn add_printer_with(&self, settings: Value, access_code: Option<&str>) -> PrinterId {
         let printer = self.add_printer_stand_in(access_code).await;
+        self.settle(&printer, settings).await;
+        printer
+    }
+
+    /// The phone sets the new printer's `settings` (the person filling in
+    /// its profile and caps right after adding it); returns once the bridge
+    /// reports it idle and has acked a `config.sync` holding it.
+    pub async fn settle(&self, printer: &PrinterId, settings: Value) {
         let (status, res) = self
             .phone
             .call(
@@ -224,7 +232,7 @@ impl World {
             )
             .await;
         assert_eq!(status, 200, "printer settings: {res}");
-        self.wait_printer_state(&printer, "idle").await;
+        self.wait_printer_state(printer, "idle").await;
         // The bridge has acked a config.sync that holds the printer.
         wait_for("config.sync acked", Duration::from_secs(10), || async {
             self.proxy
@@ -245,6 +253,61 @@ impl World {
                 })
         })
         .await;
+    }
+
+    /// The phone probes the address a person typed
+    /// (`POST /v1/printers/probe`); the status and the answer.
+    pub async fn probe(&self, host: &str, driver: Option<&str>) -> (u16, Value) {
+        let mut body = json!({"device_id": self.bridge.device_id(), "host": host});
+        if let Some(d) = driver {
+            body["driver"] = json!(d);
+        }
+        self.phone
+            .call("POST", "/v1/printers/probe", Some(body))
+            .await
+    }
+
+    /// The phone adds the network printer `found` (a probe's answer) as
+    /// `name`, with the API key the person typed in the add form; the
+    /// status and the answer of `POST /v1/printers`.
+    pub async fn add_network_via_api(
+        &self,
+        found: &Value,
+        name: &str,
+        key: Option<&str>,
+    ) -> (u16, Value) {
+        let address = found["address"].as_str().expect("an address");
+        let (host, port) = address.rsplit_once(':').expect("host:port");
+        let mut body = json!({
+            "device_id": self.bridge.device_id(),
+            "name": name,
+            "driver": found["driver"],
+            "connection": {"kind": "network", "host": host, "port": port.parse::<u16>().unwrap()},
+            "discovery_key": found["discovery_key"],
+        });
+        if let Some(k) = key {
+            body["access_code"] = json!(k);
+        }
+        self.phone.call("POST", "/v1/printers", Some(body)).await
+    }
+
+    /// A person adds a network printer from the phone as in the app: probe
+    /// the typed `host` for `driver`, add it with `key`, then fill in its
+    /// `settings`. Returns once it is idle and synced.
+    pub async fn add_network_printer(
+        &self,
+        driver: &str,
+        host: &str,
+        name: &str,
+        key: Option<&str>,
+        settings: Value,
+    ) -> PrinterId {
+        let (status, res) = self.probe(host, Some(driver)).await;
+        assert_eq!(status, 200, "probe {host}: {res}");
+        let (status, res) = self.add_network_via_api(&res["found"], name, key).await;
+        assert_eq!(status, 201, "add {name}: {res}");
+        let printer = PrinterId::parse(res["printer"]["printer_id"].as_str().unwrap()).unwrap();
+        self.settle(&printer, settings).await;
         printer
     }
 
@@ -328,6 +391,21 @@ impl World {
             Ok(j) => j,
             Err(_) => panic!("timed out waiting for {what}; last {last}"),
         }
+    }
+
+    /// Wait until the job is final (`completed`, `failed` or
+    /// `cancelled`); the job.
+    pub async fn wait_job_final(&self, job: &str, limit: Duration) -> Value {
+        let what = format!("job {job} final");
+        wait_for(&what, limit, || async {
+            let j = self.job(job).await;
+            matches!(
+                j["state"].as_str(),
+                Some("completed" | "failed" | "cancelled")
+            )
+            .then_some(j)
+        })
+        .await
     }
 
     /// Create an outside agent's grant in the tray; its ID and token.
