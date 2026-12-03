@@ -1,0 +1,41 @@
+echo:; Linear Units:
+echo:  G21 ; (mm)
+echo:; Temperature Units:
+echo:  M149 C ; Units in Celsius
+echo:; Filament settings: Disabled
+echo:  M200 S0 D1.75
+echo:; Steps per unit:
+echo:  M92 X80.00 Y80.00 Z400.00 E93.00
+echo:; Maximum feedrates (units/s):
+echo:  M203 X500.00 Y500.00 Z5.00 E25.00
+echo:; Maximum Acceleration (units/s2):
+echo:  M201 X500.00 Y500.00 Z100.00 E5000.00
+echo:; Acceleration (units/s2): P<print_accel> R<retract_accel> T<travel_accel>
+echo:  M204 P500.00 R500.00 T1000.00
+echo:; Advanced: B<min_segment_time_us> S<min_feedrate> T<min_travel_feedrate> J<junc_dev>
+echo:  M205 B20000.00 S0.00 T0.00 J0.08
+echo:; Home offset:
+echo:  M206 X0.00 Y0.00 Z0.00
+echo:; Auto Bed Leveling:
+echo:  M420 S1 Z10.00 ; Leveling ON
+echo:  G29 W I0 J0 Z0.12300
+echo:  G29 W I1 J0 Z0.09000
+echo:  G29 W I2 J0 Z0.01500
+echo:  G29 W I0 J1 Z0.06100
+echo:  G29 W I1 J1 Z0.00000
+echo:  G29 W I2 J1 Z-0.04200
+echo:  G29 W I0 J2 Z-0.01000
+echo:  G29 W I1 J2 Z-0.07200
+echo:  G29 W I2 J2 Z-0.11000
+echo:; Material heatup parameters:
+echo:  M145 S0 H185.00 B45.00 F255
+echo:  M145 S1 H240.00 B110.00 F255
+echo:; Hotend PID:
+echo:  M301 P21.73 I1.54 D76.55
+echo:; Bed PID:
+echo:  M304 P462.10 I85.47 D624.59
+echo:; Z-Probe Offset:
+echo:  M851 X-44.00 Y-6.00 Z-2.05 ; (mm)
+echo:; Power-Loss Recovery:
+echo:  M413 S1 ; ON
+ok

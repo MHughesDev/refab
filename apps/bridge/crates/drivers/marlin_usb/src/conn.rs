@@ -46,6 +46,8 @@ pub const ERROR_PRINTER_PAUSED: &str = "printer_paused";
 pub(crate) type Reader = LineReader<ReadHalf<Box<dyn ByteStream>>>;
 pub(crate) type Writer = WriteHalf<Box<dyn ByteStream>>;
 pub(crate) type Reply = oneshot::Sender<Result<()>>;
+/// The reply to a read-only query: the lines the printer sent before `ok`.
+pub(crate) type QueryReply = oneshot::Sender<Result<Vec<String>>>;
 
 // ---------------------------------------------------------------------------
 // State shared with the driver
@@ -110,6 +112,12 @@ pub(crate) enum Cmd {
         restore_positioning: bool,
         reply: Reply,
     },
+    /// One read-only detection query (`crate::detect::QUERIES`), only while
+    /// idle with no job; the reply carries the lines before its `ok`.
+    Query {
+        line: String,
+        reply: QueryReply,
+    },
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -133,6 +141,11 @@ enum Kind {
         seq: u64,
     },
     Manual(Option<Reply>),
+    /// A detection query and the lines answered so far.
+    Query {
+        reply: Option<QueryReply>,
+        lines: Vec<String>,
+    },
     Poll,
     /// A line resent after `Resend:` that was already acknowledged once.
     Replay,
@@ -362,26 +375,20 @@ impl Task {
     }
 
     fn fail_pending(&mut self, err: impl Fn() -> DriverError) {
-        let mut replies = Vec::new();
-        if let Some(InFlight {
-            kind: Kind::Manual(Some(r)),
-            ..
-        }) = self.in_flight.take()
-        {
-            replies.push(r);
-        }
-        for (_, kind) in self.resend.drain(..) {
-            if let Kind::Manual(Some(r)) = kind {
-                replies.push(r);
+        let mut kinds: Vec<Kind> = Vec::new();
+        kinds.extend(self.in_flight.take().map(|f| f.kind));
+        kinds.extend(self.resend.drain(..).map(|(_, kind)| kind));
+        kinds.extend(self.queue.drain(..).map(|q| q.kind));
+        for kind in kinds {
+            match kind {
+                Kind::Manual(Some(r)) => {
+                    let _ = r.send(Err(err()));
+                }
+                Kind::Query { reply: Some(r), .. } => {
+                    let _ = r.send(Err(err()));
+                }
+                _ => {}
             }
-        }
-        for q in self.queue.drain(..) {
-            if let Kind::Manual(Some(r)) = q.kind {
-                replies.push(r);
-            }
-        }
-        for r in replies {
-            let _ = r.send(Err(err()));
         }
         self.deadline = None;
         self.swallow_ok = 0;
@@ -525,6 +532,13 @@ impl Task {
                 Cmd::Resume(r) => (r, "resume"),
                 Cmd::Cancel(r) => (r, "cancel"),
                 Cmd::Manual { reply, .. } => (reply, "send commands"),
+                Cmd::Query { reply, .. } => {
+                    let _ = reply.send(Err(DriverError::WrongState {
+                        action: "read the printer's settings",
+                        state: state.clone(),
+                    }));
+                    return;
+                }
                 Cmd::Shutdown(_) => unreachable!("handled by serve"),
             };
             let _ = reply.send(wrong(action));
@@ -532,6 +546,31 @@ impl Task {
         }
         match cmd {
             Cmd::Shutdown(_) => unreachable!("handled by serve"),
+            Cmd::Query { line, reply } => {
+                // Defence in depth: the bridge's gate allowed this line
+                // already; the driver sends nothing but a read-only query,
+                // and only while idle with no job.
+                if !crate::detect::QUERIES.contains(&line.as_str()) {
+                    let _ = reply.send(Err(DriverError::InvalidArgument(format!(
+                        "{line:?} is not a read-only query"
+                    ))));
+                    return;
+                }
+                if state != PrinterState::Idle || self.job.is_some() {
+                    let _ = reply.send(Err(DriverError::WrongState {
+                        action: "read the printer's settings",
+                        state: state.clone(),
+                    }));
+                    return;
+                }
+                self.queue.push_back(Queued {
+                    gcode: line,
+                    kind: Kind::Query {
+                        reply: Some(reply),
+                        lines: Vec::new(),
+                    },
+                });
+            }
             Cmd::Start(file, reply) => {
                 if state != PrinterState::Idle || self.job.is_some() {
                     let _ = reply.send(wrong("start a job"));
@@ -663,7 +702,16 @@ impl Task {
                 }
             }
             Incoming::Other(text) => {
-                if !text.is_empty() {
+                if let Some(InFlight {
+                    kind: Kind::Query { lines, .. },
+                    ..
+                }) = &mut self.in_flight
+                {
+                    // The answer to a detection query, kept for it.
+                    if !text.is_empty() {
+                        lines.push(text);
+                    }
+                } else if !text.is_empty() {
                     self.shared().log(text);
                 }
             }
@@ -694,6 +742,11 @@ impl Task {
         match done.kind {
             Kind::Manual(Some(reply)) => {
                 let _ = reply.send(Ok(()));
+            }
+            Kind::Query { reply, lines } => {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(lines));
+                }
             }
             Kind::Manual(None) | Kind::JobReset | Kind::Replay | Kind::Resync => {}
             Kind::Poll => self.poll_pending = false,
