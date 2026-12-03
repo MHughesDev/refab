@@ -19,7 +19,10 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn read(path: &std::path::Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    // Windows checkouts may have CRLF line ends; the checks below look for "\n}\n".
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .replace("\r\n", "\n")
 }
 
 fn rule(name: &str, group: RuleGroup, state: RuleState) -> RuleStatus {
