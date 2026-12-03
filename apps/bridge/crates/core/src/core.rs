@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use refab_config::sync::from_settings;
 use refab_config::{Actor as SettingsActor, OnServerDisconnect, ResolvedBridge};
 use refab_driver::{Axes, Heater as DriverHeater, RelativeMove};
+use refab_driver_moonraker::{TempCaps, UserCaps};
 use refab_gate::{Context, FileStore, Gate, PreparedJob as GatePreparedJob, SyncedConfig};
 use refab_link::{CommandHandler, DeviceKeyStore, LinkStatus, SnapshotProvider};
 use refab_protocol::commands::{
@@ -150,9 +151,23 @@ struct Inner {
     cache: Arc<JobCache>,
     env: Arc<Env>,
     printers: Mutex<BTreeMap<PrinterId, PrinterHandle>>,
+    /// The person's temperature caps per printer, for drivers that check
+    /// them too (the Moonraker driver, ADR-0050); set from every sync.
+    caps: Mutex<BTreeMap<PrinterId, UserCaps>>,
     update: Mutex<Option<UpdateAvailable>>,
     cloud_connected: AtomicBool,
     changes: ConnectionChanges,
+}
+
+/// The person's caps for `printer` in `config`; unknown when it has none.
+fn temp_caps(config: Option<&SyncedConfig>, printer: &PrinterId) -> TempCaps {
+    match config.map(|c| c.printer(printer)) {
+        Some(refab_gate::PrinterSettings::Synced(p)) => TempCaps {
+            nozzle_c: p.nozzle_cap_c().map(f32::from),
+            bed_c: p.bed_cap_c().map(f32::from),
+        },
+        _ => TempCaps::default(),
+    }
 }
 
 /// The bridge core. Cheap to clone; every clone is the same core.
@@ -245,6 +260,7 @@ impl BridgeCore {
             cache: Arc::new(JobCache::new(cache_dir, deps.downloader)),
             env,
             printers: Mutex::new(BTreeMap::new()),
+            caps: Mutex::new(BTreeMap::new()),
             update: Mutex::new(None),
             cloud_connected: AtomicBool::new(false),
             changes: ConnectionChanges::open(config.data_dir.join("connection_changes.json")),
@@ -344,7 +360,11 @@ impl BridgeCore {
         restore: Restore,
     ) -> Result<(), String> {
         let code = self.inner.codes.get(id).map_err(|e| e.to_string())?;
-        let driver = self.inner.drivers.create(id, config, code)?;
+        let caps = self.user_caps(id);
+        let driver = self
+            .inner
+            .drivers
+            .create_with_caps(id, config, code, &caps)?;
         let (tx, rx) = mpsc::unbounded_channel();
         let view = Arc::new(Mutex::new(PrinterView::default()));
         let actor = Actor::new(
@@ -362,6 +382,16 @@ impl BridgeCore {
             old.task.abort();
         }
         Ok(())
+    }
+
+    /// The shared handle on `printer`'s caps, current with the last sync.
+    fn user_caps(&self, printer: &PrinterId) -> UserCaps {
+        let caps = lock(&self.inner.caps)
+            .entry(printer.clone())
+            .or_default()
+            .clone();
+        caps.set(temp_caps(self.config_now().as_ref(), printer));
+        caps
     }
 
     /// Stop a printer's task and wait until its driver has disconnected.
@@ -481,6 +511,16 @@ impl BridgeCore {
                 reject(command_id, RejectReason::NotAllowed, detail)
             }
         }
+    }
+
+    /// The last `config.sync`, parsed.
+    fn config_now(&self) -> Option<SyncedConfig> {
+        self.inner
+            .env
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Run a command the gate accepted. `Err` is a `not_allowed` rejection.
@@ -647,6 +687,11 @@ impl BridgeCore {
                 return;
             }
             *config = Some(synced);
+        }
+        // Drivers that check the person's caps themselves see the new ones.
+        let config = self.config_now();
+        for (printer, caps) in lock(&self.inner.caps).iter() {
+            caps.set(temp_caps(config.as_ref(), printer));
         }
         match from_settings::<ResolvedBridge>(&sync.bridge) {
             Ok(bridge) => {
@@ -817,6 +862,7 @@ impl BridgeCore {
             }
             core.inner.standing.remove(&printer);
             core.inner.changes.forget(&printer);
+            lock(&core.inner.caps).remove(&printer);
             if let Some(p) = prepared {
                 core.inner.cache.remove(&p.path);
             }

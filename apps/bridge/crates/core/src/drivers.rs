@@ -11,7 +11,7 @@ use futures::future::BoxFuture;
 use refab_driver::{PrinterDriver, TokioClock};
 use refab_driver_marlin_usb::{MarlinConfig, MarlinDriver, SerialConfig, SerialTransport};
 use refab_driver_moonraker::{
-    ApiKey as MoonrakerKey, MoonrakerConfig, MoonrakerDriver, NetConfig, identify_at,
+    ApiKey as MoonrakerKey, MoonrakerConfig, MoonrakerDriver, NetConfig, UserCaps, identify_at,
 };
 use refab_driver_octoprint::{ApiKey as OctoPrintKey, OctoPrintConfig, OctoPrintDriver};
 use refab_protocol::commands::Connection;
@@ -63,6 +63,22 @@ pub trait DriverFactory: Send + Sync + 'static {
         config: &PrinterConfig,
         access_code: Option<Secret>,
     ) -> Result<Box<dyn PrinterDriver>, String>;
+
+    /// [`DriverFactory::create`], for a driver that also enforces the
+    /// person's temperature caps itself (G-07, ADR-0050): the bridge core
+    /// keeps `caps` current from every `config.sync`, and the Moonraker
+    /// driver reads it at each check. Drivers that do not take it ignore it
+    /// (the gate enforces the caps for every driver).
+    fn create_with_caps(
+        &self,
+        printer: &PrinterId,
+        config: &PrinterConfig,
+        access_code: Option<Secret>,
+        caps: &UserCaps,
+    ) -> Result<Box<dyn PrinterDriver>, String> {
+        let _ = caps;
+        self.create(printer, config, access_code)
+    }
 
     /// Printers this bridge can see now on USB (`discovery.scan`).
     fn discover(&self) -> Vec<PrinterDiscovered>;
@@ -164,11 +180,23 @@ impl DriverFactory for StandardDrivers {
         matches!(name.as_str(), MARLIN_USB | MOONRAKER | OCTOPRINT)
     }
 
+    /// A driver whose caps are unknown until set: a Moonraker printer built
+    /// this way refuses any heat (the bridge core uses `create_with_caps`).
     fn create(
+        &self,
+        printer: &PrinterId,
+        config: &PrinterConfig,
+        access_code: Option<Secret>,
+    ) -> Result<Box<dyn PrinterDriver>, String> {
+        self.create_with_caps(printer, config, access_code, &UserCaps::new())
+    }
+
+    fn create_with_caps(
         &self,
         _printer: &PrinterId,
         config: &PrinterConfig,
         access_code: Option<Secret>,
+        caps: &UserCaps,
     ) -> Result<Box<dyn PrinterDriver>, String> {
         match (config.driver.as_str(), &config.connection) {
             (MARLIN_USB, Connection::Usb { port, baud }) => {
@@ -194,7 +222,10 @@ impl DriverFactory for StandardDrivers {
                     endpoint,
                     key,
                     TokioClock::shared(),
-                    MoonrakerConfig::default(),
+                    MoonrakerConfig {
+                        user_caps: Some(caps.clone()),
+                        ..MoonrakerConfig::default()
+                    },
                     net_config(),
                 );
                 Ok(moonraker_driver(config, driver))
