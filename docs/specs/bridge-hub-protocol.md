@@ -81,6 +81,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 
 ## Connection lifecycle
 - On connect, the bridge sends `hello` (bridge version, OS, capabilities) then `state.snapshot` (all printers, full state), before any other message. The server replaces its shadow copy (ADR-0004): every printer of that bridge takes the state in the snapshot, and one missing from it has no state until the bridge reports one. The hub closes a connection whose first message is not `hello`. After the snapshot it sends the bridge its current `config.sync`.
+- Right after the snapshot (behind it in the outbox), the bridge sends `printer.capabilities` for every printer whose capabilities it knows, so the server always has what each printer last reported (ADR-0033). It sends one again whenever it (re)detects a printer and the report changed. The hub applies these reports in the order they arrive (each one is the whole set, so the newest wins), not subject to the snapshot rule for older state; see "Printer capabilities".
 - One session per bridge: a new connection for a device closes the device's earlier one. Commands written to the earlier session are not moved to the new one.
 - Heartbeat: `ping`/`pong` every 20 s, the first right after `state.snapshot` (so the clock offset is known within a round trip of connecting); the hub marks a device offline after 60 s without traffic, and the bridge drops and reconnects after 60 s without traffic from the hub. Each `pong` carries `server_time`. The bridge keeps the clock offset and refuses heat/move/start while it is unknown or over 30 s (ADR-0016). The server runs on the same PC, so the offset is normally 0, but the rule is unchanged.
 - Clock offset = `server_time` − the midpoint of the `ping`'s send and the `pong`'s arrival on the bridge's clock, in whole seconds. The bridge anchors it to its monotonic clock, so a change of the PC clock after the measurement shows at once. It stays known across reconnects; it is unknown until the first `pong`.
@@ -99,6 +100,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | B → S | `printer.telemetry` | Temperatures, progress, layer, ETA (rate-limited, ~1/s while printing) |
 | B → S | `printer.discovered` | New printer found on USB or the network |
 | B → S | `printer.local_settings` | Read-only report of `local`-owned settings, e.g. `allow_auto_approve` per printer (also part of `state.snapshot`) |
+| B → S | `printer.capabilities` | What the printer reported about itself through read-only queries (ADR-0033): firmware, build volume, levelling, probe offset, speed and acceleration limits |
 | B → S | `job.progress` / `job.finished` / `job.failed` | Job events |
 | B → S | `camera.snapshot` | JPEG reference (uploaded to a one-time URL on the server) |
 | B → S | `ack` / `result` | Command responses |
@@ -142,6 +144,7 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `printer.telemetry` | P | `temps` [`{heater, index?, actual_c, target_c?}`] · `progress_pct`? number 0–100 · `layer`? integer · `eta_s`? integer · `job_id`? |
 | `printer.discovered` | D | `discovery_key` string (stable per physical printer on this bridge) · `transport` `usb` \| `network` · `driver`? string · `name`? · `model`? · `address`? (COM port or host:port) |
 | `printer.local_settings` | P | local settings: `allow_auto_approve` boolean (owner `local`, default `false`) |
+| `printer.capabilities` | P | capabilities report (see "Printer capabilities") |
 | `job.progress` | P | `job_id` · `progress_pct` number 0–100 · `layer`? · `eta_s`? |
 | `job.finished` | P | `job_id` |
 | `job.failed` | P | `job_id` · `code` string · `message` string |
@@ -149,6 +152,26 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `ack` | E | `command_id` · `status` `accepted` \| `expired` \| `duplicate` \| `rejected` · `reason` (only and always with `rejected`, see "Ack reasons") · `detail`? string |
 | `result` | E | `command_id` · `status` `ok` \| `error` · with `error`: `code` string, `message` string |
 | `log` | E | `level` `debug` \| `info` \| `warn` \| `error` · `message` string · `target`? string |
+
+**Printer capabilities** (`printer.capabilities`, ADR-0033) is everything the printer itself reported, the whole set each time. A field the printer did not report is absent: the bridge never fills one from a default of its own or of the driver's (Marlin never reports its temperature maximums or its nozzle, so `max_nozzle_c`, `max_bed_c` stay absent for it).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `firmware` | string | Firmware name and version as reported, e.g. `Marlin 2.0.8.2` |
+| `firmware_version` | string? | The version alone, e.g. `2.0.8.2` |
+| `machine_type` | string? | The machine the firmware names, e.g. `Ender-3` |
+| `build_volume_mm` | `{x, y, z}`? | Where the firmware reports it (Marlin: the `M115` geometry report) |
+| `max_nozzle_c`, `max_bed_c` | integer? | The printer's own maximums, °C, only where it reports them |
+| `sd_upload`, `auto_temp_report`, `filament_sensor`, `abl`, `camera` | boolean | As in the driver's capabilities |
+| `material_slots` | integer | 1 without a multi-material unit |
+| `leveling` | `none` \| `abl` \| `mesh`? | Bed levelling in the firmware: none, probe levelling without a mesh, or a mesh (bilinear, unified or manual mesh). Never `manual`: a bed levelled by hand cannot be detected |
+| `mesh_saved` | boolean? | Whether the printer holds a levelling mesh |
+| `heated_bed` | boolean? | Only where the printer shows it has one (Marlin: bed PID values, `M304`, in `M503`); absent means unknown, not "no heated bed" |
+| `probe_offset_mm` | `{x?, y?, z}`? | The probe's offset from the nozzle, mm (Marlin 1.1.x reports only `z`) |
+| `max_feedrate_mm_s` | `{x, y, z, e?}`? | Maximum feed rates, mm/s |
+| `max_accel_mm_s2` | `{x, y, z, e?}`? | Maximum accelerations, mm/s² |
+
+The bridge detects a printer only through read-only queries, only while it is idle, and its gate lets through exactly the queries `printer-driver-interface.md` ("Detection") lists. The server stores the report as the printer's detected settings (`capabilities.*`, owner `detected`, written by `detection`; `configuration.md`, `printers-api.md` "Printer profile"); a value outside its field's range is left out. When anything changed, the hub then sends the bridge a fresh `config.sync`.
 
 **Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep), or `panel` (paused on the printer itself, from its screen or button; treated like a fault because someone may be working at the printer). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
 
