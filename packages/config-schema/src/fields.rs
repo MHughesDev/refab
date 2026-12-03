@@ -240,6 +240,7 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("auto_approve.max_bed_c", USER, SAFETY),
     printer("auto_approve.max_duration_s", USER, SAFETY),
     printer("auto_approve.allowed_hours", USER, SAFETY),
+    printer("auto_approve.max_jobs_per_day", USER, SAFETY),
     printer("auto_approve.bed_clear_ack", USER, SAFETY),
     // Printer: local, on the bridge
     f("allow_auto_approve", View::Local, &[], Owner::Local, SAFETY),

@@ -44,7 +44,7 @@ fn auto_approve_bed_temp_over_limit_needs_human() {
         "bed temperature 80 °C is over the 70 °C auto-approve limit"
     );
     assert_eq!(r.limit(), Some("auto_approve.max_bed_c"));
-    assert_eq!(r.code(), "auto_approve_limit");
+    assert_eq!(r.code(), "over_auto_approve_limit");
     // No token: there are no grounds to mint one from. (Creating the
     // approval request is M1-10's half.)
     assert!(d.grounds().is_none());
@@ -76,7 +76,7 @@ fn auto_approve_outside_allowed_hours_needs_human() {
     w.install.utc_offset_s = None;
     let d = w.decide(&agent(claude_grant()), &start(pla_job_loaded_petg()));
     assert!(d.is_needs_human());
-    assert_eq!(code(&d), "time_zone_unknown");
+    assert_eq!(code(&d), "outside_allowed_hours");
 }
 
 /// A PETG job inside every S3 limit.
@@ -107,7 +107,7 @@ fn auto_approve_material_not_allowed_needs_human() {
     w.settings.auto_approve.materials.clear();
     load(&mut w.settings, "PLA");
     let d = w.decide(&agent(claude_grant()), &start(pla_job()));
-    assert_eq!(code(&d), "auto_approve_limit");
+    assert_eq!(code(&d), "material_not_auto_approved");
     assert!(d.reason().unwrap().to_string().ends_with("(allowed: none)"));
 }
 
@@ -115,7 +115,7 @@ fn auto_approve_material_not_allowed_needs_human() {
 fn auto_approve_duration_over_limit_needs_human() {
     let w = s3();
     let job = crate::JobFacts {
-        duration_s: 9 * 3600 + 30 * 60,
+        duration_s: Some(9 * 3600 + 30 * 60),
         ..pla_job_loaded_petg()
     };
     let d = w.decide(&agent(claude_grant()), &start(job));
@@ -174,7 +174,7 @@ fn auto_approve_inside_limits_allows_standing() {
     let edge = crate::JobFacts {
         nozzle_c: 250,
         bed_c: 70,
-        duration_s: 8 * 3600,
+        duration_s: Some(8 * 3600),
         material: "petg".into(),
         ..petg_job()
     };

@@ -62,6 +62,10 @@ pub enum EventKind {
     /// A person engaged the kill switch.
     #[serde(rename = "kill_switch.engaged")]
     KillSwitchEngaged,
+    /// Auto-approve was turned off on a printer, with the reason (M2,
+    /// ADR-0047).
+    #[serde(rename = "auto_approve.off")]
+    AutoApproveOff,
     /// A design went back to `capturing` for more photos, and why (P1).
     #[serde(rename = "design.needs_photos")]
     DesignNeedsPhotos,
@@ -235,6 +239,7 @@ impl EventKind {
             EventKind::PrinterChanged => "printer.changed",
             EventKind::SettingsChanged => "settings.changed",
             EventKind::KillSwitchEngaged => "kill_switch.engaged",
+            EventKind::AutoApproveOff => "auto_approve.off",
             EventKind::DesignNeedsPhotos => "design.needs_photos",
             EventKind::DesignReadyForIntake => "design.ready_for_intake",
             EventKind::DesignVersionBuilt => "design.version_built",
@@ -243,7 +248,7 @@ impl EventKind {
         }
     }
 
-    const ALL: [EventKind; 15] = [
+    const ALL: [EventKind; 16] = [
         EventKind::JobAwaitingApproval,
         EventKind::JobAwaitingBedClear,
         EventKind::JobStarted,
@@ -254,6 +259,7 @@ impl EventKind {
         EventKind::PrinterChanged,
         EventKind::SettingsChanged,
         EventKind::KillSwitchEngaged,
+        EventKind::AutoApproveOff,
         EventKind::DesignNeedsPhotos,
         EventKind::DesignReadyForIntake,
         EventKind::DesignVersionBuilt,
@@ -273,9 +279,9 @@ impl EventKind {
             }
             EventKind::JobCompleted => Some(NotifyEvent::Done),
             EventKind::JobFailed => Some(NotifyEvent::Failed),
-            EventKind::JobNeedsAttention | EventKind::KillSwitchEngaged => {
-                Some(NotifyEvent::NeedsAttention)
-            }
+            EventKind::JobNeedsAttention
+            | EventKind::KillSwitchEngaged
+            | EventKind::AutoApproveOff => Some(NotifyEvent::NeedsAttention),
             // Design events show in the app; `notifications.windows` has
             // no design kind, so the tray does not show them.
             EventKind::JobStarted

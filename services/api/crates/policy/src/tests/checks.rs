@@ -737,7 +737,7 @@ fn record_names_actor_action_printer_and_limit() {
     assert_eq!(rec.job, Some(job_id()));
     assert_eq!(rec.outcome, "needs_human");
     assert_eq!(rec.check, "approval_mode");
-    assert_eq!(rec.code, Some("auto_approve_limit"));
+    assert_eq!(rec.code, Some("over_auto_approve_limit"));
     assert_eq!(rec.limit.as_deref(), Some("auto_approve.max_bed_c"));
     assert_eq!(
         rec.reason.as_deref(),

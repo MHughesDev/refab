@@ -278,6 +278,7 @@ mod tests {
         for n in 1..=5 {
             let body = BridgeBody::PrinterLocalSettings(LocalSettings {
                 allow_auto_approve: n % 2 == 0,
+                interrupted_at: None,
             });
             buffer.push(message(n, Some(printer(1)), body));
         }

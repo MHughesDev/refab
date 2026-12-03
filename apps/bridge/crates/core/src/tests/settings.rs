@@ -112,6 +112,8 @@ async fn config_sync_cannot_set_allow_auto_approve() {
             by_user: user.clone(),
             at: ack_at,
         });
+        // A standing token lives at most 120 s.
+        claims.expires_at = claims.issued_at.checked_add_seconds(120).unwrap();
         let token = h.mint(claims);
         h.cmd(CommandBody::JobStart(refab_protocol::commands::JobStart {
             job_id: job.clone(),

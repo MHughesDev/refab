@@ -22,6 +22,7 @@ mod printer;
 pub mod registry;
 pub mod secrets;
 pub mod sink;
+pub mod standing;
 pub mod time;
 
 // The tray app (`refab-bridge`) may depend on this crate only (ADR-0018).

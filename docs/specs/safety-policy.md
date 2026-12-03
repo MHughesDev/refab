@@ -88,8 +88,8 @@ Set per printer, by a person only (ADR-0023, ADR-0047):
 2. its **standing bed-clear acknowledgment** is present and less than **7 days** old;
 3. the tray's **"Allow auto-approve"** tick is on for this printer (as last reported by the bridge);
 4. the job was queued by an agent on `auto_approve.allowed_agents` (a job a person queued needs no approval in any mode; its token is `human`, so where the printer requires bed-clear a person still confirms it for that start: the acknowledgment covers only `standing` starts);
-5. the job's material is on `auto_approve.materials`; its highest nozzle and bed targets are within `auto_approve.max_nozzle_c` and `max_bed_c` (`null`: up to the cap) and the caps; its estimated time is within `auto_approve.max_duration_s` (an unknown estimate does not hold);
-6. the local time is inside `auto_approve.allowed_hours` (`null`: any time; an unknown time zone does not hold);
+5. the job's material is on `auto_approve.materials`; its highest nozzle and bed targets are within `auto_approve.max_nozzle_c` and `max_bed_c` (`null`: up to the cap) and the caps; its estimated time is within `auto_approve.max_duration_s` (an unknown estimate does not hold: `duration_over_limit`);
+6. the local time is inside `auto_approve.allowed_hours` (`null`: any time; an unknown time zone does not hold: `outside_allowed_hours`);
 7. fewer than `auto_approve.max_jobs_per_day` jobs started on this printer under a standing approval in the last 24 hours (counted when the bridge acked their `job.start` `accepted`);
 8. no policy-relied set-up value is an agent's unconfirmed one (`unconfirmed_setup_value`, "Setting classes");
 9. every other check of the server policy passes (scopes, allow-list, enabled, schedule, fits).
@@ -152,7 +152,7 @@ Before executing any command, the bridge checks, in this order:
    - `ack_at` is less than 7 days before now (the bridge's clock with the hub offset);
    - `ack_at` is after the bridge's own **last interruption** on that printer: a fault pause, the printer reporting an error while a job was on it, a job the bridge reported failed, an emergency stop (from the server or the tray), a cancel of a print that had started, the connection lost during a print, or a `printer.update` of its connection. The bridge records each with its time on disk (with the dedupe store; a store it cannot read counts as an interruption now) and reports the latest as `interrupted_at` in `printer.local_settings`;
    - the token's `limits.agent_id` is in the synced `auto_approve.allowed_agents`;
-   - fewer than the synced `auto_approve.max_jobs_per_day` `standing` starts were accepted on that printer in the last 24 hours (the bridge counts the starts it acked `accepted`, kept on disk; a count it cannot read refuses).
+   - fewer than the synced `auto_approve.max_jobs_per_day` `standing` starts were accepted on that printer in the last 24 hours (the bridge counts the starts it acked `accepted`, kept on disk; a count it cannot read refuses for the 24 hours after the bridge's start).
 
    Allowed hours, the estimated duration, the material and unconfirmed set-up values are checked by the server only (the bridge has no time zone data and does not trust slicer comments); a wrong server still cannot start a print without the tick, a fresh acknowledgment newer than the last interruption, an idle printer, the caps and the scan.
 8. **Printer state:** idle for a start; idle or paused for heat and move, and for raw G-code (`printer.gcode` can heat and move, so it is heat/move class here); turning a heater off is stop-direction and allowed in any state. **Fault resume:** if the bridge paused the print because of a fault (filament runout, thermal warning, printer error, failed-print detection, or a USB print interrupted by a bridge restart or sleep), or the print was paused on the printer itself (its screen or button: someone may be working at the bed), `job.resume` needs a `human` token.

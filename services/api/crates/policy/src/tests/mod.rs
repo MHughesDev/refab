@@ -1,5 +1,6 @@
 mod fixtures;
 
+mod auto_approve;
 mod checks;
 mod classes;
 mod defaults;

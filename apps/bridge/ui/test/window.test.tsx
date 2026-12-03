@@ -12,7 +12,7 @@ import { pageForKey } from "../src/App";
 import { profileChange } from "../src/pages/ProfileForm";
 import { scaleTop, seriesPath } from "../src/pages/TempChart";
 import type { QuitQuestion } from "../src/api";
-import { APPROVAL_ID, JOB_ID, PRINTER_ID, job, setUp, world } from "./server";
+import { APPROVAL_ID, JOB_ID, PRINTER_ID, answer, job, setUp, world } from "./server";
 
 afterEach(cleanup);
 
@@ -69,6 +69,100 @@ describe("window", () => {
     await waitFor(() => expect(tick.checked).toBe(true));
     expect(after.tray.setAllowAutoApprove).toHaveBeenCalledTimes(1);
     expect(after.tray.setAllowAutoApprove).toHaveBeenCalledWith(PRINTER_ID, true);
+  });
+
+  test("auto_approve_ack_needs_its_own_tick", async () => {
+    const page = await setUp(world({ autoApproveAvailable: true }), { setAllowAutoApprove: (_id, on) => Promise.resolve(on) });
+    page.show(<PrinterPage printerId={PRINTER_ID} onBack={() => {}} onRemoved={() => {}} />);
+    expect(await screen.findByText("Auto-approve: off · This PC: off")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start on its own…" }));
+    const words = "I'm responsible for keeping the bed of Ender 3 clear. Refab may start prints on it without asking me, within these limits.";
+    const ack = screen.getByLabelText(words) as HTMLInputElement;
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(ack.checked).toBe(false);
+    expect(save.disabled).toBe(true);
+    // The PC's own tick is a different box: ticking it ticks nothing else.
+    fireEvent.click(screen.getByLabelText("Allow auto-approve"));
+    await waitFor(() => expect(page.tray.setAllowAutoApprove).toHaveBeenCalledTimes(1));
+    expect(ack.checked).toBe(false);
+    expect(save.disabled).toBe(true);
+    const patches = () => page.tray.api.mock.calls.filter(([r]) => r.method === "PATCH");
+    fireEvent.click(save);
+    expect(patches()).toHaveLength(0);
+    // Its own tick: then one change by the person, the mode and the
+    // acknowledgment together (the server fills in who and when).
+    fireEvent.click(ack);
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const [request] = patches()[0];
+    expect(request.path).toBe(`/v1/settings/printer/${PRINTER_ID}`);
+    const body = typeof request.body === "string" ? JSON.parse(request.body) : request.body;
+    expect(body.set).toEqual({
+      approval_mode: "auto_approve",
+      "auto_approve.allowed_agents": [],
+      "auto_approve.materials": [],
+      "auto_approve.max_jobs_per_day": 5,
+      "auto_approve.bed_clear_ack": true,
+    });
+    expect(body.unset).toEqual(["auto_approve.max_nozzle_c", "auto_approve.max_bed_c", "auto_approve.max_duration_s", "auto_approve.allowed_hours"]);
+  });
+
+  test("auto_approve_limits_in_the_window", async () => {
+    const grants = [
+      { agent_id: "agt_assistant", name: "assistant", scopes: ["view"], printers: null, revoked: false, suspended: false, kind: "assistant" },
+      { agent_id: "agt_claude", name: "Claude Desktop", scopes: ["view"], printers: null, revoked: false, suspended: false, kind: "mcp" },
+    ];
+    const page = await setUp(world({ autoApproveAvailable: true }), { grants: () => Promise.resolve(grants) });
+    page.show(<PrinterPage printerId={PRINTER_ID} onBack={() => {}} onRemoved={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start on its own…" }));
+    // Nothing is on the list for the person.
+    const claude = (await screen.findByLabelText("Claude Desktop")) as HTMLInputElement;
+    expect((screen.getByLabelText("Refab Assistant") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(claude);
+    fireEvent.change(screen.getByLabelText("Materials"), { target: { value: "PLA" } });
+    fireEvent.change(screen.getByLabelText("Longest print (minutes)"), { target: { value: "90" } });
+    fireEvent.change(screen.getByLabelText("When: from (HH:MM)"), { target: { value: "22:00" } });
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    fireEvent.click(screen.getByLabelText(/^I'm responsible for keeping the bed/));
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText("When: both times as HH:MM, or both empty for any time.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("When: to (HH:MM)"), { target: { value: "06:00" } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    const patches = () => page.tray.api.mock.calls.filter(([r]) => r.method === "PATCH");
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const [request] = patches()[0];
+    const body = typeof request.body === "string" ? JSON.parse(request.body) : request.body;
+    expect(body.set).toEqual({
+      approval_mode: "auto_approve",
+      "auto_approve.allowed_agents": ["agt_claude"],
+      "auto_approve.materials": ["PLA"],
+      "auto_approve.max_duration_s": 5400,
+      "auto_approve.allowed_hours": { start: "22:00", end: "06:00" },
+      "auto_approve.max_jobs_per_day": 5,
+      "auto_approve.bed_clear_ack": true,
+    });
+    expect(body.unset).toEqual(["auto_approve.max_nozzle_c", "auto_approve.max_bed_c"]);
+  });
+
+  test("auto_approve_turned_off_line_in_the_window", async () => {
+    const w = world({ autoApproveAvailable: true });
+    const page = await setUp(w, {
+      api: (r) =>
+        Promise.resolve(
+          r.method === "GET" && r.path.startsWith("/v1/activity?printer_id=")
+            ? {
+                status: 200,
+                body: JSON.stringify({
+                  activity: [{ activity_id: "act_1", at: 1, action: "auto_approve.turned_off", printer_id: PRINTER_ID, detail: { reason: "stopped", version: 3 } }],
+                }),
+              }
+            : answer(w, r),
+        ),
+    });
+    page.show(<PrinterPage printerId={PRINTER_ID} onBack={() => {}} onRemoved={() => {}} />);
+    expect(await screen.findByText("Turned off: the print was stopped.")).toBeTruthy();
   });
 
   test("no_ids_or_state_names_in_page_text", async () => {

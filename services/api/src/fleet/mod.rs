@@ -425,6 +425,8 @@ pub async fn remove_printer(
     person: &Person,
     printer: &PrinterId,
 ) -> Result<bool, ServiceError> {
+    // Removing a printer ends auto-approve on it (ADR-0047).
+    crate::jobs::auto_approve::end(app, printer, crate::jobs::EndReason::PrinterRemoved).await?;
     // No write transaction is open while the command is sent (see
     // `add_printer`).
     let mut tx = app.db.write().await?;
@@ -483,6 +485,9 @@ pub async fn stop_printer(
         Entry::new(ActorRef::from(person), "printer.stop", outcome).printer(printer),
     )
     .await?;
+    // Stop Printer ends auto-approve on it (ADR-0047), whether or not the
+    // command reached the bridge.
+    crate::jobs::auto_approve::end(app, printer, crate::jobs::EndReason::Stopped).await?;
     sent.map_err(|e| ServiceError::Unavailable(format!("{e}; use the printer's power switch")))
 }
 

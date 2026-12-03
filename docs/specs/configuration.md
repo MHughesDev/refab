@@ -244,6 +244,7 @@ The install's, the location's and the bridge's set-up keys stay owned by `user` 
 | `safety.max_nozzle_c`, `safety.max_bed_c`, `safety.require_bed_clear`, `safety.allowed_remote_actions`, `safety.after_print.cool_down`, `safety.after_print.motors_off`, `safety.on_error`, `safety.on_filament_runout`, `safety.max_job_duration_s`, `safety.raw_gcode_allowed` | user | safety | |
 | `command_expiry_s` | user | safety | |
 | `approval_mode`, `auto_approve.allowed_agents`, `auto_approve.materials`, `auto_approve.max_nozzle_c`, `auto_approve.max_bed_c`, `auto_approve.max_duration_s`, `auto_approve.allowed_hours`, `auto_approve.bed_clear_ack` | user | safety | |
+| `auto_approve.max_jobs_per_day` | user | safety | A limit on agents (M2, ADR-0047) |
 | `allow_auto_approve` | local | safety | Tray only |
 | `camera.source`, `camera.rotation`, `camera.flip`, `camera.snapshot_interval_s`, `camera.timelapse` | assistant | setup | |
 | `camera.url` | user | safety | An address the PC connects to |
@@ -280,4 +281,3 @@ New keys the M2 packages add to `refab-config`. Each is listed here, with its cl
 | Key | Owner | Class | Why | Package |
 |---|---|---|---|---|
 | `connection.tls` | user | safety | How the bridge reaches the printer (`https` with a checked certificate) | M2-04 |
-| `auto_approve.max_jobs_per_day` | user | safety | A limit on agents | M2-06 |

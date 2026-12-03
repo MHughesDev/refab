@@ -88,6 +88,34 @@ describe("printers", () => {
     expect(api.setAllowAutoApprove).toHaveBeenCalledWith("prn_01JD7X8K3M5N6P7Q8R9S0T1V2W", true);
   });
 
+  test("allow_auto_approve_tick_needs_a_click", async () => {
+    // Live from M2-06: off at first; nothing but the person's own click on
+    // the box sends the command, once per click, each way.
+    const api = fakeApi({ setAllowAutoApprove: (_id, on) => Promise.resolve(on) });
+    renderWith(api, <AutoApproveBox printer={row({ auto_approve_available: true })} />);
+    const box = screen.getByLabelText("Allow auto-approve") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText("Lets this printer start prints on its own when auto-approve is on.")).toBeTruthy();
+    // A focus, or a key with no click, does nothing.
+    fireEvent.focus(box);
+    fireEvent.keyDown(box, { key: "a" });
+    expect(api.setAllowAutoApprove).not.toHaveBeenCalled();
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(true));
+    expect(api.setAllowAutoApprove).toHaveBeenCalledTimes(1);
+    expect(api.setAllowAutoApprove).toHaveBeenLastCalledWith("prn_01JD7X8K3M5N6P7Q8R9S0T1V2W", true);
+    // Unticking is a click too.
+    fireEvent.click(box);
+    await waitFor(() => expect(box.checked).toBe(false));
+    expect(api.setAllowAutoApprove).toHaveBeenCalledTimes(2);
+    expect(api.setAllowAutoApprove).toHaveBeenLastCalledWith("prn_01JD7X8K3M5N6P7Q8R9S0T1V2W", false);
+    // A refusal (Rust found no press) leaves it as it was, with the reason.
+    api.setAllowAutoApprove.mockImplementation(() => Promise.reject({ code: "not_user_activated", message: "That needs a click." }));
+    fireEvent.click(box);
+    await screen.findByText("That needs a click.");
+    expect(box.checked).toBe(false);
+  });
+
   test("stop_printer_reports_the_gate_answer", async () => {
     const api = fakeApi({
       stopPrinter: () => Promise.resolve({ accepted: false, detail: "this bridge is not paired" }),

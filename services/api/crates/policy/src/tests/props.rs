@@ -77,7 +77,7 @@ prop_compose! {
             material: MATERIALS[material].into(),
             nozzle_c,
             bed_c,
-            duration_s,
+            duration_s: Some(duration_s),
             extents_mm: z.map(|z| BuildVolume { x: 100.0, y: 100.0, z }),
             nozzle_diameter_mm: nozzle,
         }
@@ -190,7 +190,7 @@ proptest! {
             prop_assert_eq!(&limits.agent_id, &g.agent_id);
             prop_assert!(job.nozzle_c <= limits.max_nozzle_c);
             prop_assert!(job.bed_c <= limits.max_bed_c);
-            prop_assert!(job.duration_s <= limits.max_duration_s);
+            prop_assert!(job.duration_s.is_some_and(|d| d <= limits.max_duration_s));
             prop_assert!(limits.max_nozzle_c <= s.nozzle_cap_c().unwrap());
             prop_assert!(limits.max_bed_c <= s.bed_cap_c().unwrap());
             prop_assert!(limits.materials.iter().any(|m| m.eq_ignore_ascii_case(&job.material)));

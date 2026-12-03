@@ -448,10 +448,15 @@ fn resume_approval(
     }
 }
 
-/// Auto-approve (ADR-0023): the printer is in `auto_approve` with its
-/// acknowledgment, the agent is on its list, the bridge's local opt-in is
-/// ticked, and the material, temperatures, duration and hour are inside the
-/// limits. Any miss names the limit and falls back to a person.
+/// Auto-approve (ADR-0023, ADR-0047; safety policy, "When a start needs no
+/// person (M2)"), in the spec's order: the printer is in `auto_approve` with
+/// an acknowledgment less than 7 days old (1, 2); the bridge's local opt-in
+/// is ticked (3); the agent is on its list (4); the material, temperatures
+/// and estimated time are inside the limits (5); the local hour is inside
+/// the allowed hours (6); fewer than `max_jobs_per_day` standing starts in
+/// the last 24 hours (7). Check 8 (unconfirmed set-up values) is
+/// [`confirm_setup_values`]. Any miss names the rule and falls back to a
+/// person.
 fn auto_approve(
     req: &Request<'_>,
     p: PrinterFacts<'_>,
@@ -467,13 +472,16 @@ fn auto_approve(
         .bed_clear_ack
         .as_ref()
         .ok_or(Reason::AutoApproveAckMissing)?;
+    if !refab_config::ack_current(ack, req.now) {
+        return Err(Reason::AutoApproveAckExpired { at: ack.at });
+    }
+    if !p.local.allow_auto_approve || !s.auto_approve_in_effect(p.local) {
+        return Err(Reason::AutoApproveNotAllowedLocally);
+    }
     if !a.allowed_agents.contains(&grant.agent_id) {
         return Err(Reason::AgentNotAutoApproved {
             agent: grant.agent_id.clone(),
         });
-    }
-    if !p.local.allow_auto_approve || !s.auto_approve_in_effect(p.local) {
-        return Err(Reason::AutoApproveNotAllowedLocally);
     }
     if req.install.kill_switch {
         // Unreachable: the kill switch suspends `print` (check 2). Never a
@@ -514,9 +522,10 @@ fn auto_approve(
             });
         }
     }
-    if job.duration_s > limits.max_duration_s {
+    let duration_s = job.duration_s.ok_or(Reason::DurationUnknown)?;
+    if duration_s > limits.max_duration_s {
         return Err(Reason::OverAutoApproveDuration {
-            value_s: job.duration_s,
+            value_s: duration_s,
             limit_s: limits.max_duration_s,
         });
     }
@@ -530,6 +539,12 @@ fn auto_approve(
         if !window.contains(local) {
             return Err(Reason::OutsideAllowedHours { window, local });
         }
+    }
+    if p.standing_starts_24h >= a.max_jobs_per_day {
+        return Err(Reason::DailyLimitReached {
+            count: p.standing_starts_24h,
+            limit: a.max_jobs_per_day,
+        });
     }
     Ok(Grounds::Standing {
         ack: ack.clone(),

@@ -192,6 +192,13 @@ pub struct PrinterDiscovered {
 pub struct LocalSettings {
     /// The local "Allow auto-approve" tick for this printer (default off).
     pub allow_auto_approve: bool,
+    /// M2 (ADR-0047): the bridge's own record of the last interruption on
+    /// this printer (a fault pause, an error during a job, a failed job, an
+    /// emergency stop, a cancel of a started print, a connection lost during
+    /// a print or changed), in hub time. Not a setting: the server ends
+    /// auto-approve when it is newer than the acknowledgment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_at: Option<Timestamp>,
 }
 
 /// Bed levelling as a printer's firmware reports it (ADR-0033). A bed

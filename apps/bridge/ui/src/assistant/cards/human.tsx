@@ -15,6 +15,7 @@ import { useLive } from "../../live";
 import { ApprovalBand } from "../../pages/NeedsYou";
 import { ProfileForm } from "../../pages/ProfileForm";
 import { onPress } from "../../press";
+import { ApprovalModeSection } from "../../components/AutoApprove";
 import { Result } from "../../ui";
 import { profileLines } from "../../words";
 import { CardFrame, Loading, idOf, readJson, useLoad, type CardProps } from "./kit";
@@ -237,54 +238,9 @@ export function SecureInputView({ node }: CardProps) {
   );
 }
 
-const MODE_WORDS: Record<string, string> = {
-  always_ask: "Always ask me",
-  auto_approve: "Approve automatically within limits",
-};
-
 interface SettingsDoc {
   version: number;
   resolved: { approval_mode?: string; safety?: { max_nozzle_c?: number | null; max_bed_c?: number | null } };
-}
-
-function ApprovalModeSection({ printerId }: { printerId: string }) {
-  const server = useServer();
-  const { data, error, reload } = useLoad(() => server.getPrinterSettings(printerId as never) as Promise<unknown> as Promise<SettingsDoc>, printerId);
-  const { busy, result, run } = useAct(reload);
-  if (!data) return <Loading error={error} />;
-  const mode = data.resolved.approval_mode ?? "always_ask";
-  return (
-    <>
-      <p>
-        Approval: <strong>{MODE_WORDS[mode] ?? "Always ask me"}</strong>
-      </p>
-      {mode !== "always_ask" && (
-        <div className="card-actions">
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={onPress(() =>
-              run(
-                () => server.changePrinterSettings(printerId as never, { set: { approval_mode: "always_ask" }, base_version: data.version } as never),
-                "Saved: Always ask me.",
-              ),
-            )}
-          >
-            Always ask me
-          </button>
-        </div>
-      )}
-      <label className="tick muted">
-        <input type="checkbox" checked={false} disabled aria-describedby={`auto-${printerId}`} />
-        Approve automatically within limits
-      </label>
-      <span id={`auto-${printerId}`} className="muted small">
-        comes in M2
-      </span>
-      <Result result={result} />
-    </>
-  );
 }
 
 function SafetyLimitsSection({ printerId }: { printerId: string }) {
@@ -387,7 +343,7 @@ function PrinterSettingsCardView({ node, open }: CardProps) {
   const title = { approval_mode: "Approval", safety_limits: "Safety limits", machine_profile: "This printer" }[section] ?? "Settings";
   const body =
     section === "approval_mode" ? (
-      <ApprovalModeSection printerId={printerId} />
+      <ApprovalModeSection printerId={printerId} printerName={data?.name} />
     ) : section === "safety_limits" ? (
       <SafetyLimitsSection printerId={printerId} />
     ) : section === "machine_profile" ? (

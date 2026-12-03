@@ -46,6 +46,6 @@ pub use pairing::{
 pub use secret::Secret;
 pub use time::Timestamp;
 pub use token::{
-    Approval, ApprovalClaims, ApprovalToken, AutoApproveLimits, BedClear, TokenError, TokenKey,
-    TokenKeySet, TokenSigner, TokenVerifier,
+    Approval, ApprovalClaims, ApprovalToken, AutoApproveLimits, BedClear,
+    MAX_STANDING_LIFETIME_SECS, TokenError, TokenKey, TokenKeySet, TokenSigner, TokenVerifier,
 };

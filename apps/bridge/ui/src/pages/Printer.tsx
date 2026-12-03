@@ -6,6 +6,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { chipOf, isFinal, leftLabel, printerJobs, printersNeedingYou, recentPrints, stateText, type JobRecord } from "@refab/client";
+import { ApprovalModeSection } from "../components/AutoApprove";
 import { AccessCodeField, AutoApproveBox, StopButton } from "../components/Printers";
 import { useServer } from "../context";
 import { useLive } from "../live";
@@ -357,9 +358,8 @@ export function PrinterPage({
             )}
           </Card>
           <Card title="Safety">
+            <ApprovalModeSection printerId={printerId} printerName={item.name} />
             <dl className="facts">
-              <dt>Approval</dt>
-              <dd>{item.approvalLabel}</dd>
               <dt>Hottest nozzle allowed</dt>
               <dd>{caps?.nozzle_c ? `${caps.nozzle_c}°` : "Not set"}</dd>
               <dt>Hottest bed allowed</dt>

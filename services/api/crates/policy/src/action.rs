@@ -108,8 +108,9 @@ pub struct JobFacts {
     pub nozzle_c: u16,
     /// Highest bed temperature in the G-code, °C.
     pub bed_c: u16,
-    /// Estimated print duration, s.
-    pub duration_s: u32,
+    /// Estimated print duration, s (the slicer's estimate); `None` when the
+    /// G-code has none: an auto-approve duration limit then cannot hold.
+    pub duration_s: Option<u32>,
     /// The job's extents, mm; `None` if not known.
     pub extents_mm: Option<BuildVolume>,
     /// The nozzle diameter it was sliced for, mm; `None` if not known.

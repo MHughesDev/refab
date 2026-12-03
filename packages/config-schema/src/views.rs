@@ -608,8 +608,40 @@ pub struct AutoApprove {
     pub max_duration_s: Option<u32>,
     /// Hours in which starts are auto-approved; `null` = any time.
     pub allowed_hours: Option<TimeWindow>,
+    /// Most standing starts on this printer in any 24 hours (M2,
+    /// ADR-0047): 1–100, never `null`.
+    #[serde(default = "default_max_jobs_per_day")]
+    pub max_jobs_per_day: u32,
     /// The standing bed-clear acknowledgment.
     pub bed_clear_ack: Option<BedClearAck>,
+}
+
+/// `auto_approve.max_jobs_per_day` by default.
+pub const DEFAULT_MAX_JOBS_PER_DAY: u32 = 5;
+
+/// The largest `auto_approve.max_jobs_per_day`.
+pub const MAX_JOBS_PER_DAY: u32 = 100;
+
+/// How long a standing bed-clear acknowledgment holds, s: 7 days
+/// (ADR-0047).
+pub const ACK_LIFETIME_S: i64 = 7 * 24 * 3600;
+
+fn default_max_jobs_per_day() -> u32 {
+    DEFAULT_MAX_JOBS_PER_DAY
+}
+
+impl AutoApprove {
+    /// The acknowledgment, if there is one and it is less than 7 days old
+    /// at `now` (ADR-0047). One dated in the future does not hold either.
+    pub fn current_ack(&self, now: Timestamp) -> Option<&BedClearAck> {
+        self.bed_clear_ack.as_ref().filter(|a| ack_current(a, now))
+    }
+}
+
+/// Is `ack` less than 7 days old at `now` (and not dated after `now`)?
+pub fn ack_current(ack: &BedClearAck, now: Timestamp) -> bool {
+    let age = now.unix_seconds() - ack.at.unix_seconds();
+    (0..ACK_LIFETIME_S).contains(&age)
 }
 
 /// Camera settings.
@@ -784,6 +816,7 @@ impl Default for ResolvedPrinter {
                 max_bed_c: None,
                 max_duration_s: None,
                 allowed_hours: None,
+                max_jobs_per_day: DEFAULT_MAX_JOBS_PER_DAY,
                 bed_clear_ack: None,
             },
             camera: Camera {
@@ -1184,6 +1217,12 @@ impl SettingsView for ResolvedPrinter {
         if let Some(w) = a.allowed_hours {
             c.window("auto_approve.allowed_hours", w.start, w.end);
         }
+        c.range(
+            "auto_approve.max_jobs_per_day",
+            a.max_jobs_per_day,
+            1,
+            MAX_JOBS_PER_DAY,
+        );
 
         let cam = &self.camera;
         if let Some(url) = &cam.url {

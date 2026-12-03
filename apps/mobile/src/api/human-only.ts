@@ -18,6 +18,8 @@ import type {
 } from '#a2ui';
 import type { RefabClient } from './client.ts';
 import type { ChangeRequest, PrinterSettingsDoc } from './types.ts';
+import { limitsForm, turnedOffLine } from '@refab/client/api/auto-approve';
+import type { GrantSummary, SystemActivity } from '@refab/client/api/client';
 
 /** The lower of the known maxima, or 0 when none is known (the server then refuses heating). */
 function effectiveCap(cap: number | null | undefined, ...maxima: unknown[]): number {
@@ -31,7 +33,13 @@ function nested(doc: PrinterSettingsDoc, section: string, key: string): unknown 
   return s && typeof s === 'object' ? (s as Record<string, unknown>)[key] : undefined;
 }
 
-export function settingsView(doc: PrinterSettingsDoc, printerName: string, pcAllows: boolean): PrinterSettingsView {
+export function settingsView(
+  doc: PrinterSettingsDoc,
+  printerName: string,
+  pcAllows: boolean,
+  grants: GrantSummary[] = [],
+  activity: SystemActivity[] = [],
+): PrinterSettingsView {
   return {
     printerId: doc.id,
     printerName,
@@ -47,12 +55,33 @@ export function settingsView(doc: PrinterSettingsDoc, printerName: string, pcAll
       nested(doc, 'machine', 'max_bed_c'),
       nested(doc, 'capabilities', 'max_bed_c'),
     ),
+    ackAt: ackTime(nested(doc, 'auto_approve', 'bed_clear_ack')),
+    maxJobsPerDay: numberOr(nested(doc, 'auto_approve', 'max_jobs_per_day'), 5),
+    limits: limitsForm(doc.resolved.auto_approve),
+    agents: agentChoices(grants),
+    turnedOff: doc.resolved.approval_mode === 'auto_approve' ? null : turnedOffLine(activity, doc.version),
   };
+}
+
+/** The grants a person may put on the list: not revoked, the Refab Assistant first. */
+function agentChoices(grants: GrantSummary[]): Array<{ id: string; name: string }> {
+  return grants
+    .filter(g => !g.revoked)
+    .sort((a, b) => Number(b.kind === 'assistant') - Number(a.kind === 'assistant'))
+    .map(g => ({ id: g.agent_id, name: g.kind === 'assistant' ? 'Refab Assistant' : g.name }));
+}
+
+function ackTime(ack: unknown): string | undefined {
+  const at = ack && typeof ack === 'object' ? (ack as Record<string, unknown>).at : undefined;
+  return typeof at === 'string' ? at : undefined;
+}
+
+function numberOr(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
 export class RefabHumanOnlyApi implements HumanOnlyApi {
   private readonly client: RefabClient;
-  private readonly now: () => Date;
 
   /**
    * The Assistant's settings card (M1-32): read, the person's Save (with the
@@ -61,9 +90,9 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
    */
   readonly assistant: AssistantCardApi;
 
-  constructor(client: RefabClient, now: () => Date = () => new Date(), openAssistantSettings?: () => void) {
+  /** `_now` is kept for callers; the acknowledgment's time is the server's (M2). */
+  constructor(client: RefabClient, _now: () => Date = () => new Date(), openAssistantSettings?: () => void) {
     this.client = client;
-    this.now = now;
     this.assistant = {
       getAssistant: () => client.getAssistant(),
       changeAssistantSettings: change => client.changeAssistantSettings(change),
@@ -130,9 +159,15 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
   }
 
   async getPrinterSettings(printerId: string): Promise<PrinterSettingsView> {
-    const [doc, printer] = await Promise.all([this.client.getPrinterSettings(printerId), this.client.getPrinter(printerId)]);
+    const [doc, printer, grants, activity] = await Promise.all([
+      this.client.getPrinterSettings(printerId),
+      this.client.getPrinter(printerId),
+      // Names and the turned-off line only: the card still works without them.
+      this.client.listGrants().catch(() => []),
+      this.client.listSystemActivity(printerId as never).catch(() => []),
+    ]);
     const pcAllows = doc.local?.allow_auto_approve ?? printer.local_settings?.allow_auto_approve ?? false;
-    return settingsView(doc, printer.name, pcAllows);
+    return settingsView(doc, printer.name, pcAllows, grants, activity);
   }
 
   async getPrinterProfile(printerId: string): Promise<PrinterProfileView> {
@@ -161,11 +196,15 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     await this.client.dismissProposal(proposalId);
   }
 
-  /** The standing bed-clear acknowledgment, signed by this phone's person now. */
-  private async bedClearAck(printerId: string): Promise<{ user: string; printer: string; at: string }> {
+  /**
+   * The standing bed-clear acknowledgment, by this phone's person: the
+   * server stores it with its own clock (jobs-api.md, "Auto-approve (M2)"),
+   * so the phone's clock is never sent.
+   */
+  private async bedClearAck(printerId: string): Promise<{ user: string; printer: string }> {
     const me = await this.client.me();
     if (!me.user_id) throw new Error('This PC cannot take an acknowledgment from the phone yet.');
-    return { user: me.user_id, printer: printerId, at: this.now().toISOString() };
+    return { user: me.user_id, printer: printerId };
   }
 
   async saveSettings(printerId: string | undefined, patch: SettingsPatch): Promise<void> {
@@ -212,6 +251,14 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
             'auto_approve.bed_clear_ack': await this.bedClearAck(printerId),
           },
         };
+        if (patch.limits && change.set) {
+          // The limits never carry the mode or the acknowledgment.
+          for (const [k, v] of Object.entries(patch.limits.set)) {
+            if (k !== 'approval_mode' && k !== 'auto_approve.bed_clear_ack') change.set[k] = v;
+          }
+          if (patch.limits.unset.length > 0) change.unset = [...patch.limits.unset];
+        }
+        if (patch.maxJobsPerDay !== undefined && change.set) change.set['auto_approve.max_jobs_per_day'] = patch.maxJobsPerDay;
       } else {
         change = { set: { approval_mode: 'always_ask' } };
       }

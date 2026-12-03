@@ -10,9 +10,12 @@
 //! belongs to print jobs (M1-10).
 
 use refab_config::sync::config_sync;
-use refab_config::{Actor, Layer, LayerStack, Scope, View, Write, apply_change};
+use refab_config::{
+    Actor, BED_CLEAR_ACK_KEY, Layer, LayerStack, Refusal, RefusalReason, Scope, View, Write,
+    apply_change,
+};
 use refab_protocol::commands::ConfigSync;
-use refab_protocol::{CommandBody, DeviceId, PrinterId};
+use refab_protocol::{CommandBody, DeviceId, PrinterId, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -495,6 +498,62 @@ pub async fn revert(
     .await
 }
 
+/// How far the time a client sends with an acknowledgment may be from the
+/// server's clock, s. The stored time is always the server's.
+pub const ACK_CLOCK_SKEW_S: i64 = 60;
+
+/// Fill in a person's standing bed-clear acknowledgment (jobs-api spec,
+/// "Auto-approve (M2)"): the client sends `true` or `{user?, printer?, at?}`;
+/// the server stores the person from the credential, this printer and its
+/// own clock. A value that names another person or printer, a time more
+/// than [`ACK_CLOCK_SKEW_S`] from now, or any other key is refused. Only a
+/// person's change to a printer is filled; anything else is left for
+/// refab-config's rules, which refuse it.
+fn fill_ack(
+    actor: &Actor,
+    target: &Target,
+    now: Timestamp,
+    writes: &mut [Write],
+) -> Result<(), Refusal> {
+    let (Actor::User(user), Target::Printer(printer)) = (actor, target) else {
+        return Ok(());
+    };
+    let mismatch = |why| {
+        Err(Refusal::new(
+            BED_CLEAR_ACK_KEY,
+            RefusalReason::AckMismatch(why),
+        ))
+    };
+    for w in writes.iter_mut().filter(|w| w.key == BED_CLEAR_ACK_KEY) {
+        let given = match &w.value {
+            Some(Value::Bool(true)) => Map::new(),
+            Some(Value::Object(m)) => m.clone(),
+            _ => continue,
+        };
+        for (k, v) in &given {
+            match k.as_str() {
+                "user" if v.as_str() == Some(user.as_str()) => {}
+                "user" => {
+                    return mismatch("the acknowledgment must name the user making the change");
+                }
+                "printer" if v.as_str() == Some(printer.as_str()) => {}
+                "printer" => return mismatch("the acknowledgment must name this printer"),
+                "at" => {
+                    let at: Option<Timestamp> = serde_json::from_value(v.clone()).ok();
+                    if !at.is_some_and(|at| {
+                        (at.unix_seconds() - now.unix_seconds()).abs() <= ACK_CLOCK_SKEW_S
+                    }) {
+                        return mismatch("the acknowledgment must carry the time of the change");
+                    }
+                }
+                _ => return mismatch("the acknowledgment holds only user, printer and at"),
+            }
+        }
+        w.value = Some(json!({"user": user, "printer": printer, "at": now}));
+    }
+    Ok(())
+}
+
 /// The `actor_kind` stored with a version.
 fn version_actor_kind(actor: &Actor) -> Result<&'static str, ServiceError> {
     match actor {
@@ -541,13 +600,21 @@ async fn apply(
         };
         return Err(refused(app, &who, &subject, err).await);
     }
-    let writes = request.writes();
+    let mut writes = request.writes();
     if writes.is_empty() {
         tx.rollback().await?;
         return Err(ServiceError::BadRequest("the change is empty".into()));
     }
 
     let now = app.clock.now();
+    // A revert never restores an acknowledgment: it is not filled in, so
+    // refab-config refuses an old one.
+    if reverts.is_none()
+        && let Err(refusal) = fill_ack(actor, target, now, &mut writes)
+    {
+        tx.rollback().await?;
+        return Err(refused(app, &who, &subject, ServiceError::Refused(refusal)).await);
+    }
     let stack = stack_for(&mut tx, target).await?;
     let applied = match apply_change(&stack, target.scope(), actor, now, &writes) {
         Ok(a) => a,

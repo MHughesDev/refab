@@ -21,10 +21,10 @@ use crate::lan;
 use crate::supervisor::{Change, ServerStatus};
 use crate::{logging, qr, stop};
 
-/// The "Allow auto-approve" tick can be turned on from M2 (ADR-0023). Until
-/// then the box is shown off and greyed, and turning it on is refused here
-/// too.
-pub const AUTO_APPROVE_AVAILABLE: bool = false;
+/// The "Allow auto-approve" tick is live from M2-06 (ADR-0023, ADR-0047):
+/// off by default, changed only by a person's click in this window (the
+/// shell checks the press first).
+pub const AUTO_APPROVE_AVAILABLE: bool = true;
 
 /// An error the window shows. Never a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -198,16 +198,11 @@ pub fn set_access_code(host: &Host, printer: &str, code: Secret) -> UiResult<()>
     Ok(())
 }
 
-/// The local "Allow auto-approve" tick (tray only, ADR-0023). Turning it on
-/// is refused until M2; turning it off always works.
+/// The local "Allow auto-approve" tick (tray only, ADR-0023, ADR-0047),
+/// from a person's click (the shell checked the press). Unticking it makes
+/// every start on the printer ask; it does not end the acknowledgment.
 pub fn set_allow_auto_approve(host: &Host, printer: &str, on: bool) -> UiResult<bool> {
     let printer = printer_id(printer)?;
-    if on && !AUTO_APPROVE_AVAILABLE {
-        return Err(UiError::new(
-            "comes_in_m2",
-            "Auto-approve comes in M2; the box stays off until then.",
-        ));
-    }
     host.core()
         .set_allow_auto_approve(&printer, on)
         .map_err(|e| UiError::new("not_saved", e.to_string()))?;
