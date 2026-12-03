@@ -129,7 +129,9 @@ pub fn version(v: &VersionRow) -> Value {
         "pieces": v.v.pieces,
         "warnings": v.v.warnings,
         "errors": v.v.errors,
-        "approved": v.v.approved.as_ref().map(|a| json!({"by": a.by, "at": from_epoch(a.at)})),
+        // The hashes the approval recorded, by output name: what the
+        // person approved, and the only bytes that can be sliced.
+        "approved": v.v.approved.as_ref().map(|a| json!({"by": a.by, "at": from_epoch(a.at), "hashes": a.hashes})),
         "created_by": actor_json(&v.v.created_by),
         "created_at": from_epoch(v.created_at),
     })

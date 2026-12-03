@@ -9,8 +9,11 @@
 //! outside the server is read again with every check an import gets, and
 //! **never brings an approval with it**: a version comes back approved only
 //! if the index already held it approved with the same STL and 3MF hashes
-//! ([`index::held_approvals`]). A re-read never makes, changes or resumes a
-//! print job.
+//! ([`index::held_approvals`]) and every design output of it still has the
+//! hash the approval recorded ([`index::held_outputs`]). An approval the
+//! folder no longer vouches for is withdrawn in the design service too
+//! ([`crate::designs::withdraw_approvals`]). A re-read never makes, changes
+//! or resumes a print job.
 //!
 //! **Who.** Agents (with `design`) list, read and create projects and add
 //! notes ([`list`], [`get`], [`create`], [`add_note`]). Everything else is a
@@ -409,7 +412,7 @@ fn root(app: &AppState) -> PathBuf {
     folder::root(app.files.dir())
 }
 
-fn project_dir(app: &AppState, id: &str) -> PathBuf {
+pub(crate) fn project_dir(app: &AppState, id: &str) -> PathBuf {
     root(app).join(id)
 }
 
@@ -1410,8 +1413,12 @@ async fn link_all(app: &AppState, dir: &Path, m: &Manifest) {
 /// Read a project folder whose manifest the index does not hold, with every
 /// check an import gets: the schema, every file present as a plain file with
 /// its size and hash, every design document. An approval comes back only if
-/// the index already held it with the same STL and 3MF hashes; otherwise
-/// the version is `built` and the manifest is rewritten to say so. The
+/// the index already held it with the same STL and 3MF hashes and every
+/// design output of the version (STEP, STL, 3MF, each piece, the plate)
+/// still has the hash the approval recorded; otherwise the version is
+/// `built`, the manifest is rewritten to say so, and the design service
+/// withdraws the approval too (version `built`, design `review` with
+/// `reapproval_needed`). The
 /// caller holds [`LOCK`]. `Ok(Err(problem))` means the folder needs
 /// attention.
 async fn reread(
@@ -1458,8 +1465,18 @@ async fn reread(
         return Ok(Err(why));
     }
 
+    let version_ids: Vec<&str> = m
+        .designs
+        .iter()
+        .flat_map(|d| d.versions.iter().map(|v| v.version_id.as_str()))
+        .collect();
+    let file_ids: Vec<&str> = m.files.iter().map(|f| f.file_id.as_str()).collect();
     let mut tx = app.db.read().await?;
     let held = index::held_approvals(&mut tx, folder_name).await?;
+    let outputs = index::held_outputs(&mut tx, &version_ids).await?;
+    let linked = index::linked_outputs(&mut tx, &file_ids).await?;
+    let design_approved: HashSet<String> =
+        crate::designs::store::approved_versions(&mut tx, &version_ids).await?;
     for f in &m.files {
         if let Some(row) = index::file(&mut tx, &f.file_id).await? {
             let elsewhere = row.project_id.as_deref().is_some_and(|p| p != folder_name);
@@ -1473,9 +1490,37 @@ async fn reread(
     }
     tx.rollback().await?;
 
-    // Approvals: only what the index vouches for.
+    // Approvals: only what the index vouches for, and only while every
+    // design output of the version still has the hash the approval
+    // recorded (photos-to-cad spec, "Approval of a design version").
     let original = m.clone();
+    let sha_of: HashMap<&str, &str> = m
+        .files
+        .iter()
+        .map(|f| (f.file_id.as_str(), f.sha256.as_str()))
+        .collect();
+    // A model file the manifest lists for a version that is not linked to
+    // any version yet: an output the approval never saw.
+    let unseen: HashSet<&str> = m
+        .files
+        .iter()
+        .filter(|f| !linked.contains(&f.file_id))
+        .filter_map(|f| index::design_output(&m, f).map(|(version_id, _)| version_id))
+        .collect();
+    let outputs_unchanged = |version_id: &str| {
+        !unseen.contains(version_id)
+            && outputs.get(version_id).into_iter().flatten().all(|o| {
+                o.approved_sha256
+                    .as_deref()
+                    .is_some_and(|h| sha_of.get(o.file_id.as_str()) == Some(&h))
+            })
+    };
+    let unchanged: HashMap<String, bool> = version_ids
+        .iter()
+        .map(|id| ((*id).to_owned(), outputs_unchanged(id)))
+        .collect();
     let mut dropped = 0;
+    let mut withdraw: Vec<String> = Vec::new();
     let hashes: HashMap<(String, u32), (Option<String>, Option<String>)> = m
         .designs
         .iter()
@@ -1493,23 +1538,43 @@ async fn reread(
         .collect();
     for d in &mut m.designs {
         for v in &mut d.versions {
-            if v.state != VersionState::Approved && v.approved.is_none() {
-                continue;
-            }
+            let claimed = v.state == VersionState::Approved || v.approved.is_some();
+            let held_here = held.get(&v.version_id);
+            let unchanged = unchanged[&v.version_id];
             let (stl, threemf) = &hashes[&(d.design_id.clone(), v.version)];
-            match held.get(&v.version_id) {
-                Some(h) if &h.stl_sha256 == stl && &h.threemf_sha256 == threemf => {
+            let kept = match held_here {
+                Some(h)
+                    if claimed
+                        && unchanged
+                        && &h.stl_sha256 == stl
+                        && &h.threemf_sha256 == threemf =>
+                {
                     v.state = VersionState::Approved;
                     v.approved = Some(manifest::Approval {
                         by: h.by.clone(),
                         at: h.at,
                     });
+                    true
                 }
                 _ => {
-                    dropped += 1;
-                    v.state = VersionState::Built;
-                    v.approved = None;
+                    if claimed {
+                        dropped += 1;
+                        v.state = VersionState::Built;
+                        v.approved = None;
+                    }
+                    false
                 }
+            };
+            // The design service follows (projects spec, "The manifest"):
+            // an approval the folder no longer vouches for is withdrawn
+            // there too. One that is approved there but not yet in the
+            // index or the manifest, with its outputs unchanged, is still
+            // being written, and is left alone.
+            if !kept
+                && design_approved.contains(&v.version_id)
+                && (claimed || held_here.is_some() || !unchanged)
+            {
+                withdraw.push(v.version_id.clone());
             }
         }
         if d.state == DesignState::Approved
@@ -1518,12 +1583,24 @@ async fn reread(
             d.state = DesignState::Review;
         }
     }
+    // Before the manifest and the index are written: a crash between the
+    // two leaves nothing approved that the folder does not vouch for.
+    let versions_reset = if withdraw.is_empty() {
+        0
+    } else {
+        let mut tx = app.db.write().await?;
+        let n =
+            crate::designs::withdraw_approvals(&mut tx, &withdraw, crate::db::ts(app.clock.now()))
+                .await?;
+        tx.commit().await?;
+        n
+    };
     m.jobs = live_jobs(app, &m).await?;
 
     let entries = vec![
         Entry::new(ActorRef::system(), "project.reread", Outcome::Ok)
             .subject(folder_name)
-            .detail(json!({"approvals_dropped": dropped})),
+            .detail(json!({"approvals_dropped": dropped, "versions_reset": versions_reset})),
     ];
     let len = if m == original {
         let sha = folder::sha256(&bytes);

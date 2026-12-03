@@ -830,6 +830,12 @@ async fn manifest_edited_outside_never_approves() {
     .execute(w.app.db.pool())
     .await
     .unwrap();
+    // ... and the hash of every design output it recorded (P1-24).
+    sqlx::query("UPDATE design_outputs SET approved_sha256 = built_sha256 WHERE version_id = ?")
+        .bind(&m.designs[0].versions[0].version_id)
+        .execute(w.app.db.pool())
+        .await
+        .unwrap();
     // The manifest, edited outside again (approved, with another approver):
     // the index vouches for the approval, so it stays, as the index has it.
     let mut edited = m.clone();
@@ -1175,6 +1181,11 @@ async fn export_then_import_round_trips() {
     .execute(w.app.db.pool())
     .await
     .unwrap();
+    // ... with the hash of every design output it recorded (P1-24).
+    sqlx::query("UPDATE design_outputs SET approved_sha256 = built_sha256")
+        .execute(w.app.db.pool())
+        .await
+        .unwrap();
     std::fs::write(w.dir(&id).join("project.json"), m.to_bytes()).unwrap();
     let original = get(&w.app, &w.tray(), &id).await.unwrap().manifest;
     assert_eq!(

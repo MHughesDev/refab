@@ -168,7 +168,7 @@ export class RecordingDesignApi implements DesignApi {
     this.fail();
     const v = this.versions.get(versionId);
     if (v) {
-      this.versions.set(versionId, { ...v, state: 'approved', approved: { by: 'phone:ph_1', at: '2026-12-03T10:00:00Z' } });
+      this.versions.set(versionId, { ...v, state: 'approved', approved: { by: 'phone:ph_1', at: '2026-12-03T10:00:00Z', hashes: { stl: 'a'.repeat(64) } } });
       const d = this.designs.get(v.design_id);
       if (d) this.designs.set(d.design_id, { ...d, state: 'approved', approved_versions: [v.version] });
     }

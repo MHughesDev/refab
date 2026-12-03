@@ -572,6 +572,23 @@ async fn description_design_to_approval() {
     let mut names: Vec<&str> = hashes.keys().map(String::as_str).collect();
     names.sort_unstable();
     assert_eq!(names, ["step", "stl", "threemf"]);
+    // The version JSON shows them (P1-25), on the route and the tools.
+    assert_eq!(body["version"]["approved"]["hashes"], json!(hashes));
+    let out = w
+        .tool("get_design", json!({"design_id": id}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["version"]["approved"]["hashes"], json!(hashes));
+    let (status, got) = w
+        .http(
+            Method::GET,
+            &format!("/v1/design-versions/{}", v.version_id),
+            "tray",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got["version"]["approved"]["hashes"], json!(hashes));
     // Approving again: the design is no longer in review.
     let (status, body) = w.http(Method::POST, &path, "tray", None).await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -1792,4 +1809,257 @@ fn ready_for_intake_and_quiet_changes() {
         )
         .is_none()
     );
+}
+
+// --- A project folder re-read withdraws a changed output's approval (P1-25) -----------------
+
+/// A finished split `cad.build`: STEP, STL, 3MF, GLB, two pieces and the
+/// plate.
+async fn build_split(w: &World, run: &RunId) {
+    let outputs = vec![
+        w.output("step", "part.step", "model/step", FileKind::Cad)
+            .await,
+        w.output("stl", "part.stl", "model/stl", FileKind::Mesh)
+            .await,
+        w.output("3mf", "part.3mf", "model/3mf", FileKind::Mesh)
+            .await,
+        w.output("glb", "part.glb", "model/gltf-binary", FileKind::Mesh)
+            .await,
+        w.output("piece_1", "piece_1.stl", "model/stl", FileKind::Mesh)
+            .await,
+        w.output("piece_2", "piece_2.stl", "model/stl", FileKind::Mesh)
+            .await,
+        w.output("plate", "plate.3mf", "model/3mf", FileKind::Mesh)
+            .await,
+    ];
+    let piece = |index: u32| {
+        json!({"index": index, "kind": "part",
+               "bounding_box_mm": {"x": 100.0, "y": 40.0, "z": 15.0}, "fits_target": true})
+    };
+    let data = json!({
+        "bounding_box_mm": {"x": 200.0, "y": 40.0, "z": 15.0},
+        "volume_mm3": 21000.0,
+        "solids": 1,
+        "mesh_only": false,
+        "fits_target": false,
+        "key_dimensions": [{"name": "width", "value": 200.0, "unit": "mm"}],
+        "pieces": [piece(1), piece(2)],
+    });
+    w.host
+        .end(outcome(run, Task::CadBuild, true, outputs, data));
+}
+
+/// A split design, built and approved by the person: its ID, its project
+/// and its version.
+async fn approved_split(w: &World) -> (String, String, VersionRow) {
+    let before = w.host.asked().len();
+    let id = intake_design(w).await;
+    w.tool(
+        "update_design",
+        json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": l_bracket()}),
+    )
+    .await
+    .unwrap();
+    let runs = w.until_runs(before + 1).await;
+    build_split(w, &runs[before].0).await;
+    w.until(&id, State::Review).await;
+    let v = w.versions(&id).await.pop().unwrap();
+    let path = format!("/v1/design-versions/{}/approve", v.version_id);
+    let (status, body) = w.http(Method::POST, &path, "tray", None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = w.row(&id).await;
+    assert_eq!(row.state, State::Approved);
+    let v = w.versions(&id).await.pop().unwrap();
+    (id, row.project_id, v)
+}
+
+/// Write `m` as the project's manifest, as a program on the PC would.
+fn write_manifest(w: &World, m: &crate::projects::manifest::Manifest) {
+    let dir = crate::projects::project_dir(&w.app, &m.project_id);
+    std::fs::write(dir.join("project.json"), m.to_bytes()).unwrap();
+}
+
+async fn project_version_state(w: &World, version_id: &str) -> String {
+    let (state,): (String,) =
+        sqlx::query_as("SELECT state FROM project_versions WHERE version_id = ?")
+            .bind(version_id)
+            .fetch_one(w.app.db.pool())
+            .await
+            .unwrap();
+    state
+}
+
+async fn recorded_hashes(w: &World, version_id: &str) -> Vec<Option<String>> {
+    sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT approved_sha256 FROM design_outputs WHERE version_id = ? ORDER BY file_id",
+    )
+    .bind(version_id)
+    .fetch_all(w.app.db.pool())
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(h,)| h)
+    .collect()
+}
+
+/// The plate, a piece or the STEP of an approved version, edited in the
+/// project folder (its bytes and the manifest's hash): the re-read drops
+/// the approval everywhere (the manifest, the index, the design service's
+/// version and the recorded hashes), puts the design back in `review`
+/// with `reapproval_needed`, logs it, and slicing that output stays
+/// refused. A re-read that changes no output keeps the approval (P1-25;
+/// projects spec, "The manifest"; photos-to-cad spec, "Approval of a
+/// design version").
+#[tokio::test(flavor = "multi_thread")]
+async fn reread_with_a_changed_output_withdraws_the_approval_everywhere() {
+    let w = World::new(false).await;
+    for output in ["plate.3mf", "piece_2.stl", "part.step"] {
+        let (id, project, v) = approved_split(&w).await;
+        let recorded = v.v.approved.as_ref().unwrap().hashes.clone();
+        let mut names: Vec<&str> = recorded.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["piece_1", "piece_2", "plate", "step", "stl", "threemf"],
+            "{output}"
+        );
+
+        // A re-read that changes no design output keeps the approval.
+        let mut m = w.manifest(&project).await;
+        m.name = format!("{} renamed", m.name);
+        write_manifest(&w, &m);
+        let r = crate::projects::rebuild(&w.app).await.unwrap();
+        assert_eq!((r.reread, r.needs_attention.len()), (1, 0), "{output}");
+        assert_eq!(w.row(&id).await.state, State::Approved, "{output}");
+        assert_eq!(
+            w.versions(&id).await[0].state,
+            VersionState::Approved,
+            "{output}"
+        );
+        assert!(
+            recorded_hashes(&w, &v.version_id)
+                .await
+                .iter()
+                .all(Option::is_some),
+            "{output}"
+        );
+        let mut m = w.manifest(&project).await;
+        assert_eq!(m.designs[0].versions[0].state, VersionState::Approved);
+
+        // The output changed on the PC: new bytes, and the manifest's hash
+        // and size with them.
+        let suffix = format!("{id}/v1/{output}");
+        let entry = m
+            .files
+            .iter_mut()
+            .find(|f| f.path.ends_with(&suffix))
+            .unwrap_or_else(|| panic!("{output} in the manifest"));
+        let file_id = entry.file_id.clone();
+        let bytes = format!("edited on the PC {output}").into_bytes();
+        let dir = crate::projects::project_dir(&w.app, &project);
+        let on_disk = crate::projects::folder::join(&dir, &entry.path);
+        std::fs::write(&on_disk, &bytes).unwrap();
+        entry.sha256 = crate::projects::folder::sha256(&bytes);
+        entry.bytes = bytes.len() as u64;
+        write_manifest(&w, &m);
+        let r = crate::projects::rebuild(&w.app).await.unwrap();
+        assert_eq!((r.reread, r.needs_attention.len()), (1, 0), "{output}");
+
+        // The design service: the version built with no approval, its
+        // outputs' recorded hashes gone, the design back in review.
+        let versions = w.versions(&id).await;
+        assert_eq!(versions[0].state, VersionState::Built, "{output}");
+        assert_eq!(versions[0].v.approved, None, "{output}");
+        assert!(
+            recorded_hashes(&w, &v.version_id)
+                .await
+                .iter()
+                .all(Option::is_none),
+            "{output}"
+        );
+        let row = w.row(&id).await;
+        assert_eq!(row.state, State::Review, "{output}");
+        assert_eq!(
+            row.d.state_reason.as_ref().map(|r| r.code.as_str()),
+            Some(REAPPROVAL_NEEDED),
+            "{output}"
+        );
+        assert_eq!(
+            w.transitions(&id).await.last().unwrap(),
+            &t(Some("approved"), "review", "system"),
+            "{output}"
+        );
+        // The project: the manifest and the index agree.
+        let m = w.manifest(&project).await;
+        assert_eq!(m.designs[0].state, State::Review, "{output}");
+        assert_eq!(m.designs[0].versions[0].state, VersionState::Built);
+        assert_eq!(m.designs[0].versions[0].approved, None);
+        assert_eq!(project_version_state(&w, &v.version_id).await, "built");
+        // The activity log.
+        let mut tx = w.app.db.read().await.unwrap();
+        let log = crate::activity::recent(&mut tx, 500).await.unwrap();
+        tx.rollback().await.unwrap();
+        let reset = log
+            .iter()
+            .find(|e| e.action == "design.approval_reset" && e.subject.as_deref() == Some(&id))
+            .unwrap_or_else(|| panic!("{output}: design.approval_reset"));
+        assert_eq!(reset.actor_kind, "system");
+        assert_eq!(reset.detail["version_id"], json!(v.version_id));
+        assert_eq!(reset.detail["reason"], json!(REAPPROVAL_NEEDED));
+        assert!(log.iter().any(|e| e.action == "design.state_changed"
+            && e.subject.as_deref() == Some(&id)
+            && e.detail["to"] == json!("review")
+            && e.detail["reason"] == json!(REAPPROVAL_NEEDED)));
+        let reread = log
+            .iter()
+            .find(|e| e.action == "project.reread" && e.subject.as_deref() == Some(&project))
+            .unwrap();
+        assert_eq!(reread.detail["approvals_dropped"], json!(1), "{output}");
+        assert_eq!(reread.detail["versions_reset"], json!(1), "{output}");
+        // The version JSON: no approval.
+        let (status, got) = w
+            .http(
+                Method::GET,
+                &format!("/v1/design-versions/{}", v.version_id),
+                "tray",
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(got["version"]["approved"], Value::Null, "{output}");
+        assert_eq!(got["version"]["state"], "built");
+
+        // Slicing stays refused: by design, and the changed file by its ID.
+        let e = approved_version(&w.app, &id, 1).await.unwrap_err();
+        assert_eq!(e.code(), "design_not_approved", "{output}");
+        let file = files::get_file(&w.app, &w.me(), &file_id).await.unwrap();
+        assert!(
+            crate::slicing::unapproved_design_output(&w.app, &file)
+                .await
+                .unwrap(),
+            "{output} by file_id"
+        );
+
+        // The person approves again with the human-only button (an agent
+        // cannot): the changed output is not recorded (not the bytes the
+        // build made), so it still cannot be sliced.
+        let path = format!("/v1/design-versions/{}/approve", v.version_id);
+        let (status, body) = w.http(Method::POST, &path, "agent", None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        let (status, body) = w.http(Method::POST, &path, "tray", None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let hashes = body["version"]["approved"]["hashes"].as_object().unwrap();
+        assert_eq!(
+            hashes.len(),
+            5,
+            "{output}: every output but the changed one"
+        );
+        let file = files::get_file(&w.app, &w.me(), &file_id).await.unwrap();
+        assert!(
+            crate::slicing::unapproved_design_output(&w.app, &file)
+                .await
+                .unwrap(),
+            "{output} after approving again"
+        );
+    }
 }

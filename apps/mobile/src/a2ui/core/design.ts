@@ -85,7 +85,8 @@ export interface DesignVersionInfo {
   pieces: PieceInfo[];
   warnings: { code: string; message: string }[];
   errors: { code: string; message: string }[];
-  approved: { by: string; at: string } | null;
+  /** Who approved it, when, and the SHA-256 the approval recorded for each design output, by name (`step`, `stl`, `threemf`, `plate`, `piece_<n>`). */
+  approved: { by: string; at: string; hashes: Record<string, string> } | null;
 }
 
 /** A photo stored for a design (jobs-api.md, "Designs"). */

@@ -4,7 +4,7 @@
 //! approvals with), and the `project_id` of each file in the files table.
 //! Only what a manifest says is written here, after the manifest itself.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use refab_protocol::Timestamp;
 use serde_json::json;
@@ -446,10 +446,59 @@ pub async fn store(
     Ok(())
 }
 
+/// One design output as the design service holds it (migration
+/// `0012_design_outputs`): its file and the hash the approval recorded for
+/// it, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldOutput {
+    /// `fil_…`.
+    pub file_id: String,
+    /// The hash the approval recorded; none if not approved or not
+    /// recorded.
+    pub approved_sha256: Option<String>,
+}
+
+/// The design outputs linked to each of these versions, by version ID.
+pub async fn held_outputs(
+    tx: &mut Tx,
+    version_ids: &[&str],
+) -> Result<HashMap<String, Vec<HeldOutput>>, sqlx::Error> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT version_id, file_id, approved_sha256 FROM design_outputs
+          WHERE version_id IN (SELECT value FROM json_each(?))
+          ORDER BY version_id, file_id",
+    )
+    .bind(json!(version_ids).to_string())
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut out: HashMap<String, Vec<HeldOutput>> = HashMap::new();
+    for (version_id, file_id, approved_sha256) in rows {
+        out.entry(version_id).or_default().push(HeldOutput {
+            file_id,
+            approved_sha256,
+        });
+    }
+    Ok(out)
+}
+
+/// Which of these files are linked to a design version already.
+pub async fn linked_outputs(
+    tx: &mut Tx,
+    file_ids: &[&str],
+) -> Result<HashSet<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT file_id FROM design_outputs WHERE file_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json!(file_ids).to_string())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 /// If `f` is a model file (STL, 3MF or STEP) made for one of `m`'s design
 /// versions: that version's ID and the output's name (`step`, `stl`,
 /// `threemf`, `plate`, `piece_<n>`), from the file's name, else its type.
-fn design_output<'a>(m: &'a Manifest, f: &FileEntry) -> Option<(&'a str, String)> {
+pub(crate) fn design_output<'a>(m: &'a Manifest, f: &FileEntry) -> Option<(&'a str, String)> {
     if f.from.kind != FromKind::DesignVersion || !matches!(f.role, Role::Model | Role::Cad) {
         return None;
     }

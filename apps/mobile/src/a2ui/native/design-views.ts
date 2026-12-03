@@ -63,6 +63,30 @@ const STATE_WORDS: Record<DesignInfo['state'], string> = {
   abandoned: 'Abandoned',
 };
 
+/** `state_reason` when a design is back in review because its approval was withdrawn (photos-to-cad.md, "Approval of a design version"). */
+export const REAPPROVAL_NEEDED = 'reapproval_needed';
+
+/** The app's own words for a design whose approval must be given again (app-socket.md, `ApproveDesignButton`). */
+export const REAPPROVAL_TITLE = 'Needs your approval again';
+export const REAPPROVAL_WORDS =
+  "This design's files changed after it was approved, or it was approved before an update. Check it, then approve it again before it can be printed.";
+
+/** Does the design need the person's approval again? */
+export function needsReapproval(design: DesignInfo | undefined): boolean {
+  return design?.state === 'review' && design.state_reason?.code === REAPPROVAL_NEEDED;
+}
+
+/** The design's state in words. */
+function stateWords(design: DesignInfo): string {
+  return needsReapproval(design) ? REAPPROVAL_TITLE : STATE_WORDS[design.state];
+}
+
+/** Why the design is in its state, in words: the app's own for a withdrawn approval, else the server's. */
+function reasonWords(design: DesignInfo): string | undefined {
+  if (!design.state_reason) return undefined;
+  return needsReapproval(design) ? REAPPROVAL_WORDS : design.state_reason.message;
+}
+
 const ERROR_WORDS: Record<string, string> = {
   not_enough_photos: 'A scan needs at least 20 photos; 40–60 is better.',
   engine_missing: 'Scans need the optional scan engine on the PC: add it from the Refab tray.',
@@ -377,13 +401,13 @@ const CaptureCardView: ViewComponent = ({ node, props }: ViewProps) => {
   if (!design) {
     return h(P.View as never, layoutProps(node, props, styles.card), header, h(Line, { text: data.error ?? 'Loading…', tone: data.error ? 'error' : 'detail' }));
   }
-  const reason = design.state_reason ? h(Line, { key: 'reason', text: design.state_reason.message, tone: 'text', testID: `${base}:reason` }) : null;
+  const reason = design.state_reason ? h(Line, { key: 'reason', text: reasonWords(design), tone: 'text', testID: `${base}:reason` }) : null;
   if (design.state !== 'capturing') {
     return h(
       P.View as never,
       layoutProps(node, props, styles.card),
       header,
-      h(Line, { text: STATE_WORDS[design.state], tone: 'text', testID: `${base}:state` }),
+      h(Line, { text: stateWords(design), tone: 'text', testID: `${base}:state` }),
       reason,
       h(DesignProgress, { base, design }),
       h(Line, { text: data.error, tone: 'error' }),
@@ -570,9 +594,20 @@ function ApproveDesignControl({ base, design, version, reload }: { base: string;
     return h(Line, { text: 'Approved for printing. Each print still asks for your OK.', tone: 'text', testID: `${base}:approved` });
   }
   if (!approvable(design, version)) return h(RunStatus, { state });
+  // Approved before, and withdrawn (its files changed, or an update): said
+  // plainly. Words only: the button below is the same human-only one.
+  const again = needsReapproval(design)
+    ? h(
+        P.View as never,
+        { testID: `${base}:reapproval`, accessibilityLiveRegion: 'polite', style: { gap: 2 } },
+        h(P.Text as never, { style: styles.title }, REAPPROVAL_TITLE),
+        h(P.Text as never, { style: styles.text }, REAPPROVAL_WORDS),
+      )
+    : null;
   return h(
     P.View as never,
     { style: { gap: 4 } },
+    again,
     h(P.Text as never, { style: styles.detail }, 'Approving accepts this shape for printing. Each print still asks for your OK.'),
     h(ActionButton, {
       testID: `${base}:approve`,
@@ -787,7 +822,7 @@ const DesignPreviewView: ViewComponent = ({ node, props }: ViewProps) => {
     ].filter(Boolean);
     if (notes.length > 0) lines.push(h(Line, { key: 'scan', text: notes.join(', ') + '.' }));
   } else {
-    lines.push(h(Line, { key: 'no-scan', text: STATE_WORDS[design.state] }));
+    lines.push(h(Line, { key: 'no-scan', text: stateWords(design) }));
     lines.push(h(DesignProgress, { key: 'progress', base, design }));
   }
 

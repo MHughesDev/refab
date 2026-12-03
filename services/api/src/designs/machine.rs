@@ -98,7 +98,8 @@ pub fn allowed(from: Option<State>, to: State, actor: ActorKind) -> bool {
         (Modeling, Intake | Review | Approved) => actor == System,
         (Review, Approved) => actor == Person,
         // Only migration `0012_design_outputs`, for an approval it could
-        // not carry over (job-lifecycle spec).
+        // not carry over, and a project folder re-read that withdrew one
+        // (`withdraw_approvals`; job-lifecycle spec).
         (Approved, Review) => actor == System,
         (_, Abandoned) => matches!(actor, Agent | Person),
         _ => false,
