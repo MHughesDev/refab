@@ -1,0 +1,277 @@
+"""Release tools (docs/specs/releases.md). Standard library only.
+
+  release.py check [--tag vX.Y.Z] [--release]   version files agree (and the tag)
+  release.py bump X.Y.Z                          `just release X.Y.Z`
+  release.py notes X.Y.Z --out FILE [--dry-run]  CHANGELOG.md section
+  release.py manifest --dir D --version V --repo O/R --notes-file F
+  release.py sums --dir D                        write SHA256SUMS
+  release.py verify --dir D --version V (--pubkey-file F | --pubkey-from-config) [--repo O/R]
+  release.py verify-signature --file F --sig S (--pubkey-file P | --pubkey-from-config) --version V
+  release.py notices --version V --out FILE
+  release.py strip-jar-signature IN OUT          remove an AAB's JAR signature
+  release.py lint-workflows                      pins, permissions, secrets, draft
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import changelog  # noqa: E402
+import manifest  # noqa: E402
+import minisign  # noqa: E402
+import notices  # noqa: E402
+import tauri_config  # noqa: E402
+import versions  # noqa: E402
+import workflow_lint  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ReleaseError(Exception):
+    pass
+
+
+ERRORS = (
+    ReleaseError, versions.VersionError, changelog.ChangelogError,
+    manifest.ManifestError, minisign.SignatureError, tauri_config.ConfigError,
+)
+
+
+def _git(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise ReleaseError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def config_pubkey(root: Path) -> str:
+    return tauri_config.updater(json.loads((root / versions.TAURI_CONF).read_text(encoding="utf-8")))["pubkey"]
+
+
+# --- check ------------------------------------------------------------------
+
+def cmd_check(root: Path, tag: str | None, release: bool) -> str:
+    version = versions.check(root, tag)
+    tauri_config.check((root / versions.TAURI_CONF).read_text(encoding="utf-8"), release=release)
+    return version
+
+
+# --- bump (`just release X.Y.Z`) --------------------------------------------
+
+def cmd_bump(root: Path, version: str, date: str, branch: str = "main") -> list[str]:
+    versions.parse(version)
+    if _git(root, "status", "--porcelain"):
+        raise ReleaseError("the working tree has changes; commit or remove them first")
+    head = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    if head != branch:
+        raise ReleaseError(f"releases are made on {branch}, not {head}")
+    tag = f"v{version}"
+    if _git(root, "tag", "--list", tag):
+        raise ReleaseError(f"tag {tag} exists already")
+    current = versions.check(root)
+    if versions.parse(version) < versions.parse(current):
+        raise ReleaseError(f"{version} is lower than the current version {current}")
+    log = root / "CHANGELOG.md"
+    old_log = log.read_text(encoding="utf-8")
+    new_log = changelog.roll(old_log, version, date)  # checks before anything is written
+    changed = versions.bump(root, version)
+    if new_log != old_log:
+        log.write_text(new_log, encoding="utf-8", newline="")
+        changed.append("CHANGELOG.md")
+    versions.check(root, tag)
+    if changed:
+        _git(root, "add", "--", *changed)
+        _git(root, "commit", "-q", "-m", f"Release {version}")
+    _git(root, "tag", "-a", tag, "-m", f"Refab {version}")
+    return changed
+
+
+# --- notes ------------------------------------------------------------------
+
+def release_notes(root: Path, version: str, dry_run: bool) -> str:
+    text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    if dry_run and not changelog.has_section(text, version):
+        try:
+            return changelog.section(text, changelog.UNRELEASED)
+        except changelog.ChangelogError:
+            return f"Dry run of {version}: no changelog section yet."
+    return changelog.section(text, version)
+
+
+# --- manifest ---------------------------------------------------------------
+
+def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_date: str | None) -> Path:
+    sig = directory / (manifest.installer_name(version) + ".sig")
+    if not sig.is_file():
+        raise ReleaseError(f"missing {sig.name}")
+    when = pub_date or dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    m = manifest.build(
+        version=version,
+        notes=changelog.short_notes(notes_text),
+        pub_date=when,
+        url=manifest.installer_url(repo, version),
+        signature=sig.read_text(encoding="utf-8"),
+    )
+    out = directory / manifest.MANIFEST
+    out.write_text(manifest.dumps(m), encoding="utf-8", newline="\n")
+    return out
+
+
+# --- notices ----------------------------------------------------------------
+
+def _run_json(cmd: list[str], cwd: Path) -> dict:
+    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise ReleaseError(f"{' '.join(cmd)} failed: {done.stderr.strip()[-2000:]}")
+    return json.loads(done.stdout)
+
+
+def cmd_notices(root: Path, version: str) -> str:
+    meta = _run_json(
+        ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", notices.WINDOWS_TARGET],
+        root,
+    )
+    pkgs = notices.rust_packages(meta)
+    skip = notices.build_only_names(root / ".github" / "license-allowlists" / "npm-build-only.txt")
+    for app, label in notices.NPM_APPS:
+        report = _run_json(["pnpm", "--filter", app, "licenses", "list", "--prod", "--json"], root)
+        pkgs += notices.npm_packages(report, label, skip)
+    pkgs += notices.vendored(root)
+    return notices.render(version, pkgs)
+
+
+# --- AAB --------------------------------------------------------------------
+
+_JAR_SIG = re.compile(r"^META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))$", re.I)
+
+
+def strip_jar_signature(src: Path, dst: Path) -> list[str]:
+    """Copy a zip (an AAB) without its JAR signature files; returns what was removed."""
+    removed: list[str] = []
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+        for info in zin.infolist():
+            if _JAR_SIG.match(info.filename):
+                removed.append(info.filename)
+                continue
+            zout.writestr(info, zin.read(info.filename), compress_type=info.compress_type)
+    return removed
+
+
+# --- main -------------------------------------------------------------------
+
+def _pubkey(args: argparse.Namespace, root: Path) -> str:
+    if args.pubkey_file:
+        return args.pubkey_file.read_text(encoding="utf-8").strip()
+    key = config_pubkey(root)
+    if key == tauri_config.PLACEHOLDER:
+        raise ReleaseError("tauri.conf.json holds the placeholder updater key; pass --pubkey-file")
+    return key
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="release.py", description="Refab release tools")
+    ap.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("check")
+    p.add_argument("--tag")
+    p.add_argument("--release", action="store_true", help="a real release: no placeholder key")
+
+    p = sub.add_parser("bump")
+    p.add_argument("version")
+    p.add_argument("--date", default=dt.date.today().isoformat())
+
+    p = sub.add_parser("notes")
+    p.add_argument("version")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("manifest")
+    p.add_argument("--dir", type=Path, required=True)
+    p.add_argument("--version", required=True)
+    p.add_argument("--repo", required=True)
+    p.add_argument("--notes-file", type=Path, required=True)
+    p.add_argument("--pub-date")
+
+    p = sub.add_parser("sums")
+    p.add_argument("--dir", type=Path, required=True)
+
+    for name in ("verify", "verify-signature"):
+        p = sub.add_parser(name)
+        p.add_argument("--version", required=True)
+        g = p.add_mutually_exclusive_group(required=True)
+        g.add_argument("--pubkey-file", type=Path)
+        g.add_argument("--pubkey-from-config", action="store_true")
+        if name == "verify":
+            p.add_argument("--dir", type=Path, required=True)
+            p.add_argument("--repo")
+        else:
+            p.add_argument("--file", type=Path, required=True)
+            p.add_argument("--sig", type=Path, required=True)
+
+    p = sub.add_parser("notices")
+    p.add_argument("--version", required=True)
+    p.add_argument("--out", type=Path, required=True)
+
+    p = sub.add_parser("strip-jar-signature")
+    p.add_argument("src", type=Path)
+    p.add_argument("dst", type=Path)
+
+    sub.add_parser("lint-workflows")
+
+    args = ap.parse_args(argv)
+    root: Path = args.root
+    try:
+        if args.cmd == "check":
+            version = cmd_check(root, args.tag, args.release)
+            print(version)
+        elif args.cmd == "bump":
+            changed = cmd_bump(root, args.version, args.date)
+            print(f"Release {args.version}: changed {', '.join(changed) or 'nothing'}; tagged v{args.version}.")
+            print(f"Push it with: git push origin main v{args.version}")
+        elif args.cmd == "notes":
+            args.out.write_text(release_notes(root, args.version, args.dry_run) + "\n", encoding="utf-8")
+        elif args.cmd == "manifest":
+            out = cmd_manifest(args.dir, args.version, args.repo,
+                               args.notes_file.read_text(encoding="utf-8"), args.pub_date)
+            print(f"wrote {out}")
+        elif args.cmd == "sums":
+            sys.stdout.write(manifest.write_sums(args.dir))
+        elif args.cmd == "verify":
+            for line in manifest.verify_release(args.dir, args.version, _pubkey(args, root), args.repo):
+                print("ok  " + line)
+        elif args.cmd == "verify-signature":
+            sig = minisign.verify_file(args.file, args.sig.read_text(encoding="utf-8"), _pubkey(args, root))
+            fields = sig.fields()
+            if fields.get("version") not in (None, args.version):
+                raise ReleaseError(f"signature bound to {fields['version']}, not {args.version}")
+            print(f"ok  {args.file.name}: updater signature verifies ({fields})")
+        elif args.cmd == "notices":
+            text = cmd_notices(root, args.version)
+            args.out.write_text(text, encoding="utf-8", newline="\n")
+            print(f"wrote {args.out}")
+        elif args.cmd == "strip-jar-signature":
+            removed = strip_jar_signature(args.src, args.dst)
+            print(f"removed {', '.join(removed) or 'nothing'}")
+        elif args.cmd == "lint-workflows":
+            problems = workflow_lint.check(root / ".github" / "workflows")
+            if problems:
+                raise ReleaseError("workflow checks failed:\n  " + "\n  ".join(problems))
+            print("workflows ok: actions pinned, permissions minimal, no secret in a script, draft only")
+    except ERRORS as e:
+        print(f"release: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
