@@ -74,6 +74,8 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
   - `Recent prints`: the last 20, each opening the job.
 - **Right column:**
   - `This printer`: the effective profile (ADR-0033), every value with its source, and `Edit` for the same profile form as the phone. Model, firmware, bed size, nozzle, levelling, probe, maximum speeds, hottest allowed. This is exactly what the Assistant reads (`get_printer_profile`).
+  - From ADR-0037: each value an agent set carries `Told the Assistant` (or the agent's name) with `Undo` on its change, `Checked by you` once confirmed, and, while the printer is in `auto_approve`, `Is this right?` with `Yes` on an unchecked nozzle or loaded material. A waiting proposal shows as `Suggested change`, opening the same proposal view as the phone (`app-socket.md`, "Proposals"): now and proposed side by side, the agent's reason, `Not now` and `Save`.
+  - `Logbook` (`printer-logbook.md`): the printer's entries, newest first, as a table (when, kind, text, source, changes), with kind, source and date filters; reminders due at the top; `Did you…?` with `Yes` and `No`; `Undo` on each agent change not undone; `Edit` and `Delete` on any entry (deleting asks first when the entry lists changes not undone, and never undoes them); the primary `Log a change` opens the same kinds as the phone, an optional line and a date and time. Every write is the person's click, through `printers-api.md`'s logbook and settings routes.
   - `Safety`: the approval mode, the safety limits, and the tray-only **`Allow auto-approve`** tick for this printer. It is off by default, needs a click, and is greyed until M2 (ADR-0023).
   - `Connection`: the connection (port and baud, or address), the access code (`Replace` only, never shown), the last message time, and the last errors in plain words.
   - `Remove printer`: red text, refused while the printer is active, and it asks first.
@@ -169,11 +171,23 @@ The window adds:
 - the temperature chart, the activity filters and CSV export;
 - back-up and restore, diagnostics and updates.
 
-Each of these either calls a route the server already has, or comes with its spec change first. A test lists the window's commands and fails on any that has no route in `jobs-api.md`, `printers-api.md`, `projects.md`, `safety-policy.md` or this spec.
+Each of these either calls a route the server already has, or comes with its spec change first.
+
+The window's actions from ADR-0037 and their way from the chat (as in `app-ui.md`, "Parity with the chat"). No package builds them in the window yet; the orchestrator assigns one:
+
+| In the window | From the chat |
+|---|---|
+| See a printer's logbook, filtered, with questions and reminders (unassigned) | `get_printer_log` |
+| Log a change (unassigned) | `log_printer_event`, with `update_printer_setup` for the set-up it changed |
+| Answer a `Did you…?` question (unassigned) | `log_printer_event` (`answer`) |
+| Undo a change the Assistant made (unassigned) | `update_printer_setup` (the earlier values, read with `get_printer_log`) |
+| Confirm a value the Assistant set (unassigned) | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is |
+| Save or dismiss a suggested change (unassigned) | `request_settings_change` places `SettingsCard` (`proposal`) |
+| Edit or delete any logbook entry (unassigned) | Not from the chat: an agent corrects only its own entries and deletes none | A test lists the window's commands and fails on any that has no route in `jobs-api.md`, `printers-api.md`, `projects.md`, `safety-policy.md` or this spec.
 
 ## Tests
 - The web view has no access to the tray credential, the access codes or the API key (the build's command list and an IPC scan).
-- Human-only commands refuse a call without user activation; Stop, the kill switch, Approve, Not now, Cancel, Remove and the auto-approve tick each have a test.
+- Human-only commands refuse a call without user activation; Stop, the kill switch, Approve, Not now, Cancel, Remove and the auto-approve tick each have a test, and from ADR-0037 so do Undo, `Is this right?` `Yes`, a proposal's `Save` and `Not now`, and the logbook's add, edit, delete and answer.
 - `Print a file` creates the job and asks for approval, and the job waits in `Needs your OK`. No code path approves.
 - Closing the window keeps the server and bridge running. `Quit Refab` asks while a printer is active.
 - The CSP and capability file allow only the bundled origin and the listed commands.

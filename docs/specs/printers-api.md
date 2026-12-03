@@ -158,3 +158,59 @@ Refusals change nothing; the `409`, `403` and `422` ones are written to the acti
 | `404` | `not_found` | A revert to a version that does not exist |
 
 `422` refusals carry the setting's `key`. Each accepted change to a bridge or printer layer sends the affected bridge a fresh `config.sync`.
+
+## Set-up changes, Undo, confirming and proposals (ADR-0037)
+Additions to "Settings" for the two classes of key (`configuration.md`, "Classes: set-up and safety"). Built by M1-26.
+
+**Additions to the objects.**
+- A printer's settings document also carries **`marks`**: for each key its layer sets, `{by_kind, by_id, by_name, version, at, confirmed}`, where `by_kind` is `person`, `agent`, `detection` or `system`, and `confirmed` is `{by, at}` or `null` (only an agent's value is ever unconfirmed).
+- A **version** also carries `reason` (an agent's change: the person's words, else `null`), `entry_id` (its logbook entry, `pev_…`, or `null`), `proposal_id` (the proposal a person saved with it, or `null`) and `undone_by` (the version that undid it, or `null`). `actor_kind` gains `agent` for a set-up change through `update_printer_setup`.
+- A **change** body may carry `proposal_id` (`spr_…`): the person is saving that proposal. The change is checked like any other; on success the proposal becomes `saved` and the version names it. A proposal that is not `waiting` is `409 proposal_closed`.
+
+**Agents and these routes.** Every route below that writes is human-only. Agents write set-up keys only through `update_printer_setup` and propose through `request_settings_change` (`mcp-tools.md`); both call the same settings service as these routes, as the agent, and the service refuses an agent any key that is not `assistant`- or `agent_bounded`-owned (`403 settings_change_refused`, logged).
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `POST /v1/settings/printer/{printer_id}/versions/{version}/undo` | human-only | `{base_version?}` | `200` change |
+| `POST /v1/settings/printer/{printer_id}/confirm` | human-only | `{keys: [key], version}` | `200 {marks}` |
+| `GET /v1/settings/proposals` | `view` | query `printer_id?`, `state?` (`waiting`, default) | `200 {proposals: [proposal]}`, newest first |
+| `GET /v1/settings/proposals/{proposal_id}` | `view` | | `200 {proposal}` |
+| `POST /v1/settings/proposals/{proposal_id}/dismiss` | human-only | `{}` | `200 {proposal}` (`Not now`) |
+
+**Undo** writes back, for each key the version wrote, the value it had before that version (unsetting a key the layer did not set before). It is refused `409 changed_since` (with the `keys`) when a later version wrote any of those keys, `409 already_undone` when it was undone, and `404 not_found` for an unknown version. It is a change by the person, checked like a `PATCH` (a revert's rules included), and is written to the activity log (`settings.undone`). The undone version and its logbook entry's changes show `undone`.
+
+**Confirming a value.** The person confirms that agent-set values are right, without changing them: `keys` (1–32) must each be set in the printer's layer with an agent's mark, and `version` must be the layer's current version (`409 version_conflict` otherwise, so the person confirms what they saw). Each mark gets `confirmed: {by, at}`; nothing else changes and no version is stored. Written to the activity log (`settings.confirmed`). Approving a start confirms the agent-set values its approval card showed, in the same way (`jobs-api.md`, approval). Confirmation matters under `auto_approve` (`safety-policy.md`, "Setting classes").
+
+**Proposal** (`{proposal}`), stored by `request_settings_change`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `proposal_id` | `spr_…` | |
+| `scope`, `id` | as in a settings document | The layer. |
+| `base_version` | int | The layer's version when proposed. |
+| `items` | `[{key, now, proposed, class}]` | Each key with its resolved value at `base_version` and the value proposed. |
+| `reason` | string | The agent's reason for the person, 0–500 characters, shown as the agent's words. |
+| `by` | `{kind: "agent", id, name}` | |
+| `state` | `waiting` \| `saved` \| `dismissed` \| `superseded` \| `expired` | |
+| `created_at`, `closed_at` | int, int? | |
+
+- A layer holds at most 5 `waiting` proposals. A new proposal from the same agent for the same layer supersedes its earlier waiting one; past 5, the oldest is `expired`. A waiting proposal expires after 7 days.
+- A proposal is never applied by itself. Only a person's change with its `proposal_id` saves it, with the values the person had on screen (the card lets the person change them first). Saving a proposal whose `base_version` is no longer the layer's version is the change's ordinary `409 version_conflict`; the card then shows the values now and the person decides again.
+- A proposal never holds a secret, a `local` field or a grant field (`mcp-tools.md`, `request_settings_change`).
+
+## Logbook
+The printer logbook (`printer-logbook.md`): the person's routes. Built by M1-26. Agents use `get_printer_log` and `log_printer_event` (`mcp-tools.md`), which call the same logbook service.
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `GET /v1/printers/{printer_id}/log` | `view` | query `kind?` (repeatable), `source?` (repeatable), `open_questions?` (bool), `before?` (an `entry_id`), `limit?` (1–200, default 50) | `200 {entries: [entry], counters, due, next_before}` |
+| `POST /v1/printers/{printer_id}/log` | human-only | `{kind, text?, at?}` | `201 {entry}` |
+| `PATCH /v1/printers/{printer_id}/log/{entry_id}` | human-only | `{kind?, text?, at?}` | `200 {entry}` |
+| `DELETE /v1/printers/{printer_id}/log/{entry_id}` | human-only | | `200 {deleted: true}` |
+| `POST /v1/printers/{printer_id}/log/{entry_id}/answer` | human-only | `{answer: "yes" \| "no"}` | `200 {entry}` |
+
+- `entry` is as in `printer-logbook.md`, "Entry"; `counters` is `{prints_since_levelling, nozzle_hours, prints_since_nozzle_change, days_since_cleaned}` (each a number or `null`); `due` lists the reminders due (`relevel`, `nozzle`).
+- A person's `POST` writes a `person` entry; `kind` is one of the kinds a person may pick (every kind but `setup_changed`), `text` 0–500 characters, `at` not in the future and not before the printer was added (`422 invalid_value`).
+- `answer` on an entry with no question is `409 no_question`; on an answered one it replaces the answer.
+- An unknown printer or entry, or an entry of another printer, is `404 not_found`; an agent outside its allow-list gets `404` on `GET`.
+- Each write is written to the activity log (`printer.log_added`, `printer.log_edited`, `printer.log_deleted`, `printer.log_answered`), never with the text.

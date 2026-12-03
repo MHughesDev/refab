@@ -36,6 +36,8 @@ Agents get real printers with safety built in: every physical action passes the 
   - [Safety and approval policy](docs/specs/safety-policy.md)
   - [Job lifecycle](docs/specs/job-lifecycle.md)
   - [MCP tools](docs/specs/mcp-tools.md)
+  - [Printer logbook](docs/specs/printer-logbook.md)
+  - [Set-up guide library](docs/specs/setup-guides.md)
   - [Photos → CAD](docs/specs/photos-to-cad.md)
   - [Design document](docs/specs/design-document.md)
   - [Worker protocol](docs/specs/worker-protocol.md)
