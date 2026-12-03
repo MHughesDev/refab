@@ -381,6 +381,7 @@ pub fn run() {
             assistant_send,
             stop_printer,
             set_access_code,
+            add_network_printer,
             set_allow_auto_approve,
             enable_phone_access,
             remove_phone,
@@ -569,6 +570,22 @@ async fn set_access_code(
     let code = Secret::new(code);
     pressed(&guard, "set_access_code", activation.as_ref())?;
     commands::set_access_code(&host, &printer_id, code)
+}
+
+/// Add a network printer with the key from the window's own secret field: the
+/// key goes from here to the server once and never back to the web view.
+#[tauri::command]
+async fn add_network_printer(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    request: String,
+    key: String,
+    activation: Option<Activation>,
+) -> UiResult<WindowAnswer> {
+    let key = Secret::new(key);
+    pressed(&guard, "add_network_printer", activation.as_ref())?;
+    let client = host.client();
+    gateway::add_network_printer(client.as_ref(), &request, &key).await
 }
 
 #[tauri::command]

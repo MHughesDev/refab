@@ -20,6 +20,55 @@ use crate::http::TrayClient;
 /// The largest body the window may send.
 pub const MAX_BODY: usize = 64 * 1024;
 
+/// The body field that carries a printer's API key (`POST /v1/printers`).
+pub const SECRET_FIELD: &str = "access_code";
+
+/// Add a network printer with the key typed in the window's own secret field
+/// (`desktop-app.md`, "Add printer"; ADR-0045): the web view hands over the
+/// add request without a key, and the key separately; the key goes from
+/// here into the request's body to the server once and never comes back to
+/// the web view (an answer that holds it is withheld) or into a log. The
+/// shell's command checks the press first (`pressed`, as every command that
+/// acts).
+pub async fn add_network_printer(
+    client: Option<&TrayClient>,
+    request: &str,
+    key: &refab_bridge_core::protocol::Secret,
+) -> Result<WindowAnswer, UiError> {
+    let k = key.expose();
+    if k.is_empty() || k.chars().count() > 256 || k.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(refuse(
+            "bad_request",
+            "The API key must be 1 to 256 characters, with no spaces.",
+        ));
+    }
+    let mut body = match serde_json::from_str::<serde_json::Value>(request) {
+        Ok(serde_json::Value::Object(map)) if request.len() <= MAX_BODY => map,
+        _ => return Err(refuse("bad_request", "The request's body is not valid.")),
+    };
+    if body.contains_key(SECRET_FIELD) || body.get("connection").and_then(|c| c.get("kind")) != Some(&serde_json::json!("network")) {
+        return Err(refuse("bad_request", "Only a network printer is added this way."));
+    }
+    body.insert(SECRET_FIELD.into(), serde_json::Value::String(k.to_owned()));
+    let Some(client) = client else {
+        return Ok(server_down());
+    };
+    let bytes = serde_json::to_vec(&body).map_err(|_| refuse("bad_request", "The request's body is not valid."))?;
+    drop(body);
+    let (status, answer) = client
+        .raw(Method::POST, "/v1/printers", Some(bytes))
+        .await
+        .map_err(|_| refuse("server_down", "The Refab server on this PC did not answer."))?;
+    let holds_key = k.len() >= 4 && answer.windows(k.len()).any(|w| w == k.as_bytes());
+    if holds_key || client.holds_credential(&answer) {
+        tracing::error!("an answer to adding a printer held a secret: withheld");
+        return Err(refuse("bad_answer", "The server's answer was withheld."));
+    }
+    let body = String::from_utf8(answer)
+        .map_err(|_| refuse("bad_answer", "The server's answer did not parse."))?;
+    Ok(WindowAnswer { status, body })
+}
+
 /// One request from the window.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,10 +138,21 @@ pub async fn forward(
             return Err(refuse("bad_request", "A read takes no body."));
         }
         Some(text) => {
-            if text.len() > MAX_BODY
-                || !serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object())
-            {
+            let Some(object) = (text.len() <= MAX_BODY)
+                .then(|| serde_json::from_str::<serde_json::Value>(text).ok())
+                .flatten()
+                .filter(serde_json::Value::is_object)
+            else {
                 return Err(refuse("bad_request", "The request's body is not valid."));
+            };
+            // A printer's API key never travels through here: only through
+            // the window's own secret field ([`add_network_printer`],
+            // `set_access_code`). Refused without sending anything.
+            if object.get(SECRET_FIELD).is_some() {
+                return Err(refuse(
+                    "bad_request",
+                    "A printer's API key goes only in the window's own secret field. Nothing was sent.",
+                ));
             }
             Some(text.as_bytes().to_vec())
         }

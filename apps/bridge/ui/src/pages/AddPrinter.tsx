@@ -6,11 +6,12 @@
 // the person's own click, one press each.
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { FoundPrinter, PrinterRecord, ScanResponse } from "@refab/client";
+import { networkConnection, parseTyped } from "@refab/client";
+import type { AddPrinterRequest, FoundPrinter, PrinterRecord, ScanResponse } from "@refab/client";
 import { MACHINE_PROFILES, USB_BAUD } from "../catalog";
-import { useServer } from "../context";
+import { useApi, useServer } from "../context";
 import { onPress } from "../press";
-import type { PrinterProfile } from "../server";
+import { addNetworkPrinter, type PrinterProfile } from "../server";
 import { Panel, Result } from "../ui";
 import { profileLines } from "../words";
 
@@ -33,11 +34,21 @@ export function whereOf(f: FoundPrinter): string {
   return f.address ? `Network · ${f.address}` : "Network";
 }
 
-/** A found printer the person can add here. */
+/** A found printer the person can add here: a network one only once this PC has checked it (ADR-0045). */
 export function addable(f: FoundPrinter): boolean {
   if (f.added_printer_id || !f.driver || !f.address) return false;
-  return f.transport === "usb" || f.transport === "network";
+  return f.transport === "usb" || (f.transport === "network" && f.checked === true);
 }
+
+/** The pill on a found row. */
+function markOf(f: FoundPrinter): string {
+  if (f.added_printer_id) return "Added";
+  if (f.transport === "network" && f.checked !== true) return "Type its address";
+  if (!addable(f)) return "Not supported yet";
+  return f.needs_key ? "Needs its API key" : "New";
+}
+
+export const TYPED_HELP = "On the same network as this PC? Type the printer's address, like 192.168.1.50 or voron.local:7125.";
 
 type Scan = { phase: "looking" } | { phase: "done"; result: ScanResponse } | { phase: "error"; message: string };
 
@@ -55,6 +66,10 @@ export function AddPrinter({
   onDone: (printerId: string, edit: boolean) => void;
 }) {
   const server = useServer();
+  const tray = useApi();
+  const [typed, setTyped] = useState("");
+  const [checked, setChecked] = useState<FoundPrinter[]>([]);
+  const [typedError, setTypedError] = useState<string | null>(null);
   const [state, setState] = useState<Scan>({ phase: "looking" });
   const [picked, setPicked] = useState<FoundPrinter | null>(null);
   const [name, setName] = useState("");
@@ -99,6 +114,33 @@ export function AddPrinter({
 
   const network = picked?.transport === "network";
   const nameOk = name.trim().length >= 1 && name.trim().length <= 64;
+  const keyOk = !picked?.needs_key || code.length > 0;
+
+  /** `Check`: the bridge identifies the printer at the typed address, read-only. */
+  const check = async (e: FormEvent) => {
+    e.preventDefault();
+    const where = parseTyped(typed);
+    setTypedError(null);
+    if (!where) {
+      setTypedError("Type the printer's address, like 192.168.1.50 or voron.local:7125.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const listed = state.phase === "done" ? state.result.found : [];
+      const device = listed[0]?.device_id ?? (await server.listDevices()).find((d) => d.online)?.device_id;
+      if (!device) {
+        setTypedError("The bridge on this PC is not connected.");
+        return;
+      }
+      const { found } = await server.probePrinter({ device_id: device, ...where });
+      setChecked((c) => [...c.filter((x) => x.discovery_key !== found.discovery_key), found]);
+    } catch (err) {
+      setTypedError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
@@ -108,17 +150,16 @@ export function AddPrinter({
     setBusy(true);
     setResult(null);
     try {
-      const [host, port] = (picked.address ?? "").split(":");
-      const answer = await server.addPrinterWithCode({
+      const request: AddPrinterRequest = {
         device_id: picked.device_id,
         name: name.trim(),
         driver: picked.driver!,
-        connection: network
-          ? { kind: "network", host: host!, ...(port ? { port: Number(port) } : {}) }
-          : { kind: "usb", port: picked.address!, baud: USB_BAUD },
+        connection: network ? networkConnection(picked.address!) : { kind: "usb", port: picked.address!, baud: USB_BAUD },
         discovery_key: picked.discovery_key,
-        ...(network && accessCode ? { access_code: accessCode } : {}),
-      } as never);
+      };
+      // The key goes only through the window's own secret command.
+      const answer =
+        network && accessCode ? await addNetworkPrinter(tray, request, accessCode) : await server.addPrinter(request);
       setWithProfile(!network);
       setAdded(answer.printer);
     } catch (err) {
@@ -130,7 +171,34 @@ export function AddPrinter({
 
   const confirm = async () => {
     if (!added) return;
-    if (!withProfile || added.connection?.kind === "network" || profile?.catalog_profile) {
+    if (added.connection?.kind === "network") {
+      // printers-api.md, "Confirming a network printer's profile": the
+      // hottest nozzle and bed the printer reported become the person's,
+      // still lowered by its report. Without both, the form asks for them.
+      const set: Record<string, number> = {};
+      let known = true;
+      for (const key of ["max_nozzle_c", "max_bed_c"] as const) {
+        const v = profile?.values[key];
+        if (typeof v?.value !== "number") known = false;
+        else if (v.source !== "person") set[`machine.${key}`] = v.value;
+      }
+      if (!known) {
+        onDone(added.printer_id, true);
+        return;
+      }
+      setBusy(true);
+      setResult(null);
+      try {
+        if (Object.keys(set).length > 0) await server.changePrinterSettings(added.printer_id as never, { set });
+        onDone(added.printer_id, false);
+      } catch (err) {
+        setResult({ ok: false, text: `The limits were not saved: ${messageOf(err)}` });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!withProfile || profile?.catalog_profile) {
       onDone(added.printer_id, false);
       return;
     }
@@ -194,10 +262,11 @@ export function AddPrinter({
     );
   }
 
-  const found = state.phase === "done" ? state.result.found : [];
+  const scanned = state.phase === "done" ? state.result.found : [];
+  const found = [...scanned.filter((f) => !checked.some((c) => c.discovery_key === f.discovery_key)), ...checked];
   return (
     <Panel title={picked ? "Add printer" : "Find your printer"} onClose={onClose}>
-      <p className="muted">Plug it in by USB and switch it on.</p>
+      <p className="muted">Plug it in by USB, or connect it to this PC's network, and switch it on.</p>
       {state.phase === "looking" && <p role="status">Looking…</p>}
       {state.phase === "error" && <p className="error">{state.message}</p>}
       {state.phase === "done" && state.result.note && <p className="notice">{state.result.note}</p>}
@@ -217,7 +286,7 @@ export function AddPrinter({
                     <strong>{foundLabel(f)}</strong>
                     {(f.name ?? f.model) && <span className="muted small"> {whereOf(f)}</span>}
                   </span>
-                  <span className="pill">{f.added_printer_id ? "Added" : can ? "New" : "Not supported yet"}</span>
+                  <span className="pill">{markOf(f)}</span>
                 </button>
               </li>
             );
@@ -230,7 +299,7 @@ export function AddPrinter({
           <input id="new-printer-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
           {network ? (
             <>
-              <label htmlFor="new-printer-code">Access code</label>
+              <label htmlFor="new-printer-code">API key{picked.needs_key ? "" : " (if it has one)"}</label>
               <input
                 id="new-printer-code"
                 type="password"
@@ -240,12 +309,12 @@ export function AddPrinter({
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
               />
-              <span className="muted small">From the printer's screen. It is sent once and never shown again.</span>
+              <span className="muted small">From the printer's web page. It is checked with the printer, kept only on this PC and never shown again.</span>
             </>
           ) : null}
           <Result result={result} />
           <div className="panel-actions">
-            <button type="submit" className="primary" disabled={busy || !nameOk}>
+            <button type="submit" className="primary" disabled={busy || !nameOk || !keyOk}>
               {busy ? "Adding…" : "Add printer"}
             </button>
           </div>
@@ -259,7 +328,28 @@ export function AddPrinter({
           Scan again
         </button>
       </div>
-      {help && <p className="muted small">{NOT_LISTED_HELP}</p>}
+      {help && (
+        <>
+          <p className="muted small">{NOT_LISTED_HELP}</p>
+          <form className="stack" onSubmit={onPress(check)}>
+            <label htmlFor="typed-address">{TYPED_HELP}</label>
+            <input
+              id="typed-address"
+              value={typed}
+              maxLength={260}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setTyped(e.target.value)}
+            />
+            {typedError && <p className="error">{typedError}</p>}
+            <div className="panel-actions">
+              <button type="submit" className="outlined" disabled={busy || typed.trim() === ""}>
+                Check
+              </button>
+            </div>
+          </form>
+        </>
+      )}
     </Panel>
   );
 }

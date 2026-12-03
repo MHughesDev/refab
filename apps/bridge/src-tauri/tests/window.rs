@@ -15,7 +15,7 @@ use refab_bridge::channel::Ready;
 use refab_bridge::http::TrayClient;
 use refab_bridge::supervisor::Supervisor;
 use refab_bridge::window::activation::{Activation, ActivationGuard};
-use refab_bridge::window::gateway::{WindowRequest, forward};
+use refab_bridge::window::gateway::{WindowRequest, add_network_printer, forward};
 use refab_bridge::window::lifecycle::{
     self, Closed, QuitAsked, QuitQuestion, WindowControl, active_names, is_active,
 };
@@ -285,6 +285,131 @@ async fn tray_credential_never_reaches_webview() {
         );
     }
     host.shutdown().await;
+}
+
+/// A stand-in server for adding a network printer: keeps every body it got
+/// and answers `/v1/printers` with `answer(body)`.
+async fn key_server(echo: bool) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = bodies.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !buf.ends_with(b"\r\n\r\n") {
+                    if socket.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    buf.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+                let length = head
+                    .split("\r\n")
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0usize);
+                let mut body = vec![0u8; length];
+                let _ = socket.read_exact(&mut body).await;
+                let body = String::from_utf8_lossy(&body).into_owned();
+                seen.lock().unwrap().push(body.clone());
+                let answer = if echo {
+                    // A server that leaks what it was sent.
+                    serde_json::json!({ "printer": {"printer_id": "prn_x"}, "debug": body })
+                } else {
+                    serde_json::json!({ "printer": {"printer_id": "prn_x", "name": "Voron"} })
+                }
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (addr, bodies)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn network_key_never_reaches_the_web_view() {
+    const KEY: &str = "moonraker-key-0f3c9a7d2b";
+    let add = r#"{"device_id":"dev_01PC","name":"Voron","driver":"moonraker","connection":{"kind":"network","host":"192.168.1.50","port":7125},"discovery_key":"net:moonraker:192.168.1.50:7125"}"#;
+    let guard = ActivationGuard::new();
+
+    // 1. The generic gateway refuses any body that carries a key, and sends
+    //    nothing: the key has its own field and its own command.
+    let (addr, bodies) = key_server(false).await;
+    let client = client_for(addr);
+    let with_key = add.replacen('{', &format!(r#"{{"access_code":"{KEY}","#), 1);
+    for path in ["/v1/printers", "/v1/printers/probe"] {
+        let refused = forward(
+            Some(&client),
+            &guard,
+            &request("POST", path, Some(&with_key)),
+            Some(&press()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.code, "bad_request", "{path}");
+        assert!(!serde_json::to_string(&refused).unwrap().contains(KEY));
+    }
+    assert!(bodies.lock().unwrap().is_empty(), "nothing was sent");
+
+    // 2. The secret field's command (its press is checked in the shell:
+    //    `human_only_commands_refuse_without_activation`): refused for a
+    //    request that is not a network printer or already holds a key.
+    assert!(PRESS_COMMANDS.contains(&"add_network_printer"));
+    let key = Secret::new(KEY.to_owned());
+    let usb = r#"{"device_id":"dev_01PC","name":"Ender","driver":"marlin","connection":{"kind":"usb","port":"COM3","baud":115200}}"#;
+    for bad in [usb, with_key.as_str(), "[]", "not json"] {
+        let refused = add_network_printer(Some(&client), bad, &key)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "bad_request", "{bad}");
+    }
+    for bad_key in ["", "two words", &"k".repeat(257)] {
+        let refused = add_network_printer(Some(&client), add, &Secret::new(bad_key.to_owned()))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "bad_request");
+    }
+    assert!(bodies.lock().unwrap().is_empty(), "nothing was sent");
+
+    // 3. With a press: the key goes to the server once, inside the add; the
+    //    answer the web view reads does not hold it.
+    let answer = add_network_printer(Some(&client), add, &key)
+        .await
+        .unwrap();
+    assert_eq!(answer.status, 201);
+    assert!(!serde_json::to_string(&answer).unwrap().contains(KEY));
+    let sent = bodies.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    let sent: Value = serde_json::from_str(&sent[0]).unwrap();
+    assert_eq!(sent["access_code"], KEY);
+    assert_eq!(sent["connection"]["host"], "192.168.1.50");
+
+    // 4. A server that echoes the key: its answer is withheld.
+    let (addr, _) = key_server(true).await;
+    let leaky = client_for(addr);
+    let withheld = add_network_printer(Some(&leaky), add, &key)
+        .await
+        .unwrap_err();
+    assert_eq!(withheld.code, "bad_answer");
+    assert!(!serde_json::to_string(&withheld).unwrap().contains(KEY));
+
+    // 5. The window's own source sends the key only through this command.
+    let api = read(&repo_root().join("apps/bridge/ui/src/api.ts"));
+    assert!(api.contains(r#"acting("add_network_printer""#));
+    let server = read(&repo_root().join("apps/bridge/ui/src/server.ts"));
+    assert!(!server.contains("access_code"), "the window's API client never sends a key");
 }
 
 // --- The press behind every command that acts -------------------------------

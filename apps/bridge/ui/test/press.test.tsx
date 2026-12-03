@@ -23,6 +23,7 @@ afterEach(() => vi.useRealTimers());
 const acting: [string, () => Promise<unknown>][] = [
   ["stop_printer", () => tauriApi.stopPrinter("prn_1")],
   ["set_access_code", () => tauriApi.setAccessCode("prn_1", "code")],
+  ["add_network_printer", () => tauriApi.addNetworkPrinter("{}", "key")],
   ["set_allow_auto_approve", () => tauriApi.setAllowAutoApprove("prn_1", true)],
   ["enable_phone_access", () => tauriApi.enablePhoneAccess("192.168.1.2")],
   ["remove_phone", () => tauriApi.removePhone("phn_1")],
