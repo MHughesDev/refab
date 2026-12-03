@@ -52,7 +52,22 @@ $env:PATH = "$HgScripts;$env:PATH"
 hg version --quiet
 $LemonHg = Join-Path $Work 'lemon-hg'
 if (Test-Path $LemonHg) { Remove-Item -Recurse -Force $LemonHg }
-hg clone --quiet -r $env:LEMON_CHANGESET http://lemon.cs.elte.hu/hg/lemon $LemonHg
+# lemon.cs.elte.hu is a single university server that sometimes times out:
+# try a few times, a minute apart. The changeset check below still decides.
+$Cloned = $false
+foreach ($Attempt in 1..4) {
+    if (Test-Path $LemonHg) { Remove-Item -Recurse -Force $LemonHg }
+    try {
+        hg clone --quiet -r $env:LEMON_CHANGESET http://lemon.cs.elte.hu/hg/lemon $LemonHg
+        $Cloned = $true
+        break
+    } catch {
+        Write-Host "liblemon clone attempt $Attempt failed: $_"
+    }
+    if ($Attempt -eq 4) { break }
+    Start-Sleep -Seconds (60 * $Attempt)
+}
+if (-not $Cloned) { throw "could not clone liblemon from lemon.cs.elte.hu after 4 attempts" }
 $LemonZip = Join-Path $Work "lemon-src\lemon-$env:LEMON_CHANGESET.zip"
 $LemonSha = (python "$Here\lemon_source.py" --repo $LemonHg --rev $env:LEMON_CHANGESET --out $LemonZip).Trim()
 Write-Host "liblemon $env:LEMON_CHANGESET archive SHA512 $LemonSha"
