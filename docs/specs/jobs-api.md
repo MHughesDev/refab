@@ -49,7 +49,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 |---|---|---|---|
 | `GET /v1/jobs?printer_id=&active_only=&limit=` | `view` | | `200 {jobs: [job]}`, newest first; `limit` 1–200, default 50 |
 | `GET /v1/jobs/{job_id}` | `view` | | `200 {job}` |
-| `POST /v1/jobs` | `prepare` | `{printer_id, file_id, name?}` | `201 {job}`: `ready` for G-code; a model file gives `failed` ("slicing arrives later") in M1 |
+| `POST /v1/jobs` | `prepare` | `{printer_id, file_id, name?}` | `201 {job}`: `ready` for G-code; a `mesh` or `cad` file is sliced (`slicing`, then `ready` or `failed`; `job-lifecycle.md`, "Slicing"). Refused with nothing made: `409 slicer_missing`, `409 profile_incomplete`, `409 model_too_large`, `409 model_not_sliceable` (a file of another kind), `409 design_not_approved` |
 | `POST /v1/jobs/{job_id}/request-print` | `print` | `{}` | `200 {job}`: `awaiting_approval` (with `approval`), `queued`, or later; a refusal is `403` with the policy's code (`suspended_by_kill_switch`, `over_cap`, …) and the job stays `ready` |
 | `POST /v1/jobs/{job_id}/approve` | human-only | `{approval_request_id, bed_clear_confirmed}` | `200 {job}` (`queued`); `409 approval_not_pending` if that request is not the job's pending one |
 | `POST /v1/jobs/{job_id}/deny` | human-only | `{approval_request_id}` | `200 {job}` (`cancelled`, reason "denied") |
