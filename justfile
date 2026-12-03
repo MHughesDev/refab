@@ -169,7 +169,14 @@ licenses-native:
 # job). Not part of `just licenses`.
 # Android: the APK's Maven dependencies' licences (after mobile-apk)
 licenses-android:
-    python3 .github/license-allowlists/check_licenses.py gradle -- apps/mobile/android/gradlew -p apps/mobile/android -q -I "{{justfile_directory()}}/.github/license-allowlists/maven-poms.init.gradle" -Prefab.pomProject=:app -Prefab.pomConfiguration=releaseRuntimeClasspath refabMavenPoms
+    python3 .github/license-allowlists/check_licenses.py gradle --notices apps/mobile/src/notices/maven.json -- apps/mobile/android/gradlew -p apps/mobile/android -q -I "{{justfile_directory()}}/.github/license-allowlists/maven-poms.init.gradle" -Prefab.pomProject=:app -Prefab.pomConfiguration=releaseRuntimeClasspath refabMavenPoms
+
+# The same Maven modules written to apps/mobile/src/notices/maven.json, the
+# Android half of the phone's notices screen (docs/licensing.md item 7); then
+# run `pnpm --filter @refab/mobile run notices`. Needs what licenses-android needs.
+# Android: write the APK's Maven modules for the phone's notices screen
+android-notices:
+    python3 .github/license-allowlists/check_licenses.py gradle --write-notices apps/mobile/src/notices/maven.json -- apps/mobile/android/gradlew -p apps/mobile/android -q -I "{{justfile_directory()}}/.github/license-allowlists/maven-poms.init.gradle" -Prefab.pomProject=:app -Prefab.pomConfiguration=releaseRuntimeClasspath refabMavenPoms
 
 # Rebuild the architecture page (docs/architecture/page/RefabArchitecture.html)
 page:

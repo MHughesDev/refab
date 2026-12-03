@@ -1,9 +1,10 @@
 // Third-party notices (docs/licensing.md item 7): A2UI's licence and NOTICE
 // in full, @a2ui/web_core's licence, and every production package with its
+// licence, and every Java and Kotlin library in the Android app with its
 // licence. Opened from the `Open-source licences` link in Settings.
 
 import { useState } from 'react';
-import { A2UI_LICENCE, A2UI_NOTICE, A2UI_WEB_CORE_LICENCE, A2UI_WEB_CORE_NOTICE, PACKAGES } from '../notices/generated.ts';
+import { A2UI_LICENCE, A2UI_NOTICE, A2UI_WEB_CORE_LICENCE, A2UI_WEB_CORE_NOTICE, MAVEN_MODULES, PACKAGES } from '../notices/generated.ts';
 import { useTheme } from '../theme/index.ts';
 import { Button, h, Screen, usePlatform } from './kit.ts';
 
@@ -31,6 +32,10 @@ export function NoticesScreen({ onBack }: { onBack: () => void }): ReturnType<ty
     h(P.Text as never, { style: styles.strong, role: 'header' }, `Packages (${PACKAGES.length})`),
     showAll
       ? PACKAGES.map(p => h(P.Text as never, { key: p.name, style: styles.meta }, p.usedUnder === p.licence ? `${p.name} ${p.versions}: ${p.licence}` : `${p.name} ${p.versions}: ${p.usedUnder} (offered as ${p.licence})`))
+      : null,
+    showAll ? h(P.Text as never, { style: styles.strong, role: 'header' }, `Android libraries (${MAVEN_MODULES.length})`) : null,
+    showAll
+      ? MAVEN_MODULES.map(m => h(P.Text as never, { key: m.module, style: styles.meta }, `${m.module} ${m.version}: ${m.licence}`))
       : h(Button, { testID: 'notices:show-packages', label: 'Show every package and its licence', tone: 'secondary', onPress: () => setShowAll(true) }),
   );
 }

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { A2UI_LICENCE, A2UI_NOTICE, A2UI_WEB_CORE_LICENCE, PACKAGES } from '../src/notices/generated.ts';
+import { A2UI_LICENCE, A2UI_NOTICE, A2UI_WEB_CORE_LICENCE, MAVEN_MODULES, PACKAGES } from '../src/notices/generated.ts';
 import { mountApp } from '../testkit/app.ts';
 import { press, textOf } from '../testkit/render.ts';
 import { openSettings } from './nav.ts';
@@ -34,6 +34,13 @@ test('notices: every runtime dependency is listed with its installed version and
   for (const p of PACKAGES) assert.doesNotMatch(p.usedUnder, /GPL/, p.name);
   const forge = PACKAGES.find(p => p.name === 'node-forge');
   if (forge) assert.equal(forge.usedUnder, 'BSD-3-Clause');
+});
+
+test('notices: the Android libraries are the ones CI found in the APK (src/notices/maven.json)', () => {
+  // `just licenses-android` fails when maven.json differs from the APK's
+  // Maven modules; this checks the generated data carries that file as it is.
+  assert.deepEqual(MAVEN_MODULES, JSON.parse(read(`${app}src/notices/maven.json`)));
+  for (const m of MAVEN_MODULES) assert.doesNotMatch(m.licence, /GPL/, m.module);
 });
 
 test('privacy: Settings links to the privacy policy on GitHub', async () => {

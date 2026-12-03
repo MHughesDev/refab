@@ -5,7 +5,7 @@
     python3 check_licenses.py python -- <command printing `pip-licenses --format=json --from=all`>
     python3 check_licenses.py native <workers folder> [--out <licence list .md>]
     python3 check_licenses.py deny-sync deny.toml
-    python3 check_licenses.py gradle -- <command printing maven-poms.init.gradle's lines>
+    python3 check_licenses.py gradle [--notices FILE | --write-notices FILE] -- <command printing maven-poms.init.gradle's lines>
     python3 check_licenses.py --self-test
 
 `npm` and `python` run the command after `--`, fail if it fails, and check every
@@ -36,6 +36,9 @@ POMs name no licence, or a licence it cannot name (never one it names and
 refuses), takes the one reviewed for its exact version in
 android-reviewed.txt; a module with no POM, or a dependency that did not
 resolve, fails.
+With `--notices FILE` it also fails unless FILE (apps/mobile/src/notices/maven.json,
+the Maven half of the phone's notices screen, docs/licensing.md item 7) lists
+exactly those modules, versions and licences; `--write-notices FILE` writes it.
 
 Licences are SPDX expressions: `A OR B` passes if either side passes, `A AND B`
 only if both do, and `A WITH exception` as A unless the pair itself is allowed by
@@ -687,9 +690,12 @@ def read_android_reviewed(path: Path) -> dict[str, str]:
 
 
 def check_gradle(modules: list[str], poms: dict[str, Path], permissive: list[str],
-                 reviewed: dict[str, str] | None = None) -> list[str]:
+                 reviewed: dict[str, str] | None = None,
+                 found: dict[str, str] | None = None) -> list[str]:
+    """The problems; `found` (when given) gets each module's licence as checked."""
     allowed = permissive_predicate(permissive)
     reviewed = reviewed or {}
+    found = {} if found is None else found
     problems = []
     for module in modules:
         if module not in poms:
@@ -706,12 +712,16 @@ def check_gradle(modules: list[str], poms: dict[str, Path], permissive: list[str
         if not stated:
             if module in reviewed:
                 problems += reviewed_problems(module, reviewed[module], allowed)
+                found[module] = reviewed[module]
                 continue
             problems.append(f"{module}: its POMs name no licence (review it in {ANDROID_REVIEWED_FILE.name})")
             continue
         unknown = []
+        named = []
         for name, url in stated:
             lid = pom_licence(name, url)
+            if lid is not None:
+                named.append(lid)
             if lid is None:
                 unknown.append(f"{module}: unknown licence {name or '(no name)'!r} {url}".rstrip())
             elif not allowed(lid):
@@ -721,9 +731,29 @@ def check_gradle(modules: list[str], poms: dict[str, Path], permissive: list[str
         # this exact version; a named licence that fails is never overridden.
         if unknown and module in reviewed:
             problems += reviewed_problems(module, reviewed[module], allowed)
+            found[module] = reviewed[module]
         else:
             problems += unknown
+            found[module] = " AND ".join(sorted(set(named))) or "unknown"
     return problems
+
+
+def maven_notices(found: dict[str, str]) -> str:
+    """The phone's Maven notices (apps/mobile/src/notices/maven.json): one
+    entry per module, sorted, as JSON."""
+    rows = []
+    for module in sorted(found):
+        group, name, version = module.split(":", 2)
+        rows.append({"module": f"{group}:{name}", "version": version, "licence": found[module]})
+    return json.dumps(rows, indent=2) + "\n"
+
+
+def notices_problems(path: Path, expected: str) -> list[str]:
+    have = path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else None
+    if have == expected:
+        return []
+    return [f"{path} does not list the APK's Maven modules as they are; run `just android-notices` "
+            "(or write the list below to it), then `pnpm --filter @refab/mobile run notices`:\n" + expected]
 
 
 def reviewed_problems(module: str, licence: str, allowed) -> list[str]:
@@ -788,11 +818,21 @@ def main(argv: list[str]) -> int:
         if len(argv) == 5:
             Path(argv[4]).write_text(render_native(rows), encoding="utf-8")
         return finish(f"native files ({root})", f"{len(rows)} file(s) checked", problems)
-    if len(argv) >= 4 and argv[1] == "gradle" and argv[2] == "--":
-        modules, poms, problems = parse_maven_poms(run(argv[3:]))
+    if len(argv) >= 4 and argv[1] == "gradle" and "--" in argv[2:]:
+        split = argv.index("--", 2)
+        opts, cmd = argv[2:split], argv[split + 1:]
+        if not cmd or (opts and (len(opts) != 2 or opts[0] not in ("--notices", "--write-notices"))):
+            print(__doc__)
+            return 2
+        modules, poms, problems = parse_maven_poms(run(cmd))
         if not modules and not problems:
             problems = ["the command listed no Maven modules (is it maven-poms.init.gradle's task?)"]
-        problems += check_gradle(modules, poms, permissive, read_android_reviewed(ANDROID_REVIEWED_FILE))
+        found: dict[str, str] = {}
+        problems += check_gradle(modules, poms, permissive, read_android_reviewed(ANDROID_REVIEWED_FILE), found)
+        if opts and opts[0] == "--write-notices":
+            Path(opts[1]).write_text(maven_notices(found), encoding="utf-8")
+        elif opts:
+            problems += notices_problems(Path(opts[1]), maven_notices(found))
         return finish("gradle (apps/mobile APK)", f"{len(modules)} Maven module(s) checked", problems)
     if len(argv) == 3 and argv[1] == "deny-sync":
         return finish("deny.toml", f"its allow-list equals {PERMISSIVE_FILE.name}", check_deny_sync(Path(argv[2]), permissive))
@@ -1114,6 +1154,32 @@ class Gradle(unittest.TestCase):
         self.assertEqual(poms, {"com.squareup.okio:okio:2.8.0": Path("/cache/okio-2.8.0.pom")})
         self.assertEqual(len(problems), 1)
         self.assertIn("com.example:gone:1.0", problems[0])
+
+    def test_the_notices_list_each_module_with_its_licence(self):
+        self.pom("com.google.zxing:core:3.5.4", [("The Apache Software License, Version 2.0", "")])
+        self.pom("x:silent:1")
+        found: dict[str, str] = {}
+        self.assertEqual(check_gradle(["com.google.zxing:core:3.5.4", "x:silent:1"], self.poms, POLICY,
+                                      {"x:silent:1": "MIT"}, found), [])
+        text = maven_notices(found)
+        self.assertEqual(json.loads(text), [
+            {"module": "com.google.zxing:core", "version": "3.5.4", "licence": "Apache-2.0"},
+            {"module": "x:silent", "version": "1", "licence": "MIT"},
+        ])
+        path = Path(self.dir.name) / "maven.json"
+        self.assertEqual(len(notices_problems(path, text)), 1)  # missing
+        path.write_text(text, encoding="utf-8")
+        self.assertEqual(notices_problems(path, text), [])
+        path.write_text(text.replace("3.5.4", "3.5.3"), encoding="utf-8")
+        self.assertEqual(len(notices_problems(path, text)), 1)  # out of date
+
+    def test_the_committed_notices_file_reads(self):
+        rows = json.loads((HERE.parent.parent / "apps/mobile/src/notices/maven.json").read_text(encoding="utf-8"))
+        self.assertEqual(rows, sorted(rows, key=lambda r: r["module"]))
+        allowed = permissive_predicate(read_list(PERMISSIVE_FILE))
+        for r in rows:
+            self.assertEqual(set(r), {"module", "version", "licence"})
+            self.assertTrue(licence_ok(r["licence"], allowed)[0], r)
 
     def test_the_committed_reviewed_file_reads(self):
         for module, licence in read_android_reviewed(ANDROID_REVIEWED_FILE).items():
