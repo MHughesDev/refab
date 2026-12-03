@@ -25,6 +25,7 @@ use super::attempt::{AttemptEnd, AttemptEvent, AttemptSpec, Failure, Timing, run
 use super::compute::{self, ComputeStatus, Detection, WorkersView};
 use super::detect::Detector;
 use super::engine::EnginePack;
+use super::firewall::{MISSING_MESSAGE, NetworkFence};
 use super::limits::{self, Lane, MAX_OUTPUT_BYTES, MAX_QUEUED};
 use super::tier::{self, Adapter, CudaNeeds, parse_tier, tier_str};
 use crate::activity::{self, ActorRef, Entry, Outcome};
@@ -104,6 +105,10 @@ pub struct HostConfig {
     /// Replaces every task's limits (tests only; never set in the product,
     /// where the limits are the spec's, in `limits`).
     pub limits: Option<Limits>,
+    /// How a worker is kept off the network: Windows Firewall's rules,
+    /// checked before every run (`worker-protocol.md`, "The firewall
+    /// rules"); none on Linux and macOS.
+    pub fence: NetworkFence,
 }
 
 impl HostConfig {
@@ -118,6 +123,7 @@ impl HostConfig {
             retry_delays: [Duration::from_secs(10), Duration::from_secs(60)],
             detector,
             limits: None,
+            fence: NetworkFence::for_install(install_dir),
         }
     }
 }
@@ -194,7 +200,8 @@ pub enum SubmitError {
     EngineMissing,
     /// The request is not valid (`bad_request`).
     BadRequest(String),
-    /// The server is stopping or the database failed.
+    /// The server is stopping or the database failed, or the workers'
+    /// firewall rules are missing (`unavailable`).
     Unavailable(String),
 }
 
@@ -484,6 +491,9 @@ impl WorkerHost {
             config,
         });
         prune_folder(&logs, KEEP_LOGS, usize::MAX, &[]);
+        if let Err(e) = host.check_fence(None).await {
+            tracing::warn!(problems = %e, "the workers' firewall rules are not in place: designs and scans are refused until the installer adds them");
+        }
         host.detect();
         host.resume_after_restart().await?;
         Ok(host)
@@ -492,6 +502,22 @@ impl WorkerHost {
     /// Follow every run's states, progress and ends.
     pub fn subscribe(&self) -> broadcast::Receiver<RunEvent> {
         self.events.subscribe()
+    }
+
+    /// Check that the worker program, and for a photogrammetry run every
+    /// program of its engine pack, has its firewall rule in place
+    /// (`worker-protocol.md`, "The check before runs"). `Err` lists the
+    /// problems, for the log.
+    async fn check_fence(&self, engine: Option<&Engine>) -> Result<(), String> {
+        let fence = self.config.fence.clone();
+        if matches!(fence, NetworkFence::Unchecked) {
+            return Ok(());
+        }
+        let worker = self.config.command.program.clone();
+        let programs_dir = engine.map(|e| Path::new(&e.root).join(&e.programs_dir));
+        tokio::task::spawn_blocking(move || fence.check(&worker, programs_dir.as_deref()))
+            .await
+            .unwrap_or_else(|e| Err(format!("the check stopped: {e}")))
     }
 
     // ------------------------------------------------------------ compute
@@ -620,6 +646,10 @@ impl WorkerHost {
             return Err(SubmitError::Unavailable("the server is stopping".into()));
         }
         let planned = self.plan(request, fallback_of).await?;
+        if let Err(e) = self.check_fence(planned.engine.as_ref()).await {
+            tracing::warn!(problems = %e, "a worker run was refused: the workers' firewall rules are not in place");
+            return Err(SubmitError::Unavailable(MISSING_MESSAGE.into()));
+        }
         let input_sha = self.input_hashes(&planned.request).await?;
         let version = self.worker_version().await?;
         let hash = input_hash(
@@ -1172,6 +1202,18 @@ impl WorkerHost {
             outcome: Err(Failure::host(code, message)),
             cancelled: None,
         };
+        // Checked again as each attempt starts: a run queued earlier, or
+        // resumed after a restart, never runs without its rules.
+        if let Err(e) = self.check_fence(planned.engine.as_ref()).await {
+            tracing::warn!(problems = %e, "a worker attempt was ended: the workers' firewall rules are not in place");
+            return self
+                .end_attempt(
+                    run_id,
+                    attempt,
+                    host_failure(ErrorCode::Internal, MISSING_MESSAGE),
+                )
+                .await;
+        }
         let need = planned.limits.disk_mb + DISK_RESERVE_MB;
         if sys::free_disk_mb(&self.config.data_dir).is_some_and(|free| free < need) {
             return self

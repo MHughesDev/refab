@@ -76,7 +76,15 @@ jobs:
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
       - run: just test-bridge
-      # The server's Windows-only parts (M1-07): the DPAPI secret store.
+      # The real-worker tests of refab-api (the job object's memory limit
+      # with the real worker, P1-22) skip without the workers' environment;
+      # make it so they run.
+      - name: Workers' Python environment
+        run: uv sync --locked --all-packages
+      # The server's Windows-only parts (M1-07): the DPAPI secret store; the
+      # worker host's job object and its memory limit, and the workers'
+      # firewall rules against the real Windows Firewall (P1-22; the runner
+      # is an administrator).
       - name: Server tests on Windows
         run: cargo test --locked -p refab-api
       # The tray app (M1-06): the Tauri shell builds only here, and the
