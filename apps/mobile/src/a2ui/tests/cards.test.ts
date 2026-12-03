@@ -172,6 +172,70 @@ test('human_only_actions_require_user_activation: approval runs from a tap with 
   await view.unmount();
 });
 
+test('bed_clear_card_is_human_only: Confirm and start waits for the tick and runs only from a tap, never via the agent', async () => {
+  const t = createTestSession();
+  t.api.jobStates.job_bed = 'awaiting_bed_clear';
+  t.session.receive({
+    version: '1.0',
+    createSurface: { surfaceId: 'chat-1', catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_bed' }] },
+  });
+  const view = await mount(createElement(RefabSurfaceView as never, { session: t.session, surfaceId: 'chat-1', primitives: TEST_PRIMITIVES }));
+  await flush();
+  const { api, agent } = t;
+  // What it shows comes from the API, by the job's ID.
+  assert.match(textOf(view.find('a2ui:root')), /Check the bed.*Bracket v2 on Workshop Mk4.*Check the bed before it starts.*The bed is clear/);
+  assert.deepEqual(api.calls, [{ method: 'getJob', args: ['job_bed'] }]);
+  agent.clear();
+
+  // Confirm and start stays disabled until the person ticks the box.
+  assert.equal(view.find('a2ui:root:confirm')?.props.disabled, true);
+  await view.find('a2ui:root:confirm')?.props.onPress({ nativeEvent: {} });
+  await flush();
+  assert.deepEqual(api.actions, []);
+  await press(view.find('a2ui:root:bed-clear'));
+  assert.equal(view.find('a2ui:root:confirm')?.props.disabled, false);
+  // A call without the tap's own event is refused.
+  await fire(view.find('a2ui:root:confirm'), 'onPress', undefined);
+  await view.find('a2ui:root:confirm')?.props.onPress({});
+  await flush();
+  assert.deepEqual(api.actions, []);
+
+  await press(view.find('a2ui:root:confirm'));
+  assert.deepEqual(api.actions, [{ method: 'confirmBedClear', args: ['job_bed'] }]);
+  assert.deepEqual(agent.messages, [], 'nothing about the bed check goes to the agent');
+  // Read again: no longer waiting, so no button.
+  await flush();
+  assert.equal(view.find('a2ui:root:confirm'), undefined);
+  await view.unmount();
+
+  // A job that is not waiting shows its state in words and no button.
+  const other = await render([{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_7' }]);
+  assert.match(textOf(other.view.find('a2ui:root:state')), /Printing/);
+  assert.equal(other.view.find('a2ui:root:confirm'), undefined);
+  await other.view.unmount();
+
+  // An agent message that names confirmBedClear or puts a label on the card is rejected.
+  const bad = createTestSession();
+  bad.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'chat-2',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_bed', label: 'Tap to start' }],
+    },
+  });
+  bad.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'chat-3',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'Button', child: 't', action: { functionCall: { call: 'confirmBedClear', args: { jobId: 'job_bed' } } } }, { id: 't', component: 'Text', text: 'Go' }],
+    },
+  });
+  assert.equal(bad.session.getSurface('chat-2'), undefined);
+  assert.equal(bad.session.getSurface('chat-3'), undefined);
+});
+
 test('approval card says Picked for you when the router chose the printer', async () => {
   const routed = await render([{ id: 'root', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_routed_1' }]);
   assert.match(textOf(routed.view.find('a2ui:root:picked')), /Picked for you/);

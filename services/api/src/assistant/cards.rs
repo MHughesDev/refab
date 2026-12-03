@@ -3,7 +3,8 @@
 //! The model never writes A2UI.
 //!
 //! **Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`,
-//! `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) are placed by ID
+//! `StopPrinterButton`, `CancelJobButton`, `KillSwitch`, `BedClearCard`, and
+//! the P1 cards) are placed by ID
 //! only: the component carries `id`, `component` and its ID properties as
 //! plain strings, nothing else, and the surface has no data model. The app
 //! fills them from the API by those IDs. A card whose ID is missing or
@@ -35,6 +36,8 @@ pub const HUMAN_ONLY_COMPONENTS: &[(&str, &[&str])] = &[
     ("ComputeTierCard", &[]),
     ("ProjectCard", &["projectId"]),
     ("ProjectImportCard", &["fileId"]),
+    // G-09 (app-socket.md, "Bed-clear in the chat").
+    ("BedClearCard", &["jobId"]),
 ];
 
 /// The ID properties a human-only component may leave out. A
@@ -78,6 +81,8 @@ pub const HUMAN_ONLY_FUNCTIONS: &[&str] = &[
     "editProjectNote",
     "deleteProjectNote",
     "importProject",
+    // G-09: `Confirm and start` on the BedClearCard.
+    "confirmBedClear",
 ];
 
 /// One placed card.
@@ -316,13 +321,48 @@ pub fn approval(approval_request_id: &str) -> Option<Card> {
 
 /// The job a `request_print` result left waiting for a person's approval.
 /// Its approval card is placed when the server's `job.awaiting_approval`
-/// event names the approval request (the tool result does not).
+/// event names the approval request (the tool result does not). A job
+/// already waiting for bed-clear was approved: it gets its `BedClearCard`.
 pub fn awaiting_approval(tool: &str, result: &Result<ToolOutput, ToolError>) -> Option<String> {
     match (tool, result) {
-        ("request_print", Ok(out)) if out.result["status"] == "awaiting_approval" => {
+        ("request_print", Ok(out))
+            if out.result["status"] == "awaiting_approval"
+                && awaiting_bed_clear(tool, result).is_none() =>
+        {
             entity(field(&out.result, "job_id"))
         }
         _ => None,
+    }
+}
+
+/// The job a tool result shows waiting for bed-clear (app-socket.md,
+/// "Bed-clear in the chat"): `request_print` (whose `status` says
+/// `awaiting_approval` for it) or `get_job`, with the job `awaiting_bed_clear`
+/// and a well-formed `job_id`.
+pub fn awaiting_bed_clear(tool: &str, result: &Result<ToolOutput, ToolError>) -> Option<String> {
+    match (tool, result) {
+        ("request_print" | "get_job", Ok(out))
+            if field(&out.result, "state") == "awaiting_bed_clear" =>
+        {
+            entity(field(&out.result, "job_id"))
+        }
+        _ => None,
+    }
+}
+
+/// The human-only `BedClearCard` for `job_id`, if it is a well-formed ID.
+/// Only the person's press on it confirms (`confirmBedClear`).
+pub fn bed_clear(job_id: &str) -> Option<Card> {
+    human_only("BedClearCard", &[("jobId", job_id)])
+}
+
+/// The job a placed `BedClearCard` is for.
+pub fn bed_clear_job(card: &Card) -> Option<&str> {
+    let root = &card.message["createSurface"]["components"][0];
+    if root["component"] == "BedClearCard" {
+        root["jobId"].as_str()
+    } else {
+        None
     }
 }
 
@@ -398,6 +438,9 @@ fn settings_refused_card(input: &Value, detail: &Value) -> Option<Card> {
 /// The cards for one tool call: its name, its input and its result
 /// (app-socket.md, "Cards").
 pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
+    if let Some(job) = awaiting_bed_clear(tool, result) {
+        return bed_clear(&job).into_iter().collect();
+    }
     match (tool, result) {
         ("request_print", Ok(out)) => match out.result["status"].as_str() {
             Some("awaiting_approval") => entity(field(&out.result, "approval_request_id"))

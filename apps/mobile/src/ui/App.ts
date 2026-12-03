@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { CertificateMismatchError, PC_UNREACHABLE_MESSAGE, PcUnreachableError, RefabApiError, RefabClient } from '../api/client.ts';
 import type { PairedServer } from '../api/client.ts';
 import { RefabHumanOnlyApi } from '../api/human-only.ts';
+import { withBedClear } from './bed-clear.ts';
 import { createProjectKit, RefabComputeApi } from '../api/project-kit.ts';
 import { createDesignKit } from '../capture/index.ts';
 import { AppLink } from '../assistant/link.ts';
@@ -71,7 +72,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   // Settings → Assistant from the Assistant's settings card (M1-32): the
   // stack's push is set below, so the card goes through a ref.
   const openAssistantSettings = useRef<() => void>(() => undefined);
-  const api = useMemo(() => new RefabHumanOnlyApi(client, undefined, () => openAssistantSettings.current()), [client]);
+  const api = useMemo(() => withBedClear(new RefabHumanOnlyApi(client, undefined, () => openAssistantSettings.current()), client), [client]);
   // The cards' kits (P1-11, P1-17): designs need the pinned downloads; projects
   // and the scan tier read over the same client, and a project change makes the
   // frame read again (the page's title, the list).

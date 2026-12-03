@@ -8,6 +8,7 @@ import { DesignPreviewCard, PrintProgressCard, PrinterPickerCard, SliceSummaryCa
 import {
   ApprovalCardView,
   ApproveDesignView,
+  BedClearCardView,
   CancelJobView,
   CaptureCardView,
   KillSwitchView,
@@ -29,6 +30,7 @@ export const WEB_VIEWS: Readonly<Record<string, ComponentType<CardProps>>> = {
   DesignPreview: DesignPreviewCard,
   // Human-only cards: a click in this window, never the socket.
   ApprovalCard: ApprovalCardView,
+  BedClearCard: BedClearCardView,
   CancelJobButton: CancelJobView,
   StopPrinterButton: StopPrinterView,
   KillSwitch: KillSwitchView,

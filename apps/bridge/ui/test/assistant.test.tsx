@@ -32,6 +32,7 @@ const VERSION_ID = "dsv_01JD7X8K3M5N6P7Q8R9S0T1V2W";
 const PROJECT_ID = "prj_01JD7X8K3M5N6P7Q8R9S0T1V2W";
 const NOTE_ID = "not_01JD7X8K3M5N6P7Q8R9S0T1V2W";
 const FILE_ID = "fil_01JD7X8K3M5N6P7Q8R9S0T1V2W";
+const BED_JOB_ID = "job_01JD7X8K3M5N6P7Q8R9S0T1V2X";
 const NOW_S = 1_800_000_000;
 
 afterEach(cleanup);
@@ -117,6 +118,7 @@ function serverAnswer(r: WindowRequest) {
   if (r.method === "GET" && r.path === `/v1/designs/${DESIGN_ID}`) return ok({ design, version });
   if (r.method === "GET" && r.path === `/v1/design-versions/${VERSION_ID}`) return ok({ version });
   if (r.method === "GET" && r.path === `/v1/jobs/${JOB_ID}`) return ok({ job: job({ state: "printing", approval_request_id: null }) });
+  if (r.method === "GET" && r.path === `/v1/jobs/${BED_JOB_ID}`) return ok({ job: job({ job_id: BED_JOB_ID, state: "awaiting_bed_clear", approval_request_id: null }) });
   if (r.method === "GET" && r.path === `/v1/printers/${PRINTER_ID}`) {
     const all = JSON.parse(answer(world({ state: "printing" }), { method: "GET", path: "/v1/printers" }).body) as { printers: unknown[] };
     return ok({ printer: all.printers[0] });
@@ -202,6 +204,7 @@ async function showCard(component: string, props: Record<string, unknown>, sent:
 /** The ID properties for each card. */
 const IDS: Record<string, Record<string, unknown>> = {
   ApprovalCard: { approvalRequestId: APPROVAL_ID },
+  BedClearCard: { jobId: BED_JOB_ID },
   CancelJobButton: { jobId: JOB_ID },
   StopPrinterButton: { printerId: PRINTER_ID },
   KillSwitch: {},
@@ -253,6 +256,14 @@ describe("assistant", () => {
           return click(await screen.findByRole("button", { name: "Approve" }));
         },
         want: (c) => c.some((x) => x.command === "api" && (x.args.request as WindowRequest).path === `/v1/jobs/${JOB_ID}/approve`),
+      },
+      {
+        name: "BedClearCard",
+        go: async () => {
+          fireEvent.click(await screen.findByLabelText("The bed is clear"));
+          return click(await screen.findByRole("button", { name: "Confirm and start" }));
+        },
+        want: (c) => c.some((x) => route(x, "POST", `/v1/jobs/${BED_JOB_ID}/bed-clear`) && JSON.parse((x.args.request as WindowRequest).body!).confirmed === true),
       },
       {
         name: "CancelJobButton",
