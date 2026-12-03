@@ -29,6 +29,7 @@ The frame refreshes from the API every few seconds and after each of its own tap
 ## The printer sheet
 Opened from a chip or from Printers. For one printer:
 - its status, temperatures, current job and progress, when the PC last heard from it and both auto-approve switches (what the status strip showed);
+- its jobs, under the status: the running job (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`) with its progress, then its queued jobs (`draft`, `slicing`, `ready`, `queued`) in queue order, from the Jobs screen's reader filtered to this printer (`GET /v1/jobs?printer_id=&active_only=true`), read when the sheet opens and on each refresh. A row shows the job's name, state and time, and `Cancel` (human-only `CancelJobButton`). Nothing here creates or starts a job;
 - the manual controls of M1-18 for this printer: Pause or Resume, set a heater, Home all, under the same rules (shown only in the states `jobs-api.md` allows);
 - `Stop <name>`;
 - `Settings` (its approval mode and safety limits, and its access code for a network printer);
@@ -61,6 +62,7 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | In the frame | From the chat |
 |---|---|
 | See printers, their status and jobs | `list_printers`, `get_printer_status`, `list_jobs`, `get_job` |
+| See a printer's running and queued jobs | `list_jobs` (with `printer_id`), `get_job` |
 | Approve or deny a print | `ApprovalCard` (placed after `request_print`) |
 | Cancel a job | `cancel_job`, or `CancelJobButton` |
 | Stop a printer | `StopPrinterButton` |
@@ -68,6 +70,7 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Pause, resume, heat, home | `pause_job`, `resume_job`, `set_temperature`, `home` |
 | Find and add a USB printer | `scan_for_printers`, `add_printer`, then `SettingsCard` (`machine_profile`) |
 | Approval mode, safety limits | `get_settings`; `request_settings_change` places `SettingsCard` |
+| A network printer's access code | `SecureInput` (`access_code`) |
 | The model API key | `SecureInput` (once the Assistant can answer) |
 
 Not from the chat: the API key while the Assistant has none, releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row.
@@ -81,5 +84,6 @@ A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so doe
 - The kill switch engaged shows in the header and the menu; its release is a person's tap.
 - An empty chat shows one hint line; `Ask about this printer` fills the composer and sends nothing.
 - The Jobs screen has no create action; Cancel and Approve are the human-only components.
+- The printer sheet lists its running job and its queued jobs in order, each with the human-only Cancel.
 - The parity table covers every action the frame offers.
 - `machine_profile`: the card saves the profile as the person; a card without a printer ID is not placed.
