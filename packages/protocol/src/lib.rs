@@ -21,6 +21,7 @@ pub mod schema;
 pub mod secret;
 pub mod time;
 pub mod token;
+pub mod worker;
 
 #[cfg(test)]
 mod arbitrary;
