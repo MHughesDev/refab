@@ -1143,3 +1143,57 @@ async fn log_printer_event_and_get_printer_log_round_trip() {
         );
     }
 }
+
+// --- A person's own set-up change -------------------------------------------------
+
+/// A person's own settings change that writes a set-up key gets a
+/// `setup_changed` entry of its own: `person`, `Changed in settings`, with
+/// its change listed. A change of safety keys only writes no entry
+/// (printer-logbook.md, "A set-up change with no entry").
+#[tokio::test]
+async fn person_setup_change_writes_setup_changed_entry() {
+    let w = World::new().await;
+    let (_device, p) = printer(&w, "Ender 3").await;
+    let path = format!("/v1/settings/printer/{p}");
+    let patch = |body: Value| {
+        let (w, path) = (&w, &path);
+        async move {
+            let (status, res) =
+                call(&w.loopback, Method::PATCH, path, Some(w.tray()), Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{res}");
+            res
+        }
+    };
+
+    // Safety only: no entry.
+    patch(json!({"set": {"safety.max_bed_c": 90}})).await;
+    let log = get(&w, &format!("/v1/printers/{p}/log")).await;
+    assert_eq!(
+        log["entries"],
+        json!([]),
+        "a safety change is not a logbook entry"
+    );
+
+    // A set-up key: one entry, the person's, listing the change with its version.
+    let res = patch(json!({"set": {"machine.nozzle_diameter_mm": 0.6}})).await;
+    let version = res["version"].as_i64().unwrap();
+    let log = get(&w, &format!("/v1/printers/{p}/log")).await;
+    let entries = log["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{log}");
+    let e = &entries[0];
+    assert_eq!(e["kind"], "setup_changed");
+    assert_eq!(e["source"], "person");
+    assert_eq!(e["author"]["kind"], "person");
+    assert_eq!(e["text"], crate::fleet::setup::CHANGED_IN_SETTINGS);
+    assert_eq!(e["changes"][0]["key"], "machine.nozzle_diameter_mm");
+    assert_eq!(e["changes"][0]["after"], 0.6);
+    assert_eq!(e["changes"][0]["version"], version);
+    assert_eq!(e["changes"][0]["undone"], false);
+    let versions = get(&w, &format!("/v1/settings/printer/{p}/versions")).await;
+    assert_eq!(versions["versions"][0]["entry_id"], e["entry_id"]);
+    // The mark stays the person's: nothing for anyone to confirm.
+    assert_eq!(
+        layer(&w, &p).await["marks"]["machine.nozzle_diameter_mm"]["by_kind"],
+        "person"
+    );
+}
