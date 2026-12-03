@@ -28,6 +28,14 @@ GEOGRAM = """vcpkg_cmake_configure(
 """
 
 
+KUBAZIP = """vcpkg_from_github(
+    REPO kuba--/zip
+    REF "v${VERSION}"
+    SHA512 4686b2b7e626fc68e8715559b08981823e43141f61a3814d5075dc5257c51056d2259e5358ad8477e2a73c7d4b43c6bdc2cb11111d10c86ba4d832b6bccb330d
+)
+"""
+
+
 class Prepare(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -37,6 +45,7 @@ class Prepare(unittest.TestCase):
         self.out = root / "out"
         self.port(self.vcpkg / "ports" / "openblas", OPENBLAS)
         self.port(self.vcpkg / "ports" / "geogram", GEOGRAM)
+        self.port(self.vcpkg / "ports" / "kubazip", KUBAZIP)
         for name in po.ALICEVISION_PORTS:
             self.port(self.av / "vcpkg" / "overlay_ports" / name, f"# {name}\n")
 
@@ -53,6 +62,7 @@ class Prepare(unittest.TestCase):
         self.assertIn("lapack: Refab", made)
         self.assertIn("openblas: vcpkg, patched", made)
         self.assertIn("geogram: vcpkg, patched", made)
+        self.assertIn("kubazip: vcpkg, patched", made)
         for name in po.ALICEVISION_PORTS:
             self.assertIn(f"{name}: AliceVision", made)
         openblas = (self.out / "openblas" / "portfile.cmake").read_text()
@@ -105,6 +115,14 @@ class Prepare(unittest.TestCase):
         self.assertFalse(own & set(po.PATCHES))
         self.assertFalse(own & set(po.ALICEVISION_PORTS))
         self.assertFalse(set(po.PATCHES) & set(po.ALICEVISION_PORTS))
+
+
+    def test_kubazip_is_fetched_by_commit_not_by_the_moved_tag(self):
+        po.prepare(self.vcpkg, self.av, self.out)
+        kubazip = (self.out / "kubazip" / "portfile.cmake").read_text()
+        self.assertIn("REF 02f1934838db8de56aaf78f13080981fbd564d2b", kubazip)
+        self.assertNotIn('REF "v${VERSION}"', kubazip)
+        self.assertNotIn("4686b2b7e626", kubazip)
 
 
 if __name__ == "__main__":

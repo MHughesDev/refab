@@ -12,6 +12,10 @@ P1-15. The overlay folder holds, in this order of precedence:
          runtime) and ship the LAPACK licence with it;
        - geogram: leave out the bundled TetGen, Triangle and HLBFGS (each "for
          non-commercial use" only, docs/licensing.md item 4) and Lua.
+       - kubazip: fetch an exact commit instead of the tag. Upstream moved the
+         v0.3.6 tag to 02f1934 ("Fix Arbitrary File Write Vulnerability",
+         kuba--/zip#388), so the tag's archive no longer matched the pinned
+         hash. A commit cannot move; the hash below is of that commit's archive.
   3. AliceVision's own overlay ports (vcpkg/overlay_ports in its v3.3.7 tag):
      cctag, popsift, liblemon and opencv4, unchanged.
 Standard library only.
@@ -39,6 +43,15 @@ PATCHES: dict[str, dict[str, list[tuple[str, str]]]] = {
             (
                 'vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")',
                 'vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE" "${SOURCE_PATH}/lapack-netlib/LICENSE")',
+            ),
+        ],
+    },
+    "kubazip": {
+        "portfile.cmake": [
+            ('REF "v${VERSION}"', 'REF 02f1934838db8de56aaf78f13080981fbd564d2b  # Refab: the v0.3.6 tag moved; pin the commit'),
+            (
+                "SHA512 4686b2b7e626fc68e8715559b08981823e43141f61a3814d5075dc5257c51056d2259e5358ad8477e2a73c7d4b43c6bdc2cb11111d10c86ba4d832b6bccb330d",
+                "SHA512 05d5d1c7756171bf0b2204cbf090892f7aa0fcc561e87f220fc7cf59f61bd1df8584d06e24d2c933a5acd3af6b6e31b406161cb68e23455ab789791ab757fe03",
             ),
         ],
     },
