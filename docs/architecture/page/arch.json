@@ -3535,7 +3535,7 @@
    "name": "Mesh Cleanup and Scaling",
    "group": "Worker",
    "where": "services/workers",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0032): removes the ground, repairs and scales the mesh from the scale card, with permissive libraries only (trimesh, manifold3d, NumPy, SciPy).",
    "specs": [
     "licensing.md#Planned dependencies",

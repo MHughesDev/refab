@@ -1,6 +1,6 @@
 # P1-07 · Mesh worker: cleanup, repair and scale
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md)
 
 ## Goal
 The worker that removes the ground, repairs and scales the reconstructed mesh from the scale card, and measures meshes (`measure_model`), with permissive libraries only.

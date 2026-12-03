@@ -665,7 +665,7 @@
    "id": "P1-07",
    "title": "Mesh worker: cleanup, repair and scale",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-07-mesh-worker-cleanup-repair-and-scale.md",
    "depends": [
     "P1-02",
