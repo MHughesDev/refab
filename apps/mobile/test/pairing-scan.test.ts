@@ -131,6 +131,16 @@ test('no Google scanners in the build: expo-camera\'s barcode and document scann
   const camera = config.expo.plugins.find(p => Array.isArray(p) && p[0] === 'expo-camera') as [string, Record<string, unknown>];
   assert.equal(camera[1].barcodeScannerEnabled, false);
   assert.ok(config.expo.plugins.includes('./plugins/with-no-google-scanners.cjs'));
+  // expo-camera's prebuilt package (its local-maven-repo POM) lists ML Kit and
+  // Play services as runtime dependencies whatever the Gradle properties say;
+  // only a build from source reads them, so autolinking must build it.
+  const pkg = JSON.parse(readFileSync(new URL('package.json', app), 'utf8')) as {
+    expo?: { autolinking?: { android?: { buildFromSource?: string[] } } };
+  };
+  assert.ok(
+    pkg.expo?.autolinking?.android?.buildFromSource?.some(r => new RegExp(`^(?:${r})$`).test('expo-camera')),
+    'expo-camera must be built from source on Android',
+  );
 
   const require = createRequire(import.meta.url);
   const plugin = require('../plugins/with-no-google-scanners.cjs') as {
