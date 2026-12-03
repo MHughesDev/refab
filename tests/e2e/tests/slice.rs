@@ -509,12 +509,21 @@ async fn e2e_kill_switch_cancels_and_holds() {
 
     // The job stops on the printer: job.cancel reached the bridge, the gate
     // accepted it, and the print never reached its end.
+    // The server records the cancel before it sends `job.cancel`, so wait
+    // for the command to pass the proxy rather than reading it at once.
     w.wait_job(&job, "cancelled", SHORT).await;
-    let cancels: Vec<Value> = w
-        .job_commands(&job)
-        .into_iter()
-        .filter(|c| c["type"] == "job.cancel")
-        .collect();
+    let job_cancels = || -> Vec<Value> {
+        w.job_commands(&job)
+            .into_iter()
+            .filter(|c| c["type"] == "job.cancel")
+            .collect()
+    };
+    wait_for("the job.cancel", SHORT, || async {
+        (!job_cancels().is_empty()).then_some(())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let cancels = job_cancels();
     assert_eq!(cancels.len(), 1, "one job.cancel");
     let cancel_id = cancels[0]["id"].as_str().unwrap().to_owned();
     wait_for("the cancel ack", SHORT, || async {
