@@ -3915,6 +3915,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "refab-driver-octoprint"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "log",
+ "refab-driver",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "refab-e2e"
 version = "0.1.0"
 dependencies = [

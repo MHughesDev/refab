@@ -1,0 +1,17 @@
+{
+  "files": {
+    "local": {
+      "name": "refab-job-1.gcode",
+      "path": "refab-job-1.gcode",
+      "display": "refab-job-1.gcode",
+      "origin": "local",
+      "refs": {
+        "resource": "http://192.168.1.20/api/files/local/refab-job-1.gcode",
+        "download": "http://192.168.1.20/downloads/files/local/refab-job-1.gcode"
+      }
+    }
+  },
+  "done": true,
+  "effectiveSelect": false,
+  "effectivePrint": false
+}

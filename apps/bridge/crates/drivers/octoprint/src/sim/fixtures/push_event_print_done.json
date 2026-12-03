@@ -1,0 +1,14 @@
+{
+  "event": {
+    "type": "PrintDone",
+    "payload": {
+      "name": "refab-job-1.gcode",
+      "path": "refab-job-1.gcode",
+      "origin": "local",
+      "size": 1468987,
+      "owner": "refab",
+      "user": "refab",
+      "time": 8790.4
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "current": {
+    "state": {
+      "text": "Printing",
+      "flags": {
+        "operational": true,
+        "printing": true,
+        "cancelling": false,
+        "pausing": false,
+        "resuming": false,
+        "finishing": false,
+        "paused": false,
+        "error": false,
+        "ready": false,
+        "closedOrError": false,
+        "sdReady": false
+      },
+      "error": ""
+    },
+    "job": {
+      "file": {
+        "name": "refab-job-1.gcode",
+        "path": "refab-job-1.gcode",
+        "display": "refab-job-1.gcode",
+        "origin": "local",
+        "size": 1468987,
+        "date": 1764720000
+      },
+      "estimatedPrintTime": 8811,
+      "lastPrintTime": null,
+      "filament": {
+        "tool0": {
+          "length": 810.2,
+          "volume": 5.83
+        }
+      },
+      "user": "refab"
+    },
+    "progress": {
+      "completion": 22.5,
+      "filepos": 330524,
+      "printTime": 1985,
+      "printTimeLeft": 6826,
+      "printTimeLeftOrigin": "estimate"
+    },
+    "currentZ": 4.2,
+    "offsets": {},
+    "resends": {
+      "count": 0,
+      "transmitted": 5310,
+      "ratio": 0
+    },
+    "serverTime": 1764721985.25,
+    "temps": [
+      {
+        "time": 1764721985,
+        "tool0": {
+          "actual": 199.8,
+          "target": 200.0
+        },
+        "bed": {
+          "actual": 60.1,
+          "target": 60.0
+        }
+      }
+    ],
+    "logs": [
+      "Send: N5310 G1 X101.2 Y88.4 E512.3*87",
+      "Recv: ok"
+    ],
+    "messages": [
+      "ok"
+    ],
+    "busyFiles": [
+      {
+        "origin": "local",
+        "path": "refab-job-1.gcode"
+      }
+    ],
+    "plugins": {}
+  }
+}
