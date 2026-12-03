@@ -19,6 +19,16 @@ No account, no server, nothing to sign up for (ADR-0036).
 3. **Pair:** in Refab on the PC, choose **Phones & agents → Turn on phone access** and scan the QR code with the phone.
 4. **Add a printer** on the phone or the PC, and start printing.
 
+### Connect an agent on the PC
+Claude Code, Claude Desktop or any MCP client on the same PC can use Refab's tools (ADR-0038; [MCP tools, "Transports"](docs/specs/mcp-tools.md)). Nothing listens beyond 127.0.0.1, so agents elsewhere cannot connect.
+1. In Refab on the PC, choose **Phones & agents → Agents**, create a grant (a name, its scopes, its printers) and copy its token. It is shown once.
+2. Give the agent the token. Claude Code, over stdio (Refab's own launcher):
+   ```
+   claude mcp add --scope user --transport stdio --env REFAB_AGENT_TOKEN=<token> refab -- "<install folder>\refab-api.exe" mcp
+   ```
+   or over HTTP: `claude mcp add --scope user --transport http refab http://127.0.0.1:47100/v1/mcp --header "Authorization: Bearer <token>"`. Other clients: the command `refab-api.exe mcp` with `REFAB_AGENT_TOKEN` in its environment, or the URL `http://127.0.0.1:47100/v1/mcp` with the token as a bearer token. Phones & agents shows this text filled in.
+3. The agent can now list printers, upload, queue and ask to print. Approvals, bed-clear, Stop, the kill switch and every setting stay with you in the app or the tray. Revoking the grant there stops the agent at once.
+
 Refab is in testing: there is no published release yet. Testers follow [the test install guide](docs/plan/hardware-test-install.md). How releases are built and updated: [docs/specs/releases.md](docs/specs/releases.md).
 
 ## What makes it different
