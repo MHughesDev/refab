@@ -10,6 +10,7 @@
 //! Printer access codes are not kept here or anywhere in the server: the
 //! bridge stores them (with DPAPI) when `printer.add` relays them.
 
+pub mod bound;
 #[cfg(windows)]
 pub mod dpapi;
 
@@ -33,12 +34,16 @@ impl SecretName {
     pub const APPROVAL_TOKEN_SIGNING_KEY: &'static str = "approval-token-signing-key";
     /// The server's TLS key for the LAN listener (M1-16).
     pub const TLS_KEY: &'static str = "tls-key";
-    /// The user's own model API key for the Refab Assistant.
+    /// The user's own model API key for the Refab Assistant (Anthropic).
     pub const MODEL_API_KEY: &'static str = "model-api-key";
+    /// The optional key for an OpenAI-compatible endpoint (ADR-0038), kept
+    /// with the origin it was entered for ([`bound`]).
+    pub const OPENAI_COMPATIBLE_API_KEY: &'static str = "openai-compatible-api-key";
 
     /// Names a person may set or clear through the human-only secrets
     /// endpoint. The others are made by the server itself.
-    pub const PERSON_SETTABLE: &'static [&'static str] = &[Self::MODEL_API_KEY];
+    pub const PERSON_SETTABLE: &'static [&'static str] =
+        &[Self::MODEL_API_KEY, Self::OPENAI_COMPATIBLE_API_KEY];
 
     /// A checked name.
     pub fn new(name: &str) -> Result<Self, SecretError> {

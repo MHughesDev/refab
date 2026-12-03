@@ -525,6 +525,39 @@ async fn list_secrets(State(app): State<AppState>, _person: Person) -> ApiResult
 #[serde(deny_unknown_fields)]
 struct SecretBody {
     value: Secret,
+    /// `openai-compatible-api-key` only: the origin of the address on the
+    /// person's screen (ADR-0038).
+    #[serde(default)]
+    origin: Option<String>,
+}
+
+/// The origin an `openai-compatible-api-key` is stored for: the saved
+/// address's, and it must be the one the person entered it for (`409
+/// origin_changed`; `409 no_base_url` with no address).
+async fn key_origin(app: &AppState, origin: Option<&str>) -> ApiResult<String> {
+    let Some(origin) = origin else {
+        return Err(ServiceError::BadRequest(
+            "'origin' is required: the origin of the address the key is for".into(),
+        )
+        .into());
+    };
+    let settings = crate::assistant::store::settings(&app.db).await?;
+    let Some(saved) = settings.origin() else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no_base_url",
+            "there is no saved address to enter a key for",
+        ));
+    };
+    if crate::assistant::address::origin(origin).as_deref() != Some(saved.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "origin_changed",
+            "the saved address is not the one the key was entered for; nothing was stored",
+        )
+        .with("origin", saved));
+    }
+    Ok(saved)
 }
 
 async fn put_secret(
@@ -534,22 +567,40 @@ async fn put_secret(
     body: JsonBody<SecretBody>,
 ) -> ApiResult<StatusCode> {
     let name = settable_secret(&name)?;
-    let Json(SecretBody { value }) = body?;
+    let Json(SecretBody { value, origin }) = body?;
     if value.expose().trim().is_empty() || value.expose().len() > 4096 {
         return Err(
             ServiceError::BadRequest("the value must be 1 to 4096 characters".into()).into(),
         );
     }
-    app.secrets
-        .put(&name, &value)
+    let mut entry =
+        Entry::new(ActorRef::from(&person), "secret.set", Outcome::Ok).subject(name.as_str());
+    if name.as_str() == SecretName::OPENAI_COMPATIBLE_API_KEY {
+        // It goes in an HTTP header: printable ASCII only.
+        if !value.expose().bytes().all(|c| c.is_ascii_graphic()) {
+            return Err(ServiceError::BadRequest(
+                "the key must be printable characters without spaces".into(),
+            )
+            .into());
+        }
+        let origin = key_origin(&app, origin.as_deref()).await?;
+        crate::secrets::bound::put(&*app.secrets, &origin, &value)
+            .await
+            .map_err(secret_unavailable)?;
+        entry = entry.detail(json!({"origin": origin}));
+    } else {
+        if origin.is_some() {
+            return Err(ServiceError::BadRequest("this key takes no 'origin'".into()).into());
+        }
+        app.secrets
+            .put(&name, &value)
+            .await
+            .map_err(secret_unavailable)?;
+    }
+    activity::record_alone(&app.db, entry)
         .await
-        .map_err(secret_unavailable)?;
-    activity::record_alone(
-        &app.db,
-        Entry::new(ActorRef::from(&person), "secret.set", Outcome::Ok).subject(name.as_str()),
-    )
-    .await
-    .map_err(ServiceError::from)?;
+        .map_err(ServiceError::from)?;
+    crate::assistant::for_app(&app).settings_changed().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -572,6 +623,7 @@ async fn delete_secret(
     )
     .await
     .map_err(ServiceError::from)?;
+    crate::assistant::for_app(&app).settings_changed().await;
     Ok(StatusCode::NO_CONTENT)
 }
 

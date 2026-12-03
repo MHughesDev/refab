@@ -179,14 +179,17 @@ The person chooses the Assistant's model: Anthropic, an OpenAI-compatible endpoi
 
 **Address rules (rule 4).** The server only connects out; nothing here opens a port or listens. For `assistant.base_url`:
 - Saving it (`422 invalid_value` with `detail.reason`, nothing changes):
+  - An absolute URL with a host, at most 2048 characters (`not_a_url`).
   - The scheme is `https` or `http` (`scheme_not_allowed`).
   - No user name or password (`credentials_in_url`), no query and no fragment (`query_or_fragment`).
   - `http` with an IP address that is not loopback or private-network is refused at once (`http_needs_local_address`); a name is checked when it is used (below).
+  - An IP address under "Never" below is refused at once, for any scheme (`address_not_allowed`).
   - Not the server's own loopback or local-network listener (`own_address`).
 - **On every connection** (each model request, each Check connection, each list of models), the server resolves the host itself, checks every address it got, and connects only to an address it checked, with no second lookup, so a name cannot change its answer between the check and the connection:
   - **Never**, for any scheme: an unspecified (`0.0.0.0`, `::`), multicast, broadcast or link-local (169.254/16, fe80::/10) address.
   - **`http`**: only loopback (127/8, `::1`) or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7, unique-local). An IPv4-mapped IPv6 address is checked as its IPv4 address. A name with any address outside these is refused whole. Shared (100.64/10) and public addresses need `https`.
   - **`https`**: any address not under "Never", with the certificate checked against the operating system's trust store and the URL's host name. There is no option to skip the check: a local server with a self-signed certificate is reached over `http` on a private address, or with a certificate the PC trusts.
+  - An address of the server's own listeners (its IP and port) is refused too, so a name cannot point a model request back at the server.
   - A refused address is never connected to, so nothing is sent to it. The Assistant reports `model_unreachable` (`address_not_allowed`), and Check connection `unreachable`.
 - **No redirects.** A `3xx` answer is never followed; it is an error (`redirect`). Model requests use no proxy, no cookies and no stored HTTP state, so the address the server checked is the one it talks to.
 

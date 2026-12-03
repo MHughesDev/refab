@@ -336,7 +336,7 @@ async fn usage_shown_and_capped_per_month() {
         Some(json!({"monthly_cap_tokens": 0})),
     )
     .await;
-    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
 
     let overview = |w: &World| {
         let (router, tray) = (w.loopback.clone(), w.tray().to_owned());
@@ -349,7 +349,7 @@ async fn usage_shown_and_capped_per_month() {
     let o = overview(&world).await;
     assert_eq!(
         o["usage"],
-        json!({"month": "2026-09", "used_tokens": 0, "cap_tokens": 30})
+        json!({"month": "2026-09", "used_tokens": 0, "cap_tokens": 30, "estimated": false})
     );
     assert_eq!(o["status"]["available"], true);
 
@@ -364,14 +364,14 @@ async fn usage_shown_and_capped_per_month() {
     assert_eq!(model.turns().len(), 2, "no request past the cap");
     let status = last_status(&drain(&mut rx)).unwrap();
     assert_eq!(status.reason, Some(Unavailable::UsageCapReached));
-    assert!(status.message.unwrap().contains("cap"));
+    assert!(status.message.unwrap().contains("limit is reached"));
 
     // A new month starts at zero; the unanswered message is answered.
     world.clock.advance(10 * 86_400);
     let o = overview(&world).await;
     assert_eq!(
         o["usage"],
-        json!({"month": "2026-10", "used_tokens": 0, "cap_tokens": 30})
+        json!({"month": "2026-10", "used_tokens": 0, "cap_tokens": 30, "estimated": false})
     );
     assert_eq!(o["status"]["available"], true);
     a.run_turn().await;
@@ -461,9 +461,11 @@ async fn long_conversation_summarised_under_budget() {
 #[tokio::test]
 async fn model_down_returns_degraded_notice() {
     let model = FakeModel::new(vec![
-        Err(ModelError::Unreachable("connect timed out".into())),
+        Err(ModelError::Unreachable(
+            crate::assistant::model::Unreach::Timeout,
+        )),
         text("Back again."),
-        Err(ModelError::Unauthorized),
+        Err(ModelError::Unauthorized { key_sent: true }),
     ]);
     let (world, a) = setup(model.clone(), FakeTools::new(), Limits::default()).await;
     let mut rx = a.subscribe();
@@ -472,7 +474,7 @@ async fn model_down_returns_degraded_notice() {
     let status = last_status(&frames).unwrap();
     assert!(!status.available);
     assert_eq!(status.reason, Some(Unavailable::ModelUnreachable));
-    assert!(status.message.unwrap().contains("Stop work without it"));
+    assert!(status.message.unwrap().contains("Can't reach the model"));
     assert!(texts(&frames).is_empty());
     let (_, o) = call(
         &world.loopback,
@@ -488,7 +490,7 @@ async fn model_down_returns_degraded_notice() {
     let frames = drain(&mut rx);
     assert_eq!(
         last_status(&frames).unwrap(),
-        crate::assistant::frames::Status::up()
+        crate::assistant::frames::Status::up().with_provider("anthropic")
     );
     assert_eq!(texts(&frames), ["Back again."]);
 

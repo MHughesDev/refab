@@ -3,7 +3,9 @@
 
 mod a2ui;
 mod claude;
+mod fixtures;
 mod looping;
+mod providers;
 mod socket;
 
 use std::collections::{HashMap, VecDeque};

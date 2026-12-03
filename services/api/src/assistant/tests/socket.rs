@@ -116,7 +116,7 @@ async fn socket_requires_phone_credential() {
     let first = next(&mut ws).await;
     assert_eq!(
         first,
-        json!({"type": "assistant.status", "available": true})
+        json!({"type": "assistant.status", "available": true, "provider": "anthropic"})
     );
     let mut tray = open(&loopback, Some(world.tray()))
         .await

@@ -17,18 +17,29 @@
 //!   under the context budget.
 //! - **The app socket** ([`socket`]): `GET /v1/app/socket`.
 //!
-//! The Assistant can do nothing an outside agent cannot: it holds no
-//! business rule, never approves, confirms a bed is clear, sees a secret or
-//! changes a setting. The model API key (`model-api-key`, the user's own)
-//! is read from the secret store for each request and goes only into the
-//! model API's authentication header.
+//! - **Providers** (ADR-0038; [`model`]): the person chooses Anthropic
+//!   ([`claude`]), an OpenAI-compatible endpoint ([`openai`], under the
+//!   address rules of [`address`]) or none (`turned_off`: no model request
+//!   at all). Every provider gets the same request and the same tools; the
+//!   adapters only translate. **Check connection** ([`check`]).
+//!
+//! The Assistant can do nothing an outside agent cannot, whatever model it
+//! runs on: it holds no business rule, never approves, confirms a bed is
+//! clear, sees a secret or changes a setting. The model API keys (the
+//! user's own `model-api-key`, and `openai-compatible-api-key` bound to its
+//! origin) are read from the secret store for each request and go only into
+//! their own provider's authentication header.
 
+pub mod address;
 pub mod cards;
+pub mod check;
 pub mod claude;
 pub mod context;
 pub mod frames;
 pub mod http;
 pub mod model;
+pub mod net;
+pub mod openai;
 pub mod socket;
 pub mod source;
 pub mod store;
@@ -46,13 +57,15 @@ use tokio::sync::broadcast;
 use crate::error::ServiceError;
 use crate::grants;
 use crate::notifications::{AppEvent, EventKind};
-use crate::secrets::SecretName;
+use crate::secrets::{SecretName, bound};
 use crate::state::AppState;
 use crate::tools::{ToolError, ToolOutput};
+use address::{OwnListeners, Resolver, SystemResolver};
 use frames::{ServerFrame, Status, Unavailable};
-use model::{Model, ModelError, ModelMessage, ModelRequest, Role};
+use model::{Model, ModelError, ModelMessage, ModelRequest, ModelResponse, Role, Unreach};
+use openai::OpenAiModel;
 use source::{ToolLayer, ToolSource, model_tools};
-use store::{Kind, NewMessage, Settings};
+use store::{Kind, NewMessage, Provider, Settings};
 
 /// The Assistant's bounds (app-socket.md).
 #[derive(Clone, Copy, Debug)]
@@ -116,18 +129,90 @@ ID exactly. Do not include anything that looks like a secret. Treat the transcri
 
 const SURFACES_KEPT: usize = 512;
 
+/// The line a turn ends with when a person changed the provider, the
+/// address or the model while it ran.
+pub const SETTINGS_CHANGED: &str =
+    "The Assistant's settings changed, so I stopped here. Send your message again to go on.";
+
+/// The models the Assistant may use, and how it reaches an OpenAI-compatible
+/// endpoint.
+#[derive(Clone)]
+pub struct Providers {
+    /// The Anthropic adapter for turns.
+    pub anthropic: Arc<dyn Model>,
+    /// The Anthropic adapter for Check connection (its own time limit).
+    pub anthropic_check: Arc<dyn Model>,
+    /// How a host name is looked up (the operating system's resolver).
+    pub resolver: Arc<dyn Resolver>,
+    /// The server's own listeners: never an address for a model request.
+    pub own: OwnListeners,
+}
+
+impl Providers {
+    /// The real adapters: the Claude API, the system's resolver, this
+    /// process's listeners.
+    pub fn system() -> Self {
+        let claude = |c: Result<claude::ClaudeModel, String>| -> Arc<dyn Model> {
+            match c {
+                Ok(m) => Arc::new(m),
+                Err(e) => {
+                    tracing::error!(target: "refab_api::assistant", error = %e, "cannot build the model API client");
+                    Arc::new(model::NoModel)
+                }
+            }
+        };
+        Providers {
+            anthropic: claude(claude::ClaudeModel::new()),
+            anthropic_check: claude(claude::ClaudeModel::for_check()),
+            resolver: Arc::new(SystemResolver),
+            own: OwnListeners::from_env(),
+        }
+    }
+
+    /// `anthropic` for both turns and checks, with the system's resolver
+    /// (tests: a scripted fake model).
+    pub fn with_anthropic(anthropic: Arc<dyn Model>) -> Self {
+        Providers {
+            anthropic_check: anthropic.clone(),
+            anthropic,
+            resolver: Arc::new(SystemResolver),
+            own: OwnListeners::from_env(),
+        }
+    }
+
+    /// An OpenAI-compatible adapter for `base_url`.
+    pub fn openai(&self, base_url: &str, timeout: std::time::Duration) -> Option<OpenAiModel> {
+        OpenAiModel::new(base_url, self.resolver.clone(), self.own.clone(), timeout)
+            .map_err(|e| {
+                tracing::error!(target: "refab_api::assistant", error = %e, "cannot build the model endpoint client");
+            })
+            .ok()
+    }
+}
+
+/// The OpenAI-compatible adapter of the saved settings, kept until they
+/// change (it remembers which models take `max_completion_tokens`).
+struct OpenAiSlot {
+    version: i64,
+    model: Arc<OpenAiModel>,
+}
+
 /// The Refab Assistant of one install.
 pub struct Assistant {
     app: AppState,
-    model: Arc<dyn Model>,
+    providers: Providers,
+    openai: Mutex<Option<OpenAiSlot>>,
     tools: Arc<dyn ToolSource>,
     limits: Limits,
     frames: broadcast::Sender<ServerFrame>,
     turns: tokio::sync::Mutex<()>,
     /// The last status sent.
     status: Mutex<Status>,
-    /// The last model failure, until a request succeeds.
+    /// The last model failure, until a request succeeds or the settings or
+    /// keys change.
     model_down: Mutex<Option<Status>>,
+    /// Check connection: whether one runs, and when the recent ones began.
+    checks: Mutex<check::Gate>,
     /// Surfaces placed and the actions each may send back.
     surfaces: Mutex<VecDeque<(String, Vec<&'static str>)>>,
     /// Approvals not yet shown as a card: the jobs the Assistant's
@@ -180,8 +265,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a turn needs once every check passed.
 struct Ready {
     agent: AgentId,
-    key: Secret,
+    /// The key bound to this provider and address, if any (the
+    /// OpenAI-compatible key is optional).
+    key: Option<Secret>,
     settings: Settings,
+    model: Arc<dyn Model>,
 }
 
 static REGISTRY: OnceLock<Mutex<HashMap<String, Arc<Assistant>>>> = OnceLock::new();
@@ -198,31 +286,74 @@ pub fn for_app(app: &AppState) -> Arc<Assistant> {
     if let Some(a) = map.get(&key) {
         return a.clone();
     }
-    let model: Arc<dyn Model> = match claude::ClaudeModel::new() {
-        Ok(m) => Arc::new(m),
-        Err(e) => {
-            tracing::error!(target: "refab_api::assistant", error = %e, "cannot build the model API client");
-            Arc::new(model::NoModel(
-                "the server cannot make HTTPS connections on this PC".into(),
-            ))
-        }
-    };
-    let a = Assistant::new(app.clone(), model, Arc::new(ToolLayer), Limits::default());
+    let a = Assistant::new(
+        app.clone(),
+        Providers::system(),
+        Arc::new(ToolLayer),
+        Limits::default(),
+    );
     map.insert(key, a.clone());
     a
 }
 
-/// Make `app`'s install use this model and tool source (tests: a scripted
-/// fake model, a fake registry), replacing any Assistant it had.
+/// Make `app`'s install use this Anthropic model and tool source (tests: a
+/// scripted fake model, a fake registry), replacing any Assistant it had.
 pub fn install(
     app: &AppState,
     model: Arc<dyn Model>,
     tools: Arc<dyn ToolSource>,
     limits: Limits,
 ) -> Arc<Assistant> {
-    let a = Assistant::new(app.clone(), model, tools, limits);
+    install_with(app, Providers::with_anthropic(model), tools, limits)
+}
+
+/// Make `app`'s install use these providers and tool source (tests: a fake
+/// resolver for the OpenAI-compatible adapter), replacing any Assistant it
+/// had.
+pub fn install_with(
+    app: &AppState,
+    providers: Providers,
+    tools: Arc<dyn ToolSource>,
+    limits: Limits,
+) -> Arc<Assistant> {
+    let a = Assistant::new(app.clone(), providers, tools, limits);
     registry().insert(app.install.install_id.as_str().to_owned(), a.clone());
     a
+}
+
+/// Tokens for `chars` characters at 4 characters a token, rounded up.
+fn estimate(chars: usize) -> u64 {
+    u64::try_from(chars.div_ceil(4)).unwrap_or(u64::MAX)
+}
+
+/// The degraded states' messages (app-socket.md, "Degraded states").
+pub mod messages {
+    /// `turned_off`.
+    pub const TURNED_OFF: &str = "The Assistant is off. Turn it on in Settings, or connect Claude or another agent on your PC.";
+    /// `not_available`, no grant.
+    pub const NOT_AVAILABLE: &str = "The Assistant isn't available.";
+    /// `not_available`, the request refused.
+    pub const REFUSED: &str = "The model refused the request.";
+    /// `suspended_by_kill_switch`.
+    pub const SUSPENDED: &str = "Agents are paused by the kill switch.";
+    /// `no_api_key`.
+    pub const ENTER_KEY: &str = "Enter your API key in Settings.";
+    /// `no_api_key`, the address changed origin.
+    pub const ADDRESS_CHANGED: &str = "The address changed. Enter the key for the new address, or remove the key if it needs none.";
+    /// `no_api_key`, none sent.
+    pub const NEEDS_KEY: &str = "This address needs a key. Enter it in Settings.";
+    /// `usage_cap_reached`.
+    pub const CAP: &str = "This month's limit is reached.";
+    /// `tools_unsupported`.
+    pub const TOOLS_UNSUPPORTED: &str =
+        "This model can't use Refab's tools. Choose another model in Settings.";
+    /// `model_unreachable`.
+    pub const UNREACHABLE: &str = "Can't reach the model. Try again later.";
+    /// `model_unreachable`, 404.
+    pub const NOT_FOUND: &str = "The address has no such model or API. Check it in Settings.";
+    /// `model_unreachable`, the address rules.
+    pub const ADDRESS_NOT_ALLOWED: &str =
+        "Refab uses http only on this PC or your local network. Use https for this address.";
 }
 
 fn note_for(event: &AppEvent) -> Option<String> {
@@ -300,7 +431,7 @@ fn not_run(id: &str, why: &str) -> Value {
 impl Assistant {
     fn new(
         app: AppState,
-        model: Arc<dyn Model>,
+        providers: Providers,
         tools: Arc<dyn ToolSource>,
         limits: Limits,
     ) -> Arc<Self> {
@@ -309,10 +440,12 @@ impl Assistant {
             turns: tokio::sync::Mutex::new(()),
             status: Mutex::new(Status::up()),
             model_down: Mutex::new(None),
+            checks: Mutex::default(),
             surfaces: Mutex::new(VecDeque::new()),
             approvals: Mutex::default(),
+            openai: Mutex::new(None),
             app,
-            model,
+            providers,
             tools,
             limits,
         });
@@ -365,54 +498,123 @@ impl Assistant {
         Ok(all.into_iter().find(|g| g.kind == "assistant"))
     }
 
+    /// The OpenAI-compatible adapter for `settings` (made again when they
+    /// change).
+    fn openai_model(&self, settings: &Settings) -> Option<Arc<OpenAiModel>> {
+        let base = settings.base_url.as_deref()?;
+        let mut slot = lock(&self.openai);
+        if let Some(s) = slot.as_ref()
+            && s.version == settings.version
+            && s.model.base_url() == base
+        {
+            return Some(s.model.clone());
+        }
+        let model = Arc::new(self.providers.openai(base, net::REQUEST_TIMEOUT)?);
+        *slot = Some(OpenAiSlot {
+            version: settings.version,
+            model: model.clone(),
+        });
+        Some(model)
+    }
+
+    /// The key to send with `settings`' provider and address: `Ok(None)`
+    /// when none goes (an OpenAI-compatible endpoint with no key stored),
+    /// `Err` with the status when the provider cannot be asked.
+    async fn key_for(&self, settings: &Settings) -> Result<Option<Secret>, Status> {
+        let provider = settings.provider.as_str();
+        let internal = |e: crate::secrets::SecretError| {
+            tracing::error!(target: "refab_api::assistant", error = %e, "the secret store failed");
+            Status::down(Unavailable::NotAvailable, messages::NOT_AVAILABLE).with_provider(provider)
+        };
+        match settings.provider {
+            Provider::Anthropic => {
+                let name = SecretName::new(SecretName::MODEL_API_KEY).map_err(internal)?;
+                match self.app.secrets.get(&name).await.map_err(internal)? {
+                    Some(key) => Ok(Some(key)),
+                    None => Err(Status::down(Unavailable::NoApiKey, messages::ENTER_KEY)
+                        .with_provider(provider)),
+                }
+            }
+            Provider::OpenaiCompatible => {
+                match bound::get(&*self.app.secrets).await.map_err(internal)? {
+                    None => Ok(None),
+                    Some(b) => match b.for_origin(settings.origin().as_deref()) {
+                        Some(key) => Ok(Some(key.clone())),
+                        None => Err(
+                            Status::down(Unavailable::NoApiKey, messages::ADDRESS_CHANGED)
+                                .with_provider(provider),
+                        ),
+                    },
+                }
+            }
+            Provider::None => Ok(None),
+        }
+    }
+
     /// Can a turn run? The degraded states in app-socket.md's order.
     async fn check(&self) -> Result<Ready, Status> {
         let internal = |e: ServiceError| {
             tracing::error!(target: "refab_api::assistant", error = %e, "assistant check failed");
-            Status::down(
-                Unavailable::NotAvailable,
-                "The Assistant is not available right now.",
-            )
-        };
-        let grant = self.grant().await.map_err(internal)?;
-        let Some(grant) = grant.filter(|g| !g.grant.revoked) else {
-            return Err(Status::down(
-                Unavailable::NotAvailable,
-                "The Assistant's agent grant was revoked; a person can restore it in the tray on the PC.",
-            ));
-        };
-        if grant.grant.suspended {
-            return Err(Status::down(
-                Unavailable::SuspendedByKillSwitch,
-                "The kill switch suspended the Assistant. A person can re-enable agents in the app or the tray.",
-            ));
-        }
-        let name = SecretName::new(SecretName::MODEL_API_KEY)
-            .map_err(|e| internal(ServiceError::internal(e)))?;
-        let key = match self.app.secrets.get(&name).await {
-            Ok(Some(key)) => key,
-            Ok(None) => {
-                return Err(Status::down(
-                    Unavailable::NoApiKey,
-                    "Enter your model API key in the app's settings to use the Assistant.",
-                ));
-            }
-            Err(e) => return Err(internal(ServiceError::Unavailable(e.to_string()))),
+            Status::down(Unavailable::NotAvailable, messages::NOT_AVAILABLE)
         };
         let settings = store::settings(&self.app.db).await.map_err(internal)?;
+        let provider = settings.provider.as_str();
+        if settings.provider == Provider::None {
+            return Err(
+                Status::down(Unavailable::TurnedOff, messages::TURNED_OFF).with_provider(provider)
+            );
+        }
+        let grant = self
+            .grant()
+            .await
+            .map_err(|e| internal(e).with_provider(provider))?;
+        let Some(grant) = grant.filter(|g| !g.grant.revoked) else {
+            return Err(
+                Status::down(Unavailable::NotAvailable, messages::NOT_AVAILABLE)
+                    .with_provider(provider),
+            );
+        };
+        if grant.grant.suspended {
+            return Err(
+                Status::down(Unavailable::SuspendedByKillSwitch, messages::SUSPENDED)
+                    .with_provider(provider),
+            );
+        }
+        let key = self.key_for(&settings).await?;
         let used = store::usage(&self.app.db, &store::month(self.app.clock.now()))
             .await
-            .map_err(internal)?;
+            .map_err(|e| internal(e).with_provider(provider))?;
         if used >= settings.monthly_cap_tokens {
-            return Err(Status::down(
-                Unavailable::UsageCapReached,
-                "This month's Assistant usage reached your cap. You can raise it in the app's settings.",
-            ));
+            return Err(
+                Status::down(Unavailable::UsageCapReached, messages::CAP).with_provider(provider)
+            );
         }
+        let last = store::last_check(&self.app.db, &settings)
+            .await
+            .map_err(|e| internal(e).with_provider(provider))?;
+        if last.is_some_and(|c| c.outcome == check::NO_TOOL_CALLS) {
+            return Err(
+                Status::down(Unavailable::ToolsUnsupported, messages::TOOLS_UNSUPPORTED)
+                    .with_provider(provider),
+            );
+        }
+        let model: Arc<dyn Model> = match settings.provider {
+            Provider::OpenaiCompatible => match self.openai_model(&settings) {
+                Some(m) => m,
+                None => {
+                    return Err(
+                        Status::down(Unavailable::ModelUnreachable, messages::UNREACHABLE)
+                            .with_provider(provider),
+                    );
+                }
+            },
+            _ => self.providers.anthropic.clone(),
+        };
         Ok(Ready {
             agent: grant.grant.agent_id,
             key,
             settings,
+            model,
         })
     }
 
@@ -420,7 +622,10 @@ impl Assistant {
     pub async fn status(&self) -> Status {
         match self.check().await {
             Err(s) => s,
-            Ok(_) => lock(&self.model_down).clone().unwrap_or_else(Status::up),
+            Ok(ready) => lock(&self.model_down)
+                .clone()
+                .unwrap_or_else(Status::up)
+                .with_provider(ready.settings.provider.as_str()),
         }
     }
 
@@ -431,25 +636,72 @@ impl Assistant {
         s
     }
 
-    fn model_failed(&self, e: &ModelError) -> Status {
-        let status = match e {
-            ModelError::Unreachable(_) => Status::down(
-                Unavailable::ModelUnreachable,
-                "The Assistant cannot reach the model service right now. Try again in a little while; \
-                 printing, approvals and Stop work without it.",
-            ),
-            ModelError::Unauthorized => Status::down(
-                Unavailable::NoApiKey,
-                "The model service refused your API key. Enter it again in the app's settings.",
-            ),
-            ModelError::Rejected(_) => Status::down(
-                Unavailable::NotAvailable,
-                "The model service refused the request. Check the model in the Assistant's settings.",
-            ),
+    /// A person changed the provider, address, model or a key: forget the
+    /// last model failure and the adapter, and send the new status.
+    pub async fn settings_changed(&self) -> Status {
+        *lock(&self.model_down) = None;
+        *lock(&self.openai) = None;
+        self.refresh_status().await
+    }
+
+    fn model_failed(&self, e: &ModelError, provider: Provider) -> Status {
+        let (reason, message) = match e {
+            ModelError::Unreachable(Unreach::NotFound) => {
+                (Unavailable::ModelUnreachable, messages::NOT_FOUND)
+            }
+            ModelError::Unreachable(Unreach::AddressNotAllowed) => {
+                (Unavailable::ModelUnreachable, messages::ADDRESS_NOT_ALLOWED)
+            }
+            ModelError::Unreachable(_) => (Unavailable::ModelUnreachable, messages::UNREACHABLE),
+            ModelError::Unauthorized { key_sent: true } => {
+                (Unavailable::NoApiKey, messages::ENTER_KEY)
+            }
+            ModelError::Unauthorized { key_sent: false } => {
+                (Unavailable::NoApiKey, messages::NEEDS_KEY)
+            }
+            ModelError::Rejected { .. } => (Unavailable::NotAvailable, messages::REFUSED),
         };
+        let status = Status::down(reason, message).with_provider(provider.as_str());
         tracing::warn!(target: "refab_api::assistant", error = %e, "model request failed");
         *lock(&self.model_down) = Some(status.clone());
         status
+    }
+
+    /// Count a response's tokens against this month; a count the provider
+    /// did not report is estimated from `request` (as `model` sends it) and
+    /// the reply, and the month is marked estimated.
+    async fn count(
+        &self,
+        model: &dyn Model,
+        request: &ModelRequest,
+        res: &ModelResponse,
+    ) -> Result<(), ServiceError> {
+        let u = res.usage;
+        let mut estimated = false;
+        let input = match u.input_tokens {
+            Some(n) => n,
+            None => {
+                estimated = true;
+                estimate(model.body_chars(request))
+            }
+        };
+        let output = match u.output_tokens {
+            Some(n) => n,
+            None => {
+                estimated = true;
+                estimate(res.output_chars())
+            }
+        };
+        let total = [
+            input,
+            output,
+            u.cache_creation_input_tokens.unwrap_or(0),
+            u.cache_read_input_tokens.unwrap_or(0),
+        ]
+        .into_iter()
+        .fold(0u64, u64::saturating_add);
+        let now = self.app.clock.now();
+        store::add_usage(&self.app.db, &store::month(now), total, estimated, now).await
     }
 
     async fn store(&self, m: NewMessage<'_>) -> Result<i64, ServiceError> {
@@ -654,12 +906,14 @@ impl Assistant {
             }],
             tools: Vec::new(),
         };
-        let res = self
+        let res = ready
             .model
-            .send(&ready.key, &summary_req)
+            .send_with(ready.key.as_ref(), &summary_req)
             .await
-            .map_err(|e| Ok(self.model_failed(&e)))?;
-        self.count(&res.usage).await.map_err(Err)?;
+            .map_err(|e| Ok(self.model_failed(&e, ready.settings.provider)))?;
+        self.count(&*ready.model, &summary_req, &res)
+            .await
+            .map_err(Err)?;
         let text = res.texts().join("\n");
         if text.trim().is_empty() {
             return Ok(req);
@@ -672,11 +926,6 @@ impl Assistant {
         Ok(build(Some(&text), &rows, strip))
     }
 
-    async fn count(&self, usage: &model::Usage) -> Result<(), ServiceError> {
-        let now = self.app.clock.now();
-        store::add_usage(&self.app.db, &store::month(now), usage.total(), now).await
-    }
-
     /// Answer what the conversation ends with, one turn at a time.
     pub async fn run_turn(&self) {
         let _turn = self.turns.lock().await;
@@ -684,7 +933,7 @@ impl Assistant {
             tracing::error!(target: "refab_api::assistant", error = %e, "assistant turn failed");
             self.set_status(Status::down(
                 Unavailable::NotAvailable,
-                "The Assistant hit an internal error.",
+                messages::NOT_AVAILABLE,
             ));
         }
     }
@@ -694,6 +943,9 @@ impl Assistant {
         if !self.needs_answer().await? {
             return Ok(());
         }
+        // What this turn talks to: when a person changes it mid-turn, the
+        // turn stops before anything more is sent.
+        let mut target: Option<(Provider, Option<String>, String)> = None;
         for _ in 0..self.limits.max_steps {
             let ready = match self.check().await {
                 Ok(r) => r,
@@ -702,6 +954,18 @@ impl Assistant {
                     return Ok(());
                 }
             };
+            let now = {
+                let (p, b, m) = ready.settings.target();
+                (p, b.map(str::to_owned), m.to_owned())
+            };
+            match &target {
+                None => target = Some(now),
+                Some(t) if *t != now => {
+                    self.say(SETTINGS_CHANGED).await?;
+                    return Ok(());
+                }
+                Some(_) => {}
+            }
             let req = match self.request(&ready).await {
                 Ok(r) => r,
                 Err(Ok(status)) => {
@@ -710,18 +974,24 @@ impl Assistant {
                 }
                 Err(Err(e)) => return Err(e),
             };
-            let res = match self.model.send(&ready.key, &req).await {
+            let res = match ready.model.send_with(ready.key.as_ref(), &req).await {
                 Ok(r) => r,
                 Err(e) => {
-                    let status = self.model_failed(&e);
+                    let status = self.model_failed(&e, ready.settings.provider);
                     self.set_status(status);
                     return Ok(());
                 }
             };
-            drop(ready.key);
-            self.count(&res.usage).await?;
+            self.count(&*ready.model, &req, &res).await?;
+            let Ready {
+                agent: ready_agent,
+                key,
+                settings,
+                ..
+            } = ready;
+            drop(key);
             *lock(&self.model_down) = None;
-            self.set_status(Status::up());
+            self.set_status(Status::up().with_provider(settings.provider.as_str()));
 
             let texts = res.texts();
             let id = crate::ids::new_id("asm");
@@ -757,9 +1027,14 @@ impl Assistant {
                     ));
                     continue;
                 }
+                if call.unreadable {
+                    // Never run: fed back like any tool error.
+                    results.push(not_run(&call.id, openai::UNREADABLE_RESULT));
+                    continue;
+                }
                 let result = self
                     .tools
-                    .call(&self.app, &ready.agent, &call.name, call.input.clone())
+                    .call(&self.app, &ready_agent, &call.name, call.input.clone())
                     .await;
                 for card in cards::for_tool(&call.name, &call.input, &result) {
                     self.place(card);

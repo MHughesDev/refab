@@ -137,7 +137,7 @@ async fn claude_client_speaks_the_messages_api() {
     *fake.answer.lock().unwrap() = Answer::Unauthorized;
     assert_eq!(
         model.send(&key, &request()).await,
-        Err(ModelError::Unauthorized)
+        Err(ModelError::Unauthorized { key_sent: true })
     );
     *fake.answer.lock().unwrap() = Answer::Overloaded;
     assert!(matches!(
