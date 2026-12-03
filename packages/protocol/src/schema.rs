@@ -29,17 +29,18 @@ pub fn schema_files() -> Vec<(&'static str, Value)> {
         ("hub-message.schema.json", root::<HubMessage>()),
         ("approval-token.schema.json", root::<ApprovalToken>()),
         ("token-key-set.schema.json", root::<TokenKeySet>()),
+        ("design-document.schema.json", crate::design::schema()),
         ("protocol.schema.json", bundle()),
     ]
 }
 
 /// One schema holding every definition; its root is any of the top-level
 /// types: the four socket and token types, then the pairing and
-/// device-auth request and answer bodies (HTTP). The code generators read
-/// this file.
+/// device-auth request and answer bodies (HTTP); then the worker protocol
+/// and the design document (P1-03). The code generators read this file.
 pub fn bundle() -> Value {
     let mut generator = generator();
-    let roots = [
+    let mut roots = vec![
         generator.subschema_for::<BridgeMessage>().to_value(),
         generator.subschema_for::<HubMessage>().to_value(),
         generator.subschema_for::<ApprovalToken>().to_value(),
@@ -52,6 +53,8 @@ pub fn bundle() -> Value {
         generator.subschema_for::<SessionResponse>().to_value(),
         generator.subschema_for::<AuthErrorBody>().to_value(),
     ];
+    roots.extend(crate::worker::schema_roots(&mut generator));
+    roots.extend(crate::design::schema_roots(&mut generator));
     let definitions = generator.take_definitions(true);
     json!({
         "$schema": "http://json-schema.org/draft-07/schema#",

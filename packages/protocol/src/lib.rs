@@ -12,6 +12,7 @@
 
 pub mod ack;
 pub mod commands;
+pub mod design;
 pub mod envelope;
 pub mod events;
 pub mod ids;
@@ -20,6 +21,7 @@ pub mod schema;
 pub mod secret;
 pub mod time;
 pub mod token;
+pub mod worker;
 
 #[cfg(test)]
 mod arbitrary;

@@ -31,12 +31,12 @@ On Linux and macOS (development and CI only; the product ships on Windows) the w
 
 A test (P1-04, P1-05) runs a worker that tries to reach 127.0.0.1 and a public address, and both fail.
 
-**Files.** The worker reads only its run folder's `in\` (and, for its own code, the install's workers folder, and for a photogrammetry run, the engine pack), and writes only to `out\` and `tmp\`. Every path in a message is relative to the run folder, with `/` separators, and never absolute, never with `..`, a drive or a link; the worker refuses any other (`bad_request`), and the server refuses any such output (`protocol_error`). Whether workers also run under a restricted token or an AppContainer is to confirm in P1-04 (it must work with CUDA and the engine pack).
+**Files.** The worker reads only its run folder's `in\` (and, for its own code, the install's workers folder, and for a photogrammetry run, the engine pack), and writes only to `out\` and `tmp\`. Every path in a message is relative to the run folder, with `/` separators, and never absolute, never with `..`, a drive or a link; the worker refuses any other (`bad_request`), and the server refuses any such output (`protocol_error`). Exactly: 1 to 16 segments, each 1 to 128 of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`, not starting or ending with a dot (`^[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?(/…){0,15}$`), so `.`, `..`, a drive, a backslash, a space and an empty segment are all refused by the type itself (P1-03, `RunPath`). Whether workers also run under a restricted token or an AppContainer is to confirm in P1-04 (it must work with CUDA and the engine pack).
 
 **No secrets.** Nothing the server gives a worker is a secret, and a worker never asks for one. Its log therefore holds none; it still never logs a photo's content or metadata.
 
 ## Framing
-- One JSON object per line, UTF-8, ending in `\n`, on standard input (server → worker) and standard output (worker → server). A line is at most **64 KiB**.
+- One JSON object per line, UTF-8, ending in `\n`, on standard input (server → worker) and standard output (worker → server). A line is at most **64 KiB**, its `\n` included. A reader ignores a `\r` before the `\n` (Python's text mode on Windows writes one); a writer sends none.
 - Every object has a `type`. The worker writes nothing else to standard output: anything a library prints goes to standard error (P1-05 redirects `sys.stdout` before importing any library).
 - Each side ignores fields it does not know. An unknown `type`, a line that does not parse or is too long, or a message out of order is a protocol error: the server kills the attempt (`protocol_error`).
 
@@ -70,11 +70,11 @@ The server answers `hello` with exactly one `run`. A task the worker did not lis
 | `engine` | object? | For a photogrammetry run: `{name, version, root, programs_dir}` from the engine pack's manifest (`root` is the absolute path of the pack, the one absolute path a message holds); `null` otherwise. |
 | `limits` | object | `{time_s, memory_mb, output_mb, disk_mb}`, for the worker's own planning (the host enforces them). |
 | `deadline` | timestamp | When the time limit ends, RFC 3339 UTC. |
-| `inputs` | object | Name → relative path (or list of paths) of each input under `in/`. |
+| `inputs` | object | Name → relative path of each input under `in/`: one path, a list of paths (`photos`), or an object of paths by ID (`cad.build`'s `references`). |
 | `params` | object | The task's parameters. |
 
 ```json
-{"type": "run", "v": 1, "run_id": "wrk_01JEXAMPLE0000000000000000", "attempt": 1, "task": "cad.build",
+{"type": "run", "v": 1, "run_id": "wrk_01JEZ3Q6V8C0000000000000W1", "attempt": 1, "task": "cad.build",
  "tier": "cpu", "gpu": null, "engine": null,
  "limits": {"time_s": 300, "memory_mb": 4096, "output_mb": 512, "disk_mb": 2048},
  "deadline": "2026-12-03T10:05:00Z",
@@ -95,7 +95,7 @@ The server answers `hello` with exactly one `run`. A task the worker did not lis
 | `message` | string? | One short sentence for people ("Depth maps: 12 of 40 photos"). |
 
 ```json
-{"type": "progress", "run_id": "wrk_01JEXAMPLE0000000000000000", "stage": "depth_maps", "stage_index": 7, "stage_count": 11, "fraction": 0.42, "message": "Depth maps: 12 of 40 photos"}
+{"type": "progress", "run_id": "wrk_01JEZ3Q6V8C0000000000000W1", "stage": "depth_maps", "stage_index": 7, "stage_count": 11, "fraction": 0.42, "message": "Depth maps: 12 of 40 photos"}
 ```
 
 It is also the heartbeat: the worker sends one at least every **30 s**, repeating the last values while a long stage runs. With none for **120 s** the host ends the attempt (`stalled`). A worker sends at most 4 a second; the server passes them on to people at most every 2 s per design (`app-socket.md`, `design.progress`).
@@ -109,9 +109,9 @@ It is also the heartbeat: the worker sends one at least every **30 s**, repeatin
 | `warnings` | [`{code, message}`] | Things people should know that did not stop the run (`multiple_solids`, `low_scale_confidence`). |
 
 ```json
-{"type": "result", "run_id": "wrk_01JEXAMPLE0000000000000000",
- "outputs": [{"name": "stl", "path": "out/part.stl", "media_type": "model/stl", "sha256": "<64 hex>", "bytes": 48213}],
- "data": {"bounding_box_mm": {"x": 60, "y": 40, "z": 40}, "volume_mm3": 21534.2, "solids": 1, "key_dimensions": []},
+{"type": "result", "run_id": "wrk_01JEZ3Q6V8C0000000000000W1",
+ "outputs": [{"name": "stl", "path": "out/part.stl", "media_type": "model/stl", "sha256": "9f2c4e1b7a6d3c5e8f0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60", "bytes": 48213}],
+ "data": {"bounding_box_mm": {"x": 60, "y": 40, "z": 40}, "volume_mm3": 21534.2, "solids": 1, "mesh_only": false, "fits_target": null, "key_dimensions": [], "pieces": []},
  "warnings": []}
 ```
 
@@ -142,21 +142,21 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 
 **`noop.echo`** (P1-04, P1-05): `params` `{sleep_s?, progress_steps?, fail?: code, allocate_mb?, write_bytes?, ignore_cancel?, connect?: "host:port"}` lets the tests prove start, progress, result, error, cancel, every limit and the network block. `data` echoes `params`.
 
-**`photogrammetry.reconstruct`** (P1-06; pipeline per tier in `photos-to-cad.md`, "Reconstruction"). `params`: `{pipeline: "full" | "draft", max_image_px, scale_card: "v1", scale_bar_mm}`. Stages: `camera_init`, `features` (with the card's `cctag3` markers), `card_check` (markers seen per photo, before any long stage), `image_matching`, `feature_matching`, `sfm`, `scale` (`sfmTransform` to the markers' card positions, multiplied by `scale_bar_mm / 100`), then for `full` `dense_prep`, `depth_maps`, `depth_filter`, and for both `meshing`, `mesh_filter`, `export`. The markers are found and the scene is scaled by the engine pack's own programs (CCTag, MPL-2.0; ADR-0034); the worker reads their outputs and ships no marker detector of its own. `data`: `{photos_total, photos_registered, photos_with_card, pipeline, mm_per_unit, vertices, faces, stage_seconds: {stage: s}}`. `markers` holds `{card: "v1", scale_bar_mm, mm_per_unit, markers: [{marker_id, card: [x, y], point: [x, y, z], views}]}`: each card marker placed by the reconstruction, its card position (mm, already multiplied) and its reconstructed centre (mm, in the card's frame after `scale`).
+**`photogrammetry.reconstruct`** (P1-06; pipeline per tier in `photos-to-cad.md`, "Reconstruction"). `params`: `{pipeline: "full" | "draft", max_image_px, scale_card: "v1", scale_bar_mm}`. Stages: `camera_init`, `features` (with the card's `cctag3` markers), `card_check` (markers seen per photo, before any long stage), `image_matching`, `feature_matching`, `sfm`, `scale` (`sfmTransform` to the markers' card positions, multiplied by `scale_bar_mm / 100`), then for `full` `dense_prep`, `depth_maps`, `depth_filter`, and for both `meshing`, `mesh_filter`, `export`. The markers are found and the scene is scaled by the engine pack's own programs (CCTag, MPL-2.0; ADR-0034); the worker reads their outputs and ships no marker detector of its own. `data`: `{photos_total, photos_registered, photos_with_card, pipeline, mm_per_unit, vertices, faces, stage_seconds: {stage: s}}`. `markers` holds `{card: "v1", scale_bar_mm, mm_per_unit, markers: [{marker_id, card: [x, y], point: [x, y, z], views}]}`: each card marker placed by the reconstruction, its ID on the card (an integer), its card position (mm, already multiplied), its reconstructed centre (mm, in the card's frame after `scale`) and the number of photos it was seen in.
 
 **`mesh.clean_scale`** (P1-07; `photos-to-cad.md`, "Mesh cleanup and scaling"). `params`: `{scale_card: "v1", target_faces: 500000, cad_faces: 20000, renders: [...], render_px}`. It checks the scale the engine pack made, it does not make it. `data`: `{scale: {mm_per_unit, markers_used, pair_spread_pct, plane_rms_mm, confidence: "high" | "medium" | "low"}, bounding_box_mm: {x, y, z}, volume_mm3, faces, watertight, repaired: {holes_filled, components_removed}}`.
 
-**`mesh.prepare`** and **`cad.inspect`** (a design that starts from an uploaded model): repair and measure without scaling. `data`: `{bounding_box_mm, volume_mm3, faces?, solids?, watertight, units_suspect}`; `units_suspect` is true when the model is under 2 mm or over 1000 mm on every axis (likely inches or metres): the Assistant asks the person.
+**`mesh.prepare`** and **`cad.inspect`** (a design that starts from an uploaded model): repair and measure without scaling. `params`: `{renders: [...], render_px}`. `data`: `{bounding_box_mm, volume_mm3, faces?, solids?, watertight, units_suspect}`; `units_suspect` is true when the model is under 2 mm or over 1000 mm on every axis (likely inches or metres): the Assistant asks the person.
 
 **`mesh.measure`** (P1-07; the `measure_model` tool). `params`: `{measurements: [measurement]}`, 1–20 of:
 - `{"kind": "bounding_box"}` → `{kind, min, max, size}` (points, mm);
 - `{"kind": "volume"}` → `{kind, volume_mm3, area_mm2}`;
-- `{"kind": "section", "axis": "X" | "Y" | "Z", "offset": mm}` → `{kind, axis, offset, area_mm2, loops: [{shape: "circle" | "outline", center, diameter?, size, perimeter_mm}]}`: the cut through the model at that offset, each closed loop (at most 50), a loop that fits a circle within 2 % reported as a circle (a hole or a shaft);
+- `{"kind": "section", "axis": "X" | "Y" | "Z", "offset": mm}` → `{kind, axis, offset, area_mm2, loops: [{shape: "circle" | "outline", center, diameter?, size, perimeter_mm}]}` (`center` a point, `size` the loop's bounding box as `[x, y, z]`, mm): the cut through the model at that offset, each closed loop (at most 50), a loop that fits a circle within 2 % reported as a circle (a hole or a shaft);
 - `{"kind": "thickness", "point": [x, y, z], "direction": "+X" | … | "-Z"}` → `{kind, point, direction, thickness_mm}`: along the line from `point` (outside the model) in `direction`, the distance from where it first enters the model to where it next leaves; `null` if it misses.
 
 `data`: `{results: [result]}` in the same order.
 
-**`cad.build`** (P1-08; `design-document.md`). `params`: `{exports: ["step", "stl", "3mf", "glb"], renders: ["iso", "front", "top", "right"], render_px: 1024, target}`. `target` is the printer the design is for, from its effective profile (`photos-to-cad.md`, "The target printer"): `{printer_id, build_volume_mm: {x, y, z}, nozzle_diameter_mm, hole_clearance_mm, chosen: "intake" | "largest"}`, or `null` when no printer's build volume is known. STL and 3MF are tessellated at 0.01 mm linear and 0.2 rad angular deflection (to confirm in P1-08). Stages: `check`, `build`, `split` (only with a `split`), `export`, `render`. `data`: `{bounding_box_mm, volume_mm3, solids, mesh_only, fits_target, key_dimensions: [{name, value, unit}], pieces}`: the key dimensions are the parameters marked `key`, in document order, plus `size_x`, `size_y`, `size_z` from the built part; `fits_target` says whether the whole part fits the target's build volume in some orientation turned by multiples of 90° (`null` without a target); `pieces` is `[]` without a split, else one `{index, kind: "part" | "dowels", bounding_box_mm, fits_target}` per piece, as turned to print. A document that fails its checks ends with `design_invalid` and `detail.errors` as in `design-document.md`, "Checking and refusal".
+**`cad.build`** (P1-08; `design-document.md`). `params`: `{exports: ["step", "stl", "3mf", "glb"], renders: ["iso", "front", "top", "right"], render_px: 1024, target}`. `target` is the printer the design is for, from its effective profile (`photos-to-cad.md`, "The target printer"): `{printer_id, build_volume_mm: {x, y, z}, nozzle_diameter_mm, hole_clearance_mm, chosen: "intake" | "largest"}` (`nozzle_diameter_mm` is `null` when the profile does not say, as in `mcp-tools.md`), or `null` when no printer's build volume is known. STL and 3MF are tessellated at 0.01 mm linear and 0.2 rad angular deflection (to confirm in P1-08). Stages: `check`, `build`, `split` (only with a `split`), `export`, `render`. `data`: `{bounding_box_mm, volume_mm3, solids, mesh_only, fits_target, key_dimensions: [{name, value, unit}], pieces}`: the key dimensions are the parameters marked `key`, in document order, plus `size_x`, `size_y`, `size_z` from the built part; `fits_target` says whether the whole part fits the target's build volume in some orientation turned by multiples of 90° (`null` without a target); `pieces` is `[]` without a split, else one `{index, kind: "part" | "dowels", bounding_box_mm, fits_target}` per piece, as turned to print. A document that fails its checks ends with `design_invalid` and `detail.errors` as in `design-document.md`, "Checking and refusal".
 
 **Renders** (`mesh.clean_scale`, `mesh.prepare`, `cad.inspect`, `cad.build`): PNG, `render_px` square (512–2048, default 1024), views `iso` (from +X −Y +Z), `front` (from −Y), `top` (from +Z), `right` (from +X), drawn off-screen without a display, with a scale bar in mm. The library is P1-08's choice within the licence policy.
 
