@@ -499,6 +499,8 @@ pub async fn remove_printer(
 ) -> Result<bool, ServiceError> {
     // Removing a printer ends auto-approve on it (ADR-0047).
     crate::jobs::auto_approve::end(app, printer, crate::jobs::EndReason::PrinterRemoved).await?;
+    // Read while the printer still has its settings.
+    let lifetime = command_lifetime(app, printer).await;
     // No write transaction is open while the command is sent (see
     // `add_printer`).
     let mut tx = app.db.write().await?;
@@ -511,7 +513,12 @@ pub async fn remove_printer(
     network::forget_printer(printer);
     let relayed = app
         .relay
-        .send(&device, Some(printer), CommandBody::PrinterRemove(Empty {}))
+        .send_with_lifetime(
+            &device,
+            Some(printer),
+            CommandBody::PrinterRemove(Empty {}),
+            lifetime,
+        )
         .await
         .is_ok();
     let mut tx = app.db.write().await?;
@@ -528,6 +535,18 @@ pub async fn remove_printer(
     Ok(relayed)
 }
 
+/// The printer's command lifetime, or `None` (the hub's default) when its
+/// settings cannot be read: a stop or a removal is never held up by that.
+async fn command_lifetime(app: &AppState, printer: &PrinterId) -> Option<std::time::Duration> {
+    match jobs::ctx_of(app, printer).await {
+        Ok(ctx) => ctx.map(|c| c.settings.command_lifetime()),
+        Err(e) => {
+            tracing::warn!(printer_id = %printer, error = %e, "no command lifetime for the printer; the hub's default applies");
+            None
+        }
+    }
+}
+
 /// Stop Printer (human-only; Control class, always allowed): send
 /// `printer.emergency_stop` to the printer's bridge at once.
 pub async fn stop_printer(
@@ -540,12 +559,14 @@ pub async fn stop_printer(
     let mut tx = app.db.read().await?;
     let device = config::printer_device(&mut tx, printer).await?;
     tx.rollback().await?;
+    let lifetime = command_lifetime(app, printer).await;
     let sent = app
         .relay
-        .send(
+        .send_with_lifetime(
             &device,
             Some(printer),
             CommandBody::PrinterEmergencyStop(Empty {}),
+            lifetime,
         )
         .await;
     let outcome = if sent.is_ok() {
@@ -636,8 +657,10 @@ pub enum SentCommand {
 /// the printer enabled and idle or paused, `heat` in its allowed remote
 /// actions, the target within the heater's cap (an unknown cap refuses any
 /// target above 0), and for an agent `control`, its allow-list and the kill
-/// switch. Refused: nothing is sent. Allowed: `printer.set_temperature`
-/// goes to the bridge once, whose gate checks it again.
+/// switch. A target of 0 turns the heater off: stop-direction, allowed in
+/// any printer state (jobs-api spec, "Printer controls"). Refused: nothing
+/// is sent. Allowed: `printer.set_temperature` goes to the bridge once,
+/// with the printer's command lifetime, and its gate checks it again.
 pub async fn set_temperature(
     app: &AppState,
     who: &Principal,
@@ -723,11 +746,12 @@ async fn manual_control(
 ) -> Result<SentCommand, ServiceError> {
     let actor = jobs::facts::actor(app, who).await?;
     // A network printer held for an identity check gets no heat or move
-    // (printers-api spec, "A changed address").
+    // (printers-api spec, "A changed address"); turning a heater off is
+    // stop-direction and goes ahead (safety policy, layer 1, check 4).
     let mut tx = app.db.read().await?;
     let held = network::identity_check(&mut tx, printer).await?;
     tx.rollback().await?;
-    if held {
+    if held && !action.is_stop_direction() {
         let err = network::identity_refusal();
         activity::record_alone(
             &app.db,
@@ -744,7 +768,17 @@ async fn manual_control(
         return Err(jobs::refusal(&decision));
     }
     let ctx = ctx.ok_or(ServiceError::NotFound("printer"))?;
-    let result = app.relay.send(&ctx.device_id, Some(printer), body).await;
+    // One command lifetime: the printer's, as for the job runtime's
+    // commands (jobs-api spec, "One command lifetime").
+    let result = app
+        .relay
+        .send_with_lifetime(
+            &ctx.device_id,
+            Some(printer),
+            body,
+            Some(ctx.settings.command_lifetime()),
+        )
+        .await;
     let (outcome, detail) = match &result {
         Ok(()) => (Outcome::Ok, json!({ "sent": sent })),
         Err(e) => (

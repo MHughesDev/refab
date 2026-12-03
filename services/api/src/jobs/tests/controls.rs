@@ -692,3 +692,181 @@ async fn control_routes_for_a_person_only() {
     }
     assert!(client.quiet(200).await);
 }
+
+// --- Heater off and the command lifetime (G-08) -----------------------------------
+
+#[tokio::test]
+async fn heater_off_allowed_while_printing() {
+    let t = T::new().await;
+    // `heat` is not even in the printer's allowed remote actions: turning a
+    // heater off is stop-direction (jobs-api spec, "Printer controls").
+    let (printer, mut client, _job) = printing(
+        &t,
+        ender3_with(
+            "safety.allowed_remote_actions",
+            json!(["start", "resume", "camera"]),
+        ),
+    )
+    .await;
+    let agent = t.assistant().await;
+    for (who, heater) in [
+        (t.tray(), ManualHeater::Nozzle),
+        (t.phone().await.0, ManualHeater::Bed),
+        (agent.clone(), ManualHeater::Nozzle),
+    ] {
+        let sent = fleet::set_temperature(&t.app, &who, &printer, heat(heater, 0.0))
+            .await
+            .unwrap();
+        assert_eq!(
+            sent,
+            SentCommand::SetTemperature {
+                heater,
+                index: 0,
+                target_c: 0.0
+            }
+        );
+        let c = client.command_of("printer.set_temperature").await;
+        assert_eq!(temperature_of(&c), (heater.into(), 0, 0.0));
+        assert_eq!(c.printer_id(), Some(&printer));
+    }
+    // The same through the agent's tool.
+    let out = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "bed", "target_c": 0}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out.result["sent"]["target_c"], json!(0.0));
+    assert_eq!(
+        temperature_of(&client.command_of("printer.set_temperature").await),
+        (Heater::Bed, 0, 0.0)
+    );
+    let log = t.activity("printer.set_temperature").await;
+    assert_eq!(log.len(), 4);
+    assert!(
+        log.iter().all(|(_, _, _, d)| !d.contains("\"reason\"")),
+        "{log:?}"
+    );
+
+    // A printer held for an identity check still gets a heater off (and no
+    // heating) from the hub's backstop.
+    let set = |target_c| {
+        CommandBody::PrinterSetTemperature(refab_protocol::commands::SetTemperature {
+            heater: Heater::Nozzle,
+            index: 0,
+            target_c,
+        })
+    };
+    assert!(!crate::fleet::network::held_back(&set(0.0)));
+    assert!(crate::fleet::network::held_back(&set(1.0)));
+
+    // With the kill switch engaged an agent cannot; a person always can.
+    crate::kill_switch::engage(&t.app, &t.tray()).await.unwrap();
+    client.command_of("job.cancel").await;
+    let e = crate::tools::call(
+        &t.app,
+        &agent_id(&t.assistant().await),
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "bed", "target_c": 0}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "suspended_by_kill_switch");
+    fleet::set_temperature(&t.app, &t.tray(), &printer, heat(ManualHeater::Bed, 0.0))
+        .await
+        .unwrap();
+    client.command_of("printer.set_temperature").await;
+}
+
+#[tokio::test]
+async fn heating_while_printing_still_refused() {
+    let t = T::new().await;
+    let (printer, mut client, _job) = printing(&t, ender3()).await;
+    let agent = t.assistant().await;
+    for who in [t.tray(), t.phone().await.0, agent.clone()] {
+        for target_c in [0.5, 1.0, 60.0] {
+            let e =
+                fleet::set_temperature(&t.app, &who, &printer, heat(ManualHeater::Bed, target_c))
+                    .await
+                    .unwrap_err();
+            assert_eq!(code(&e), "printer_not_idle", "{target_c}");
+        }
+        let e = fleet::home(&t.app, &who, &printer, home_all())
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "printer_not_idle");
+    }
+    let e = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "set_temperature",
+        json!({"printer_id": printer, "heater": "nozzle", "target_c": 1}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "printer_not_idle");
+    assert!(client.quiet(200).await, "nothing that heats was sent");
+}
+
+#[tokio::test]
+async fn manual_commands_use_the_printers_command_lifetime() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3_with("command_expiry_s", json!(45))).await;
+    let tray = Person::new(PersonVia::Tray, t.app.install.person_id.clone());
+    let agent = t.assistant().await;
+
+    fleet::set_temperature(&t.app, &t.tray(), &printer, heat(ManualHeater::Bed, 60.0))
+        .await
+        .unwrap();
+    let c = client.command_of("printer.set_temperature").await;
+    assert_eq!(c.lifetime_secs(), 45, "set_temperature");
+    fleet::set_temperature(&t.app, &agent, &printer, heat(ManualHeater::Bed, 0.0))
+        .await
+        .unwrap();
+    let c = client.command_of("printer.set_temperature").await;
+    assert_eq!(c.lifetime_secs(), 45, "heater off");
+    fleet::home(&t.app, &agent, &printer, home_all())
+        .await
+        .unwrap();
+    let c = client.command_of("printer.home").await;
+    assert_eq!(c.lifetime_secs(), 45, "home");
+    fleet::stop_printer(&t.app, &tray, &printer).await.unwrap();
+    let c = client.command_of("printer.emergency_stop").await;
+    assert_eq!(c.lifetime_secs(), 45, "emergency stop");
+
+    // The same lifetime as the job runtime's commands.
+    let job = t.queued(&printer, PLA).await;
+    let prepare = client.command_of("job.prepare").await;
+    assert_eq!(prepare.lifetime_secs(), 45, "job.prepare");
+    let start = t.to_printing_from(&mut client, &job, prepare).await;
+    assert_eq!(start.lifetime_secs(), 45, "job.start");
+    client
+        .state(&printer, PrinterState::Printing, Some(&job))
+        .await;
+    shadow(&t, &printer, |s| *s == PrinterState::Printing).await;
+    jobs::pause(&t.app, &t.tray(), &job).await.unwrap();
+    assert_eq!(client.command_of("job.pause").await.lifetime_secs(), 45);
+
+    // Removing the printer: `printer.remove` has its lifetime too.
+    assert!(
+        fleet::remove_printer(&t.app, &tray, &printer)
+            .await
+            .unwrap()
+    );
+    let c = loop {
+        let c = client.next_command(5000).await.expect("printer.remove");
+        if c.body().type_name() == "printer.remove" {
+            break c;
+        }
+    };
+    assert_eq!(c.lifetime_secs(), 45, "printer.remove");
+
+    // Another printer with no setting: the default of 60 s.
+    let (_b2, other, mut client2) = t.setup(ender3()).await;
+    fleet::home(&t.app, &t.tray(), &other, home_all())
+        .await
+        .unwrap();
+    assert_eq!(client2.command_of("printer.home").await.lifetime_secs(), 60);
+}

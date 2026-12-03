@@ -431,7 +431,17 @@ impl CommandRelay for Hub {
         printer: Option<&PrinterId>,
         body: CommandBody,
     ) -> Result<(), RelayError> {
-        self.dispatch(device, printer, body, None)
+        self.send_with_lifetime(device, printer, body, None).await
+    }
+
+    async fn send_with_lifetime(
+        &self,
+        device: &DeviceId,
+        printer: Option<&PrinterId>,
+        body: CommandBody,
+        lifetime: Option<Duration>,
+    ) -> Result<(), RelayError> {
+        self.dispatch(device, printer, body, lifetime)
             .await
             .map(|_| ())
             .map_err(|e| match e {
