@@ -7690,7 +7690,7 @@
    "name": "Jobs and Activity",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "Every job with filters, search and a timeline; Print a file and Print again create the job and ask for approval, never approve. The activity log with filters and CSV export.",
    "specs": [
     "specs/desktop-app.md#Pages"
@@ -7740,7 +7740,7 @@
    "name": "Settings and Diagnostics",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "Start-up, the model API key, per-printer approval and limits, slicer, scan tier, updates, data back-up and restore, diagnostics with a support bundle without secrets, licences.",
    "specs": [
     "specs/desktop-app.md#Pages"

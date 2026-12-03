@@ -1,6 +1,6 @@
 # M1-32 · Assistant settings from the chat: proposals and the assistant card
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-30](m1-30-server-model-providers-openai-compatible-none.md), [M1-31](m1-31-app-settings-assistant-with-the-provider.md), [M1-27](m1-27-app-the-logbook-log-a-change.md), [W-06](w-06-windows-app-the-assistant-chat-with.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-30](m1-30-server-model-providers-openai-compatible-none.md), [M1-31](m1-31-app-settings-assistant-with-the-provider.md), [M1-27](m1-27-app-the-logbook-log-a-change.md), [W-06](w-06-windows-app-the-assistant-chat-with.md)
 
 ## Goal
 Close the chat paths ADR-0038 and app-socket.md "Settings" and "Proposals" describe, which M1-30 and M1-31 left out: an agent proposes `assistant.*` keys with `request_settings_change` and no `printer_id` (an install-scope proposal; a key is never proposed and is dropped), the person saves it with `PATCH /v1/assistant/settings` carrying `proposal_id` (today refused as an unknown field), and the `SettingsCard` gains the `assistant` section with `Check connection` as the human-only renderer function `checkAssistantConnection`, on the phone and in the Windows window.

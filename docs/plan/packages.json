@@ -594,7 +594,7 @@
    "id": "M1-32",
    "title": "Assistant settings from the chat: proposals and the assistant card",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-32-assistant-settings-from-the-chat-proposals.md",
    "depends": [
     "M1-30",
@@ -888,7 +888,7 @@
    "id": "W-04",
    "title": "Windows app: Jobs, Activity, Phones & agents, Settings",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-04-windows-app-jobs-activity-phones-agents.md",
    "depends": [
     "W-03",
