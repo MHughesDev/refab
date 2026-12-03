@@ -1901,11 +1901,12 @@ Where an input cannot say in this subset that exactly one of some fields must be
           "additionalProperties": false
         },
         "detected_at": { "type": ["string", "null"] },
-        "detection_error": { "type": ["string", "null"] }
+        "detection_error": { "type": ["string", "null"] },
+        "firewall": { "enum": ["ok", "missing", "unknown"], "description": "Whether Windows Firewall's inbound rule for paired phones is in place (ADR-0048): missing also when it is there but not as Refab makes it; unknown off Windows and when it cannot be read. Read-only." }
       },
       "required": [
         "detecting", "detected_tier", "pinned_tier", "effective_tier", "scan_quality", "message", "gpu", "adapters",
-        "engine_pack", "workers", "detected_at", "detection_error"
+        "engine_pack", "workers", "detected_at", "detection_error", "firewall"
       ],
       "additionalProperties": false
     },
@@ -2537,9 +2538,18 @@ The project as the API shows it (`projects.md`, "The manifest" and "HTTP API").
         "notes": { "type": "integer", "minimum": 0 },
         "bytes_total": { "type": "integer", "minimum": 0 },
         "thumbnail_file_id": { "type": ["string", "null"] },
-        "updated_at": { "type": "string" }
+        "updated_at": { "type": "string" },
+        "needs_attention": {
+          "type": ["object", "null"],
+          "description": "The project's folder no longer passes its checks (projects.md, Needs attention): get_project answers project_needs_attention until it does. null otherwise.",
+          "properties": {
+            "problem": { "type": "string" }
+          },
+          "required": ["problem"],
+          "additionalProperties": false
+        }
       },
-      "required": ["project_id", "name", "status", "designs", "files", "jobs", "notes", "bytes_total", "thumbnail_file_id", "updated_at"],
+      "required": ["project_id", "name", "status", "designs", "files", "jobs", "notes", "bytes_total", "thumbnail_file_id", "updated_at", "needs_attention"],
       "additionalProperties": false
     },
     "ProjectNote": {
@@ -2679,7 +2689,7 @@ The install's projects, most recently updated first, as `GET /v1/projects`.
 ```
 
 #### `get_project`
-One project, as `GET /v1/projects/{project_id}`, with every note, newest first. Jobs whose printer is outside the grant's allow-list are listed without their printer's name, like `list_jobs`. For the Assistant, the card builder places the human-only `ProjectCard` from this result (`app-socket.md`, "Cards").
+One project, as `GET /v1/projects/{project_id}`, with every note, newest first. Jobs whose printer is outside the grant's allow-list are listed without their printer's name, like `list_jobs`. A project that needs attention (`projects.md`, "Needs attention"; `list_projects` marks it) is refused `project_needs_attention` with `detail: {project_id, name, needs_attention: {problem}}`. For the Assistant, the card builder places the human-only `ProjectCard` from this result (`app-socket.md`, "Cards").
 
 ```json
 {

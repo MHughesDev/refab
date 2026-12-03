@@ -161,7 +161,7 @@ Photos → CAD (P1; `photos-to-cad.md`, `job-lifecycle.md` "Design states"). P1-
 | `POST /v1/designs/{design_id}/abandon` | person | `{}` or none | `200 {design}` (`abandoned`); `409 design_final`. Agents abandon with `abandon_design` (`design`) |
 | `POST /v1/design-versions/{version_id}/approve` | **human-only** | `{}` or none | `200 {design, version}` (`approved`); `409 version_not_built`, `409 version_not_latest`, `409 design_not_in_review` |
 | `GET /v1/scale-card.pdf?paper=a4\|letter` | `view` | | `200`, `application/pdf` (`photos-to-cad.md`, "The scale card"); `paper` defaults to `a4` |
-| `GET /v1/compute` | `view` | | `200 {compute}` |
+| `GET /v1/compute` | `view` | | `200 {compute}`, with `firewall` (`ok`, `missing` or `unknown`): whether Windows Firewall's inbound rule for phones is in place, read through the same reader as `refab-api firewall status` (`worker-protocol.md`, "The firewall rules"); `unknown` off Windows and when the read fails. Reading it changes nothing |
 | `PUT /v1/compute/pin` | person | `{tier: "other_gpu" \| "cpu" \| null}` | `200 {compute}`; `null` removes the pin |
 | `POST /v1/compute/detect` | person | `{}` or none | `202 {compute}` (`detecting: true`); a detection already running is joined |
 | `POST /v1/compute/engine/hold` | person, tray only | none | `200 {compute}`; `409 scan_running` while a scan is submitted or runs; a phone gets `403 tray_only`, an agent `403 human_only` (`worker-protocol.md`, "Adding, updating and removing it") |

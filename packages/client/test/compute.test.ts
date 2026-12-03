@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RefabApi } from '../src/api/client.ts';
-import { pinChoices } from '../src/api/compute.ts';
+import { firewallWords, pinChoices } from '../src/api/compute.ts';
 import type { ComputeStatus } from '../src/api/compute.ts';
 import type { ApiRequest } from '../src/api/transport.ts';
 
@@ -38,6 +38,15 @@ test('compute: read, pin and detect are one request each', async () => {
       ['POST', '/v1/compute/detect', {}],
     ],
   );
+});
+
+test('compute: the firewall line says whether phones can get in, and nothing when unknown (G-06)', () => {
+  assert.equal(firewallWords('ok'), 'Windows Firewall lets phones in on your private network.');
+  assert.match(firewallWords('missing') ?? '', /rule for phones is missing.*Home › This PC/);
+  assert.equal(firewallWords('unknown'), undefined);
+  assert.equal(firewallWords(undefined), undefined);
+  const status: ComputeStatus = { ...STATUS, firewall: 'missing' };
+  assert.equal(firewallWords(status.firewall), firewallWords('missing'));
 });
 
 test('compute: the pin choices are none and the tiers below the detected one', () => {

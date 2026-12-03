@@ -9,13 +9,17 @@
 // note's Edit and Delete are ProjectCard's (P1-17), placed on the page by
 // the project's ID, so they are the same human-only controls as in the chat.
 // Photos and renders show a small picture, read over the pinned connection.
+// A project whose folder no longer passes its checks (projects.md, "Needs
+// attention"; G-06) carries a plain `Needs attention` mark in the list with
+// what to do, and its page says the same with `Try again`, which reads it
+// again (opening it is the re-read).
 
 import { useEffect, useState } from 'react';
 import type { RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import { RefabApiError } from '../api/client.ts';
 import type { Project, ProjectSummary } from '../api/projects.ts';
-import { NOTE_MAX_CHARS } from '../api/projects.ts';
+import { NEEDS_ATTENTION_MARK, NOTE_MAX_CHARS, attentionOf, needsAttentionWords } from '../api/projects.ts';
 import { stateText } from '../status/frame.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { Button, GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
@@ -40,9 +44,9 @@ function failure(e: unknown, fallback: string): string {
 }
 
 /** Reads `load()` on open and again whenever `tick` changes; a failed read keeps what was shown. */
-function useRead<T>(load: () => Promise<T>, keys: readonly unknown[], fallback: string): { value: T | undefined; failed: string | undefined } {
+function useRead<T>(load: () => Promise<T>, keys: readonly unknown[], fallback: string): { value: T | undefined; failed: string | undefined; error: unknown } {
   const [value, setValue] = useState<T | undefined>(undefined);
-  const [failed, setFailed] = useState<string | undefined>(undefined);
+  const [failed, setFailed] = useState<{ text: string; error: unknown } | undefined>(undefined);
   useEffect(() => {
     let live = true;
     load().then(
@@ -52,14 +56,26 @@ function useRead<T>(load: () => Promise<T>, keys: readonly unknown[], fallback: 
         setFailed(undefined);
       },
       (e: unknown) => {
-        if (live) setFailed(failure(e, fallback));
+        if (live) setFailed({ text: failure(e, fallback), error: e });
       },
     );
     return () => {
       live = false;
     };
   }, keys);
-  return { value, failed };
+  return { value, failed: failed?.text, error: failed?.error };
+}
+
+/** A project that needs attention: the plain mark and what to do (projects.md, "Needs attention"). */
+function AttentionNote({ testID, problem }: { testID: string; problem: string | undefined }): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
+  return h(
+    P.View as never,
+    { testID, style: { gap: 4 } },
+    h(P.Text as never, { testID: `${testID}:mark`, style: s.error }, NEEDS_ATTENTION_MARK),
+    h(P.Text as never, { testID: `${testID}:words`, style: s.meta }, needsAttentionWords(problem)),
+  );
 }
 
 /** The menu's Projects: active projects newest first, then `Archived`. */
@@ -79,17 +95,26 @@ export function ProjectsBody({
   const { value: list, failed } = useRead(() => client.listProjects({ status: 'all' }), [client, tick], 'The projects could not be read.');
   const { active, archived } = orderProjects(list ?? []);
   const rows = (items: ProjectSummary[]) =>
-    items.map((p, i) =>
-      h(LinkRow, {
+    items.map((p, i) => {
+      const attention = p.needs_attention ?? undefined;
+      const row = h(LinkRow, {
         key: p.project_id,
         testID: `projects:${p.project_id}`,
         icon: 'folder',
         label: p.name,
-        detail: projectLine(p, nowS),
-        last: i === items.length - 1,
+        detail: attention ? `${NEEDS_ATTENTION_MARK} · ${projectLine(p, nowS)}` : projectLine(p, nowS),
+        mark: attention ? { mark: 'needs_you' } : undefined,
+        last: i === items.length - 1 && !attention,
         onPress: () => onProject(p),
-      }),
-    );
+      });
+      if (!attention) return row;
+      return h(
+        P.View as never,
+        { key: p.project_id, style: { paddingBottom: SPACE.s } },
+        row,
+        h(P.Text as never, { testID: `projects:${p.project_id}:attention`, style: s.meta }, needsAttentionWords(attention.problem)),
+      );
+    });
   return h(
     P.View as never,
     { testID: 'projects', style: { gap: SPACE.l } },
@@ -231,16 +256,29 @@ export function ProjectBody({
   const { primitives: P } = usePlatform();
   const { styles: s } = useTheme();
   const [added, setAdded] = useState(0);
-  const { value: project, failed } = useRead(
+  const [again, setAgain] = useState(0);
+  const { value: read, failed, error } = useRead(
     () =>
       client.getProject(projectId).then(p => {
         onLoaded?.(p);
         return p;
       }),
-    [client, projectId, tick, added],
+    [client, projectId, tick, added, again],
     'The project could not be read.',
   );
   const base = `project:${projectId}`;
+  // Its folder no longer passes its checks: the mark, what to do, and `Try
+  // again` (the read is the re-read). Nothing of the project is shown.
+  const attention = attentionOf(error);
+  if (attention) {
+    return h(
+      P.View as never,
+      { testID: base, style: { gap: SPACE.l } },
+      h(AttentionNote, { testID: `${base}:attention`, problem: attention.problem }),
+      h(Button, { testID: `${base}:again`, label: 'Try again', tone: 'secondary', compact: true, onPress: () => setAgain(a => a + 1) }),
+    );
+  }
+  const project = read;
   if (!project) {
     return h(P.View as never, { testID: base }, failed ? h(P.Text as never, { testID: `${base}:error`, style: s.error }, failed) : null);
   }

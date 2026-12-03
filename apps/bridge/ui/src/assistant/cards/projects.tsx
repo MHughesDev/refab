@@ -7,13 +7,20 @@
 //
 // The window keeps ProjectCard compact: the summary, the notes with Edit and
 // Delete, and Rename, Archive and Delete. Export is on the Projects page on
-// this PC.
+// this PC. A project that needs attention (projects.md, "Needs attention";
+// G-06) shows its name, the mark, what to do and `Try again` (a read).
+// ComputeTierCard shows the firewall's line for phones, read-only.
 
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  NEEDS_ATTENTION_MARK,
   NOTE_MAX_CHARS,
   PROJECT_NAME_MAX_CHARS,
+  attentionOf,
+  firewallWords,
+  needsAttentionWords,
   pinChoices,
+  type AttentionRefusal,
   type ComputeStatus,
   type ComputeTier,
   type PinnedTier,
@@ -82,10 +89,23 @@ export function deleteQuestion(project: Pick<Project, "name" | "designs" | "file
 
 type Mode = { kind: "idle" } | { kind: "rename" } | { kind: "delete" } | { kind: "deleted" } | { kind: "note-edit"; noteId: string } | { kind: "note-delete"; noteId: string };
 
+/** A project read: the project, or what its refusal says when it needs attention. */
+type ProjectRead = { project: Project; attention?: undefined } | { project?: undefined; attention: AttentionRefusal };
+
 export function ProjectCardView({ node }: CardProps) {
   const server = useServer();
   const id = idOf(node, "projectId");
-  const { data, error, reload } = useLoad(() => inWords(server.getProject(id)), id);
+  const { data: read, error, reload } = useLoad<ProjectRead>(
+    () =>
+      server.getProject(id).then(
+        (project) => ({ project }),
+        (e: unknown) => {
+          const attention = attentionOf(e);
+          return attention ? { attention } : inWords(Promise.reject(e));
+        },
+      ),
+    id,
+  );
   const { busy, result, run } = useAct(reload);
   const [mode, setMode] = useState<Mode>({ kind: "idle" });
   const [text, setText] = useState("");
@@ -96,14 +116,27 @@ export function ProjectCardView({ node }: CardProps) {
       </CardFrame>
     );
   }
-  if (!data) {
+  if (read?.attention) {
+    return (
+      <CardFrame label="A project that needs attention" title={read.attention.name ?? "A project"}>
+        <p className="error">{NEEDS_ATTENTION_MARK}</p>
+        <p>{needsAttentionWords(read.attention.problem)}</p>
+        <div className="card-actions">
+          <button type="button" className="outlined" onClick={reload}>
+            Try again
+          </button>
+        </div>
+      </CardFrame>
+    );
+  }
+  if (!read?.project) {
     return (
       <CardFrame label="A project">
         <Loading error={error} />
       </CardFrame>
     );
   }
-  const project = data;
+  const project = read.project;
   const archived = project.status === "archived";
   const facts = [archived ? "Archived" : undefined, count(project.designs.length, "design", "designs"), count(project.jobs.length, "print job", "print jobs"), sizeWords(project.bytes_total)]
     .filter(Boolean)
@@ -363,6 +396,11 @@ export function ComputeTierCardView(_props: CardProps) {
         <p className="muted small">Limited by your choice below. This PC could do: {TIER_WORDS[data.detected_tier].toLowerCase()}.</p>
       )}
       <p className="muted small">{gpu ? `${gpu.name}${vram}` : "No graphics card found"}</p>
+      {firewallWords(data.firewall) && (
+        <p className="muted small" data-testid="compute-firewall">
+          {firewallWords(data.firewall)}
+        </p>
+      )}
       <p className="muted small">
         {data.engine_pack.installed
           ? `Scan engine${data.engine_pack.version ? ` ${data.engine_pack.version}` : ""}`

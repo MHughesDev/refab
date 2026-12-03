@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { RefabApi, RefabApiError } from '../src/api/client.ts';
 import type { ApiRequest, ApiResponse, ApiTransport } from '../src/api/transport.ts';
 import type { Project, ProjectSummary } from '../src/api/projects.ts';
-import { PROJECT_FILE_ROLES } from '../src/index.ts';
+import { NEEDS_ATTENTION_MARK, PROJECT_FILE_ROLES, attentionOf, needsAttentionWords } from '../src/index.ts';
 
 function recorder(answer: (r: ApiRequest) => ApiResponse) {
   const sent: ApiRequest[] = [];
@@ -105,6 +105,46 @@ test("projects: a person's changes are one request each, with only what the pers
 test('projects: a refused delete carries the server code', async () => {
   const { api } = recorder(() => ({ status: 409, body: JSON.stringify({ error: { code: 'project_in_use', message: 'a print job is not final' } }) }));
   await assert.rejects(api.deleteProject('prj_01'), (e: unknown) => e instanceof RefabApiError && e.code === 'project_in_use');
+});
+
+test('projects: a project that needs attention is marked in the list and its read is refused with what to do (G-06)', async () => {
+  const problem = "a file's SHA-256 differs from the manifest's";
+  const marked: ProjectSummary = { ...SUMMARY, project_id: 'prj_02', name: 'Bracket', needs_attention: { problem } };
+  const refusal = {
+    error: {
+      code: 'project_needs_attention',
+      message: "the project's folder changed outside Refab",
+      detail: { project_id: 'prj_02', name: 'Bracket', needs_attention: { problem } },
+    },
+  };
+  const { api } = recorder(r =>
+    r.path.startsWith('/v1/projects?')
+      ? { status: 200, body: JSON.stringify({ projects: [{ ...SUMMARY, needs_attention: null }, marked] }) }
+      : { status: 409, body: JSON.stringify(refusal) },
+  );
+  const list = await api.listProjects({ status: 'all' });
+  assert.deepEqual(
+    list.map(p => p.needs_attention ?? null),
+    [null, { problem }],
+  );
+  const e = await api.getProject('prj_02').then(
+    () => assert.fail('the read is refused'),
+    (err: unknown) => err,
+  );
+  assert.deepEqual(attentionOf(e), { project_id: 'prj_02', name: 'Bracket', problem });
+  assert.equal(attentionOf(new RefabApiError(409, 'project_in_use', 'busy')), undefined);
+  assert.equal(attentionOf(new Error('x')), undefined);
+  // A refusal without its detail still says the project needs attention.
+  assert.deepEqual(attentionOf(new RefabApiError(409, 'project_needs_attention', 'x')), { project_id: undefined, name: undefined, problem: '' });
+
+  assert.equal(NEEDS_ATTENTION_MARK, 'Needs attention');
+  const words = needsAttentionWords(problem);
+  assert.equal(
+    words,
+    "Refab could not read this project's folder on the PC: a file's SHA-256 differs from the manifest's. Put back what was changed in the folder (or restore it from a backup), then open the project again. Refab also checks it every time it starts.",
+  );
+  assert.ok(!/prj_|409|project_needs_attention/.test(words));
+  assert.ok(needsAttentionWords('').startsWith("Refab could not read this project's folder on the PC. Put back"));
 });
 
 test('projects: the roles are the manifest schema roles', () => {

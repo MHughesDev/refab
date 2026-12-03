@@ -34,7 +34,7 @@ pub mod manifest;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::activity::{self, ActorRef, Entry, Outcome};
-use crate::error::ServiceError;
+use crate::error::{DetailStatus, ServiceError};
 use crate::ids;
 use crate::principal::{Person, PersonVia, Principal};
 use crate::state::AppState;
@@ -62,6 +62,16 @@ pub const MAX_CREATE_FILES: usize = 50;
 /// One change to the projects at a time: a change reads the manifest,
 /// writes it, then the index, and nothing may come between.
 static LOCK: Mutex<()> = Mutex::const_new(());
+
+/// The projects that need attention (projects spec, "Needs attention"): by
+/// projects folder and project ID, the first problem. Held by the running
+/// server, not stored: every start checks every folder again
+/// ([`rebuild_at_start`]), so the mark is found again after a restart.
+static ATTENTION: std::sync::Mutex<BTreeMap<(PathBuf, String), String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// At most this many characters of a problem are kept and shown.
+const PROBLEM_MAX_CHARS: usize = 200;
 
 // --- IDs ---------------------------------------------------------------------
 
@@ -134,6 +144,15 @@ pub struct Summary {
     pub thumbnail_file_id: Option<String>,
     /// When it last changed.
     pub updated_at: Timestamp,
+    /// Its folder no longer passes its checks (`null` otherwise).
+    pub needs_attention: Option<NeedsAttention>,
+}
+
+/// Why a project needs attention (projects spec, "Needs attention").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NeedsAttention {
+    /// The first problem, in a short plain line.
+    pub problem: String,
 }
 
 /// A project as the API shows it: the manifest's fields, with its print
@@ -501,30 +520,84 @@ async fn live_jobs(app: &AppState, m: &Manifest) -> Result<Vec<JobEntry>, Servic
 
 /// A project's manifest as the index knows it, read again and checked
 /// first if it changed outside the server. The caller holds [`LOCK`].
+///
+/// A folder that does not pass marks the project as needing attention
+/// (`409 project_needs_attention`, with the project's ID, name and the
+/// problem); one that passes clears the mark.
 async fn load(app: &AppState, id: &ProjectId) -> Result<(Manifest, u64), ServiceError> {
     let mut tx = app.db.read().await?;
     let row = index::get(&mut tx, id.as_str()).await?;
     tx.rollback().await?;
     let row = row.ok_or(ServiceError::NotFound("project"))?;
     let dir = project_dir(app, id.as_str());
-    let bytes = blocking(move || folder::read_manifest(&dir))
-        .await?
-        .map_err(|_| needs_attention())?;
-    if folder::sha256(&bytes) == row.manifest_sha256 {
-        let len = bytes.len() as u64;
-        let m = manifest::parse(&bytes).map_err(|_| needs_attention())?;
-        return Ok((m, len));
+    let read: Result<(Manifest, u64), String> =
+        match blocking(move || folder::read_manifest(&dir)).await? {
+            Err(_) => Err(UNREADABLE.to_owned()),
+            Ok(bytes) if folder::sha256(&bytes) == row.manifest_sha256 => {
+                let len = bytes.len() as u64;
+                manifest::parse(&bytes).map(|m| (m, len))
+            }
+            Ok(bytes) => reread(app, id.as_str(), bytes).await?,
+        };
+    match read {
+        Ok(read) => {
+            unmark(app, id.as_str());
+            Ok(read)
+        }
+        Err(problem) => {
+            let problem = mark(app, id.as_str(), &problem);
+            Err(needs_attention(id.as_str(), &row.name, problem))
+        }
     }
-    reread(app, id.as_str(), bytes)
-        .await?
-        .map_err(|_| needs_attention())
 }
 
-fn needs_attention() -> ServiceError {
-    conflict(
-        "project_needs_attention",
-        "the project's folder changed outside Refab and did not pass its checks; a person can rebuild the project list in the tray",
-    )
+/// The problem of a folder whose manifest cannot be read.
+const UNREADABLE: &str = "project.json is missing or cannot be read";
+
+fn needs_attention(project_id: &str, name: &str, problem: String) -> ServiceError {
+    ServiceError::Detailed {
+        status: DetailStatus::Conflict,
+        code: "project_needs_attention",
+        message: "the project's folder changed outside Refab and does not pass its checks; put back what changed in the folder, then read the project again".into(),
+        detail: Some(json!({
+            "project_id": project_id,
+            "name": name,
+            "needs_attention": NeedsAttention { problem },
+        })),
+    }
+}
+
+fn attention_key(app: &AppState, id: &str) -> (PathBuf, String) {
+    (root(app), id.to_owned())
+}
+
+/// Mark the project as needing attention; returns the problem as kept.
+fn mark(app: &AppState, id: &str, problem: &str) -> String {
+    let problem: String = problem.chars().take(PROBLEM_MAX_CHARS).collect();
+    ATTENTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(attention_key(app, id), problem.clone());
+    problem
+}
+
+/// The project's folder passed its checks again, or the project is gone.
+fn unmark(app: &AppState, id: &str) {
+    ATTENTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&attention_key(app, id));
+}
+
+/// Why the project needs attention, if it does.
+fn attention_of(app: &AppState, id: &str) -> Option<NeedsAttention> {
+    ATTENTION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&attention_key(app, id))
+        .map(|problem| NeedsAttention {
+            problem: problem.clone(),
+        })
 }
 
 /// Write `m` (manifest first, then the index, in one transaction with
@@ -623,6 +696,7 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(|(r, jobs)| Summary {
+            needs_attention: attention_of(app, &r.project_id),
             status: if r.status == "archived" {
                 Status::Archived
             } else {
@@ -1040,6 +1114,7 @@ pub async fn delete(app: &AppState, person: &Person, project_id: &str) -> Result
             return Err(e);
         }
     };
+    unmark(app, id.as_str());
     // Their worker runs have nothing left to give their outputs to.
     if let Some(rt) = app.designs.get() {
         for (design_id,) in &designs {
@@ -1621,8 +1696,10 @@ async fn reread(
 /// Compare every folder under `projects\` with the index (at start, and
 /// when a person asks): a folder whose manifest has the hash the index
 /// holds is taken as it is; a new or changed one is read again with its
-/// checks ([`reread`]), or skipped and listed as needing attention; an
-/// index row whose folder is gone is dropped (its files are left alone).
+/// checks ([`reread`]), or skipped and listed as needing attention (a
+/// project the index knew keeps its row and is marked, so the list shows
+/// it; projects spec, "Needs attention"); an index row whose folder is
+/// gone is dropped (its files are left alone).
 pub async fn rebuild(app: &AppState) -> Result<Rebuilt, ServiceError> {
     let _guard = LOCK.lock().await;
     let root = root(app);
@@ -1662,7 +1739,7 @@ pub async fn rebuild(app: &AppState) -> Result<Rebuilt, ServiceError> {
         let dir = root.join(name);
         let bytes = blocking(move || folder::read_manifest(&dir)).await?;
         let problem = match bytes {
-            Err(_) => Some("project.json is missing or cannot be read".to_owned()),
+            Err(_) => Some(UNREADABLE.to_owned()),
             Ok(bytes) => {
                 if rows.get(name) == Some(&folder::sha256(&bytes)) {
                     out.unchanged += 1;
@@ -1678,25 +1755,31 @@ pub async fn rebuild(app: &AppState) -> Result<Rebuilt, ServiceError> {
                 }
             }
         };
-        if let Some(problem) = problem {
-            gone.push(name.clone());
-            out.needs_attention.push(Attention {
-                folder: name.clone(),
-                problem,
-            });
+        match problem {
+            Some(problem) => {
+                let problem = if rows.contains_key(name) {
+                    mark(app, name, &problem)
+                } else {
+                    problem
+                };
+                out.needs_attention.push(Attention {
+                    folder: name.clone(),
+                    problem,
+                });
+            }
+            None => unmark(app, name),
         }
     }
     let present: HashSet<&String> = folders.iter().collect();
     for id in rows.keys().filter(|id| !present.contains(id)) {
         gone.push(id.clone());
+        unmark(app, id);
         out.removed += 1;
     }
-    if !gone.is_empty() {
+    if !gone.is_empty() || !out.needs_attention.is_empty() {
         let mut tx = app.db.write().await?;
         for id in &gone {
-            if rows.contains_key(id) {
-                index::forget(&mut tx, id).await?;
-            }
+            index::forget(&mut tx, id).await?;
         }
         activity::record(
             &mut tx,

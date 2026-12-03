@@ -3,9 +3,11 @@
 // `Import…`. A card opens the project's page. Importing is the app's own
 // `import_project` command: Rust opens the open dialog and sends the file;
 // the server checks it, and a refusal shows in the server's own words.
+// A project that needs attention (projects.md, "Needs attention"; G-06)
+// carries a plain `Needs attention` mark and what to do.
 
 import { useEffect, useMemo, useState } from "react";
-import type { ProjectSummary } from "@refab/client";
+import { NEEDS_ATTENTION_MARK, needsAttentionWords, type ProjectSummary } from "@refab/client";
 import { errorMessage, errorOfAnswer, type WindowAnswer } from "../api";
 import { useApi } from "../context";
 import { onPress } from "../press";
@@ -120,6 +122,12 @@ export function ProjectsPage({ onOpen }: { onOpen: (projectId: string) => void }
                   </span>
                 )}
                 <strong>{p.name}</strong>
+                {p.needs_attention && (
+                  <>
+                    <span className="error small">{NEEDS_ATTENTION_MARK}</span>
+                    <span className="muted small">{needsAttentionWords(p.needs_attention.problem)}</span>
+                  </>
+                )}
                 <span className="muted small">{projectLine(p)}</span>
                 <span className="muted small">Changed {agoOf(p.updated_at, nowS) ?? "—"}</span>
               </button>

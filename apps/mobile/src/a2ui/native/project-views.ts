@@ -10,7 +10,12 @@
 // - ProjectImportCard (human-only): an uploaded .refab's name and size, and
 //   Import.
 // - ComputeTierCard (human-only, no ID): the tier, the GPU, the scan engine,
-//   the pin's choices and Detect again.
+//   the firewall's line for phones (read-only), the pin's choices and Detect
+//   again.
+//
+// A project whose folder no longer passes its checks (projects.md, "Needs
+// attention"; G-06) shows the plain `Needs attention` mark, what to do, and
+// `Try again`, which reads it again; nothing else of it.
 //
 // Everything shown is read from the Refab API by the IDs the Assistant gave.
 // Every change runs through HumanOnlyGate with an activation made from the
@@ -18,7 +23,9 @@
 // never from the Assistant. Nothing here dispatches anything to the agent.
 
 import { useEffect, useRef, useState } from 'react';
-import { pinChoices } from '@refab/client/api/compute';
+import { firewallWords, pinChoices } from '@refab/client/api/compute';
+import { NEEDS_ATTENTION_MARK, attentionOf, needsAttentionWords } from '@refab/client/api/projects';
+import type { AttentionRefusal } from '@refab/client/api/projects';
 import type { ComputeStatus, ComputeTier, PinnedTier } from '@refab/client/api/compute';
 import { stateText } from '@refab/client/status/frame';
 import { userActivationFromPress } from '../core/human-only.ts';
@@ -154,12 +161,14 @@ interface Loaded<T> {
   error?: string;
   /** The API said the thing is not there (404). */
   gone?: boolean;
+  /** The project needs attention (`409 project_needs_attention`): what the refusal says. */
+  attention?: AttentionRefusal;
   reload: () => void;
 }
 
 /** Reads a project by ID, again on `reload`. */
 function useProject(kit: ProjectKit | undefined, projectId: string | undefined): Loaded<Project> {
-  const [state, setState] = useState<{ data?: Project; error?: string; gone?: boolean }>({});
+  const [state, setState] = useState<{ data?: Project; error?: string; gone?: boolean; attention?: AttentionRefusal }>({});
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!kit || !projectId) return undefined;
@@ -168,6 +177,11 @@ function useProject(kit: ProjectKit | undefined, projectId: string | undefined):
       data => live && setState({ data }),
       (e: unknown) => {
         if (!live) return;
+        const attention = attentionOf(e);
+        if (attention) {
+          setState({ attention, error: needsAttentionWords(attention.problem) });
+          return;
+        }
         const gone = !!e && typeof e === 'object' && ((e as { status?: unknown }).status === 404 || (e as { code?: unknown }).code === 'not_found');
         setState(s => ({ ...s, gone, error: gone ? 'This project is no longer on your PC.' : 'Could not load this project from Refab.' }));
       },
@@ -501,6 +515,16 @@ const ProjectCardView: ViewComponent = ({ node, props }: ViewProps) => {
   if (!humanOnly || !kit || !projectId) return h(Unavailable, { node, props, what: 'This project' });
   const base = testIdOf(node);
   const project = data.data;
+  if (data.attention) {
+    return h(
+      P.View as never,
+      layoutProps(node, props, { ...styles.card, gap: SPACE.s }),
+      h(P.Text as never, { testID: `${base}:name`, style: styles.title, role: 'header' }, data.attention.name ?? 'Project'),
+      h(Text, { testID: `${base}:attention`, text: NEEDS_ATTENTION_MARK, tone: 'error' }),
+      h(Text, { testID: `${base}:attention:words`, text: needsAttentionWords(data.attention.problem), tone: 'text' }),
+      h(ActionButton, { testID: `${base}:again`, label: 'Try again', tone: 'secondary', onPress: () => data.reload() }),
+    );
+  }
   if (!project) {
     return h(P.View as never, layoutProps(node, props, styles.card), h(P.Text as never, { style: styles.title, role: 'header' }, 'Project'), h(Text, { text: data.error, tone: 'error' }));
   }
@@ -641,6 +665,7 @@ const ComputeTierCardView: ViewComponent = ({ node, props }: ViewProps) => {
           h(Text, { testID: `${base}:tier`, text: TIER_WORDS[status.effective_tier], tone: 'text' }),
           pinnedBelow ? h(Text, { testID: `${base}:limited`, text: `Limited by your choice below. This PC could do: ${TIER_WORDS[status.detected_tier].toLowerCase()}.` }) : null,
           h(Text, { testID: `${base}:gpu`, text: gpu ? `${gpu.name}${vram}` : 'No graphics card found' }),
+          h(Text, { testID: `${base}:firewall`, text: firewallWords(status.firewall) }),
           h(Text, {
             testID: `${base}:engine`,
             text: status.engine_pack.installed

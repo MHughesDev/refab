@@ -1483,6 +1483,14 @@
             "string",
             "null"
           ]
+        },
+        "firewall": {
+          "enum": [
+            "ok",
+            "missing",
+            "unknown"
+          ],
+          "description": "Whether Windows Firewall's inbound rule for paired phones is in place (ADR-0048): missing also when it is there but not as Refab makes it; unknown off Windows and when it cannot be read. Read-only."
         }
       },
       "required": [
@@ -1497,7 +1505,8 @@
         "engine_pack",
         "workers",
         "detected_at",
-        "detection_error"
+        "detection_error",
+        "firewall"
       ],
       "additionalProperties": false
     },
@@ -1895,6 +1904,22 @@
         },
         "updated_at": {
           "type": "string"
+        },
+        "needs_attention": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The project's folder no longer passes its checks (projects.md, Needs attention): get_project answers project_needs_attention until it does. null otherwise.",
+          "properties": {
+            "problem": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "problem"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1907,7 +1932,8 @@
         "notes",
         "bytes_total",
         "thumbnail_file_id",
-        "updated_at"
+        "updated_at",
+        "needs_attention"
       ],
       "additionalProperties": false
     },

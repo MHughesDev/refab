@@ -554,6 +554,8 @@ impl WorkerHost {
     /// The compute status now.
     pub fn compute_status(&self) -> ComputeStatus {
         let workers = self.workers_view();
+        // The firewall is read outside the compute lock (G-06: read only).
+        let firewall = compute::firewall_of(&self.config.fence);
         let c = self.compute.lock().expect("compute lock");
         compute::status(
             c.detecting,
@@ -562,6 +564,7 @@ impl WorkerHost {
             c.engine.as_ref(),
             workers,
         )
+        .with_firewall(firewall)
     }
 
     fn workers_view(&self) -> WorkersView {

@@ -745,6 +745,7 @@ impl Backend for Fake {
             bytes_total: 2048,
             thumbnail_file_id: None,
             updated_at: ts(),
+            needs_attention: None,
         }])
     }
 

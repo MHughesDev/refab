@@ -422,6 +422,8 @@ export class FramePc extends FakePc {
   killSwitch = false;
   /** Saved projects, in no particular order: the server sorts. */
   projects: Project[] = [empty(SHELF, 'Shelf bracket', 'active', 86400 * 3), knob(), empty(OLD, 'Old clamp', 'archived', 86400 * 9)];
+  /** Projects whose folder no longer passes its checks, with the problem (projects.md, "Needs attention"; G-06). */
+  attention: Record<string, string> = {};
   /** Set to make a read fail with a server error. */
   failing = new Set<'jobs' | 'kill-switch' | 'profile'>();
   /** What `POST /v1/printers/scan` answers. */
@@ -525,12 +527,22 @@ export class FramePc extends FakePc {
         .filter(p => status === 'all' || p.status === status)
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
         .slice(0, limit);
-      return json(200, { projects: list.map(summaryOf) });
+      return json(200, { projects: list.map(p => ({ ...summaryOf(p), needs_attention: this.attention[p.project_id] ? { problem: this.attention[p.project_id] } : null })) });
     }
     const project = /^\/v1\/projects\/([^/]+)(\/notes)?$/.exec(path);
     if (project) {
       const found = this.projects.find(p => p.project_id === project[1]);
       if (!found) return json(404, { error: { code: 'not_found', message: 'project' } });
+      const problem = this.attention[found.project_id];
+      if (problem !== undefined) {
+        return json(409, {
+          error: {
+            code: 'project_needs_attention',
+            message: "the project's folder changed outside Refab and does not pass its checks",
+            detail: { project_id: found.project_id, name: found.name, needs_attention: { problem } },
+          },
+        });
+      }
       if (r.method === 'GET') return json(200, { project: { ...found, bytes_total: summaryOf(found).bytes_total } });
       if (found.status === 'archived') return json(409, { error: { code: 'project_archived', message: 'archived' } });
       const { text } = JSON.parse(r.body ?? '{}') as { text: string };

@@ -2,8 +2,8 @@
 // glance, today's activity and this PC.
 
 import { useEffect, useMemo, useState } from "react";
-import { chipOf, isFinal, leftLabel, printersNeedingYou, type JobRecord, type StripItem } from "@refab/client";
-import type { Grant } from "../api";
+import { chipOf, isFinal, leftLabel, printersNeedingYou, type ComputeFirewall, type JobRecord, type StripItem } from "@refab/client";
+import type { FirewallView, Grant } from "../api";
 import { useApi, useServer } from "../context";
 import { useLive } from "../live";
 import { StopButton } from "../components/Printers";
@@ -117,8 +117,38 @@ function Today({ printerName }: { printerName: (id: string) => string | undefine
   );
 }
 
+/**
+ * This PC's firewall line (desktop-app.md, "As built (G-06)"): the tray's
+ * own read, and while that has not answered for the phones' rule, what the
+ * server's compute status read (`firewall`). Never a rule name or a code.
+ */
+export function thisPcFirewallLine(view: FirewallView | undefined, server: ComputeFirewall | undefined): string {
+  const trayKnows = !!view && view.checked && view.phones !== "unchecked";
+  if (!trayKnows && server === "ok") return "Rule for phones in place";
+  if (!trayKnows && server === "missing") return "Rule for phones missing: phones can't connect";
+  return firewallLine(view);
+}
+
+/** The server's read of the phones' firewall rule (`GET /v1/compute`, read-only); undefined until it answers. */
+function useServerFirewall(): ComputeFirewall | undefined {
+  const server = useServer();
+  const [firewall, setFirewall] = useState<ComputeFirewall | undefined>(undefined);
+  useEffect(() => {
+    let gone = false;
+    server.getCompute().then(
+      (c) => !gone && setFirewall(c.firewall),
+      () => undefined,
+    );
+    return () => {
+      gone = true;
+    };
+  }, [server]);
+  return firewall;
+}
+
 function ThisPc() {
   const live = useLive();
+  const serverFirewall = useServerFirewall();
   const s = serverWord(live.status?.server);
   const b = bridgeWord(live.status?.bridge);
   const phones = live.phones ?? [];
@@ -153,7 +183,7 @@ function ThisPc() {
         <dd>{updateLine(update, live.status?.version) || "Not checked"}</dd>
         <dt>Firewall</dt>
         <dd data-testid="this-pc-firewall">
-          {firewallLine(firewall)}
+          {thisPcFirewallLine(firewall, serverFirewall)}
           {firewall && <FirewallFix view={firewall} />}
         </dd>
       </dl>
