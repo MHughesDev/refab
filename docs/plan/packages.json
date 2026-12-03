@@ -581,7 +581,7 @@
    "id": "M1-31",
    "title": "App: Settings → Assistant with the provider choice",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-31-app-settings-assistant-with-the-provider.md",
    "depends": [
     "M1-30",
