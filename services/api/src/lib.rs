@@ -3,7 +3,8 @@
 //! `grants`, `fleet`, `config`, `files` and `activity` (M1-07), `hub`, the
 //! Device Hub (M1-08), and `auth`, `pairing`, `listen` and `supervise`
 //! (M1-16), with `jobs`, `approvals`, `notifications` and `mcp` added by
-//! later work packages.
+//! later work packages, and `workers`, the worker host of Photos → CAD
+//! (P1-04).
 //!
 //! [`listen::run`] is the server process: the loopback and local-network
 //! listeners, each with its own credential verifier (`auth`), the Device Hub
@@ -43,6 +44,7 @@ pub mod state;
 pub mod supervise;
 pub mod telemetry;
 pub mod tools;
+pub mod workers;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
