@@ -591,6 +591,20 @@
    "parts": []
   },
   {
+   "id": "M1-32",
+   "title": "Assistant settings from the chat: proposals and the assistant card",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-32-assistant-settings-from-the-chat-proposals.md",
+   "depends": [
+    "M1-30",
+    "M1-31",
+    "M1-27",
+    "W-06"
+   ],
+   "parts": []
+  },
+  {
    "id": "P1-01",
    "title": "Photos → CAD specs",
    "milestone": "P1",
