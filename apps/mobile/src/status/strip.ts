@@ -1,7 +1,8 @@
 // What the frame shows of each printer (app-ui.md): plain UI, never through
-// any agent (ADR-0021). For each printer: its chip status, state, progress,
-// when the PC last heard from it, and both auto-approve switches
-// (safety-policy.md "Approval modes": the app shows "mode: on · PC: off").
+// any agent (ADR-0021). For each printer: its chip's mark and one word, its
+// status in plain words, progress, temperatures, when the PC last heard from
+// it, and its approval mode with the tray's "Allow auto-approve" tick
+// (safety-policy.md "Approval modes"). Never a state name, an ID or a code.
 
 import type { PrinterState, Telemetry } from '@refab/protocol';
 import type { RefabClient } from '../api/client.ts';
@@ -9,25 +10,48 @@ import type { ApprovalModeValue, DeviceRecord, PrinterRecord, PrinterSettingsDoc
 
 export type StripTone = 'ready' | 'busy' | 'attention' | 'offline';
 
+/** A status mark (app-ui.md, "Design"): a ring while printing, else a dot in a status colour. */
+export type StatusMark = 'printing' | 'ready' | 'busy' | 'needs_you' | 'offline';
+
+/** One heater's reading, rounded to whole degrees. */
+export interface HeaterReading {
+  actual: number;
+  /** The target; `undefined` when the heater is off. */
+  target?: number;
+}
+
 export interface StripItem {
   printerId: string;
   name: string;
+  /** The status in plain words, with the reason for a pause or an error: `Paused: filament ran out`. */
   stateLabel: string;
   tone: StripTone;
   /** 0–100 while printing. */
   progressPct?: number;
+  /** Estimated seconds left, while printing or paused. */
+  etaS?: number;
+  /** Current layer, while printing or paused. */
+  layer?: number;
+  /** `Nozzle 200/200 °C · Bed 60/60 °C`. */
   temps?: string;
+  nozzle?: HeaterReading;
+  bed?: HeaterReading;
   /** Unix seconds: the last traffic from the printer's bridge on the PC. */
   lastSeenAt: number | null;
+  /** `Last seen 2 min ago`. */
   lastSeenLabel: string;
+  /** The PC's bridge is online and the printer reports, and not as offline. */
+  online: boolean;
   /** The approval mode set in the app or the tray; `null` if not loaded. */
   approvalMode: ApprovalModeValue | null;
   /** The tray's "Allow auto-approve" tick on the PC; `null` if not reported. */
   pcAllowsAutoApprove: boolean | null;
-  /** "Auto-approve · mode: off · PC: off" */
-  switchesLabel: string;
-  /** The header chip's one short status: `Printing 42%`, `Idle 24°/22°`, `Offline`, … */
-  chip: string;
+  /** The approval mode in plain words: `Always ask me`, `Auto-approve`, … */
+  approvalLabel: string;
+  /** The chip's one short word: `42%`, `Ready`, `Heating`, `Paused`, `Busy`, `Offline`, `Error`, `Needs you`. */
+  word: string;
+  /** The chip's mark. */
+  mark: StatusMark;
   /** Printing, paused, preparing, or a heater with a target above 0: what Stop counts. */
   active: boolean;
 }
@@ -43,7 +67,7 @@ const PAUSE_LABELS: Record<string, string> = {
 };
 
 export function stateOf(state: PrinterState | null, online: boolean): { label: string; tone: StripTone } {
-  if (!online) return { label: 'PC bridge offline', tone: 'offline' };
+  if (!online) return { label: 'Offline: the PC is not connected', tone: 'offline' };
   if (!state) return { label: 'Waiting for the printer', tone: 'offline' };
   switch (state.kind) {
     case 'offline':
@@ -51,7 +75,7 @@ export function stateOf(state: PrinterState | null, online: boolean): { label: s
     case 'idle':
       return { label: 'Ready', tone: 'ready' };
     case 'preparing':
-      return { label: 'Preparing', tone: 'busy' };
+      return { label: 'Heating', tone: 'busy' };
     case 'printing':
       return { label: 'Printing', tone: 'busy' };
     case 'paused':
@@ -63,7 +87,7 @@ export function stateOf(state: PrinterState | null, online: boolean): { label: s
     case 'error':
       return { label: `Error: ${state.message}`, tone: 'attention' };
     default:
-      return { label: 'Unknown', tone: 'attention' };
+      return { label: 'Error', tone: 'attention' };
   }
 }
 
@@ -75,42 +99,38 @@ function tempsOf(t: Telemetry | null): string | undefined {
     .join(' · ');
 }
 
-function actualOf(t: Telemetry | null, heater: 'nozzle' | 'bed'): number | undefined {
+function readingOf(t: Telemetry | null, heater: 'nozzle' | 'bed'): HeaterReading | undefined {
   const r = t?.temps.find(x => x.heater === heater);
-  return r && Number.isFinite(r.actual_c) ? Math.round(r.actual_c) : undefined;
+  if (!r || !Number.isFinite(r.actual_c)) return undefined;
+  return { actual: Math.round(r.actual_c), target: typeof r.target_c === 'number' && r.target_c > 0 ? Math.round(r.target_c) : undefined };
 }
 
 function heating(t: Telemetry | null): boolean {
   return !!t && t.temps.some(r => typeof r.target_c === 'number' && r.target_c > 0);
 }
 
-/** The chip's status (app-ui.md, "Header"). */
-export function chipLabel(state: PrinterState | null, online: boolean, telemetry: Telemetry | null): string {
-  if (!online || !state) return 'Offline';
+/** The chip's mark and one word (app-ui.md, "Header"). A job waiting for the person is added by the frame. */
+export function chipStatus(state: PrinterState | null, online: boolean, telemetry: Telemetry | null): { word: string; mark: StatusMark } {
+  if (!online || !state) return { word: 'Offline', mark: 'offline' };
   switch (state.kind) {
     case 'printing': {
       const pct = telemetry?.progress_pct;
-      return typeof pct === 'number' ? `Printing ${Math.round(Math.max(0, Math.min(100, pct)))}%` : 'Printing';
+      return { word: typeof pct === 'number' ? `${Math.round(Math.max(0, Math.min(100, pct)))}%` : 'Printing', mark: 'printing' };
     }
     case 'paused':
-      return 'Paused';
+      // A pause the printer made itself is a fault: resuming needs a person (ADR-0023).
+      return state.reason === 'command' ? { word: 'Paused', mark: 'busy' } : { word: 'Needs you', mark: 'needs_you' };
     case 'preparing':
-      return 'Heating';
-    case 'idle': {
-      if (heating(telemetry)) return 'Heating';
-      const nozzle = actualOf(telemetry, 'nozzle');
-      const bed = actualOf(telemetry, 'bed');
-      return nozzle !== undefined && bed !== undefined ? `Idle ${nozzle}°/${bed}°` : 'Idle';
-    }
+      return { word: 'Heating', mark: 'busy' };
+    case 'idle':
+      return heating(telemetry) ? { word: 'Heating', mark: 'busy' } : { word: 'Ready', mark: 'ready' };
     case 'finishing':
     case 'busy':
-      return 'Busy';
+      return { word: 'Busy', mark: 'busy' };
     case 'offline':
-      return 'Offline';
-    case 'error':
-      return 'Error';
+      return { word: 'Offline', mark: 'offline' };
     default:
-      return 'Error';
+      return { word: 'Error', mark: 'needs_you' };
   }
 }
 
@@ -129,22 +149,31 @@ export function agoLabel(at: number, nowS: number): string {
   return `${Math.floor(ago / 86400)} d ago`;
 }
 
+/** `38 min left`, `1 h 5 min left`. */
+export function leftLabel(seconds: number | undefined): string | undefined {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return undefined;
+  const total = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  return hours > 0 ? `${hours} h ${minutes} min left` : `${minutes} min left`;
+}
+
 export function lastSeenLabel(lastSeenAt: number | null, online: boolean, nowS: number): string {
-  if (lastSeenAt === null) return 'Last seen: never';
+  if (lastSeenAt === null) return 'Never seen';
   const ago = Math.max(0, nowS - lastSeenAt);
-  if (online && ago < 60) return 'Last seen: just now';
-  if (ago < 60) return 'Last seen: under a minute ago';
-  if (ago < 3600) return `Last seen: ${Math.floor(ago / 60)} min ago`;
-  if (ago < 86400) return `Last seen: ${Math.floor(ago / 3600)} h ago`;
-  return `Last seen: ${Math.floor(ago / 86400)} d ago`;
+  if (online && ago < 60) return 'Last seen just now';
+  if (ago < 60) return 'Last seen under a minute ago';
+  return `Last seen ${agoLabel(lastSeenAt, nowS)}`;
 }
 
-function onOff(v: boolean | null): string {
-  return v === null ? '?' : v ? 'on' : 'off';
-}
-
-export function switchesLabel(mode: ApprovalModeValue | null, pc: boolean | null): string {
-  return `Auto-approve · mode: ${onOff(mode === null ? null : mode === 'auto_approve')} · PC: ${onOff(pc)}`;
+/**
+ * The approval mode in plain words, with the tray's tick where it matters:
+ * auto-approve works only when the PC allows it (safety-policy.md "Approval modes").
+ */
+export function approvalLabel(mode: ApprovalModeValue | null, pc: boolean | null): string {
+  if (mode === null) return 'Not known yet';
+  if (mode !== 'auto_approve') return 'Always ask me';
+  return pc === false ? 'Auto-approve, but off on the PC' : 'Auto-approve';
 }
 
 export function stripItem(
@@ -158,21 +187,30 @@ export function stripItem(
   const lastSeenAt = device?.last_seen_at ?? null;
   const approvalMode = settings?.resolved.approval_mode ?? null;
   const pc = settings?.local?.allow_auto_approve ?? printer.local_settings?.allow_auto_approve ?? null;
-  const progress = printer.telemetry?.progress_pct;
+  const t = printer.telemetry;
+  const progress = t?.progress_pct;
+  const running = printer.state?.kind === 'printing' || printer.state?.kind === 'paused';
+  const { word, mark } = chipStatus(printer.state, online, t);
   return {
     printerId: printer.printer_id,
     name: printer.name,
     stateLabel: label,
     tone,
     progressPct: typeof progress === 'number' ? Math.max(0, Math.min(100, progress)) : undefined,
-    temps: tempsOf(printer.telemetry),
+    etaS: running && typeof t?.eta_s === 'number' ? t.eta_s : undefined,
+    layer: running && typeof t?.layer === 'number' ? t.layer : undefined,
+    temps: tempsOf(t),
+    nozzle: readingOf(t, 'nozzle'),
+    bed: readingOf(t, 'bed'),
     lastSeenAt,
     lastSeenLabel: lastSeenLabel(lastSeenAt, online, nowS),
+    online: online && !!printer.state && printer.state.kind !== 'offline',
     approvalMode,
     pcAllowsAutoApprove: pc,
-    switchesLabel: switchesLabel(approvalMode, pc),
-    chip: chipLabel(printer.state, online, printer.telemetry),
-    active: isActive(printer.state, printer.telemetry),
+    approvalLabel: approvalLabel(approvalMode, pc),
+    word,
+    mark,
+    active: isActive(printer.state, t),
   };
 }
 
@@ -182,6 +220,8 @@ export interface Fleet {
   items: StripItem[];
   /** Printers reached over the network (they may need an access code). */
   networkPrinterIds: Set<string>;
+  /** Each printer's settings, where the read succeeded (the page's approval mode and profile). */
+  settings: Map<string, PrinterSettingsDoc>;
 }
 
 /** Loads the printers from the API: printers, their bridge, and each printer's settings. */
@@ -195,5 +235,6 @@ export async function loadFleet(client: RefabClient, nowS: number): Promise<Flee
     printers,
     items: printers.map((p, i) => stripItem(p, byId.get(p.device_id), settings[i], nowS)),
     networkPrinterIds: new Set(printers.filter(p => p.connection.kind === 'network').map(p => p.printer_id)),
+    settings: new Map(printers.flatMap((p, i) => (settings[i] ? [[p.printer_id, settings[i]] as const] : []))),
   };
 }

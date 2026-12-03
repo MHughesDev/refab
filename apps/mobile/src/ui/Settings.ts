@@ -1,5 +1,5 @@
 // Human-only settings and secrets in plain UI (the menu's Settings, and a
-// printer sheet's Settings for one printer), reachable even when the
+// printer page's Settings for one printer), reachable even when the
 // Assistant is down: each printer's approval mode and safety limits (the
 // Refab SettingsCard), its access code for a network printer (SecureInput),
 // and the model API key the Assistant uses. At the bottom, the link to the
@@ -12,21 +12,23 @@ import { userActivationFromPress } from '#a2ui';
 import type { RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { StripItem } from '../status/strip.ts';
-import { Button, h, LinkRow, styles, usePlatform } from './kit.ts';
+import { SPACE, useTheme } from '../theme/index.ts';
+import { Button, GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
 
 /** The model API key: a secure input whose value goes only to `PUT /v1/secrets/model-api-key`. */
 export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles } = useTheme();
   const [value, setValue] = useState('');
   const [state, setState] = useState<{ phase: 'idle' | 'busy' | 'done' | 'failed'; text?: string }>({ phase: 'idle' });
   return h(
     P.View as never,
-    { testID: 'api-key', style: styles.section },
-    h(P.Text as never, { style: styles.strong, role: 'header' }, 'Model API key'),
+    { testID: 'api-key', style: { gap: SPACE.m } },
+    h(GroupLabel, { text: 'Model API key' }),
     h(
       P.Text as never,
-      { style: styles.detail },
+      { style: styles.secondary },
       'Your own Anthropic API key. Stored encrypted on your PC and never shown again, not even to the Assistant.',
     ),
     h(P.TextInput as never, {
@@ -45,6 +47,7 @@ export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnTyp
       testID: 'api-key:save',
       label: 'Save key',
       tone: 'primary',
+      compact: true,
       disabled: value.trim().length === 0 || state.phase === 'busy',
       onPress: event => {
         try {
@@ -61,7 +64,7 @@ export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnTyp
         );
       },
     }),
-    state.text ? h(P.Text as never, { style: state.phase === 'failed' ? styles.error : styles.detail, accessibilityLiveRegion: 'polite' }, state.text) : null,
+    state.text ? h(P.Text as never, { style: state.phase === 'failed' ? styles.error : styles.secondary, accessibilityLiveRegion: 'polite' }, state.text) : null,
   );
 }
 
@@ -79,8 +82,8 @@ export function PrinterSettings({
   const id = printer.printerId;
   return h(
     P.View as never,
-    { testID: `settings:${id}`, style: styles.section },
-    h(P.Text as never, { style: styles.strong, role: 'header' }, printer.name),
+    { testID: `settings:${id}`, style: { gap: SPACE.m } },
+    h(GroupLabel, { text: printer.name }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'approval_mode' } }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'safety_limits' } }),
     network ? h(LocalCardView, { session, card: { component: 'SecureInput', printerId: id, secret: 'access_code' } }) : null,
@@ -102,17 +105,18 @@ export function SettingsBody({
   onLicences: () => void;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles } = useTheme();
   return h(
     P.View as never,
-    { testID: 'settings', style: { gap: 12 } },
+    { testID: 'settings', style: { gap: SPACE.xxl } },
     h(ModelApiKeyInput, { client }),
     printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId) })),
-    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.detail }, 'No printers yet.') : null,
+    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
     h(
       P.Text as never,
-      { style: styles.detail },
+      { style: styles.secondary },
       'Pairing phones, agent grants and the "Allow auto-approve" tick are set only in the Refab tray on your PC.',
     ),
-    h(LinkRow, { testID: 'settings:licences', label: 'Open-source licences', onPress: onLicences }),
+    h(LinkRow, { testID: 'settings:licences', icon: 'file', label: 'Open-source licences', last: true, onPress: onLicences }),
   );
 }

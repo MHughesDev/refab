@@ -53,13 +53,14 @@ export const NAVIGATION: readonly RegExp[] = [
   /^menu:(printers|jobs|settings)$/,
   /^printers:[^:]+$/,
   /^printer:[^:]+:settings$/,
-  /^approvals-banner$/,
-  /^add-printer:back$/,
+  /^approval-pin:more$/,
+  /^stop:scrim$/,
+  /^add-printer:(back|help)$/,
   /^degraded:enter-key$/,
 ];
 
 /** Controls that only put text in the composer; the person sends it. */
-export const COMPOSER_ONLY: readonly RegExp[] = [/^printer:[^:]+:ask$/];
+export const COMPOSER_ONLY: readonly RegExp[] = [/^printer:[^:]+:ask$/, /^suggestion:[^:]+$/];
 
 /** The conversation itself (the chat, its cards and the in-app events): not the frame. */
 export const CONVERSATION: readonly RegExp[] = [/^chat:/, /^event:/, /^bed-clear:/];

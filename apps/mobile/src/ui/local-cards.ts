@@ -4,9 +4,13 @@
 // the cards the Assistant places (ADR-0022). Each card is wrapped in a view
 // whose test ID names its component, so tests can tell which human-only
 // component a button belongs to.
+//
+// `compact` draws a CancelJobButton as an × at the end of a job's row
+// (app-ui.md, "Up next"): the renderer's own CancelJobControl, the same
+// function, gate and request, in its icon look.
 
-import { BASIC_CATALOG_ID, REFAB_CATALOG_ID, RefabSurfaceView } from '#a2ui';
-import type { RefabA2uiSession } from '#a2ui';
+import { BASIC_CATALOG_ID, CancelJobControl, REFAB_CATALOG_ID, RefabSurfaceView } from '#a2ui';
+import type { RefabA2uiSession, ViewOverrides, ViewProps } from '#a2ui';
 import { h, usePlatform } from './kit.ts';
 
 export type LocalCard =
@@ -45,14 +49,23 @@ export function localApproval(session: RefabA2uiSession, approvalRequestId: stri
   return placeLocalCard(session, { component: 'ApprovalCard', approvalRequestId });
 }
 
+/** CancelJobButton as an ×: the renderer's CancelJobControl in its icon look. */
+function IconCancelView({ node, props }: ViewProps): unknown {
+  const jobId = props.jobId;
+  if (typeof jobId !== 'string' || jobId.length === 0) return null;
+  return h(CancelJobControl as never, { jobId, testID: `a2ui:${node.instanceId}:cancel`, variant: 'icon' });
+}
+
+const COMPACT_VIEWS: ViewOverrides = { [REFAB_CATALOG_ID]: { CancelJobButton: IconCancelView } };
+
 /** A local human-only card, drawn by the renderer. */
-export function LocalCardView({ session, card }: { session: RefabA2uiSession; card: LocalCard }): ReturnType<typeof h> {
+export function LocalCardView({ session, card, compact }: { session: RefabA2uiSession; card: LocalCard; compact?: boolean }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
   const surfaceId = placeLocalCard(session, card);
   return h(
     P.View as never,
     { testID: `card:${card.component}:${surfaceId}` },
-    h(RefabSurfaceView as never, { session, surfaceId, primitives: P, openUrl: platform.openUrl }),
+    h(RefabSurfaceView as never, { session, surfaceId, primitives: P, openUrl: platform.openUrl, views: compact ? COMPACT_VIEWS : undefined }),
   );
 }

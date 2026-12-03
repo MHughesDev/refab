@@ -126,13 +126,14 @@ test('add printer: scan, pick a port, name, add', async () => {
   assert.equal(app.view.find('header:stop'), undefined, 'no printer, no Stop');
   await press(app.view.find('chip:add-printer'));
 
-  await press(app.view.find('add-printer:scan'));
+  // Find your printer: the scan starts on its own.
+  assert.match(textOf(app.view.find('add-printer:screen')), /Find your printer/);
   const com3 = app.view.find('add-printer:port:usb:COM3');
   const com4 = app.view.find('add-printer:port:usb:COM4');
-  assert.match(textOf(com3), /USB-SERIAL CH340 · COM3/);
+  assert.match(textOf(com3), /USB-SERIAL CH340.*USB · COM3.*New/);
   // Already added: greyed out and not offered.
   assert.match(textOf(com4), /COM4/);
-  assert.match(textOf(com4), /Already added/);
+  assert.match(textOf(com4), /Added/);
   assert.equal(isDisabled(com4), true);
   await press(com4);
   assert.equal(app.view.find('add-printer:form'), undefined);
@@ -179,7 +180,11 @@ test('add printer: the entry point sits under the printers too', async () => {
   assert.equal(app.view.find('printers:none'), undefined);
   await press(app.view.find('printers:add'));
   assert.ok(app.view.find('add-printer:scan'));
-  await press(app.view.find('add-printer:back'));
+  // Not listed?: short help.
+  assert.equal(app.view.find('add-printer:help-text'), undefined);
+  await press(app.view.find('add-printer:help'));
+  assert.match(textOf(app.view.find('add-printer:help-text')), /USB data cable/);
+  await press(app.view.find('back'));
   assert.ok(app.view.find('printers:prn_ender3'));
   await app.view.unmount();
 });
@@ -199,7 +204,6 @@ test('add printer: the profile toggle', async () => {
 
   const pc = new AddPc();
   const app = await openAdd(pc);
-  await press(app.view.find('add-printer:scan'));
   await press(app.view.find('add-printer:port:usb:COM3'));
   const toggle = app.view.find('add-printer:profile');
   assert.equal(toggle?.props.role, 'switch');

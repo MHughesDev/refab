@@ -2,9 +2,11 @@
 // person's messages, the Assistant's replies, and the A2UI cards it places,
 // drawn by the M1-15 renderer. Above it, the in-app events while the app is
 // open (ADR-0028: no push), with the approval and bed-clear cards they call
-// for. Above the composer, the frame's approvals banner. The composer's text
-// belongs to the home screen, so `Ask about this printer` can fill it; only
-// Send sends it.
+// for. An empty conversation shows a heading, one muted line and three
+// suggestions that only fill the composer. Above the composer, the pinned
+// approval card while a print waits for this person. The composer's text
+// belongs to the home screen, so a suggestion or `Ask about this printer`
+// can fill it; only Send sends it.
 //
 // Agent cards answer the Assistant over the app socket. Human-only cards
 // (approval, cancel, stop, kill switch, secure input, settings) are filled
@@ -17,25 +19,31 @@ import type { RefabClient } from '../api/client.ts';
 import type { AppEvent } from '../api/pending.ts';
 import { degradedNotice } from '../assistant/link.ts';
 import type { AppLink, ChatEntry, LinkSnapshot } from '../assistant/link.ts';
-import { Button, Checkbox, colors, h, Notice, styles, usePlatform } from './kit.ts';
+import type { Suggestion } from '../status/frame.ts';
+import { pressable, RADIUS, SPACE, TOUCH, useTheme } from '../theme/index.ts';
+import { Icon } from '../theme/icons.ts';
+import { Button, Checkbox, h, IconButton, Notice, usePlatform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
 
-/** The one line an empty conversation shows (app-ui.md). */
-export const EMPTY_CHAT_HINT = 'Ask me to print a file, check a printer or add one.';
+/** The empty conversation's heading and its one line (app-ui.md). */
+export const EMPTY_CHAT_HEADING = 'What shall we make?';
+export const EMPTY_CHAT_LINE = 'Print a file, fix a broken part, or ask about your printers.';
 
 /** Bed-clear at start time (ADR-0015): a person confirms it, here or in the tray. */
 function BedClearPrompt({ client, jobId }: { client: RefabClient; jobId: string }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
   const [clear, setClear] = useState(false);
   const [state, setState] = useState<{ phase: 'idle' | 'busy' | 'done' | 'failed'; text?: string }>({ phase: 'idle' });
   return h(
     P.View as never,
-    { testID: `bed-clear:${jobId}`, style: { gap: 6 } },
-    h(Checkbox, { testID: `bed-clear:${jobId}:check`, label: 'I checked: the print bed is clear', checked: clear, onChange: setClear }),
+    { testID: `bed-clear:${jobId}`, style: { gap: SPACE.s } },
+    h(Checkbox, { testID: `bed-clear:${jobId}:check`, label: 'The bed is clear', checked: clear, onChange: setClear }),
     h(Button, {
       testID: `bed-clear:${jobId}:confirm`,
-      label: 'Confirm and start',
-      tone: 'secondary',
+      label: 'Start the print',
+      tone: 'primary',
+      compact: true,
       disabled: !clear || state.phase === 'busy' || state.phase === 'done',
       onPress: event => {
         try {
@@ -45,25 +53,35 @@ function BedClearPrompt({ client, jobId }: { client: RefabClient; jobId: string 
         }
         setState({ phase: 'busy' });
         client.confirmBedClear(jobId).then(
-          () => setState({ phase: 'done', text: 'Confirmed.' }),
+          () => setState({ phase: 'done', text: 'Sent' }),
           (e: unknown) => setState({ phase: 'failed', text: e instanceof Error ? e.message : 'That did not go through.' }),
         );
       },
     }),
-    state.text ? h(P.Text as never, { style: state.phase === 'failed' ? styles.error : styles.detail }, state.text) : null,
+    state.text ? h(P.Text as never, { style: state.phase === 'failed' ? s.error : s.secondaryStrong, accessibilityLiveRegion: 'polite' }, state.text) : null,
   );
 }
 
 function EventCard({ event, link, client }: { event: AppEvent; link: AppLink; client: RefabClient }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles: s } = useTheme();
   const [reviewing, setReviewing] = useState(false);
   const base = `event:${event.event_id}`;
   return h(
     P.View as never,
-    { testID: base, style: styles.section },
-    h(P.Text as never, { style: styles.strong }, event.title),
-    event.detail ? h(P.Text as never, { style: styles.detail }, event.detail) : null,
+    { testID: base, style: s.card },
+    h(
+      P.View as never,
+      { style: { ...s.inline, alignItems: 'flex-start' } },
+      h(
+        P.View as never,
+        { style: { flex: 1, gap: 2 } },
+        h(P.Text as never, { style: s.strong }, event.title),
+        event.detail ? h(P.Text as never, { style: s.secondary }, event.detail) : null,
+      ),
+      h(IconButton, { testID: `${base}:dismiss`, icon: 'close', label: 'Dismiss', onPress: () => link.dismissEvent(event.event_id) }),
+    ),
     event.kind === 'job.awaiting_approval' && event.approval_request_id && !reviewing
       ? h(Button, { testID: `${base}:review`, label: 'Review', tone: 'secondary', onPress: () => setReviewing(true) })
       : null,
@@ -71,34 +89,67 @@ function EventCard({ event, link, client }: { event: AppEvent; link: AppLink; cl
       ? h(LocalCardView, { session: link.session, card: { component: 'ApprovalCard', approvalRequestId: event.approval_request_id } })
       : null,
     event.kind === 'job.awaiting_bed_clear' && event.job_id ? h(BedClearPrompt, { client, jobId: event.job_id }) : null,
-    h(Button, { testID: `${base}:dismiss`, label: 'Dismiss', tone: 'secondary', onPress: () => link.dismissEvent(event.event_id) }),
   );
 }
 
-function Entry({ entry, link }: { entry: ChatEntry; link: AppLink }): ReturnType<typeof h> {
+function Entry({ entry, link, openUrl }: { entry: ChatEntry; link: AppLink; openUrl: (url: string) => void }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles: s, color } = useTheme();
   if (entry.kind === 'surface') {
     return h(
       P.View as never,
       { testID: `chat:${entry.id}` },
-      h(RefabSurfaceView as never, { session: link.session, surfaceId: entry.surfaceId, primitives: P, openUrl: platform.openUrl }),
+      h(RefabSurfaceView as never, { session: link.session, surfaceId: entry.surfaceId, primitives: P, openUrl }),
     );
   }
   const mine = entry.kind === 'me' || entry.kind === 'file';
+  // The person's messages in an accent bubble on the right; the Assistant's as plain text.
   return h(
     P.View as never,
     {
       testID: `chat:${entry.id}`,
-      style: {
-        alignSelf: mine ? 'flex-end' : 'flex-start',
-        maxWidth: '85%',
-        padding: 10,
-        borderRadius: 12,
-        backgroundColor: mine ? colors.fill : colors.page,
-      },
+      style: mine
+        ? { alignSelf: 'flex-end', maxWidth: '80%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, borderBottomRightRadius: 4, backgroundColor: color.accent }
+        : { alignSelf: 'flex-start', maxWidth: '90%' },
     },
-    h(P.Text as never, { style: styles.body }, entry.kind === 'file' ? `Uploaded ${entry.text}` : entry.text),
+    h(P.Text as never, { style: mine ? { ...s.body, color: color.onAccent } : s.body }, entry.kind === 'file' ? `Uploaded ${entry.text}` : entry.text),
+  );
+}
+
+/** The empty conversation: a heading, one muted line, three suggestions that fill the composer. */
+function EmptyChat({ suggestions, onSuggest }: { suggestions: readonly Suggestion[]; onSuggest: (text: string) => void }): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const { styles: s, color } = useTheme();
+  return h(
+    P.View as never,
+    { testID: 'chat:empty', style: { gap: SPACE.xl, paddingTop: SPACE.xxl } },
+    h(
+      P.View as never,
+      { style: { gap: SPACE.xs + 2 } },
+      h(P.Text as never, { testID: 'chat:heading', style: s.heading, role: 'header' }, EMPTY_CHAT_HEADING),
+      h(P.Text as never, { testID: 'chat:hint', style: s.muted }, EMPTY_CHAT_LINE),
+    ),
+    h(
+      P.View as never,
+      { style: { gap: SPACE.s, alignItems: 'flex-start' } },
+      suggestions.map(sg =>
+        h(
+          P.Pressable as never,
+          {
+            key: sg.id,
+            testID: `suggestion:${sg.id}`,
+            role: 'button',
+            accessibilityLabel: sg.text,
+            accessibilityHint: 'Puts this in the message box',
+            style: pressable({ ...s.inline, gap: SPACE.m - 2, minHeight: TOUCH.min, paddingHorizontal: SPACE.l, borderRadius: RADIUS.pill, borderWidth: 1, borderColor: color.outline, backgroundColor: color.surface }),
+            onPress: () => onSuggest(sg.text),
+          },
+          h(Icon, { primitives: P, name: sg.icon, size: 18, color: color.muted }),
+          h(P.Text as never, { style: { ...s.secondary, color: color.text } }, sg.text),
+        ),
+      ),
+    ),
   );
 }
 
@@ -108,7 +159,9 @@ export function Chat({
   client,
   draft,
   setDraft,
-  banner,
+  suggestions,
+  pinned,
+  openUrl,
   onEnterApiKey,
 }: {
   link: AppLink;
@@ -117,13 +170,18 @@ export function Chat({
   /** The composer's text, held by the home screen. */
   draft: string;
   setDraft: (text: string) => void;
-  /** The approvals banner, above the composer. */
-  banner?: ReactNode;
+  /** What an empty conversation offers (status/frame.ts `suggestions`). */
+  suggestions: readonly Suggestion[];
+  /** The approval card pinned above the composer, while a print waits for this person. */
+  pinned?: ReactNode;
+  /** Opens a link a card's media points to. */
+  openUrl: (url: string) => void;
   /** Opens Settings at the model API key. */
   onEnterApiKey: () => void;
 }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles: s, color } = useTheme();
   const [upload, setUpload] = useState<{ phase: 'idle' | 'busy' | 'failed'; text?: string }>({ phase: 'idle' });
   const notice = degradedNotice(snapshot);
   const canTalk = snapshot.link === 'open' && snapshot.assistant.available !== false;
@@ -149,43 +207,54 @@ export function Chat({
       .catch((e: unknown) => setUpload({ phase: 'failed', text: e instanceof Error ? e.message : 'The upload failed.' }));
   };
 
+  const empty = snapshot.chat.length === 0 && snapshot.events.length === 0 && canTalk;
   return h(
     P.View as never,
-    { testID: 'chat', style: { flex: 1, gap: 12 } },
-    notice ? h(Notice, { testID: 'degraded', text: notice }) : null,
-    notice && snapshot.assistant.reason === 'no_api_key'
-      ? h(Button, { testID: 'degraded:enter-key', label: 'Enter your API key', tone: 'secondary', onPress: onEnterApiKey })
-      : null,
-    snapshot.events.map(event => h(EventCard, { key: event.event_id, event, link, client })),
+    { testID: 'chat', style: { flex: 1, backgroundColor: color.background } },
     h(
       P.ScrollView as never,
-      { testID: 'chat:messages', style: { flex: 1 }, contentContainerStyle: { gap: 12 } },
-      snapshot.chat.length === 0 && canTalk ? h(P.Text as never, { testID: 'chat:hint', style: styles.detail }, EMPTY_CHAT_HINT) : null,
-      snapshot.chat.map(entry => h(Entry, { key: entry.id, entry, link })),
+      {
+        testID: 'chat:messages',
+        style: { flex: 1 },
+        contentContainerStyle: { flexGrow: 1, justifyContent: 'flex-end', gap: SPACE.m, paddingHorizontal: SPACE.l, paddingVertical: SPACE.l },
+      },
+      notice
+        ? h(
+            Notice,
+            { testID: 'degraded', text: notice },
+            snapshot.assistant.reason === 'no_api_key'
+              ? h(Button, { testID: 'degraded:enter-key', label: 'Enter your API key', tone: 'secondary', compact: true, onPress: onEnterApiKey })
+              : null,
+          )
+        : null,
+      snapshot.events.map(event => h(EventCard, { key: event.event_id, event, link, client })),
+      snapshot.chat.map(entry => h(Entry, { key: entry.id, entry, link, openUrl })),
     ),
-    banner ?? null,
-    upload.text ? h(P.Text as never, { testID: 'upload:status', style: upload.phase === 'failed' ? styles.error : styles.detail }, upload.text) : null,
+    // Outside the scrolling conversation: suggestions only fill the composer.
+    empty ? h(P.View as never, { style: { paddingHorizontal: SPACE.xl, paddingBottom: SPACE.l } }, h(EmptyChat, { suggestions, onSuggest: setDraft })) : null,
+    pinned ? h(P.View as never, { testID: 'approval-pin', style: { paddingHorizontal: SPACE.m, paddingBottom: SPACE.s + 2, gap: SPACE.s } }, pinned) : null,
+    upload.text
+      ? h(P.Text as never, { testID: 'upload:status', style: { ...(upload.phase === 'failed' ? s.error : s.secondary), paddingHorizontal: SPACE.l } }, upload.text)
+      : null,
     h(
       P.View as never,
-      { style: styles.row },
-      h(Button, {
-        testID: 'chat:upload',
-        label: 'Upload',
-        tone: 'secondary',
-        disabled: !canTalk || upload.phase === 'busy',
-        onPress: pickAndUpload,
-      }),
+      {
+        testID: 'composer',
+        style: { flexDirection: 'row', alignItems: 'flex-end', gap: SPACE.s, paddingHorizontal: SPACE.m, paddingTop: SPACE.s + 2, paddingBottom: SPACE.l, backgroundColor: color.surface, borderTopWidth: 1, borderColor: color.hairline },
+      },
+      h(IconButton, { testID: 'chat:upload', icon: 'plus', label: 'Add a file', variant: 'outlined', disabled: !canTalk || upload.phase === 'busy', onPress: pickAndUpload }),
       h(P.TextInput as never, {
         testID: 'chat:input',
         accessibilityLabel: 'Message to the Refab Assistant',
-        placeholder: canTalk ? 'Message the Refab Assistant' : 'The Assistant is not available',
+        placeholder: canTalk ? 'Message' : 'The Assistant is not available',
+        placeholderTextColor: color.muted,
         editable: canTalk,
         value: draft,
         onChangeText: setDraft,
         onSubmitEditing: send,
-        style: { ...styles.input, flex: 1 },
+        style: { ...s.input, flex: 1, borderRadius: RADIUS.pill },
       }),
-      h(Button, { testID: 'chat:send', label: 'Send', tone: 'primary', disabled: !canTalk || draft.trim().length === 0, onPress: send }),
+      h(IconButton, { testID: 'chat:send', icon: 'send', label: 'Send', variant: 'accent', disabled: !canTalk || draft.trim().length === 0, onPress: send }),
     ),
   );
 }

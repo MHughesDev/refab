@@ -53,26 +53,26 @@ Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key
 1. Copy the APK (`app-release.apk` or `Refab_X.Y.Z.apk`) to the phone (USB, or a cloud drive you already use) and open it.
 2. Android asks to allow installs from that app (Files, Drive or the browser). Allow it for this install, then install **Refab**. You can turn the permission off again afterwards.
 3. Open Refab, give the phone a name (the tray lists it by this name), and allow the camera. The camera is used only to scan the code.
-4. Scan the QR code shown in the Refab window. The phone pairs and opens the chat: a one-line header on top (**☰** for the menu, one chip per printer, and red **Stop** once there is a printer), the conversation below it, and the message box at the bottom.
+4. Scan the QR code shown in the Refab window. The phone pairs and opens the chat: a one-line header on top (**☰** for the menu, one chip per printer, and red **Stop** once there is a printer), **What shall we make?** with three suggestions, and the message box at the bottom. The app follows the phone's light or dark setting.
 5. Check the Refab window: under **Phones → Paired phones**, your phone is listed.
 
 ## 6. Add the Ender 3
 1. Plug the printer into the PC by USB and switch it on.
    - If no port appears in *Device Manager → Ports (COM & LPT)*, install the CH340 driver (hardware checklist, "What you need").
-2. On the phone, tap the **Add a printer** chip in the header (with no printer yet it is the only chip; later it is **☰ → Printers → Add printer**), then **Scan for printers**.
-3. Pick the port that appeared (for example `COM3`). Keep the name **Ender 3** and leave **Creality Ender 3 (stock firmware)** switched on. Then choose **Add printer**.
+2. On the phone, tap the **Add a printer** chip in the header (with no printer yet it is the only chip; later it is **☰ → Printers → Add printer**). **Find your printer** opens and starts looking at once (**Looking…**). If nothing shows, tap **Not listed?** for what to check, then **Scan again**.
+3. Tap the port marked **New** (for example `USB · COM3`). Keep the name **Ender 3** and leave **Creality Ender 3 (stock firmware)** switched on. Then choose **Add printer** at the bottom.
 4. The **Safety limits** card for the new printer appears with 260 °C nozzle and 110 °C bed. Those are the Ender 3's own maximums. You can lower them; the hardware checklist never goes above 200 °C and 60 °C. Choose **Done** to go back to the chat.
-5. Within a few seconds the header shows an **Ender 3** chip reading **Idle** with its temperatures (for example **Idle 24°/22°**). Tap the chip: the printer's sheet opens with its status, its jobs (none yet), **Home all** and the heater fields, **Stop Ender 3**, **Settings** and **Ask about this printer**. Do not tap Home all or set a heater now.
-6. In the sheet, choose **Settings** and check that the **Approval** card says **Always ask me**. Every print waits for your approval on the phone. The same cards are under **☰ → Settings**, by printer name. Choose **Back** to return.
+5. Within a few seconds the header shows an **Ender 3** chip with a green dot and **Ready**. Tap the chip: the printer's page opens with **Back**, its name and a red **Stop** on top; then its status, two big **Nozzle** and **Bed** tiles (for example **24°** and **Off**), **Heat and home** (the heater fields and **Home all**), **Up next** (**Nothing queued**), **This printer**, **Before each print** and **Ask about this printer**. Do not tap Home all or set a heater now.
+6. On the page, tap **Before each print** (it reads **Always ask me**) and check that the **Approval** card says **Always ask me**. Every print waits for your approval on the phone. The same cards are under **☰ → Settings**, by printer name. Choose **Back** to return.
 
 You can also do all of this by asking the Assistant in the chat (for example "add my Ender 3 on USB"); it shows the same cards for you to tap.
 
 ## 7. You are ready
 Where things are on the phone:
-- **Stop** (red, top right) stops the one printer that is printing or heating in one tap. With more than one, or none, it opens a sheet with **Stop** for each printer and **Stop everything (kill switch)**. Each printer's sheet has its own Stop too.
-- **☰** opens the menu: the kill switch at the top, then **Printers**, **Jobs** and **Settings** (the model API key, each printer's settings, and the open-source licences at the bottom). **Back** returns to the chat.
+- **Stop** (red, top right) stops the one printer that is printing or heating in one tap, and says what stopped (**Ender 3 stopped**). With more than one, or none, it opens a sheet from the bottom with **Stop** for each printer and **Stop everything**. Each printer's page has its own Stop too.
+- **☰** opens the menu: **Printers**, **Jobs** and **Settings** (the model API key, each printer's settings, and the open-source licences at the bottom), and **Stop everything** (the kill switch) at the bottom. **Back**, or Android's back gesture, returns to the chat.
 - While the kill switch is on, the header shows **Kill switch on** in place of Stop; tap it and choose **Release kill switch** to turn things back on.
-- A print waiting for you shows **Waiting for your approval: …** just above the message box. Tap it to see the approval card.
+- A print waiting for you shows its approval card (**Needs your OK**) just above the message box, with **Not now** and **Approve**. With more than one, **+1 more waiting** opens the others under **☰ → Jobs**.
 
 The checklist asks for "the bridge log". It is `%LOCALAPPDATA%\Refab\logs\tray.log` (paste that path into the File Explorer address bar). Secrets are removed before anything is written to it, so you can send it as it is.
 

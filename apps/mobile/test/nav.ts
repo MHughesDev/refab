@@ -29,10 +29,10 @@ export async function openJobs(view: Mounted): Promise<void> {
   assert.ok(view.find('jobs'), 'Jobs is open');
 }
 
-/** Opens a printer's sheet from its chip. */
+/** Opens a printer's page from its chip. */
 export async function openPrinter(view: Mounted, printerId: string): Promise<void> {
   await press(view.find(`chip:${printerId}`));
-  assert.ok(view.find(`printer:${printerId}`), `the sheet of ${printerId} is open`);
+  assert.ok(view.find(`printer:${printerId}`), `the page of ${printerId} is open`);
 }
 
 /** Back to the chat. */

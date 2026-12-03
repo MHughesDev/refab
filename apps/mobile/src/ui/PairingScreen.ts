@@ -6,11 +6,13 @@ import { useRef, useState } from 'react';
 import type { PairedServer } from '../api/client.ts';
 import { joinByQr } from '../pairing/join.ts';
 import { PairingStore } from '../pairing/store.ts';
-import { h, Notice, styles, usePlatform } from './kit.ts';
+import { SPACE, useTheme } from '../theme/index.ts';
+import { h, Notice, usePlatform } from './kit.ts';
 
 export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedServer) => void; notice?: string }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles } = useTheme();
   const [name, setName] = useState(platform.defaultPhoneName);
   const [phase, setPhase] = useState<{ kind: 'scan' } | { kind: 'pairing' } | { kind: 'failed'; message: string }>({ kind: 'scan' });
   const busy = useRef(false);
@@ -33,7 +35,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
 
   return h(
     P.ScrollView as never,
-    { testID: 'pairing', contentContainerStyle: styles.page },
+    { testID: 'pairing', style: styles.page, contentContainerStyle: { padding: SPACE.xl, paddingTop: SPACE.xxl * 2, gap: SPACE.l } },
     h(P.Text as never, { style: styles.heading, role: 'header' }, 'Pair with your PC'),
     h(
       P.Text as never,
@@ -41,7 +43,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
       'On the PC next to your printers, open the Refab tray. Under Phones, choose "Turn on phone access" if it is off, then scan the code it shows. Your phone must be on the same network as the PC.',
     ),
     notice ? h(Notice, { testID: 'pairing:notice', text: notice }) : null,
-    h(P.Text as never, { style: styles.detail }, 'Name this phone (the tray lists it by this name)'),
+    h(P.Text as never, { style: styles.secondary }, 'Name this phone (the tray lists it by this name)'),
     h(P.TextInput as never, {
       testID: 'pairing:name',
       accessibilityLabel: 'Phone name',
