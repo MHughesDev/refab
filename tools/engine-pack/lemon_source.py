@@ -41,7 +41,7 @@ def hg(repo: Path, *args: str) -> str:
     # From inside the clone: `hg files` prints paths relative to the current
     # folder, so run anywhere else they gain a prefix (`../clone/...`).
     res = subprocess.run(
-        ["hg", "--repository", str(repo), *args], capture_output=True, text=True, cwd=str(repo)
+        ["hg", "--repository", str(repo), *args], capture_output=True, text=True, encoding="utf-8", cwd=str(repo)
     )
     if res.returncode != 0:
         raise SourceError(f"hg {' '.join(args)} failed: {res.stderr.strip()}")

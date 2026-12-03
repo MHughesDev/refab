@@ -53,13 +53,13 @@ def main(argv: list[str]) -> int:
     env = clean_env(pack)
     failed = []
     for exe in manifest["programs"]:
-        r = subprocess.run([str(pack / "bin" / exe), "--help"], env=env, capture_output=True, text=True, timeout=120)
+        r = subprocess.run([str(pack / "bin" / exe), "--help"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         why = classify(r.returncode)
         print(f"{exe} --help: {'OK' if why is None else why}")
         if why:
             failed.append(f"{exe}: {why}\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
     probe = pack / "bin" / "aliceVision_hardwareResources.exe"
-    r = subprocess.run([str(probe)], env=env, capture_output=True, text=True, timeout=300)
+    r = subprocess.run([str(probe)], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     print("aliceVision_hardwareResources:")
     print(r.stdout)
     print(r.stderr, file=sys.stderr)

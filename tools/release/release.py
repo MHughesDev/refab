@@ -60,7 +60,9 @@ ERRORS = (
 
 
 def _git(root: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", check=False
+    )
     if done.returncode != 0:
         raise ReleaseError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -147,7 +149,7 @@ def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_
 def _run_json(cmd: list[str], cwd: Path) -> dict:
     # shutil.which finds pnpm.cmd on Windows too (PATHEXT), where the notices are written.
     cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
-    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+    done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=False)
     if done.returncode != 0:
         raise ReleaseError(f"{' '.join(cmd)} failed: {done.stderr.strip()[-2000:]}")
     return json.loads(done.stdout)

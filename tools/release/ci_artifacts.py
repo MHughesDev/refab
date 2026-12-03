@@ -56,7 +56,7 @@ def pick(listing: dict, name: str, branch: str = BRANCH, run_id: int | None = No
 
 
 def gh(*args: str) -> str:
-    res = subprocess.run(["gh", *args], capture_output=True, text=True)
+    res = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
     if res.returncode != 0:
         raise FetchError(f"gh {' '.join(args[:2])} failed: {res.stderr.strip()}")
     return res.stdout
