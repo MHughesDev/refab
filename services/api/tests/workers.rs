@@ -776,10 +776,9 @@ async fn compute_routes_read_for_view_and_pin_for_people_only() {
     cfg.detector = Arc::new(FixedAdapters(Ok(vec![rtx()])));
     let host = start(&h, cfg).await;
     host.detection_done().await;
-    refab_api::workers::register(&h.install().install_id.to_string(), &host);
-    let router = refab_api::http::router(h.app.clone())
-        .merge(refab_api::workers::http::routes().with_state(h.app.clone()))
-        .layer(axum::extract::connect_info::MockConnectInfo(
+    let _ = h.app.workers.set(host.clone());
+    let router =
+        refab_api::http::router(h.app.clone()).layer(axum::extract::connect_info::MockConnectInfo(
             common::LOOPBACK_PEER
                 .parse::<std::net::SocketAddr>()
                 .unwrap(),

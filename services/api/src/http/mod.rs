@@ -139,6 +139,8 @@ pub fn router(state: AppState) -> Router {
         // The printer logbook, Undo, confirming and proposals (M1-26,
         // printers-api spec): reading with `view`, writing a person's.
         .merge(logbook::routes())
+        // The compute routes (P1-04): the tier, the pin, detection.
+        .merge(crate::workers::http::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

@@ -71,6 +71,7 @@ pub async fn state(
         relay: Arc::new(NoHub),
         notifier: Default::default(),
         jobs: Default::default(),
+        workers: Default::default(),
         secrets,
         clock,
     }
