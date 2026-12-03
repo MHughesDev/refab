@@ -130,6 +130,11 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
         "Get one printer's detailed state: status, temperatures, progress and bridge-local settings.",
     ),
     (
+        "get_printer_profile",
+        GrantScope::View,
+        "Get a printer's effective profile: build volume, nozzle, levelling, probe offset, speed and acceleration limits, firmware, and its temperature caps. Each value says where it came from: the person, the printer itself, or the catalog profile the person picked. Read-only: only a person changes it, in the Refab app.",
+    ),
+    (
         "scan_for_printers",
         GrantScope::Prepare,
         "Find printers: ask the Refab tray on the PC to list the printers it sees on USB now (takes up to 3 s). Opens no port; nothing moves or heats. Each entry says whether it is already added; add a new one with add_printer.",
@@ -728,6 +733,23 @@ async fn run(
                 None => format!("{}: its bridge has not reported a state yet.", printer.name),
             };
             output(json!({ "printer": to_json(&printer)? }), summary)
+        }
+        "get_printer_profile" => {
+            let i: PrinterInput = parse(input)?;
+            let profile = b
+                .printer_profile(who, &i.printer_id)
+                .await
+                .map_err(service_error)?;
+            let known = to_json(&profile.profile.values)?
+                .as_object()
+                .map_or(0, |m| m.values().filter(|v| !v["value"].is_null()).count());
+            output(
+                json!({ "profile": to_json(&profile)? }),
+                format!(
+                    "Profile of {}: {known} value(s) known, each with its source.",
+                    i.printer_id
+                ),
+            )
         }
         "scan_for_printers" => {
             let NoInput {} = parse(input)?;

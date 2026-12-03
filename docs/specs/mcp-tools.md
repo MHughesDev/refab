@@ -14,6 +14,7 @@ Every tool calls the same application services as the app's human actions (ADR-0
 |---|---|---|
 | `list_printers` | view | Printers with status, capabilities, loaded material, location |
 | `get_printer_status` | view | Detailed state, temperatures, current job, camera snapshot URL |
+| `get_printer_profile` | view | The printer's effective profile (build volume, nozzle, levelling, limits, firmware), each value with its source: the person, the printer, or the catalog (`printers-api.md`, "Printer profile"). Read-only: no tool writes it |
 | `get_fleet_status` | view | Summary across all printers |
 | `list_jobs` / `get_job` | view | Print jobs and their states |
 | `upload_file` | design | Get a one-time upload URL on the server (on 127.0.0.1 for an agent on the PC) for an STL/3MF or a G-code file; returns a file ID. The server never reads a file path an agent names |
@@ -494,6 +495,67 @@ The camera snapshot URL and the current job's detail come with later tools; `sta
     },
     "required": [
       "printer"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `get_printer_profile`
+The effective profile of `printers-api.md`, "Printer profile". Nothing in it can be written through a tool.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      }
+    },
+    "required": [
+      "printer_id"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "profile": {
+        "type": "object",
+        "description": "The printer's effective profile. Read-only: only a person writes machine.* and only the printer's reports write capabilities.*.",
+        "properties": {
+          "printer_id": {
+            "type": "string"
+          },
+          "catalog_profile": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The catalog profile the person picked, {id, name}."
+          },
+          "values": {
+            "type": "object",
+            "description": "Each profile field as {value, source}: source is person, detected or catalog, or null when no source knows the value."
+          },
+          "temperature_caps": {
+            "type": "object",
+            "description": "The caps the policy and the bridge enforce, {nozzle_c, bed_c}, null where unknown. Never from the catalog."
+          }
+        },
+        "required": [
+          "printer_id",
+          "catalog_profile",
+          "values",
+          "temperature_caps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "profile"
     ],
     "additionalProperties": false
   }

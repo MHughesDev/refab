@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use futures_util::{SinkExt, StreamExt};
-use refab_protocol::commands::Pong;
+use refab_protocol::commands::{ConfigSync, Pong};
 use refab_protocol::envelope::{PongBody, ProtocolVersion};
 use refab_protocol::events::Log;
 use refab_protocol::{
@@ -110,6 +110,9 @@ enum Effect {
     Ack(AckEffect),
     Log(Log),
     SendConfigSync,
+    /// A fresh `config.sync` after a change the bridge itself caused (its
+    /// printer's detected settings), whatever was sent on connect.
+    ConfigSyncs(Vec<(DeviceId, ConfigSync)>),
 }
 
 fn new_hub_id() -> MessageId {
@@ -352,6 +355,16 @@ impl Hub {
                     }
                 }
             }
+            Effect::ConfigSyncs(syncs) => {
+                for (to, sync) in syncs {
+                    if let Err(e) = self
+                        .dispatch(&to, None, CommandBody::ConfigSync(sync), None)
+                        .await
+                    {
+                        tracing::info!(device_id = %to, error = %e, "config.sync not sent now; the bridge gets it on connect");
+                    }
+                }
+            }
             Effect::SendConfigSync => {
                 if conn.synced {
                     return;
@@ -510,8 +523,21 @@ impl Hub {
                     vec![live(BridgeBody::PrinterLocalSettings(l), printer)]
                 }
             }
+            BridgeBody::PrinterCapabilities(report) => {
+                // The whole set each time, applied in arrival order: not
+                // subject to the snapshot rule (bridge-hub protocol,
+                // "Delivery rules"; ADR-0033).
+                let p = printer.clone().expect("printer-scoped");
+                let stored =
+                    fleet::profile::store_capabilities(tx, device, &p, &report, self.clock.now())
+                        .await?;
+                let mut effects = vec![live(BridgeBody::PrinterCapabilities(report), printer)];
+                if let Some(syncs) = stored {
+                    effects.push(Effect::ConfigSyncs(syncs));
+                }
+                effects
+            }
             body @ (BridgeBody::PrinterDiscovered(_)
-            | BridgeBody::PrinterCapabilities(_)
             | BridgeBody::JobProgress(_)
             | BridgeBody::JobFinished(_)
             | BridgeBody::JobFailed(_)

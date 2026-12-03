@@ -8,6 +8,7 @@
 //! store or a log line.
 
 pub mod discovery;
+pub mod profile;
 pub mod relay;
 
 use refab_policy::Action;

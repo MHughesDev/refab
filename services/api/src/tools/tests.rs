@@ -23,6 +23,7 @@ use crate::clock::{Clock, FixedClock};
 use crate::config::{ChangeRequest, SettingsDoc};
 use crate::files::{NewFile, UploadUrl};
 use crate::fleet::discovery::{AddFound, FoundPrinter, ScanResult};
+use crate::fleet::profile::PrinterProfile;
 use crate::fleet::relay::{CommandRelay, RelayError};
 use crate::fleet::{
     AddPrinter, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest,
@@ -292,6 +293,30 @@ impl Backend for Fake {
         Ok(printer_record(printer))
     }
 
+    async fn printer_profile(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+    ) -> Result<PrinterProfile, ServiceError> {
+        self.record(
+            "printer_profile",
+            json!({"who": agent_of(who), "printer_id": printer}),
+        )?;
+        let view = refab_config::LayerStack::new(vec![
+            refab_config::Layer::new(Scope::Install),
+            refab_config::Layer::new(Scope::Bridge),
+            refab_config::Layer::new(Scope::Printer),
+        ])
+        .unwrap()
+        .resolve()
+        .view_json(refab_config::View::Printer);
+        let view: refab_config::ResolvedPrinter = serde_json::from_value(view).unwrap();
+        Ok(PrinterProfile {
+            printer_id: printer.to_string(),
+            profile: view.effective_profile(),
+        })
+    }
+
     async fn scan_for_printers(&self, who: &Principal) -> Result<ScanResult, ServiceError> {
         self.record("scan_for_printers", json!({"who": agent_of(who)}))?;
         Ok(ScanResult {
@@ -511,6 +536,7 @@ fn tool_registry_is_stable() {
     let want = vec![
         ("list_printers", json!("view")),
         ("get_printer_status", json!("view")),
+        ("get_printer_profile", json!("view")),
         ("scan_for_printers", json!("prepare")),
         ("add_printer", json!("prepare")),
         ("upload_file", json!("design")),
@@ -593,6 +619,7 @@ fn registry_has_no_human_only_tool() {
     let spec: &[(&str, GrantScope)] = &[
         ("list_printers", GrantScope::View),
         ("get_printer_status", GrantScope::View),
+        ("get_printer_profile", GrantScope::View),
         ("get_fleet_status", GrantScope::View),
         ("list_jobs", GrantScope::View),
         ("get_job", GrantScope::View),
@@ -815,6 +842,13 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             input: json!({"printer_id": p}),
             required: &["printer_id"],
             method: "get_printer",
+            args: json!({"who": agent, "printer_id": p}),
+        },
+        Case {
+            tool: "get_printer_profile",
+            input: json!({"printer_id": p}),
+            required: &["printer_id"],
+            method: "printer_profile",
             args: json!({"who": agent, "printer_id": p}),
         },
         Case {
@@ -1045,6 +1079,7 @@ macro_rules! per_tool {
 per_tool!(
     list_printers,
     get_printer_status,
+    get_printer_profile,
     scan_for_printers,
     add_printer,
     upload_file,
@@ -1697,6 +1732,90 @@ async fn get_settings_and_activity_through_the_real_services() {
         .await
         .unwrap();
     schema::validate(&def("get_printer_status").output_schema, &status.result).unwrap();
+}
+
+/// The profile is read-only for agents (ADR-0033, rule 6): an agent reads
+/// it, each value with its source, and asking to write a `machine.*` or a
+/// `capabilities.*` field is refused with nothing changed.
+#[tokio::test]
+async fn agent_reads_the_profile_but_cannot_write_it() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    crate::config::change_as_person(
+        &w.app,
+        &w.person,
+        &Target::Printer(p.clone()),
+        &ChangeRequest {
+            set: serde_json::from_value(json!({
+                "machine.build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+                "machine.catalog_profile": {
+                    "id": "creality_ender_3", "name": "Creality Ender 3 (stock firmware)",
+                    "build_volume_mm": {"x": 235.0, "y": 235.0, "z": 250.0},
+                    "nozzle_diameter_mm": 0.4, "heated_bed": true,
+                },
+            }))
+            .unwrap(),
+            ..ChangeRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    let out = w
+        .real(
+            &w.assistant,
+            "get_printer_profile",
+            json!({"printer_id": p}),
+        )
+        .await
+        .unwrap();
+    schema::validate(&def("get_printer_profile").output_schema, &out.result).unwrap();
+    let profile = &out.result["profile"];
+    assert_eq!(profile["printer_id"], json!(p));
+    assert_eq!(profile["catalog_profile"]["id"], "creality_ender_3");
+    let v = &profile["values"];
+    assert_eq!(
+        v["build_volume_mm"],
+        json!({"value": {"x": 220.0, "y": 220.0, "z": 250.0}, "source": "person"})
+    );
+    assert_eq!(
+        v["nozzle_diameter_mm"],
+        json!({"value": 0.4, "source": "catalog"})
+    );
+    assert_eq!(v["firmware"], json!({"value": null, "source": null}));
+    // No cap comes from the catalog.
+    assert_eq!(
+        profile["temperature_caps"],
+        json!({"nozzle_c": null, "bed_c": null})
+    );
+
+    let before = w.settings(Target::Printer(p.clone())).await;
+    for (key, value) in [
+        (
+            "machine.build_volume_mm",
+            json!({"x": 300.0, "y": 300.0, "z": 300.0}),
+        ),
+        ("machine.catalog_profile", json!(null)),
+        ("capabilities.leveling", json!("mesh")),
+    ] {
+        let err = w
+            .real(
+                &w.assistant,
+                "request_settings_change",
+                json!({"printer_id": p, "changes": {key: value}}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "settings_change_refused", "{key}");
+    }
+    assert_eq!(w.settings(Target::Printer(p.clone())).await, before);
+    // A printer outside the agent's allow-list is not readable.
+    let other = w.add_printer("Prusa").await;
+    let narrow = w.grant(&[GrantScope::View], Some(vec![p.clone()])).await;
+    let err = w
+        .real(&narrow, "get_printer_profile", json!({"printer_id": other}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "printer_not_allowed");
 }
 
 // --- Behaviour tests that need M1-10's job service --------------------------

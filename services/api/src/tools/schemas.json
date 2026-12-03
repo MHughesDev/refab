@@ -188,6 +188,35 @@
         "additionalProperties": false
       }
     },
+    "get_printer_profile": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+        },
+        "required": ["printer_id"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "object",
+            "description": "The printer's effective profile. Read-only: only a person writes machine.* and only the printer's reports write capabilities.*.",
+            "properties": {
+              "printer_id": {"type": "string"},
+              "catalog_profile": {"type": ["object", "null"], "description": "The catalog profile the person picked, {id, name}."},
+              "values": {"type": "object", "description": "Each profile field as {value, source}: source is person, detected or catalog, or null when no source knows the value."},
+              "temperature_caps": {"type": "object", "description": "The caps the policy and the bridge enforce, {nozzle_c, bed_c}, null where unknown. Never from the catalog."}
+            },
+            "required": ["printer_id", "catalog_profile", "values", "temperature_caps"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["profile"],
+        "additionalProperties": false
+      }
+    },
     "scan_for_printers": {
       "input": {
         "type": "object",
