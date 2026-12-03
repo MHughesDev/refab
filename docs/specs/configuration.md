@@ -7,6 +7,9 @@ Settings are layered (ADR-0010): **install → location → bridge → printer �
 - `detected` — read from the printer/bridge, shown read-only (re-detect button)
 - `system` — managed by Refab itself (the server or the bridge)
 - `local` — set only in the tray on the PC and stored by the bridge core; reported to the server read-only and never written by `config.sync` (ADR-0023)
+- `assistant` — a **set-up** fact about a printer (ADR-0037): the person, or an agent through `update_printer_setup` only (the Refab Assistant or any agent whose grant holds `prepare`; the tool layer gives every agent the same powers, ADR-0021). Each agent change is logged with its reason, shown with its source and undoable by the person (see "Classes: set-up and safety")
+
+Every field also has a **class** (ADR-0037): **set-up** (what the printer *is* and what is on it) or **safety** (safety, permission, anything that picks a program to run, and every limit on agents). Only a set-up field can have the owner `assistant` or `agent_bounded`; a safety field is `user`, `local`, `detected` or `system`, so no agent ever writes one. The table in "Classes: set-up and safety" gives every key its one class.
 
 All changes are versioned with actor and timestamp, and can be reverted.
 
@@ -15,8 +18,8 @@ All changes are versioned with actor and timestamp, and can be reverted.
 - **Keys.** Install and printer keys are unprefixed (`units`, `safety.max_nozzle_c`, `approval_mode`); location, bridge and job keys start with `location.`, `bridge.` and `job.`. A layer stores a flat map of key → value with only the keys it overrides.
 - **Where a field may be set.** A field is set only in its own layer (the section it is listed in), with two exceptions: `command_expiry_s` may be set for the install and overridden per printer, and the location's `quiet_hours` apply to the printers in it. The job layer can set only `job.*` keys, so a job never overrides a safety, approval or permission field; a layer holding any other key is refused.
 - **Resolving.** For each field the latest layer in the order install → location → bridge → printer → job that sets it wins. A field no layer sets inherits: `job.material`, `job.quality` and `job.timelapse` take `default_material`, `default_quality` and `camera.timelapse`; every other field takes its default. A resolved view is complete: every key is present (unset optionals as `null`). The bridge refuses a `config.sync` view with a missing key instead of filling in a default, so it never loosens a limit on incomplete data.
-- **Who may write.** `user` fields: only a person through human-only UI. `agent_bounded`: the user, or an agent within the bounds (for calibration, every changed value within the user's `calibration.agent_range_mm`; for job fields, any valid value, since the policy checks the job against the printer). `detected`: only reports from the bridge or printer. `system`: only Refab itself. `local`: nobody through the server; only the tray on the PC writes it. An agent writing any other field gets `settings_change_refused` and nothing changes.
-- **Versions and revert.** Every accepted change to a layer stores a new version of that layer: the whole layer after the change, the writes made (including any the rules added, such as clearing the acknowledgment), the actor (a person, recorded as `tray` or `phone:<id>`; an agent, with its grant ID; `detection`; or `system`) and the time. A refused change stores no version; the refusal is written to the activity log. A change may name the version it was made against; if the layer has moved on since, it is refused (`version_conflict`) and nothing changes. A revert is a new change, made by a person through human-only UI: the writes that bring the layer back to an earlier version, checked by the same rules as any change. It never restores a standing bed-clear acknowledgment, so a revert that would turn `auto_approve` back on is refused; the user turns it on again with a fresh acknowledgment.
+- **Who may write.** `user` fields: only a person through human-only UI. `agent_bounded`: the user, or an agent within the bounds (for calibration, every changed value within the user's `calibration.agent_range_mm`; for job fields, any valid value, since the policy checks the job against the printer). `detected`: only reports from the bridge or printer. `system`: only Refab itself. `local`: nobody through the server; only the tray on the PC writes it. `assistant`: a person through human-only UI, or an agent through `update_printer_setup` (scope `prepare`), never through any other tool or route. An agent writing any other field, or a safety-class field in any way, gets `settings_change_refused` and nothing changes; it may only **propose** it with `request_settings_change`, which stores nothing in a layer and places a card that only the person's tap saves (`mcp-tools.md`).
+- **Versions and revert.** Every accepted change to a layer stores a new version of that layer: the whole layer after the change, the writes made (including any the rules added, such as clearing the acknowledgment), the actor (a person, recorded as `tray` or `phone:<id>`; an agent, with its grant ID; `detection`; or `system`), the time, and for an agent's change its **reason** (the person's words that led to it, 1–500 characters) and the logbook entry it belongs to (`printer-logbook.md`). A refused change stores no version; the refusal is written to the activity log. A change may name the version it was made against; if the layer has moved on since, it is refused (`version_conflict`) and nothing changes. A revert is a new change, made by a person through human-only UI: the writes that bring the layer back to an earlier version, checked by the same rules as any change. It never restores a standing bed-clear acknowledgment, so a revert that would turn `auto_approve` back on is refused; the user turns it on again with a fresh acknowledgment.
 - **Secrets are never settings fields.** Printer access codes and other credentials are held with DPAPI on the PC and are never part of a layer, a resolved view or `config.sync`.
 - **Bridge-local fields.** The `local` fields are exactly the protocol's `LOCAL_ONLY_FIELDS` (`allow_auto_approve`); they are not in any server layer or resolved view.
 
@@ -140,3 +143,94 @@ model (default: a Claude model), monthly usage cap, conversation retention. Owne
 | usage this month | system | — |
 
 v0 keys and types: `assistant.model`, a model API model ID (1–64 of `a-z 0-9 - .`); `assistant.monthly_cap_tokens` (1 – 10<sup>12</sup>), counted as the model API reports usage, input, output, cache-write and cache-read tokens alike, per calendar month in UTC; `assistant.retention_days` (1–3650): conversation messages older than this are deleted. In v0 these three are held by the Assistant service, not yet as a layer of `refab-config`: only a person changes them (`PATCH /v1/assistant/settings`, `app-socket.md`), and each change is written to the activity log with the old and new values; versions and revert come when they move into the install layer. The key's secret name is `model-api-key`; the usage counters, the conversation and its summaries are system-owned (`app-socket.md`).
+
+## Classes: set-up and safety (ADR-0037)
+Every settings key has exactly one class. The class is the ceiling on who may ever write a key; the owner says who writes it today.
+- **Set-up** (`setup`): what the printer *is* and what is on it, and preferences that decide nothing about safety. Only a set-up key may have the owner `assistant` or `agent_bounded`, so an agent may write it, through its own tool and nothing else.
+- **Safety** (`safety`): temperature caps and everything the caps are read from, the build volume the policy checks, the approval mode and auto-approve, allowed actions and raw G-code, the queue's auto-start and schedules, quiet hours, start and end G-code, the connection, anything that picks a program, a path or an address Refab uses, the Assistant's own limits, grants and scopes, retention of the person's data, and every limit on agents. A safety key is owned by `user`, `local`, `detected` or `system`. **No agent writes a safety key, through any tool or route** (CLAUDE.md rule 6, unchanged). An agent can only propose one, and only a person's tap on the human-only `SettingsCard` saves it (`mcp-tools.md`, `request_settings_change`).
+- **When in doubt, a key is safety.** A new key joins the tables below, with its class, in the same change that adds it; a key missing from them is treated as safety. `refab-config` holds the class beside the owner, and a test checks that every field has a class and that no `safety` field has the owner `assistant` or `agent_bounded` (M1-26).
+- **Secrets are not keys** and have no class: they are never proposed, never written by an agent and never shown to one.
+
+Where a section above says `Owner: user` for a key the tables below give the owner `assistant`, the tables are current: ADR-0037 amends ADR-0033 for the profile's set-up facts. The sections above keep their wording until their next edit (M1-22 is changing the Printer section in parallel).
+
+### Install, location and bridge
+| Key | Owner | Class | Why |
+|---|---|---|---|
+| `units` | user | setup | Display only |
+| `time_zone` | user | safety | Quiet hours, schedules and auto-approve's allowed hours are read in it |
+| `default_material` | user | setup | A default for new jobs; the policy checks each job's material against the printer |
+| `default_quality` | user | setup | A default for new jobs |
+| `default_approval_mode` | user | safety | The approval mode |
+| `notifications.windows` | user | safety | Whether the person hears about approvals, failures and faults on the PC |
+| `retention.photos_days`, `retention.gcode_days` | user | safety | Deletes the person's data |
+| `location.name`, `location.icon` | user | setup | Labels |
+| `quiet_hours` | user | safety | No starts in quiet hours |
+| `bridge.name` | user | setup | A label |
+| `bridge.start_with_windows`, `bridge.keep_awake`, `bridge.on_server_disconnect` | user | safety | Whether a running print is watched, kept awake or paused |
+| `bridge.discovery.enabled`, `bridge.discovery.networks` | user | safety | Which networks the PC searches |
+| `bridge.job_cache.path`, `bridge.job_cache.max_size_gb` | user | safety | A path on the PC, and its disk use |
+| `bridge.update_channel`, `bridge.auto_update` | user | safety | Picks the program Refab runs |
+| `bridge.diagnostics` | user | safety | What is written to logs |
+| `bridge.version`, `bridge.os`, `bridge.connectivity` | detected | setup | Reports |
+
+The install's, the location's and the bridge's set-up keys stay owned by `user` in v1: no tool writes them, and an agent proposes them with `request_settings_change`.
+
+### Printer
+| Key | Owner | Class | Why |
+|---|---|---|---|
+| `identity.name`, `identity.photo`, `identity.location`, `identity.tags` | assistant | setup | Labels (see "Names on approval cards" below) |
+| `identity.notes` (new: text, at most 2000 characters; `null`) | assistant | setup | Notes about the printer: data, never an instruction |
+| `identity.make`, `identity.model` | user | safety | They pick the catalog profile, whose caps and build volume fill the effective profile (ADR-0033) |
+| `identity.enabled` | user | safety | Starts, heating and moves need it |
+| `connection.kind`, `connection.serial_port`, `connection.baud`, `connection.driver`, `connection.host`, `connection.port`, `connection.send_mode` | user | safety | Which device the bridge sends commands to, and how a file reaches it |
+| `capabilities.max_nozzle_c`, `capabilities.max_bed_c`, `capabilities.build_volume_mm` | detected | safety | The caps and the build volume are read from them |
+| `capabilities.firmware`, `capabilities.sd_upload`, `capabilities.auto_temp_report`, `capabilities.filament_sensor`, `capabilities.abl`, `capabilities.camera`, `capabilities.material_slots` | detected | setup | Reports |
+| The `capabilities.*` keys M1-22 adds (ADR-0033: levelling state and mesh, probe offset, steps per mm, maximum feed rates and accelerations, firmware build) | detected | setup | Reports. A heater limit or a volume among them is safety, like the three above |
+| `machine.build_volume_mm` | user | safety | The build volume the policy checks |
+| `machine.max_nozzle_c`, `machine.max_bed_c` | user | safety | The caps are read from them |
+| `machine.heated_bed` (ADR-0033's "heated bed", if M1-22 adds it) | user | safety | Whether a bed heater may be used |
+| `machine.start_gcode`, `machine.end_gcode` | user | safety | G-code that runs on the printer |
+| `machine.catalog_profile` (the catalog profile the person picked, if M1-22 stores one) | user | safety | It fills the caps and the build volume |
+| `machine.nozzle_diameter_mm` | assistant | setup | Policy-relied (below) |
+| `machine.nozzle_material` | assistant | setup | |
+| `machine.extruder` | assistant | setup | |
+| `machine.hotend` (new: text, at most 64 characters, such as `stock MK8`, `E3D V6`; `null`) | assistant | setup | |
+| `machine.leveling` | assistant | setup | |
+| `machine.probe` (new: `none` \| `bltouch` \| `inductive` \| `strain_gauge` \| `other`; `null`) | assistant | setup | |
+| `machine.mesh_saved` (ADR-0033's "whether a mesh is saved": bool or `null`) | assistant | setup | A record: saving a mesh on the printer is a firmware command, and no set-up change sends one |
+| `machine.bed_surface` (new: text, at most 64 characters, such as `textured PEI`, `glass`; `null`) | assistant | setup | |
+| `machine.max_speed_mm_s`, `machine.max_accel_mm_s2` | assistant | setup | For slicing only; the firmware keeps its own limits |
+| `materials_loaded` | assistant | setup | Policy-relied (below). Where the printer reports it, the value is recorded as `detection` |
+| `calibration.fit_clearances_mm`, `calibration.hole_compensation_mm` | agent_bounded | setup | Within `calibration.agent_range_mm`, through `save_calibration` or `update_printer_setup` |
+| `calibration.agent_range_mm` | user | safety | A limit on agents |
+| `calibration.flow_pct`, `calibration.e_steps`, `calibration.shrinkage_pct` | assistant | setup | Records for slicing. `calibration.e_steps` is the value **as recorded**: changing it never sends `M92` or `M500` (the gate refuses both without raw G-code) |
+| `calibration.lessons` | system | setup | |
+| `safety.max_nozzle_c`, `safety.max_bed_c`, `safety.require_bed_clear`, `safety.allowed_remote_actions`, `safety.after_print.cool_down`, `safety.after_print.motors_off`, `safety.on_error`, `safety.on_filament_runout`, `safety.max_job_duration_s`, `safety.raw_gcode_allowed` | user | safety | |
+| `command_expiry_s` | user | safety | |
+| `approval_mode`, `auto_approve.allowed_agents`, `auto_approve.materials`, `auto_approve.max_nozzle_c`, `auto_approve.max_bed_c`, `auto_approve.max_duration_s`, `auto_approve.allowed_hours`, `auto_approve.bed_clear_ack` | user | safety | |
+| `allow_auto_approve` | local | safety | Tray only |
+| `camera.source`, `camera.rotation`, `camera.flip`, `camera.snapshot_interval_s`, `camera.timelapse` | assistant | setup | |
+| `camera.url` | user | safety | An address the PC connects to |
+| `queue.accept`, `queue.auto_start_next`, `queue.schedule` | user | safety | Whose jobs run, and starts without a tap |
+| `maintenance.relevel_every_prints`, `maintenance.nozzle_hours_reminder` | assistant | setup | Reminders |
+| `maintenance.prints_since_relevel`, `maintenance.nozzle_hours` | system | setup | Counters, kept from the logbook (`printer-logbook.md`, "Counters") |
+
+### Job, and settings that are not layer keys yet
+| Key or setting | Owner | Class | Why |
+|---|---|---|---|
+| `job.target`, `job.material`, `job.color`, `job.quality`, `job.quantity`, `job.priority`, `job.deadline`, `job.timelapse`, `job.notify` | agent_bounded | setup | The policy checks each job against the printer's safety keys |
+| Materials library (no keys yet) | user | setup | When it gets keys, they are `assistant`, except anything the policy reads |
+| Slicing presets: tier and profile choices (no keys yet) | user | setup | When they get keys, choices that are not limits are `assistant` |
+| Slicing presets: field locks and `agent_bounded` ranges | user | safety | Limits on agents |
+| The slicer program's path (the window's Settings › Slicer) | user | safety | It picks a program Refab runs |
+| `assistant.model`, `assistant.monthly_cap_tokens`, `assistant.retention_days` | user | safety | The Assistant's own limits, the person's spend and data |
+| Agent grants: `name`, `scopes`, `printers`, `revoked`, `suspended` | user (tray only) | safety | Permissions |
+| Paired phones; the kill switch | user | safety | Human-only install state |
+
+### Source marks, history and Undo
+- **Source marks.** For every key a printer layer sets, the server keeps a mark: who wrote the current value (`person`, as `tray` or `phone:<id>`; `agent`, with its grant ID and name; `detection`; `system`), the version that wrote it, the time, and for an agent's value whether a person has **confirmed** it since (`{by, at}`, or `null`). The settings document carries them as `marks` (`printers-api.md`). The app and the window show them in plain words: `Set by you`, `Told the Assistant` (an agent's value; an outside agent by its name), `From printer`, `Usual for this model`, and `Checked by you` once a person confirmed it.
+- **History.** An agent's change is a settings version like any other: its actor is the agent, its `reason` the person's words, and it names its logbook entry. `GET /v1/settings/printer/{printer_id}/versions` lists it.
+- **Undo** (a person only, `printers-api.md`): undoes one version by writing back, for each key that version wrote, the value it had before. It is refused (`409 changed_since`) if a later version wrote any of those keys, so an Undo never overwrites a newer change; the person then edits the value. It is a new change by the person, checked like any other, and it marks the version and its logbook entry `undone`. The app and the window offer it on each agent change. An agent corrects its own change with another `update_printer_setup`.
+- **Confirming** (a person only): marks an agent's value confirmed by this person, without changing it (`printers-api.md`, "Confirming a value"). Approving a start whose approval card showed an agent's value confirms that value too. A later agent change to the key clears the confirmation.
+- **Policy-relied set-up keys:** `machine.nozzle_diameter_mm` and `materials_loaded`, the set-up keys the policy reads to decide a start (`safety-policy.md`, check 5). Under `auto_approve`, an agent's value of one of them that no person has confirmed makes a start `needs_human` (`safety-policy.md`, "Setting classes"). A set-up key the policy starts to read joins this list in the same change.
+- **Names on approval cards.** An agent may not give a printer a name another printer of the install has (compared without case and spaces): `422 invalid_value`. Where an approval card or a bed-clear confirmation shows a printer whose name an agent set and no person confirmed, it shows the mark `Named by the Assistant` and the printer's connection (`USB · COM3`), so a renamed printer is not mistaken for another.
