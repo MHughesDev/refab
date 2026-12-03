@@ -48,10 +48,10 @@ Without it the installer works, but Windows SmartScreen warns ("Windows protecte
 
 ## 5. Release keys (GitHub Actions secrets)
 Made once, on your own machine. Losing either key is serious: without the updater key, installed copies of Refab can never be updated automatically again, and without the app-signing key, the Play app and the GitHub APK can no longer update each other. Back up both key files and their passwords in your password manager and on one offline copy (for example a USB stick kept at home).
-1. **Updater key.** In the repository: `pnpm --dir apps/bridge tauri signer generate -w %USERPROFILE%\.tauri\refab-updater.key`, with a strong password. It writes the private key and prints the public key.
+1. **Updater key.** In the repository: `pnpm --dir apps/bridge/ui tauri signer generate -w %USERPROFILE%\.tauri\refab-updater.key`, with a strong password. It writes the private key and prints the public key.
    - `gh secret set TAURI_SIGNING_PRIVATE_KEY < %USERPROFILE%\.tauri\refab-updater.key`
    - `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (it prompts for the password)
-   - **Send back** the public key (one line of text); W-01 puts it in the app.
+   - **Send back** the public key (one line of text); it goes into `tauri.conf.json`, and until then a tag release refuses to run.
 2. **Android app-signing key.** `keytool -genkeypair -v -keystore refab-release.jks -alias refab -keyalg RSA -keysize 4096 -validity 10000` (keytool comes with any JDK).
    - Encode it as base64 (in PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("refab-release.jks")) | Set-Content refab-release.b64`), then `gh secret set ANDROID_KEYSTORE_BASE64 < refab-release.b64` and delete `refab-release.b64`.
    - `gh secret set ANDROID_KEYSTORE_PASSWORD`, `gh secret set ANDROID_KEY_ALIAS` (type `refab`), `gh secret set ANDROID_KEY_PASSWORD`.
