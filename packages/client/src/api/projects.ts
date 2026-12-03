@@ -147,6 +147,15 @@ export interface ProjectFilesResponse {
   files: ProjectFile[];
 }
 
+/** The body of `PATCH /v1/projects/{project_id}`: a person's rename, archive or unarchive. */
+export interface ProjectChangeRequest {
+  name?: string;
+  status?: ProjectStatus;
+}
+
+/** At most this many characters in a project's name (projects.md, "What a project holds"). */
+export const PROJECT_NAME_MAX_CHARS = 64;
+
 /** The body of `POST …/notes` and `PATCH …/notes/{note_id}`. */
 export interface NoteRequest {
   text: string;

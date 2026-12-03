@@ -9,6 +9,7 @@ export * from './api/transport.ts';
 export * from './api/types.ts';
 export * from './api/pending.ts';
 export * from './api/projects.ts';
+export * from './api/compute.ts';
 export * from './api/client.ts';
 export * from './status/strip.ts';
 export * from './status/frame.ts';
