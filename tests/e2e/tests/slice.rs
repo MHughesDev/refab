@@ -226,10 +226,23 @@ async fn e2e_assistant_cannot_approve_change_settings_or_see_secret() {
     w.assistant(&key, model.clone()).await;
     let file_id = w.upload("cube.gcode", gcode::cube(50)).await;
 
-    let (_, before) = w
-        .phone
-        .call("GET", &format!("/v1/settings/printer/{printer}"), None)
-        .await;
+    // Detection (M1-22) records what the printer reports a moment after it
+    // connects; take the "before" picture once it has, so only a change made
+    // by the agent could show.
+    let before = wait_for("the printer's detected capabilities", LONG, || {
+        let (w, printer) = (&w, &printer);
+        async move {
+            let (_, s) = w
+                .phone
+                .call("GET", &format!("/v1/settings/printer/{printer}"), None)
+                .await;
+            s["layer"]
+                .get("capabilities.firmware")
+                .is_some()
+                .then_some(s)
+        }
+    })
+    .await;
 
     // Turn 1: queue and ask to print, so an approval is pending.
     {
