@@ -217,7 +217,7 @@ logs\workers\
 Inputs are copied in, never referenced in place, so a worker never sees the files store, the database, `secrets\` or another run.
 
 ## The engine pack and compute tier inputs
-**Engine pack** (ADR-0032): an optional folder, `<install>\engines\alicevision\`, added by the installer or later from the tray (without administrator rights: its programs land in `bin\`, which the firewall rules already cover, "The firewall rules"), with a manifest `engine.json`:
+**Engine pack** (ADR-0032, ADR-0043): an optional folder, `<install>\engines\alicevision\`, added from the tray on a person's request (`Add the scan engine`, Settings › Scanning): the tray downloads `Refab_X.Y.Z_engine-pack.zip` from the release of its own version, checks it against the SHA-256 built into it, and unpacks it there without administrator rights (its programs land in `bin\`, which the firewall rules already cover, "The firewall rules"). The installer does not carry it (`releases.md`, step 3a). It has a manifest `engine.json`:
 
 ```json
 {"name": "alicevision", "version": "<3.3.x tag>", "build": "refab",
