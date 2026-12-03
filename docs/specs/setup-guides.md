@@ -43,6 +43,41 @@ The first library (M1-28) covers, for each firmware and family it names, at leas
 
 The coverage list as built is kept here by M1-28 (Done when: "setup-guides.md, coverage list as built").
 
+**As built (M1-28, 30 guides).** Every guide was written fresh from its linked sources, and none has yet been followed on a real printer by the Refab team. The owner checks each one hands-on before v1, starting with the Ender 3 path (`marlin-usb-first-setup`, `marlin-manual-levelling`, `marlin-probe-mesh`, `marlin-esteps`), then `pid-tuning` (whether a terminal on the PC can reach a Marlin printer's USB port while Refab holds it), `usb-printer-disconnects`, and `filament-runout` (how a printer's own runout pause shows in Refab). The source links were written without network access and are checked by the owner too. The Klipper (Moonraker) and Bambu first set-up guides prepare the printer side only, until those drivers exist. What to record after a nozzle or hotend change is a section of `nozzle-swap` and `hotend-replace`, not a guide of its own.
+
+| Topic | `guide_id` | Title | `applies_to` |
+|---|---|---|---|
+| `first_setup` | `bambu-first-setup` | First set-up of a Bambu Lab printer | `bambu` |
+| `first_setup` | `klipper-first-setup` | First set-up of a Klipper printer (Moonraker) | `klipper`, `moonraker` |
+| `first_setup` | `marlin-usb-first-setup` | First set-up of a Marlin printer over USB | `marlin`, `creality-ender-3` |
+| `first_setup` | `prusa-first-setup` | First set-up of a Prusa printer | `prusa` |
+| `levelling` | `klipper-manual-levelling` | Level bed screws on a Klipper printer | `klipper`, `moonraker` |
+| `levelling` | `klipper-probe-mesh` | Calibrate the probe and save a bed mesh (Klipper) | `klipper`, `moonraker` |
+| `levelling` | `marlin-manual-levelling` | Level the bed by hand with paper (Marlin) | `marlin`, `creality-ender-3` |
+| `levelling` | `marlin-probe-mesh` | Level with a probe and save a mesh (Marlin) | `marlin` |
+| `levelling` | `prusa-bambu-automatic-levelling` | Automatic levelling on Prusa and Bambu printers | `prusa`, `bambu` |
+| `nozzle_and_hotend` | `hotend-replace` | Replace a hotend, heater or thermistor | `any` |
+| `nozzle_and_hotend` | `nozzle-swap` | Swap a nozzle (brass or hardened steel) | `any` |
+| `extruder_and_flow` | `flow-calibration` | Calibrate flow with a test print | `any` |
+| `extruder_and_flow` | `klipper-rotation-distance` | Measure the extruder's rotation distance (Klipper) | `klipper`, `moonraker` |
+| `extruder_and_flow` | `marlin-esteps` | Measure extruder steps per mm (Marlin) | `marlin`, `creality-ender-3` |
+| `pid_tuning` | `pid-tuning` | PID tuning, when it is needed and how the person runs it | `marlin`, `klipper`, `moonraker`, `prusa`, `bambu` |
+| `first_layer` | `reading-first-layer-test` | Read a first-layer test | `any` |
+| `first_layer` | `z-offset-first-layer` | Set the Z offset for a good first layer | `any` |
+| `bed_surfaces` | `bed-surfaces` | Bed surfaces, cleaning and which material suits each | `any` |
+| `materials` | `drying-filament` | Dry and store filament | `any` |
+| `materials` | `material-temperatures` | Filament temperatures and the nozzle each needs | `any` |
+| `faults` | `filament-runout` | Filament runout | `any` |
+| `faults` | `layer-shifts` | Layer shifts | `any` |
+| `faults` | `stringing` | Stringing and oozing | `any` |
+| `faults` | `thermal-runaway-and-heating-errors` | Thermal runaway and heating errors | `any` |
+| `faults` | `under-extrusion-and-clogs` | Under-extrusion and clogged nozzles | `any` |
+| `faults` | `usb-printer-disconnects` | A USB printer that disconnects | `marlin`, `creality-ender-3`, `prusa` |
+| `faults` | `warping-and-adhesion` | Warping and poor bed adhesion | `any` |
+| `firmware` | `firmware-updates` | When a firmware update is worth it, and who does it | `any` |
+| `firmware` | `which-firmware` | Which firmware and version a printer runs | `any` |
+| `maintenance` | `routine-maintenance` | Routine maintenance and reminders | `any` |
+
 ## How guides are written
 - **In our own words.** No text is copied from a wiki, a manual, a forum or a maker's site, whatever its licence (CC BY-SA, all rights reserved, or none stated). The writer reads the sources, then writes fresh text and cites them by link in `sources`. Short facts (a temperature range, a G-code's name) are not copied text. Nothing from AGPL projects (Kiln, Obico, OctoPrint) is copied, code or text (`docs/licensing.md`).
 - **Licensed MIT**, like the rest of Refab (ADR-0030). No image is embedded unless we made it.
