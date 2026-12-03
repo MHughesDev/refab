@@ -471,6 +471,8 @@ impl Harness {
         let mut h = Harness::new(drivers);
         h.sync().await;
         h.add_printer(None).await;
+        // As the server does: a sync naming the printer follows its add.
+        h.sync().await;
         h
     }
 

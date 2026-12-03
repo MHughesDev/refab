@@ -37,6 +37,8 @@ async fn config_sync_forgets_absent_printers() {
     h.printer = b.clone();
     h.add_printer(Some("87654321")).await;
     h.printer = a.clone();
+    // The server's sync after the adds names both.
+    h.sync().await;
     assert!(h.codes.get(&a).unwrap().is_some());
     assert!(cached(&h) > 0);
 
@@ -121,4 +123,44 @@ async fn a_stale_config_sync_forgets_nothing() {
     assert_eq!(h.core.printer_ids(), vec![h.printer.clone()]);
     // Still driven.
     h.wait_state(PrinterState::Idle).await;
+}
+
+/// A sync the server built before it stored a printer can arrive after the
+/// printer's `printer.add` (G-07 runs commands as they come): it does not
+/// forget that printer. Once a sync names it, a later one without it does;
+/// and the first sync after a reconnection forgets an add the server did
+/// not keep.
+#[tokio::test(start_paused = true)]
+async fn a_sync_built_before_an_add_does_not_forget_the_new_printer() {
+    let spies = Arc::new(PerPrinterSpies::default());
+    let mut h = Harness::new(spies.clone());
+    let a = h.printer.clone();
+    h.sync_only(&[]).await;
+    h.add_printer(Some("12345678")).await;
+
+    // The older sync, without A, after the add: A is kept.
+    h.sync_only(&[]).await;
+    h.run_for(std::time::Duration::from_secs(5)).await;
+    assert!(!disconnected(&spies.spy(&a)));
+    assert!(h.codes.get(&a).unwrap().is_some(), "its key kept");
+    assert_eq!(h.core.printer_ids(), vec![a.clone()]);
+
+    // A sync names it; a later one without it forgets it.
+    h.sync_only(std::slice::from_ref(&a)).await;
+    h.sync_only(&[]).await;
+    h.wait_until("A's key deleted", |h| h.codes.get(&a).unwrap().is_none())
+        .await;
+    assert!(h.core.printer_ids().is_empty());
+
+    // Added again, then the connection drops before any sync names it: the
+    // next connection's sync forgets it.
+    h.add_printer(Some("12345678")).await;
+    h.core.set_cloud_connected(false);
+    h.core.set_cloud_connected(true);
+    h.sync_only(&[]).await;
+    h.wait_until("A's key deleted again", |h| {
+        h.codes.get(&a).unwrap().is_none()
+    })
+    .await;
+    assert!(h.core.printer_ids().is_empty());
 }

@@ -17,7 +17,7 @@
 
 mod network_ops;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
@@ -160,6 +160,12 @@ struct Inner {
     /// The person's temperature caps per printer, for drivers that check
     /// them too (the Moonraker driver, ADR-0050); set from every sync.
     caps: Mutex<BTreeMap<PrinterId, UserCaps>>,
+    /// Printers added by `printer.add` on this connection that no
+    /// `config.sync` has named yet. A sync built before the server stored
+    /// the printer can arrive after the add; it does not forget these. The
+    /// set is cleared when the connection drops, so the sync on the next
+    /// connection forgets any the server did not keep.
+    pending_adds: Mutex<BTreeSet<PrinterId>>,
     update: Mutex<Option<UpdateAvailable>>,
     cloud_connected: AtomicBool,
     changes: ConnectionChanges,
@@ -298,6 +304,7 @@ impl BridgeCore {
             printers: Mutex::new(BTreeMap::new()),
             stops: Mutex::new(BTreeMap::new()),
             caps: Mutex::new(BTreeMap::new()),
+            pending_adds: Mutex::new(BTreeSet::new()),
             update: Mutex::new(None),
             cloud_connected: AtomicBool::new(false),
             changes: ConnectionChanges::open(config.data_dir.join("connection_changes.json")),
@@ -850,6 +857,7 @@ impl BridgeCore {
         if view.is_some_and(|v| v.job.is_some()) {
             return Err("the printer has a job; it cannot be replaced now".into());
         }
+        lock(&self.inner.pending_adds).insert(printer.clone());
         if matches!(add.connection, Connection::Network { .. }) {
             // Checked against the printer before anything is kept.
             self.add_network(command_id, printer, add);
@@ -972,6 +980,7 @@ impl BridgeCore {
         if view.job.is_some() {
             return Err("the printer has a job; cancel it first".into());
         }
+        lock(&self.inner.pending_adds).remove(&printer);
         let core = self.clone();
         let files: Vec<PathBuf> = view.prepared.iter().map(|p| p.path.clone()).collect();
         tokio::spawn(async move {
@@ -1019,11 +1028,23 @@ impl BridgeCore {
     /// (a job on it cancelled and its heaters turned off first), then
     /// everything kept about it is dropped as for `printer.remove`.
     fn forget_absent(&self, config: &SyncedConfig) {
-        let named: std::collections::BTreeSet<&PrinterId> = config.printer_ids().collect();
-        let mut absent: std::collections::BTreeSet<PrinterId> =
-            self.inner.env.registry.all().into_keys().collect();
+        let named: BTreeSet<&PrinterId> = config.printer_ids().collect();
+        let mut absent: BTreeSet<PrinterId> = self.inner.env.registry.all().into_keys().collect();
         absent.extend(lock(&self.inner.printers).keys().cloned());
         absent.retain(|id| !named.contains(id));
+        {
+            // A printer this sync names is no longer pending; one still
+            // pending was added after the server built this sync.
+            let mut pending = lock(&self.inner.pending_adds);
+            pending.retain(|id| !named.contains(id));
+            absent.retain(|id| {
+                let keep = pending.contains(id);
+                if keep {
+                    tracing::info!(printer = %id, "printer not in config.sync but just added: kept until a sync names it");
+                }
+                !keep
+            });
+        }
         for printer in absent {
             tracing::info!(printer = %printer, "printer not in config.sync: forgetting it");
             let files: Vec<PathBuf> = self
@@ -1175,6 +1196,10 @@ impl BridgeCore {
     /// default) or is paused (`pause`), as the last `config.sync` says.
     pub fn set_cloud_connected(&self, connected: bool) {
         let was = self.inner.cloud_connected.swap(connected, Ordering::SeqCst);
+        if !connected {
+            // The next connection's sync forgets any add the server did not keep.
+            lock(&self.inner.pending_adds).clear();
+        }
         if was && !connected {
             let mode = self
                 .inner
