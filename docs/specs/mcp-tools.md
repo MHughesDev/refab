@@ -2015,11 +2015,18 @@ What the 3D preview card shows: a built version (`version`, else the latest buil
         "items": { "$ref": "#/$defs/KeyDimension" }
       },
       "bounding_box_mm": { "$ref": "#/$defs/Size" },
-      "fits_printer": { "type": ["boolean", "null"] }
+      "target_printer_id": { "type": ["string", "null"], "description": "The version's target printer; null for the scan or with no target." },
+      "fits_target": { "type": ["boolean", "null"] },
+      "pieces": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 16,
+        "description": "How many pieces a split version has (0 without a split); get_design gives each."
+      }
     },
     "required": [
       "design_id", "version", "version_id", "version_state", "glb_file_id", "renders", "key_dimensions",
-      "bounding_box_mm", "fits_printer"
+      "bounding_box_mm", "target_printer_id", "fits_target", "pieces"
     ],
     "additionalProperties": false
   }
