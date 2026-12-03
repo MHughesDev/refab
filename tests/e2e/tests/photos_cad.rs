@@ -718,11 +718,9 @@ async fn e2e_p1_server_refuses_a_division_by_zero_before_storing() {
 /// fails makes the version `build_failed` "with the errors", which the
 /// Assistant reads with `get_design` to correct the document; the errors
 /// are `design-document.md`'s `{code, path, feature_id?, message}`, and the
-/// CAD worker sends them in `detail.errors`. Today the worker host's
-/// `RunOutcome` has no `detail`, so the version holds one error with the
-/// run's code, an empty path and no feature: here a selector that matches
-/// nothing comes back without naming `inner_round`.
-#[ignore = "gap: a failed build's version loses the CAD worker's detail.errors (workers::RunOutcome has no detail)"]
+/// CAD worker sends them in `detail.errors`, which the worker host keeps
+/// with the run's outcome: here a selector that matches nothing comes back
+/// naming `inner_round` and its path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn e2e_p1_build_failure_keeps_the_workers_errors() {
     let w = World::start(fake_ender3(2)).await;
@@ -757,7 +755,7 @@ async fn e2e_p1_build_failure_keeps_the_workers_errors() {
     assert!(
         errors.iter().any(|e| e["code"] == "selection_empty"
             && e["feature_id"] == "inner_round"
-            && e["path"] == "/features/2"),
+            && e["path"] == "/features/2/edges"),
         "{failed:#}"
     );
 }

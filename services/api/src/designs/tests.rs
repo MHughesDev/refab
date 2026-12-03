@@ -395,6 +395,7 @@ fn outcome(
         outputs,
         data: data.as_object().cloned(),
         warnings: Vec::new(),
+        detail: None,
         attempts: 1,
         worker_version: Some("0.1.0".into()),
         fallback_run_id: None,
@@ -970,11 +971,26 @@ async fn failed_build_returns_and_abandon_is_final() {
     .unwrap();
     let runs = w.until_runs(1).await;
     let mut o = outcome(&runs[0].0, Task::CadBuild, false, Vec::new(), json!({}));
-    o.code = Some(ErrorCode::DesignInvalid);
+    o.code = Some(ErrorCode::GeometryFailed);
+    o.detail = json!({"errors": [{"code": "geometry_failed", "path": "/features/2/radius",
+                                  "feature_id": "inner_round",
+                                  "message": "The fillet is too large for its edge."}]})
+    .as_object()
+    .cloned();
     w.host.end(o);
     let row = w.until(&id, State::Intake).await;
     assert_eq!(row.d.state_reason.unwrap().code, "build_failed");
-    assert_eq!(w.versions(&id).await[0].state, VersionState::BuildFailed);
+    let v1 = &w.versions(&id).await[0];
+    assert_eq!(v1.state, VersionState::BuildFailed);
+    // The worker's errors, naming the feature to fix (photos-to-cad spec,
+    // "Modeling").
+    assert_eq!(
+        v1.v.errors,
+        vec![
+            json!({"code": "geometry_failed", "path": "/features/2/radius", "feature_id": "inner_round",
+                   "message": "The fillet is too large for its edge."})
+        ]
+    );
 
     // Revise v1 again, build it, approve, then revise the approved design.
     w.tool(

@@ -291,11 +291,28 @@ pub struct StoredOutput {
     pub bytes: u64,
 }
 
+/// A run's `result` column: a succeeded run's outputs, data and warnings,
+/// or a failed run's `detail`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Stored {
+    #[serde(default)]
     outputs: Vec<StoredOutput>,
+    #[serde(default)]
     data: JsonObject,
+    #[serde(default)]
     warnings: Vec<Warning>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detail: Option<JsonObject>,
+}
+
+/// The largest failed run's `detail` kept, as JSON; a larger one is
+/// dropped (`worker-protocol.md`, "A run's life").
+pub const MAX_DETAIL_BYTES: usize = 64 * 1024;
+
+/// A failed run's `detail` as it is kept: none when it is over
+/// [`MAX_DETAIL_BYTES`] as JSON.
+pub(crate) fn kept_detail(detail: Option<JsonObject>) -> Option<JsonObject> {
+    detail.filter(|d| serde_json::to_vec(d).is_ok_and(|b| b.len() <= MAX_DETAIL_BYTES))
 }
 
 /// How a run ended.
@@ -319,6 +336,10 @@ pub struct RunOutcome {
     pub data: Option<JsonObject>,
     /// The worker's warnings.
     pub warnings: Vec<Warning>,
+    /// A failed run's `detail` from the worker (`worker-protocol.md`,
+    /// "Errors"), at most [`MAX_DETAIL_BYTES`] as JSON. The worker's words:
+    /// whoever shows it treats it as untrusted text.
+    pub detail: Option<JsonObject>,
     /// How many attempts it took.
     pub attempts: u32,
     /// The workers' version.
@@ -945,8 +966,17 @@ impl WorkerHost {
                 .as_ref()
                 .map(|s| s.outputs.clone())
                 .unwrap_or_default(),
-            data: stored.as_ref().map(|s| s.data.clone()),
-            warnings: stored.map(|s| s.warnings).unwrap_or_default(),
+            data: stored
+                .as_ref()
+                .filter(|_| state == RunState::Succeeded)
+                .map(|s| s.data.clone()),
+            warnings: stored
+                .as_ref()
+                .map(|s| s.warnings.clone())
+                .unwrap_or_default(),
+            detail: stored
+                .and_then(|s| s.detail)
+                .filter(|_| state != RunState::Succeeded),
             attempts: attempts as u32,
             worker_version: version,
             fallback_run_id: fallback.and_then(|f| RunId::parse(&f).ok()),
@@ -1571,6 +1601,7 @@ impl WorkerHost {
                 outputs: outputs.clone(),
                 data: result.data.clone(),
                 warnings: result.warnings.clone(),
+                detail: None,
             };
             let mut tx = self.db.write().await.map_err(|e| e.to_string())?;
             for (o, c) in outputs.iter().zip(&checked) {
@@ -1628,6 +1659,7 @@ impl WorkerHost {
             outputs: stored.outputs,
             data: Some(stored.data),
             warnings: stored.warnings,
+            detail: None,
             attempts: attempt,
             worker_version: version.clone(),
             fallback_run_id: None,
@@ -1677,11 +1709,19 @@ impl WorkerHost {
             }
         }
         let code = code_str(failure.code);
+        let detail = kept_detail(failure.detail);
+        let result = detail.as_ref().and_then(|d| {
+            serde_json::to_string(&Stored {
+                detail: Some(d.clone()),
+                ..Stored::default()
+            })
+            .ok()
+        });
         let r = async {
             let mut tx = self.db.write().await?;
             sqlx::query(
                 "UPDATE worker_runs SET state = ?, outcome = ?, message = ?, attempts = ?, worker_version = ?,
-                        fallback_run_id = ?, finished_at = ? WHERE run_id = ?",
+                        fallback_run_id = ?, result = ?, finished_at = ? WHERE run_id = ?",
             )
             .bind(state.as_str())
             .bind(&code)
@@ -1689,6 +1729,7 @@ impl WorkerHost {
             .bind(attempt)
             .bind(version.as_deref())
             .bind(fallback.as_ref().map(RunId::as_str))
+            .bind(&result)
             .bind(now_ts(&*self.clock))
             .bind(run_id.as_str())
             .execute(&mut *tx)
@@ -1711,6 +1752,7 @@ impl WorkerHost {
             outputs: Vec::new(),
             data: None,
             warnings: Vec::new(),
+            detail,
             attempts: attempt,
             worker_version: version,
             fallback_run_id: fallback,
