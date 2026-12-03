@@ -194,6 +194,121 @@ pub struct LocalSettings {
     pub allow_auto_approve: bool,
 }
 
+/// Bed levelling as a printer's firmware reports it (ADR-0033). A bed
+/// levelled by hand is never reported: firmware cannot tell it from an
+/// unlevelled one, so `manual` is the person's to set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum DetectedLeveling {
+    /// The firmware has no bed levelling.
+    None,
+    /// Automatic levelling with a probe, without a mesh (3-point, linear).
+    Abl,
+    /// A mesh: bilinear, unified or manual mesh levelling.
+    Mesh,
+}
+
+/// A size in millimetres along X, Y and Z.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct XyzMm {
+    /// X, mm.
+    pub x: f64,
+    /// Y, mm.
+    pub y: f64,
+    /// Z, mm.
+    pub z: f64,
+}
+
+/// The bed probe's offset from the nozzle, mm. Some firmware reports only Z.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct ProbeOffset {
+    /// X, mm, if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    /// Y, mm, if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    /// Z, mm.
+    pub z: f64,
+}
+
+/// A per-axis limit (a maximum feed rate in mm/s, or a maximum acceleration
+/// in mm/s²).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct AxisLimits {
+    /// X.
+    pub x: f64,
+    /// Y.
+    pub y: f64,
+    /// Z.
+    pub z: f64,
+    /// The extruder, if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub e: Option<f64>,
+}
+
+/// `printer.capabilities`: everything the printer reported about itself
+/// through read-only queries (ADR-0033). Sent when the bridge (re)detects a
+/// printer and, for every printer it knows, after each `state.snapshot`.
+/// It is the whole set: a field the printer did not report is absent, never
+/// filled from a default of the bridge's or the driver's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct CapabilitiesReport {
+    /// Firmware name and version as reported, e.g. `Marlin 2.0.8.2`.
+    pub firmware: String,
+    /// Firmware version alone, e.g. `2.0.8.2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware_version: Option<String>,
+    /// The machine type the firmware names, e.g. `Ender-3`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_type: Option<String>,
+    /// Build volume, where the firmware reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_volume_mm: Option<XyzMm>,
+    /// The printer's own hottest nozzle temperature, °C, where it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_nozzle_c: Option<u16>,
+    /// The printer's own hottest bed temperature, °C, where it reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bed_c: Option<u16>,
+    /// Can store a file on its own storage (and Refab uses it).
+    pub sd_upload: bool,
+    /// Reports temperatures on its own.
+    pub auto_temp_report: bool,
+    /// Has a filament runout sensor.
+    pub filament_sensor: bool,
+    /// Has automatic bed levelling.
+    pub abl: bool,
+    /// Has a camera.
+    pub camera: bool,
+    /// Material slots (1 without a multi-material unit).
+    pub material_slots: u8,
+    /// Bed levelling in the firmware, where reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leveling: Option<DetectedLeveling>,
+    /// Whether a levelling mesh is stored, where reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_saved: Option<bool>,
+    /// `true` where the printer shows it has a heated bed; absent means
+    /// unknown, never "no heated bed".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heated_bed: Option<bool>,
+    /// The probe's offset from the nozzle, where reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_offset_mm: Option<ProbeOffset>,
+    /// Maximum feed rates, mm/s, where reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_feedrate_mm_s: Option<AxisLimits>,
+    /// Maximum accelerations, mm/s², where reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_accel_mm_s2: Option<AxisLimits>,
+}
+
 /// One printer in a `state.snapshot`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(Arbitrary))]

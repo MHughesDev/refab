@@ -511,6 +511,7 @@ impl Hub {
                 }
             }
             body @ (BridgeBody::PrinterDiscovered(_)
+            | BridgeBody::PrinterCapabilities(_)
             | BridgeBody::JobProgress(_)
             | BridgeBody::JobFinished(_)
             | BridgeBody::JobFailed(_)

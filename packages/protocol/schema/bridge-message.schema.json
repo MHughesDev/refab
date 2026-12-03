@@ -88,6 +88,40 @@
       ],
       "type": "object"
     },
+    "AxisLimits": {
+      "description": "A per-axis limit (a maximum feed rate in mm/s, or a maximum acceleration\nin mm/s²).",
+      "properties": {
+        "e": {
+          "description": "The extruder, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "X.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
     "CameraSnapshot": {
       "description": "`camera.snapshot`: a JPEG was uploaded to the URL in the request.",
       "properties": {
@@ -127,6 +161,155 @@
         "taken_at",
         "size_bytes",
         "sha256"
+      ],
+      "type": "object"
+    },
+    "CapabilitiesReport": {
+      "description": "`printer.capabilities`: everything the printer reported about itself\nthrough read-only queries (ADR-0033). Sent when the bridge (re)detects a\nprinter and, for every printer it knows, after each `state.snapshot`.\nIt is the whole set: a field the printer did not report is absent, never\nfilled from a default of the bridge's or the driver's.",
+      "properties": {
+        "abl": {
+          "description": "Has automatic bed levelling.",
+          "type": "boolean"
+        },
+        "auto_temp_report": {
+          "description": "Reports temperatures on its own.",
+          "type": "boolean"
+        },
+        "build_volume_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/XyzMm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Build volume, where the firmware reports it."
+        },
+        "camera": {
+          "description": "Has a camera.",
+          "type": "boolean"
+        },
+        "filament_sensor": {
+          "description": "Has a filament runout sensor.",
+          "type": "boolean"
+        },
+        "firmware": {
+          "description": "Firmware name and version as reported, e.g. `Marlin 2.0.8.2`.",
+          "type": "string"
+        },
+        "firmware_version": {
+          "description": "Firmware version alone, e.g. `2.0.8.2`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heated_bed": {
+          "description": "`true` where the printer shows it has a heated bed; absent means\nunknown, never \"no heated bed\".",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DetectedLeveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bed levelling in the firmware, where reported."
+        },
+        "machine_type": {
+          "description": "The machine type the firmware names, e.g. `Ender-3`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "material_slots": {
+          "description": "Material slots (1 without a multi-material unit).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_accel_mm_s2": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum accelerations, mm/s², where reported."
+        },
+        "max_bed_c": {
+          "description": "The printer's own hottest bed temperature, °C, where it reports one.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_feedrate_mm_s": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum feed rates, mm/s, where reported."
+        },
+        "max_nozzle_c": {
+          "description": "The printer's own hottest nozzle temperature, °C, where it reports one.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mesh_saved": {
+          "description": "Whether a levelling mesh is stored, where reported.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "probe_offset_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProbeOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The probe's offset from the nozzle, where reported."
+        },
+        "sd_upload": {
+          "description": "Can store a file on its own storage (and Refab uses it).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "firmware",
+        "sd_upload",
+        "auto_temp_report",
+        "filament_sensor",
+        "abl",
+        "camera",
+        "material_slots"
       ],
       "type": "object"
     },
@@ -184,6 +367,26 @@
         "command_id"
       ],
       "type": "object"
+    },
+    "DetectedLeveling": {
+      "description": "Bed levelling as a printer's firmware reports it (ADR-0033). A bed\nlevelled by hand is never reported: firmware cannot tell it from an\nunlevelled one, so `manual` is the person's to set.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "The firmware has no bed levelling.",
+          "type": "string"
+        },
+        {
+          "const": "abl",
+          "description": "Automatic levelling with a probe, without a mesh (3-point, linear).",
+          "type": "string"
+        },
+        {
+          "const": "mesh",
+          "description": "A mesh: bilinear, unified or manual mesh levelling.",
+          "type": "string"
+        }
+      ]
     },
     "DriverName": {
       "description": "Printer driver module name, e.g. marlin_usb.",
@@ -714,6 +917,36 @@
       ],
       "type": "object"
     },
+    "ProbeOffset": {
+      "description": "The bed probe's offset from the nozzle, mm. Some firmware reports only Z.",
+      "properties": {
+        "x": {
+          "description": "X, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "description": "Y, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "z"
+      ],
+      "type": "object"
+    },
     "RejectReason": {
       "description": "Why the bridge rejected a command (`ack {status: \"rejected\", reason}`).\n\nThe spec's \"Ack reasons\" table maps each reason to a gate rule.",
       "oneOf": [
@@ -900,6 +1133,32 @@
           "type": "string"
         }
       ]
+    },
+    "XyzMm": {
+      "description": "A size in millimetres along X, Y and Z.",
+      "properties": {
+        "x": {
+          "description": "X, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
     }
   },
   "description": "A message from the bridge to the cloud (B → C).",
@@ -1014,6 +1273,23 @@
         },
         "type": {
           "const": "printer.local_settings",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "type": "object"
+    },
+    {
+      "description": "What the printer reported about itself (ADR-0033).",
+      "properties": {
+        "payload": {
+          "$ref": "#/definitions/CapabilitiesReport"
+        },
+        "type": {
+          "const": "printer.capabilities",
           "type": "string"
         }
       },

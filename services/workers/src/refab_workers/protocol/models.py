@@ -100,6 +100,30 @@ class Axis(StrEnum):
     """
 
 
+class AxisLimits(BaseModel):
+    """
+    A per-axis limit (a maximum feed rate in mm/s, or a maximum acceleration
+    in mm/s²).
+    """
+
+    e: float | None = None
+    """
+    The extruder, if reported.
+    """
+    x: float
+    """
+    X.
+    """
+    y: float
+    """
+    Y.
+    """
+    z: float
+    """
+    Z.
+    """
+
+
 class Challenge(RootModel[str]):
     root: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
     """
@@ -154,6 +178,27 @@ class Connection(RootModel[ConnectionUsb | ConnectionNetwork]):
     root: ConnectionUsb | ConnectionNetwork
     """
     How the bridge reaches a printer.
+    """
+
+
+class DetectedLeveling(StrEnum):
+    """
+    Bed levelling as a printer's firmware reports it (ADR-0033). A bed
+    levelled by hand is never reported: firmware cannot tell it from an
+    unlevelled one, so `manual` is the person's to set.
+    """
+
+    none = 'none'
+    """
+    The firmware has no bed levelling.
+    """
+    abl = 'abl'
+    """
+    Automatic levelling with a probe, without a mesh (3-point, linear).
+    """
+    mesh = 'mesh'
+    """
+    A mesh: bilinear, unified or manual mesh levelling.
     """
 
 
@@ -560,6 +605,25 @@ class PrinterUpdate(BaseModel):
     """
 
 
+class ProbeOffset(BaseModel):
+    """
+    The bed probe's offset from the nozzle, mm. Some firmware reports only Z.
+    """
+
+    x: float | None = None
+    """
+    X, mm, if reported.
+    """
+    y: float | None = None
+    """
+    Y, mm, if reported.
+    """
+    z: float
+    """
+    Z, mm.
+    """
+
+
 class PublicKeyHex(RootModel[str]):
     root: Annotated[str, Field(pattern='^[0-9a-f]{64}$')]
     """
@@ -810,6 +874,25 @@ class UserId(RootModel[str]):
     root: Annotated[str, Field(pattern='^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$')]
     """
     ID of a user: "usr_" followed by a ULID.
+    """
+
+
+class XyzMm(BaseModel):
+    """
+    A size in millimetres along X, Y and Z.
+    """
+
+    x: float
+    """
+    X, mm.
+    """
+    y: float
+    """
+    Y, mm.
+    """
+    z: float
+    """
+    Z, mm.
     """
 
 
@@ -1181,6 +1264,90 @@ class CameraStreamStart(BaseModel):
     max_duration_s: Annotated[int, Field(ge=0)]
     """
     The bridge stops the stream after this many seconds.
+    """
+
+
+class CapabilitiesReport(BaseModel):
+    """
+    `printer.capabilities`: everything the printer reported about itself
+    through read-only queries (ADR-0033). Sent when the bridge (re)detects a
+    printer and, for every printer it knows, after each `state.snapshot`.
+    It is the whole set: a field the printer did not report is absent, never
+    filled from a default of the bridge's or the driver's.
+    """
+
+    abl: bool
+    """
+    Has automatic bed levelling.
+    """
+    auto_temp_report: bool
+    """
+    Reports temperatures on its own.
+    """
+    build_volume_mm: XyzMm | None = None
+    """
+    Build volume, where the firmware reports it.
+    """
+    camera: bool
+    """
+    Has a camera.
+    """
+    filament_sensor: bool
+    """
+    Has a filament runout sensor.
+    """
+    firmware: str
+    """
+    Firmware name and version as reported, e.g. `Marlin 2.0.8.2`.
+    """
+    firmware_version: str | None = None
+    """
+    Firmware version alone, e.g. `2.0.8.2`.
+    """
+    heated_bed: bool | None = None
+    """
+    `true` where the printer shows it has a heated bed; absent means
+    unknown, never "no heated bed".
+    """
+    leveling: DetectedLeveling | None = None
+    """
+    Bed levelling in the firmware, where reported.
+    """
+    machine_type: str | None = None
+    """
+    The machine type the firmware names, e.g. `Ender-3`.
+    """
+    material_slots: Annotated[int, Field(ge=0, le=255)]
+    """
+    Material slots (1 without a multi-material unit).
+    """
+    max_accel_mm_s2: AxisLimits | None = None
+    """
+    Maximum accelerations, mm/s², where reported.
+    """
+    max_bed_c: Annotated[int | None, Field(ge=0, le=65535)] = None
+    """
+    The printer's own hottest bed temperature, °C, where it reports one.
+    """
+    max_feedrate_mm_s: AxisLimits | None = None
+    """
+    Maximum feed rates, mm/s, where reported.
+    """
+    max_nozzle_c: Annotated[int | None, Field(ge=0, le=65535)] = None
+    """
+    The printer's own hottest nozzle temperature, °C, where it reports one.
+    """
+    mesh_saved: bool | None = None
+    """
+    Whether a levelling mesh is stored, where reported.
+    """
+    probe_offset_mm: ProbeOffset | None = None
+    """
+    The probe's offset from the nozzle, where reported.
+    """
+    sd_upload: bool
+    """
+    Can store a file on its own storage (and Refab uses it).
     """
 
 
@@ -1961,6 +2128,31 @@ class BridgeMessagePrinterDiscovered(BaseModel):
     type: Literal['printer.discovered']
 
 
+class BridgeMessagePrinterCapabilities(BaseModel):
+    """
+    What the printer reported about itself (ADR-0033).
+    """
+
+    id: MessageId
+    """
+    Message ID (`evt_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones, optional on `ack`, `result`, `log`.
+    """
+    ts: Timestamp
+    """
+    When the bridge created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: CapabilitiesReport
+    type: Literal['printer.capabilities']
+
+
 class BridgeMessageJobFinished(BaseModel):
     """
     Job finished.
@@ -2295,6 +2487,7 @@ class BridgeMessage(
         | BridgeMessagePrinterTelemetry
         | BridgeMessagePrinterDiscovered
         | BridgeMessagePrinterLocalSettings
+        | BridgeMessagePrinterCapabilities
         | BridgeMessageJobProgress
         | BridgeMessageJobFinished
         | BridgeMessageJobFailed
@@ -2312,6 +2505,7 @@ class BridgeMessage(
         | BridgeMessagePrinterTelemetry
         | BridgeMessagePrinterDiscovered
         | BridgeMessagePrinterLocalSettings
+        | BridgeMessagePrinterCapabilities
         | BridgeMessageJobProgress
         | BridgeMessageJobFinished
         | BridgeMessageJobFailed

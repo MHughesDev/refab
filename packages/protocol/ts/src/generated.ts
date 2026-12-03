@@ -78,6 +78,10 @@ export type BridgeMessage1 =
       type: "printer.local_settings";
     }
   | {
+      payload: CapabilitiesReport;
+      type: "printer.capabilities";
+    }
+  | {
       payload: JobProgress;
       type: "job.progress";
     }
@@ -165,6 +169,12 @@ export type DriverName = string;
  * How a printer is reached.
  */
 export type TransportKind = "usb" | "network";
+/**
+ * Bed levelling as a printer's firmware reports it (ADR-0033). A bed
+ * levelled by hand is never reported: firmware cannot tell it from an
+ * unlevelled one, so `manual` is the person's to set.
+ */
+export type DetectedLeveling = "none" | "abl" | "mesh";
 /**
  * SHA-256 digest, 64 lower-case hex characters.
  */
@@ -674,6 +684,144 @@ export interface PrinterDiscovered {
    * USB or network.
    */
   transport: TransportKind;
+}
+/**
+ * `printer.capabilities`: everything the printer reported about itself
+ * through read-only queries (ADR-0033). Sent when the bridge (re)detects a
+ * printer and, for every printer it knows, after each `state.snapshot`.
+ * It is the whole set: a field the printer did not report is absent, never
+ * filled from a default of the bridge's or the driver's.
+ */
+export interface CapabilitiesReport {
+  /**
+   * Has automatic bed levelling.
+   */
+  abl: boolean;
+  /**
+   * Reports temperatures on its own.
+   */
+  auto_temp_report: boolean;
+  /**
+   * Build volume, where the firmware reports it.
+   */
+  build_volume_mm?: XyzMm | null;
+  /**
+   * Has a camera.
+   */
+  camera: boolean;
+  /**
+   * Has a filament runout sensor.
+   */
+  filament_sensor: boolean;
+  /**
+   * Firmware name and version as reported, e.g. `Marlin 2.0.8.2`.
+   */
+  firmware: string;
+  /**
+   * Firmware version alone, e.g. `2.0.8.2`.
+   */
+  firmware_version?: string | null;
+  /**
+   * `true` where the printer shows it has a heated bed; absent means
+   * unknown, never "no heated bed".
+   */
+  heated_bed?: boolean | null;
+  /**
+   * Bed levelling in the firmware, where reported.
+   */
+  leveling?: DetectedLeveling | null;
+  /**
+   * The machine type the firmware names, e.g. `Ender-3`.
+   */
+  machine_type?: string | null;
+  /**
+   * Material slots (1 without a multi-material unit).
+   */
+  material_slots: number;
+  /**
+   * Maximum accelerations, mm/s², where reported.
+   */
+  max_accel_mm_s2?: AxisLimits | null;
+  /**
+   * The printer's own hottest bed temperature, °C, where it reports one.
+   */
+  max_bed_c?: number | null;
+  /**
+   * Maximum feed rates, mm/s, where reported.
+   */
+  max_feedrate_mm_s?: AxisLimits | null;
+  /**
+   * The printer's own hottest nozzle temperature, °C, where it reports one.
+   */
+  max_nozzle_c?: number | null;
+  /**
+   * Whether a levelling mesh is stored, where reported.
+   */
+  mesh_saved?: boolean | null;
+  /**
+   * The probe's offset from the nozzle, where reported.
+   */
+  probe_offset_mm?: ProbeOffset | null;
+  /**
+   * Can store a file on its own storage (and Refab uses it).
+   */
+  sd_upload: boolean;
+}
+/**
+ * A size in millimetres along X, Y and Z.
+ */
+export interface XyzMm {
+  /**
+   * X, mm.
+   */
+  x: number;
+  /**
+   * Y, mm.
+   */
+  y: number;
+  /**
+   * Z, mm.
+   */
+  z: number;
+}
+/**
+ * A per-axis limit (a maximum feed rate in mm/s, or a maximum acceleration
+ * in mm/s²).
+ */
+export interface AxisLimits {
+  /**
+   * The extruder, if reported.
+   */
+  e?: number | null;
+  /**
+   * X.
+   */
+  x: number;
+  /**
+   * Y.
+   */
+  y: number;
+  /**
+   * Z.
+   */
+  z: number;
+}
+/**
+ * The bed probe's offset from the nozzle, mm. Some firmware reports only Z.
+ */
+export interface ProbeOffset {
+  /**
+   * X, mm, if reported.
+   */
+  x?: number | null;
+  /**
+   * Y, mm, if reported.
+   */
+  y?: number | null;
+  /**
+   * Z, mm.
+   */
+  z: number;
 }
 /**
  * `job.progress`.
