@@ -419,6 +419,7 @@ pub fn run() {
             add_scan_engine,
             update_scan_engine,
             remove_scan_engine,
+            fix_firewall,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1189,4 +1190,18 @@ async fn remove_scan_engine(
 ) -> UiResult<EngineStatus> {
     pressed(&guard, "remove_scan_engine", activation.as_ref())?;
     Ok(engine.start(Action::Remove, host.client())?)
+}
+
+// --- The firewall (G-03, ADR-0045) ---------------------------------------------
+
+/// `Fix` in Home > This PC: Refab's firewall rules added through Windows'
+/// administrator prompt. Its own press first.
+#[tauri::command]
+async fn fix_firewall(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<crate::firewall::FirewallView> {
+    pressed(&guard, "fix_firewall", activation.as_ref())?;
+    commands::fix_firewall(&host).await
 }
