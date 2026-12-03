@@ -5,9 +5,12 @@
 # 1. Clone microsoft/vcpkg at $env:VCPKG_COMMIT (the baseline AliceVision v3.3.7
 #    pins) and bootstrap it.
 # 2. Clone AliceVision at $env:ALICEVISION_TAG (for its overlay ports).
-# 3. Make the overlay folder (prepare_overlays.py: Refab's lapack, patched
-#    openblas and geogram, AliceVision's ports).
-# 4. vcpkg install from tools/engine-pack/vcpkg.json with the x64-windows-refab
+# 3. liblemon's source: clone $env:LEMON_CHANGESET with Mercurial (pinned
+#    $env:MERCURIAL_VERSION), and archive it reproducibly (lemon_source.py checks
+#    `hg id -i` is exactly that changeset and prints the archive's SHA512).
+# 4. Make the overlay folder (prepare_overlays.py: Refab's lapack, patched
+#    openblas, geogram and kubazip, AliceVision's ports, liblemon on the archive).
+# 5. vcpkg install from tools/engine-pack/vcpkg.json with the x64-windows-refab
 #    triplet, release only, with a files binary cache in $env:VCPKG_CACHE that
 #    the workflow saves and restores.
 # Pinned versions live in .github/workflows/engine-pack.yml (env).
@@ -19,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 $Here = $PSScriptRoot
-foreach ($name in 'VCPKG_COMMIT', 'ALICEVISION_TAG', 'ALICEVISION_COMMIT', 'VCPKG_CACHE') {
+foreach ($name in 'VCPKG_COMMIT', 'ALICEVISION_TAG', 'ALICEVISION_COMMIT', 'VCPKG_CACHE', 'LEMON_CHANGESET', 'MERCURIAL_VERSION') {
     if (-not [Environment]::GetEnvironmentVariable($name)) { throw "$name is not set" }
 }
 New-Item -ItemType Directory -Force -Path $Work, $env:VCPKG_CACHE | Out-Null
@@ -41,11 +44,25 @@ if (-not (Test-Path "$Av\.git")) {
 $head = (git -C $Av rev-parse HEAD).Trim()
 if ($head -ne $env:ALICEVISION_COMMIT) { throw "AliceVision $env:ALICEVISION_TAG is $head, expected $env:ALICEVISION_COMMIT" }
 
-# 3. Overlay ports.
-$Overlays = Join-Path $Work 'overlays'
-python "$Here\prepare_overlays.py" --vcpkg $Vcpkg --alicevision-src $Av --out $Overlays
+# 3. liblemon's source. The changeset ID is a hash over the whole tree, so the
+#    check in lemon_source.py is the integrity check; never an unchecked download.
+python -m pip install --quiet --disable-pip-version-check "mercurial==$env:MERCURIAL_VERSION"
+$HgScripts = (python -c "import sysconfig; print(sysconfig.get_path('scripts'))").Trim()
+$env:PATH = "$HgScripts;$env:PATH"
+hg version --quiet
+$LemonHg = Join-Path $Work 'lemon-hg'
+if (Test-Path $LemonHg) { Remove-Item -Recurse -Force $LemonHg }
+hg clone --quiet -r $env:LEMON_CHANGESET http://lemon.cs.elte.hu/hg/lemon $LemonHg
+$LemonZip = Join-Path $Work "lemon-src\lemon-$env:LEMON_CHANGESET.zip"
+$LemonSha = (python "$Here\lemon_source.py" --repo $LemonHg --rev $env:LEMON_CHANGESET --out $LemonZip).Trim()
+Write-Host "liblemon $env:LEMON_CHANGESET archive SHA512 $LemonSha"
 
-# 4. Install. Short roots: some ports break on long Windows paths.
+# 4. Overlay ports.
+$Overlays = Join-Path $Work 'overlays'
+python "$Here\prepare_overlays.py" --vcpkg $Vcpkg --alicevision-src $Av --out $Overlays `
+    --liblemon-archive $LemonZip --liblemon-sha512 $LemonSha
+
+# 5. Install. Short roots: some ports break on long Windows paths.
 $env:VCPKG_BINARY_SOURCES = "clear;files,$env:VCPKG_CACHE,readwrite"
 $env:VCPKG_DISABLE_METRICS = '1'
 & "$Vcpkg\vcpkg.exe" install `

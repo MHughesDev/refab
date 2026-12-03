@@ -1012,14 +1012,37 @@ pub async fn delete(app: &AppState, person: &Person, project_id: &str) -> Result
     let stored = async {
         let mut tx = app.db.write().await?;
         index::delete(&mut tx, id.as_str(), app.clock.now()).await?;
+        // Its designs go with it: their versions, transitions and photo
+        // rows by cascade (P1-18). The design lock is not taken here (it
+        // is always taken before this one); a design run that ends later
+        // finds no design and changes nothing.
+        let designs: Vec<(String,)> =
+            sqlx::query_as("SELECT design_id FROM designs WHERE project_id = ?")
+                .bind(id.as_str())
+                .fetch_all(&mut *tx)
+                .await?;
+        sqlx::query("DELETE FROM designs WHERE project_id = ?")
+            .bind(id.as_str())
+            .execute(&mut *tx)
+            .await?;
         activity::record(&mut tx, entry(&who, "project.deleted", id.as_str())).await?;
         tx.commit().await?;
-        Ok::<(), ServiceError>(())
+        Ok::<Vec<(String,)>, ServiceError>(designs)
     }
     .await;
-    if let Err(e) = stored {
-        let _ = blocking(move || std::fs::rename(&trash, &dir)).await;
-        return Err(e);
+    let designs = match stored {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = blocking(move || std::fs::rename(&trash, &dir)).await;
+            return Err(e);
+        }
+    };
+    // Their worker runs have nothing left to give their outputs to.
+    if let Some(rt) = app.designs.get() {
+        for (design_id,) in &designs {
+            rt.forget(design_id);
+            rt.runner.cancel_design(design_id);
+        }
     }
     let files_dir = app.files.dir().to_owned();
     let _ = blocking(move || {

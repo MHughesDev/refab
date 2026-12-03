@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the workers folder of the Windows install (P1-05, ADR-0032).
 
-    python package.py [--out target/workers] [--cache target/workers-cache]
-    python package.py --wheels-only --out target/workers-wheels
+    python package.py [--out target/workers] [--cache target/workers-cache] [--ocp-wheel <ours.whl>]
+    python package.py --wheels-only --out target/workers-wheels [--ocp-wheel <ours.whl>]
 
 The folder ships as ``<install>\\workers`` (``tauri.conf.json`` bundles
 ``target/workers``) and holds:
@@ -14,15 +14,25 @@ The folder ships as ``<install>\\workers`` (``tauri.conf.json`` bundles
                              folder and Lib\\site-packages, nothing else (no site,
                              never the working folder)
       Lib\\site-packages\\    refab_workers and its dependencies: the win_amd64
-                             wheels pinned with their hashes in uv.lock
-                             (`uv export --no-dev`), installed with uv for
-                             Windows from any OS
+                             wheels pinned with their hashes in uv.lock,
+                             installed with uv for Windows from any OS; with
+                             Refab's own OCP wheel (P1-15), that wheel and the
+                             CAD worker's build123d with what it needs (from
+                             the workers' dev group, the rest of which never
+                             ships); never the PyPI cadquery-ocp(-novtk) wheel,
+                             which bundles FreeImage and LibRaw (ADR-0032,
+                             ADR-0034, ADR-0039)
 
 The server starts ``python\\python.exe -I -B -X utf8 -m refab_workers``
 (``docs/specs/worker-protocol.md``). ``--wheels-only`` builds only
 ``python\\Lib\\site-packages``, without downloading the runtime: what
 ``just licenses`` checks on Linux. The native-file licence check
 (``check_licenses.py native``) runs on the result in the ``just`` recipes.
+
+Our OCP wheel comes from ``.github/workflows/engine-pack.yml`` (job "OCP
+wheel"): ``--ocp-wheel`` or ``REFAB_OCP_WHEEL``. Without it the CAD worker's
+packages are left out too, so it cannot build a part; the build says so
+(``--require-ocp-wheel`` makes it fail instead).
 
 Needs ``uv`` on PATH; standard library otherwise. Runs on Linux and Windows.
 """
@@ -31,6 +41,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +57,20 @@ REPO = HERE.parents[2]
 RUNTIME_FILE = HERE / "runtime.toml"
 PLATFORM = "x86_64-pc-windows-msvc"
 PACKAGE = "refab-workers"
+WORKERS_PYPROJECT = REPO / "services" / "workers" / "pyproject.toml"
+
+# The CAD worker's packages ship from the workers' dev group (P1-08 keeps them
+# there so a plain `uv export --no-dev` never pulls the PyPI OCP wheel).
+SHIPPED_FROM_DEV = ("build123d",)
+# Open CASCADE's Python bindings: only ever Refab's own wheel (P1-15).
+PYPI_OCP = ("cadquery-ocp", "cadquery-ocp-novtk")
+# Refab's OCP wheel, as tools/ocp-wheel/make_wheel.py names it.
+OCP_WHEEL_NAME = re.compile(
+    r"^cadquery_ocp_novtk-(?P<version>\d+(\.\d+)*\+refab\.\d+)-cp313-cp313-win_amd64\.whl$"
+)
+# What our wheel must hold, and what it never may (FreeImage, LibRaw).
+OCP_REQUIRED = "OCP/occt/TKernel.dll"
+OCP_FORBIDDEN = re.compile(r"freeimage|libraw", re.I)
 
 
 class PackagingError(Exception):
@@ -139,17 +165,94 @@ def uv(*args: str) -> None:
         raise PackagingError(f"failed ({res.returncode}): {' '.join(cmd)}")
 
 
-def add_wheels(out: Path, minor: str) -> None:
-    """refab_workers and its locked dependencies, win_amd64 wheels only."""
+def dev_group(pyproject: Path = WORKERS_PYPROJECT) -> list[str]:
+    """The names in the workers' dev dependency group."""
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    names = []
+    for spec in data.get("dependency-groups", {}).get("dev", []):
+        m = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+        if m:
+            names.append(m.group(1).lower().replace("_", "-"))
+    return names
+
+
+def export_args(dev: list[str], cad: bool = True) -> list[str]:
+    """`uv export` for the pack: the workers' dependencies and, with `cad`,
+    build123d's, with every other dev package and the PyPI OCP wheels pruned
+    (a pruned package's own dependencies go too, unless something shipped
+    needs them). Without `cad` (no OCP wheel) build123d is pruned as well: it
+    cannot run without OCP, and its packages are not all reviewed for
+    shipping yet (docs/licensing.md, "The CAD worker's packages")."""
+    keep = SHIPPED_FROM_DEV if cad else ()
+    prune = sorted({n for n in dev if n not in keep} | set(PYPI_OCP))
+    args = ["export", "--locked", "--package", PACKAGE, "--group", "dev", "--no-emit-workspace",
+            "--format", "requirements.txt", "--quiet"]
+    for name in prune:
+        args += ["--prune", name]
+    return args
+
+
+def requirement_names(text: str) -> list[str]:
+    """The package names a requirements.txt pins (`name==version ...`)."""
+    names = []
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==", line)
+        if m:
+            names.append(m.group(1).lower().replace("_", "-"))
+    return names
+
+
+def check_requirements(text: str, cad: bool = True) -> None:
+    """The pack's requirements: build123d in exactly when `cad`, the PyPI OCP
+    wheels never."""
+    names = requirement_names(text)
+    for name in SHIPPED_FROM_DEV:
+        if cad and name not in names:
+            raise PackagingError(f"the pack's requirements lack {name} (the CAD worker)")
+        if not cad and name in names:
+            raise PackagingError(f"the pack's requirements name {name} without the OCP wheel")
+    bad = sorted(set(names) & set(PYPI_OCP))
+    if bad:
+        raise PackagingError(f"the pack's requirements name the PyPI OCP wheel ({', '.join(bad)}); "
+                             "only Refab's own OCP wheel ships (--ocp-wheel)")
+
+
+def check_ocp_wheel(path: Path) -> str:
+    """Refab's OCP wheel (P1-15), checked by name and content; its version."""
+    m = OCP_WHEEL_NAME.match(path.name)
+    if not m:
+        raise PackagingError(f"{path.name} is not Refab's OCP wheel "
+                             "(cadquery_ocp_novtk-<version>+refab.<n>-cp313-cp313-win_amd64.whl)")
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+    except (OSError, zipfile.BadZipFile) as e:
+        raise PackagingError(f"{path.name}: not a readable wheel ({e})") from None
+    if OCP_REQUIRED not in names:
+        raise PackagingError(f"{path.name} lacks {OCP_REQUIRED}: not our build (OCCT under its real names)")
+    bad = [n for n in names if OCP_FORBIDDEN.search(n.rsplit("/", 1)[-1])]
+    if bad:
+        raise PackagingError(f"{path.name} holds {', '.join(sorted(bad))}: FreeImage and LibRaw never ship")
+    return m.group("version")
+
+
+def add_wheels(out: Path, minor: str, ocp_wheel: Path | None = None) -> None:
+    """refab_workers and its locked dependencies, win_amd64 wheels only; with
+    Refab's OCP wheel, that wheel and build123d's packages too."""
     site = out / "python" / "Lib" / "site-packages"
     site.mkdir(parents=True, exist_ok=True)
     target = ["--target", str(site), "--python-platform", PLATFORM, "--python-version", minor,
               "--only-binary", ":all:", "--no-deps", "--compile-bytecode"]
+    if ocp_wheel is not None:
+        check_ocp_wheel(ocp_wheel)
     with tempfile.TemporaryDirectory() as tmp:
         requirements = Path(tmp) / "requirements.txt"
-        uv("export", "--locked", "--package", PACKAGE, "--no-dev", "--no-emit-workspace",
-           "--format", "requirements.txt", "--quiet", "--output-file", str(requirements))
+        cad = ocp_wheel is not None
+        uv(*export_args(dev_group(), cad), "--output-file", str(requirements))
+        check_requirements(requirements.read_text(encoding="utf-8"), cad)
         uv("pip", "install", *target, "--require-hashes", "--requirement", str(requirements))
+        if ocp_wheel is not None:
+            uv("pip", "install", *target, str(ocp_wheel))
         uv("build", "--package", PACKAGE, "--wheel", "--quiet", "--out-dir", tmp)
         [wheel] = Path(tmp).glob("refab_workers-*.whl")
         uv("pip", "install", *target, str(wheel))
@@ -159,14 +262,23 @@ def add_wheels(out: Path, minor: str) -> None:
         raise PackagingError("refab_workers is missing from site-packages")
 
 
-def build(out: Path, cache: Path, wheels_only: bool) -> None:
+def build(out: Path, cache: Path, wheels_only: bool, ocp_wheel: Path | None = None,
+          require_ocp: bool = False) -> None:
     runtime = load_runtime()
+    if ocp_wheel is None:
+        if require_ocp:
+            raise PackagingError("no OCP wheel: pass --ocp-wheel or set REFAB_OCP_WHEEL")
+        # A warning only for a folder meant to ship; --wheels-only (the licence
+        # check in `just licenses`) just says what it left out.
+        level = "note:" if wheels_only else "WARNING"
+        print(f"package: {level} no OCP wheel (--ocp-wheel, REFAB_OCP_WHEEL): the CAD worker's "
+              "packages (build123d) are left out, so it cannot build a part from this folder", file=sys.stderr)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     if not wheels_only:
         add_runtime(out, runtime, cache)
-    add_wheels(out, runtime["minor"])
+    add_wheels(out, runtime["minor"], ocp_wheel)
     print(f"workers folder: {out}", file=sys.stderr)
 
 
@@ -175,9 +287,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default=str(REPO / "target" / "workers"))
     ap.add_argument("--cache", default=str(REPO / "target" / "workers-cache"))
     ap.add_argument("--wheels-only", action="store_true", help="only Lib/site-packages, no runtime download")
+    ap.add_argument("--ocp-wheel", default=os.environ.get("REFAB_OCP_WHEEL") or None,
+                    help="Refab's OCP wheel (engine-pack.yml, job OCP wheel); default $REFAB_OCP_WHEEL")
+    ap.add_argument("--require-ocp-wheel", action="store_true", help="fail without the OCP wheel")
     args = ap.parse_args(argv)
     try:
-        build(Path(args.out).resolve(), Path(args.cache).resolve(), args.wheels_only)
+        ocp = Path(args.ocp_wheel).resolve() if args.ocp_wheel else None
+        build(Path(args.out).resolve(), Path(args.cache).resolve(), args.wheels_only, ocp, args.require_ocp_wheel)
     except PackagingError as e:
         print(f"package: {e}", file=sys.stderr)
         return 1

@@ -298,6 +298,7 @@ async fn attach(
                 _ => "internal",
             };
             let reason = Reason::new(code, scan_message(code));
+            let from = row.state;
             store::transition(
                 &mut tx,
                 &mut row,
@@ -311,6 +312,7 @@ async fn attach(
             let versions = store::versions(&mut tx, design_id).await?;
             tx.commit().await?;
             project::sync(app, &row, &versions, Vec::new(), Vec::new(), Vec::new()).await?;
+            super::events::announce(app, from, &row, &versions).await;
         }
     }
     Ok(())
@@ -435,6 +437,7 @@ pub async fn finished(
         tx.rollback().await?;
         return Ok(());
     }
+    let from = row.state;
     let task = row.d.run.take().map(|r| r.task);
     if let Some(rt) = &rt {
         rt.forget(design_id);
@@ -588,6 +591,7 @@ pub async fn finished(
     store::save(&mut tx, &row).await?;
     tx.commit().await?;
     project::sync(app, &row, &versions, new_files, Vec::new(), Vec::new()).await?;
+    super::events::announce(app, from, &row, &versions).await;
     if let Some(request) = followup {
         submit_followup(app, design_id.to_owned(), request);
     }

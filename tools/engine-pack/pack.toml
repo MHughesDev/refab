@@ -45,3 +45,17 @@ data = [
 
 # Notices from the AliceVision source tree (MPL-2.0 and its MIT and BSD parts).
 alicevision_notices = ["COPYING.md", "LICENSE-MPL2.md", "LICENSE-MIT-libmv.md"]
+
+# engine.json, the manifest the server and the photogrammetry worker read
+# (docs/specs/worker-protocol.md, "The engine pack and compute tier inputs").
+# assemble.py adds the version (--meta alicevision), the build ID (--meta
+# built_by) and, for a CUDA build (--meta cuda), the `full` pipeline on the
+# `cuda` tier with min_driver_cuda = the toolkit's major.minor.
+# aliceVision_convertSfMFormat is not in the pack: the worker writes the
+# cameras and markers itself (photos-to-cad.md, "Reconstruction").
+[engine]
+name = "alicevision"
+licences_dir = "licenses"
+# AliceVision 3.3 built with CUDA 12 compiles for compute capability 5.0 and up
+# (docs/research/gpu-tiers.md), the server's default too.
+min_compute_capability = "5.0"

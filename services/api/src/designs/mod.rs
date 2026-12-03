@@ -15,6 +15,7 @@
 //! transaction is held while a worker run is asked for or a project is
 //! changed: both write to the database themselves.
 
+pub mod events;
 pub mod guide;
 pub mod intake;
 pub mod machine;
@@ -146,6 +147,20 @@ pub struct DesignProgress {
     pub progress: view::Progress,
 }
 
+impl DesignProgress {
+    /// The app socket's `design.progress` frame.
+    pub fn frame(&self) -> crate::notifications::DesignProgressFrame {
+        crate::notifications::DesignProgressFrame {
+            design_id: self.design_id.clone(),
+            task: self.progress.task.clone(),
+            stage: self.progress.stage.clone(),
+            fraction: self.progress.fraction,
+            message: self.progress.message.clone(),
+            queued: self.progress.queued,
+        }
+    }
+}
+
 /// At most one progress message per design every [`PROGRESS_EVERY`],
 /// besides each change of stage.
 #[derive(Default)]
@@ -212,6 +227,19 @@ impl Runtime {
                         Some(rt) => rt.on_event(ev, Instant::now()),
                         None => break,
                     },
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        // The paced progress goes to every open app socket as
+        // `design.progress` (`app-socket.md`), through the notifier.
+        let mut paced = rt.subscribe();
+        let notifier = app.notifier.clone();
+        tokio::spawn(async move {
+            loop {
+                match paced.recv().await {
+                    Ok(p) => notifier.publish_design_progress(p.frame()),
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -1607,6 +1635,7 @@ pub async fn approve(
         hashes: hashes.clone(),
     });
     let mut tx = app.db.write().await?;
+    let from = row.state;
     store::save_version(&mut tx, last).await?;
     store::transition(&mut tx, &mut row, State::Approved, &actor, None, now).await?;
     row.updated_at = now;
@@ -1621,6 +1650,7 @@ pub async fn approve(
     .await?;
     tx.commit().await?;
     project::sync(app, &row, &versions, Vec::new(), Vec::new(), Vec::new()).await?;
+    events::announce(app, from, &row, &versions).await;
     let last = versions.last();
     show(app, &row, &versions, last).await
 }

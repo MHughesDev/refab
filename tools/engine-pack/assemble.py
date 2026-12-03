@@ -13,12 +13,18 @@ official VC++ Redistributable). A DLL found nowhere fails the build. Then it
 copies the data files, every notice (vcpkg's copyright file of each port that
 ships, AliceVision's, NVIDIA's EULA when a CUDA DLL ships) and writes
 manifest.json: versions, programs, every DLL and where it came from.
+
+It also writes engine.json, the manifest the server and the photogrammetry
+worker read (worker-protocol.md): name, version, build "refab", build_id,
+programs_dir, the pipelines per tier, the CUDA minimums and licences_dir.
+`assemble.py engine-json --pack-spec ... --out <dir> --meta ...` writes only it.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 import tomllib
@@ -36,6 +42,50 @@ def load_spec(path: Path) -> dict:
         if not isinstance(spec.get(key), list):
             raise ValueError(f"{path.name}: '{key}' must be a list")
     return spec
+
+
+MAJOR_MINOR = re.compile(r"^\d+\.\d+$")
+
+
+def engine_manifest(spec: dict, meta: dict) -> dict:
+    """engine.json, the manifest the server and the photogrammetry worker read
+    (worker-protocol.md, "The engine pack and compute tier inputs").
+
+    From pack.toml's [engine] table and the build's --meta values:
+    `alicevision` (the tag, e.g. v3.3.7) gives `version`; `built_by` (the CI
+    run) gives `build_id`; `cuda` (the toolkit, e.g. 12.9.1), when the pack
+    was built with CUDA, adds the `full` pipeline on the `cuda` tier and
+    `min_driver_cuda` (the toolkit's major.minor: the driver must support the
+    CUDA version the programs were built with). `draft` runs on `cpu` always.
+    """
+    eng = spec.get("engine")
+    if not isinstance(eng, dict):
+        raise ValueError("pack.toml: an [engine] table is required (engine.json)")
+    tag = meta.get("alicevision", "")
+    version = tag[1:] if tag.startswith("v") else tag
+    if not re.match(r"^\d+\.\d+\.\d+$", version):
+        raise ValueError(f"--meta alicevision={tag!r} is not a vX.Y.Z tag (engine.json version)")
+    manifest = {
+        "name": eng["name"],
+        "version": version,
+        "build": "refab",
+        "build_id": meta.get("built_by", "local"),
+        "programs_dir": "bin",
+        "pipelines": {"draft": {"tiers": ["cpu"]}},
+        "licences_dir": eng["licences_dir"],
+    }
+    if "cuda" in meta:
+        driver = ".".join(meta["cuda"].split(".")[:2])
+        compute = str(eng.get("min_compute_capability", ""))
+        if not MAJOR_MINOR.match(driver) or not MAJOR_MINOR.match(compute):
+            raise ValueError("engine.json: the CUDA version and min_compute_capability must be X.Y")
+        manifest["pipelines"] = {"full": {"tiers": ["cuda"]}, "draft": {"tiers": ["cpu"]}}
+        manifest["cuda"] = {"min_compute_capability": compute, "min_driver_cuda": driver}
+    return manifest
+
+
+def write_engine_json(out: Path, engine: dict) -> None:
+    (out / "engine.json").write_text(json.dumps(engine, indent=2) + "\n", encoding="utf-8")
 
 
 def is_cuda_dll(path: Path, cuda: Path | None) -> bool:
@@ -127,6 +177,17 @@ def assemble(args) -> int:
             shutil.copy2(eula, notices / "cuda" / "EULA.txt")
 
     meta = dict(kv.split("=", 1) for kv in args.meta)
+    try:
+        engine = engine_manifest(spec, meta)
+    except ValueError as e:
+        problems.append(str(e))
+        engine = None
+    if engine is not None and engine["licences_dir"] != notices.name:
+        problems.append(f"engine.json names licences_dir {engine['licences_dir']!r}, the notices are in {notices.name!r}")
+    if any(r["from"] == "cuda-toolkit" for r in dll_rows) != ("cuda" in meta):
+        problems.append("a CUDA DLL ships exactly when --meta cuda=<version> is given (engine.json's cuda tier)")
+    if engine is not None:
+        write_engine_json(out, engine)
     manifest = {
         "name": "refab-engine-pack",
         **meta,
@@ -144,7 +205,29 @@ def assemble(args) -> int:
     return 0
 
 
+def engine_json_only(argv) -> int:
+    """`assemble.py engine-json --pack-spec pack.toml --out <dir> --meta ...`:
+    only engine.json, as the full assembly writes it (for the server's test
+    that reads what the pack writes)."""
+    ap = argparse.ArgumentParser(prog="assemble.py engine-json")
+    ap.add_argument("--pack-spec", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--meta", action="append", default=[])
+    args = ap.parse_args(argv)
+    try:
+        engine = engine_manifest(load_spec(Path(args.pack_spec)), dict(kv.split("=", 1) for kv in args.meta))
+    except ValueError as e:
+        print(f"assemble: {e}", file=sys.stderr)
+        return 1
+    Path(args.out).mkdir(parents=True, exist_ok=True)
+    write_engine_json(Path(args.out), engine)
+    return 0
+
+
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["engine-json"]:
+        return engine_json_only(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--pack-spec", required=True)
     ap.add_argument("--alicevision", required=True, help="AliceVision install prefix")

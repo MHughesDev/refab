@@ -19,13 +19,19 @@ P1-15. The overlay folder holds, in this order of precedence:
          kuba--/zip#388), so the tag's archive no longer matched the pinned
          hash. A commit cannot move; the hash below is of that commit's archive.
   3. AliceVision's own overlay ports (vcpkg/overlay_ports in its v3.3.7 tag):
-     cctag, popsift, liblemon and opencv4, unchanged.
+     cctag, popsift and opencv4 unchanged; liblemon takes a local archive
+     instead of its download (LIBLEMON_DOWNLOAD below): Mercurial's web server
+     builds that zip on each request, so its pinned SHA512 stopped matching.
+     CI clones the changeset, checks its ID and archives it reproducibly
+     (lemon_source.py); the port checks the file's SHA512, given here.
 Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -93,8 +99,42 @@ PATCHES: dict[str, dict[str, list[tuple[str, str]]]] = {
 }
 
 
+# AliceVision v3.3.7's liblemon port: the download it makes, exactly. The
+# replacement takes the archive lemon_source.py wrote from the checked
+# changeset, and fails the build unless the file has the SHA512 it was given.
+LIBLEMON_DOWNLOAD = """vcpkg_download_distfile(ARCHIVE
+    URLS "http://lemon.cs.elte.hu/hg/lemon/archive/${VERSION}.zip"
+    FILENAME "lemon-${VERSION}.zip"
+    SHA512 029640e4f791a18068cb2e2b4e794d09822d9d56fb957eb3e2cceae3a30065c0041a31c465637cfcadf7b2473564070b34adc88513439cdf9046831854e2aa70
+)"""
+
+LIBLEMON_LOCAL = """# Refab: Mercurial rebuilds the web archive on each request, so its SHA512 moves.
+# CI cloned changeset ${{VERSION}}, checked `hg id -i`, and archived it
+# reproducibly (tools/engine-pack/lemon_source.py). Only that file, unchanged.
+set(ARCHIVE "{archive}")
+file(SHA512 "${{ARCHIVE}}" _refab_lemon_sha512)
+if(NOT _refab_lemon_sha512 STREQUAL "{sha512}")
+    message(FATAL_ERROR "Refab: ${{ARCHIVE}} has SHA512 ${{_refab_lemon_sha512}}, expected {sha512}")
+endif()"""
+
+SHA512_HEX = re.compile(r"^[0-9a-f]{128}$")
+
+
 class PatchError(RuntimeError):
     pass
+
+
+def liblemon_patches(archive: Path, sha512: str) -> dict[str, list[tuple[str, str]]]:
+    """The liblemon port's edit: the local archive with its SHA512, checked here too."""
+    sha512 = sha512.strip().lower()
+    if not SHA512_HEX.match(sha512):
+        raise PatchError("--liblemon-sha512 must be 128 hex digits")
+    if not archive.is_absolute() or not archive.is_file():
+        raise PatchError(f"--liblemon-archive {archive} must be an existing file, by absolute path")
+    if hashlib.sha512(archive.read_bytes()).hexdigest() != sha512:
+        raise PatchError(f"{archive} does not have the SHA512 given")
+    local = LIBLEMON_LOCAL.format(archive=archive.as_posix(), sha512=sha512)
+    return {"portfile.cmake": [(LIBLEMON_DOWNLOAD, local)]}
 
 
 def apply_patches(port_dir: Path, patches: dict[str, list[tuple[str, str]]]) -> None:
@@ -109,7 +149,8 @@ def apply_patches(port_dir: Path, patches: dict[str, list[tuple[str, str]]]) -> 
         path.write_text(text, encoding="utf-8")
 
 
-def prepare(vcpkg: Path, alicevision_src: Path, out: Path) -> list[str]:
+def prepare(vcpkg: Path, alicevision_src: Path, out: Path, liblemon_archive: Path, liblemon_sha512: str) -> list[str]:
+    lemon = liblemon_patches(liblemon_archive, liblemon_sha512)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -133,7 +174,11 @@ def prepare(vcpkg: Path, alicevision_src: Path, out: Path) -> list[str]:
         if not src.is_dir():
             raise PatchError(f"{src} is missing")
         shutil.copytree(src, out / name)
-        made.append(f"{name}: AliceVision")
+        if name == "liblemon":
+            apply_patches(out / name, lemon)
+            made.append(f"{name}: AliceVision, local archive")
+        else:
+            made.append(f"{name}: AliceVision")
     return made
 
 
@@ -142,9 +187,13 @@ def main(argv=None) -> int:
     ap.add_argument("--vcpkg", required=True, help="the pinned vcpkg checkout")
     ap.add_argument("--alicevision-src", required=True, help="the AliceVision checkout at the pinned tag")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--liblemon-archive", required=True, help="lemon_source.py's zip (absolute path)")
+    ap.add_argument("--liblemon-sha512", required=True, help="the SHA512 lemon_source.py printed")
     args = ap.parse_args(argv)
     try:
-        for line in prepare(Path(args.vcpkg), Path(args.alicevision_src), Path(args.out)):
+        made = prepare(Path(args.vcpkg), Path(args.alicevision_src), Path(args.out),
+                       Path(args.liblemon_archive), args.liblemon_sha512)
+        for line in made:
             print(f"overlay {line}")
     except PatchError as e:
         print(f"prepare_overlays: {e}", file=sys.stderr)

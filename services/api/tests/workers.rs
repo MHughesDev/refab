@@ -731,6 +731,64 @@ async fn fake_worker_gpu_failure_falls_back_to_cpu_once() {
     assert_eq!(request["params"]["pipeline"], "draft");
 }
 
+#[tokio::test]
+async fn cpu_retry_drops_the_full_image_size() {
+    let h = Harness::new().await;
+    add_engine_pack(&h.data.0.join("install"));
+    let mut cfg = config(
+        &h,
+        &["--gpu-fails", "--tasks", "photogrammetry.reconstruct"],
+    );
+    cfg.detector = Arc::new(FixedAdapters(Ok(vec![rtx()])));
+    cfg.limits = Some(limits());
+    let host = start(&h, cfg).await;
+    let photo = store_file(&h, b"\xff\xd8 another photo").await;
+    let request = RunRequest {
+        task: Task::PhotogrammetryReconstruct,
+        inputs: std::collections::BTreeMap::from([(
+            "photos".to_owned(),
+            InputFiles::Files(vec![InputFile {
+                file_id: photo,
+                path: RunPath::parse("in/photos/0001.jpg").unwrap(),
+            }]),
+        )]),
+        // What the design service asks for a full scan.
+        params: json!({"max_image_px": 3200, "scale_card": "v1", "scale_bar_mm": 100.0})
+            .as_object()
+            .unwrap()
+            .clone(),
+        design_id: Some("dsg_scan_px".into()),
+        limits: None,
+    };
+    let first = run(&host, request).await;
+    assert_failed(&first, ErrorCode::GpuFailed, 1);
+    let fallback = first.fallback_run_id.clone().expect("one CPU run");
+    wait(&host, &fallback).await;
+    let params = |id: &RunId| {
+        let id = id.clone();
+        let pool = h.app.db.pool().clone();
+        async move {
+            let (request,): (String,) =
+                sqlx::query_as("SELECT request FROM worker_runs WHERE run_id = ?")
+                    .bind(id.as_str())
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            serde_json::from_str::<Value>(&request).unwrap()["params"].clone()
+        }
+    };
+    let gpu = params(&first.run_id).await;
+    assert_eq!(gpu["pipeline"], "full");
+    assert_eq!(gpu["max_image_px"], 3200);
+    let cpu = params(&fallback).await;
+    assert_eq!(cpu["pipeline"], "draft");
+    assert_eq!(
+        cpu["max_image_px"], 2000,
+        "the full pipeline's size is dropped"
+    );
+    assert_eq!(cpu["scale_bar_mm"], 100.0);
+}
+
 struct SlowDetector;
 
 impl Detector for SlowDetector {

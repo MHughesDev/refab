@@ -1396,3 +1396,297 @@ async fn progress_reaches_people_paced() {
     assert_eq!(out.result["design"]["progress"]["fraction"], json!(0.3));
     assert_eq!(out.result["design"]["progress"]["queued"], false);
 }
+
+// --- Deleting a project ----------------------------------------------------------------------
+
+/// A project deleted by a person takes its designs with it: their rows,
+/// versions, transitions and photos, and their worker runs are cancelled.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_project_removes_its_designs() {
+    let w = World::new(false).await;
+    let id = intake_design(&w).await;
+    w.tool(
+        "update_design",
+        json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": l_bracket()}),
+    )
+    .await
+    .unwrap();
+    w.until_runs(1).await;
+    let other = intake_design(&w).await;
+    let project = w.row(&id).await.project_id;
+    assert_ne!(w.row(&other).await.project_id, project);
+    let count = |table: &'static str, design: String| {
+        let app = w.app.clone();
+        async move {
+            let mut tx = app.db.read().await.unwrap();
+            let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM {table} WHERE design_id = ?"
+            )))
+            .bind(&design)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            n
+        }
+    };
+    assert_eq!(count("design_versions", id.clone()).await, 1);
+    assert!(count("design_transitions", id.clone()).await > 0);
+
+    crate::projects::delete(&w.app, &w.person, &project)
+        .await
+        .unwrap();
+    for table in [
+        "designs",
+        "design_versions",
+        "design_transitions",
+        "design_photos",
+    ] {
+        assert_eq!(count(table, id.clone()).await, 0, "{table}");
+    }
+    assert_eq!(
+        w.tool("get_design", json!({"design_id": id}))
+            .await
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    assert_eq!(*w.host.cancelled.lock().unwrap(), vec![id.clone()]);
+    // Another project's design stays.
+    assert_eq!(w.row(&other).await.state, State::Intake);
+}
+
+// --- What people are told: design events and progress on the app socket ----------------------
+
+/// The next event of `kind` the app socket gets (it forwards every
+/// published `AppEvent` as an `event` frame).
+async fn next_event(
+    rx: &mut broadcast::Receiver<crate::notifications::AppEvent>,
+    kind: &str,
+) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let e = tokio::time::timeout(left, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no {kind} event"))
+            .unwrap();
+        let v = serde_json::to_value(&e).unwrap();
+        if v["kind"] == kind {
+            return v;
+        }
+    }
+}
+
+/// A photos design with 20 photos, reconstructing.
+async fn reconstructing_design(w: &World, name: &str) -> String {
+    let shown = create(
+        &w.app,
+        &w.agent(),
+        NewDesign {
+            name: name.into(),
+            source: Source::Photos,
+            description: None,
+            file_id: None,
+            printer_id: None,
+            project_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = shown.design["design_id"].as_str().unwrap().to_owned();
+    for seed in 0..20u8 {
+        add_photo(
+            &w.app,
+            &w.person,
+            &id,
+            Bytes::from(photos::tests::jpeg(2000, 1500, seed)),
+        )
+        .await
+        .unwrap();
+    }
+    finish_capture(&w.app, &w.person, &id, 100.0).await.unwrap();
+    id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn design_events_reach_the_app_socket_paced() {
+    let w = World::new(true).await;
+    let mut events = w.app.notifier.subscribe();
+    let mut frames = w.app.notifier.subscribe_design_progress();
+
+    // A build in progress: its progress reaches the socket paced, as
+    // `design.progress` frames.
+    let id = intake_design(&w).await;
+    w.tool(
+        "update_design",
+        json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": l_bracket()}),
+    )
+    .await
+    .unwrap();
+    let runs = w.until_runs(1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while frames.try_recv().is_ok() {} // the run's own queued state
+    let rt = w.app.designs.get().unwrap().clone();
+    let now = Instant::now();
+    let progress = |fraction: f64, stage: &str| RunEvent::Progress {
+        run_id: runs[0].0.clone(),
+        design_id: Some(id.clone()),
+        progress: serde_json::from_value(json!({
+            "run_id": runs[0].0, "stage": stage, "stage_index": 1, "stage_count": 3,
+            "fraction": fraction, "message": "Building the part",
+        }))
+        .unwrap(),
+    };
+    rt.on_event(progress(0.1, "build"), now);
+    rt.on_event(progress(0.2, "build"), now + Duration::from_millis(500));
+    rt.on_event(progress(0.5, "export"), now + Duration::from_millis(600));
+    let mut got = Vec::new();
+    while got.len() < 2 {
+        let f = tokio::time::timeout(Duration::from_secs(5), frames.recv())
+            .await
+            .expect("a design.progress frame")
+            .unwrap();
+        got.push(serde_json::to_value(&f).unwrap());
+    }
+    assert_eq!(
+        got[0],
+        json!({"type": "design.progress", "design_id": id, "task": "cad.build", "stage": "build",
+               "fraction": 0.1, "message": "Building the part", "queued": false})
+    );
+    assert_eq!(
+        (got[1]["stage"].clone(), got[1]["fraction"].clone()),
+        (json!("export"), json!(0.5))
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(frames.try_recv().is_err(), "the 0.2 message is held back");
+
+    // Built: design.version_built; approved by the person: design.approved.
+    build_ok(&w, &runs[0].0).await;
+    let e = next_event(&mut events, "design.version_built").await;
+    assert_eq!(e["title"], "Shelf bracket: version 1 is ready for review");
+    let v = w.versions(&id).await.pop().unwrap();
+    let path = format!("/v1/design-versions/{}/approve", v.version_id);
+    let (status, _) = w.http(Method::POST, &path, "tray", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let e = next_event(&mut events, "design.approved").await;
+    assert_eq!(e["title"], "Shelf bracket: version 1 approved for printing");
+
+    // A scan that missed the card: design.needs_photos, with why; one that
+    // failed: design.failed, with the reason. Both kept for the app's list.
+    let a = reconstructing_design(&w, "Knob").await;
+    let b = reconstructing_design(&w, "Lid").await;
+    let runs = w.until_runs(3).await;
+    let run_of = |d: &str| {
+        runs.iter()
+            .find(|(_, _, design)| design.as_deref() == Some(d))
+            .unwrap()
+            .0
+            .clone()
+    };
+    let mut o = outcome(
+        &run_of(&a),
+        Task::PhotogrammetryReconstruct,
+        false,
+        Vec::new(),
+        json!({}),
+    );
+    o.code = Some(ErrorCode::ScaleCardNotFound);
+    w.host.end(o);
+    let e = next_event(&mut events, "design.needs_photos").await;
+    assert_eq!(e["title"], "Knob: more photos needed");
+    assert!(
+        e["detail"]
+            .as_str()
+            .unwrap()
+            .contains("scale_card_not_found"),
+        "{e}"
+    );
+    let mut o = outcome(
+        &run_of(&b),
+        Task::PhotogrammetryReconstruct,
+        false,
+        Vec::new(),
+        json!({}),
+    );
+    o.code = Some(ErrorCode::Internal);
+    w.host.end(o);
+    let e = next_event(&mut events, "design.failed").await;
+    assert_eq!(e["title"], "Lid failed");
+    assert!(e["detail"].as_str().is_some_and(|d| !d.is_empty()));
+    let kept: Vec<String> = crate::notifications::recent(&w.app, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind.name().to_owned())
+        .collect();
+    for kind in [
+        "design.version_built",
+        "design.approved",
+        "design.needs_photos",
+        "design.failed",
+    ] {
+        assert!(kept.iter().any(|k| k == kind), "{kind} in {kept:?}");
+    }
+}
+
+#[test]
+fn ready_for_intake_and_quiet_changes() {
+    let row = |state: State, source: Source| DesignRow {
+        design_id: "dsn_x".into(),
+        project_id: "prj_x".into(),
+        state,
+        d: store::DesignData {
+            name: "Knob".into(),
+            source,
+            description: None,
+            model_file_id: None,
+            state_reason: None,
+            prior_state: None,
+            answers: Map::new(),
+            scale_bar_mm: None,
+            scan: None,
+            scan_cad_mesh: None,
+            scan_tier: None,
+            scan_pipeline: None,
+            fell_back: false,
+            run: None,
+            created_by: store::Actor::system(),
+        },
+        created_at: 0,
+        updated_at: 0,
+    };
+    let e = events::event_for(State::Cleaning, &row(State::Intake, Source::Photos), &[]).unwrap();
+    assert_eq!(
+        e.kind,
+        crate::notifications::EventKind::DesignReadyForIntake
+    );
+    assert_eq!(e.title, "Knob: the scan is ready");
+    let e = events::event_for(State::Cleaning, &row(State::Intake, Source::Model), &[]).unwrap();
+    assert_eq!(e.title, "Knob: the model is ready");
+    // Created straight into intake, a build that returned, an abandon: no event.
+    assert!(
+        events::event_for(
+            State::Created,
+            &row(State::Intake, Source::Description),
+            &[]
+        )
+        .is_none()
+    );
+    assert!(
+        events::event_for(
+            State::Modeling,
+            &row(State::Intake, Source::Description),
+            &[]
+        )
+        .is_none()
+    );
+    assert!(
+        events::event_for(
+            State::Review,
+            &row(State::Abandoned, Source::Description),
+            &[]
+        )
+        .is_none()
+    );
+}
