@@ -781,17 +781,235 @@ async fn index_rebuilds_from_folders() {
     assert_eq!(r.needs_attention.len(), 1, "{r:?}");
     assert_eq!(r.needs_attention[0].folder, p2.manifest.project_id);
     assert!(r.needs_attention[0].problem.contains("SHA-256"), "{r:?}");
-    assert!(w.index_row(&p2.manifest.project_id).await.is_none());
+    // It keeps its row, as last read, and the list marks it (G-06).
+    let kept = w.index_row(&p2.manifest.project_id).await.unwrap();
+    assert_eq!(kept.name, "Two");
     let listed = list(&w.app, &w.tray(), ListProjects::default())
         .await
         .unwrap();
-    assert_eq!(listed.len(), 2);
+    assert_eq!(listed.len(), 3);
+    let two = listed
+        .iter()
+        .find(|s| s.project_id == p2.manifest.project_id)
+        .unwrap();
+    assert!(two.needs_attention.is_some(), "{two:?}");
 
     // A folder gone is dropped from the index.
     std::fs::remove_dir_all(w.dir(&p1.manifest.project_id)).unwrap();
     let r = rebuild(&w.app).await.unwrap();
     assert_eq!(r.removed, 1, "{r:?}");
     assert!(w.index_row(&p1.manifest.project_id).await.is_none());
+}
+
+/// A project whose folder no longer passes its checks is listed with
+/// `needs_attention: {problem}`, after the rebuild and after a read alike;
+/// the others with `null`. Put back, the next rebuild or read clears it
+/// (projects spec, "Needs attention"; G-06).
+#[tokio::test]
+async fn projects_list_marks_needs_attention() {
+    let w = world().await;
+    let a = w.upload(FileKind::Mesh, "a.stl", b"solid a").await;
+    let b = w.upload(FileKind::Gcode, "b.gcode", b"G28").await;
+    let one = w.create("One", vec![a], None).await;
+    let two = w.create("Two", vec![b], None).await;
+    let (one_id, two_id) = (&one.manifest.project_id, &two.manifest.project_id);
+    let marks = |list: &[Summary]| -> Vec<(String, Option<String>)> {
+        let mut v: Vec<_> = list
+            .iter()
+            .map(|s| {
+                (
+                    s.name.clone(),
+                    s.needs_attention.as_ref().map(|a| a.problem.clone()),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let all = || ListProjects {
+        status: Some("all".into()),
+        limit: None,
+    };
+    let listed = list(&w.app, &w.tray(), all()).await.unwrap();
+    assert_eq!(
+        marks(&listed),
+        vec![("One".into(), None), ("Two".into(), None)]
+    );
+    let v = serde_json::to_value(&listed[0]).unwrap();
+    assert_eq!(v["needs_attention"], Value::Null, "{v}");
+
+    // Two's manifest and a file of it changed outside Refab (the name, by
+    // hand; the G-code, by another program): the rebuild marks it.
+    let gcode = w.dir(two_id).join("gcode/b.gcode");
+    let two_manifest = w.dir(two_id).join("project.json");
+    let two_good = std::fs::read(&two_manifest).unwrap();
+    let mut edited = two.manifest.clone();
+    edited.name = "Two, renamed outside".into();
+    std::fs::write(&two_manifest, edited.to_bytes()).unwrap();
+    std::fs::write(&gcode, b"G29").unwrap();
+    let r = rebuild(&w.app).await.unwrap();
+    assert_eq!(r.needs_attention.len(), 1, "{r:?}");
+    let listed = list(&w.app, &w.tray(), all()).await.unwrap();
+    let problem = "a file's SHA-256 differs from the manifest's".to_owned();
+    assert_eq!(
+        marks(&listed),
+        vec![("One".into(), None), ("Two".into(), Some(problem.clone()))]
+    );
+    let v = serde_json::to_value(listed.iter().find(|s| &s.project_id == two_id).unwrap()).unwrap();
+    assert_eq!(v["needs_attention"], json!({"problem": problem}));
+    // An agent with `view` sees the same mark (list_projects).
+    let listed = list(&w.app, &w.assistant, all()).await.unwrap();
+    assert_eq!(marks(&listed)[1].1.as_deref(), Some(problem.as_str()));
+
+    // Put back: the next rebuild clears it.
+    std::fs::write(&gcode, b"G28").unwrap();
+    std::fs::write(&two_manifest, &two_good).unwrap();
+    let r = rebuild(&w.app).await.unwrap();
+    assert!(r.needs_attention.is_empty(), "{r:?}");
+    let listed = list(&w.app, &w.tray(), all()).await.unwrap();
+    assert_eq!(
+        marks(&listed),
+        vec![("One".into(), None), ("Two".into(), None)]
+    );
+
+    // A manifest changed outside Refab, found by reading the project (no
+    // rebuild): the read is refused and the list marks it.
+    let manifest_path = w.dir(one_id).join("project.json");
+    let good = std::fs::read(&manifest_path).unwrap();
+    std::fs::write(&manifest_path, b"{ not json").unwrap();
+    let e = get(&w.app, &w.tray(), one_id).await.unwrap_err();
+    assert_eq!(e.code(), "project_needs_attention");
+    let listed = list(&w.app, &w.tray(), all()).await.unwrap();
+    let one_mark = marks(&listed)[0].1.clone().unwrap();
+    assert!(one_mark.starts_with("project.json is "), "{one_mark}");
+    // It is still listed among the active projects.
+    assert_eq!(
+        list(&w.app, &w.tray(), ListProjects::default())
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Put back, the next read passes and clears it.
+    std::fs::write(&manifest_path, &good).unwrap();
+    get(&w.app, &w.tray(), one_id).await.unwrap();
+    let listed = list(&w.app, &w.tray(), all()).await.unwrap();
+    assert_eq!(
+        marks(&listed),
+        vec![("One".into(), None), ("Two".into(), None)]
+    );
+
+    // A folder gone takes its mark with it.
+    std::fs::write(&manifest_path, b"{ not json").unwrap();
+    assert!(get(&w.app, &w.tray(), one_id).await.is_err());
+    std::fs::remove_dir_all(w.dir(one_id)).unwrap();
+    let r = rebuild(&w.app).await.unwrap();
+    assert_eq!(r.removed, 1, "{r:?}");
+    assert!(attention_of(&w.app, one_id).is_none());
+}
+
+/// Reading a project that needs attention answers `409
+/// project_needs_attention` with the project's ID, its name and the
+/// problem, through the route as through the service; once the folder
+/// passes, `200`. A person can still delete it (projects spec, "Needs
+/// attention"; G-06).
+#[tokio::test]
+async fn project_read_marks_needs_attention() {
+    let w = testing::World::new().await;
+    let tray = w.tray().to_owned();
+    let (_, viewer) = w.grant(json!(["view"])).await;
+    let person = Principal::Person(Person::new(
+        PersonVia::Tray,
+        w.app.install.person_id.clone(),
+    ));
+    let p = create(
+        &w.app,
+        &person,
+        NewProject {
+            name: "Knob".into(),
+            file_ids: Vec::new(),
+            note: Some("A 6 mm D-shaft.".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let id = p.manifest.project_id.clone();
+    let path = format!("/v1/projects/{id}");
+    let (status, res) = call(&w.loopback, Method::GET, &path, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+
+    // The manifest's note edited by hand into something the schema refuses.
+    let manifest_path = project_dir(&w.app, &id).join("project.json");
+    let good = std::fs::read(&manifest_path).unwrap();
+    let mut edited: Value = serde_json::from_slice(&good).unwrap();
+    edited["notes"][0]["text"] = json!("");
+    std::fs::write(&manifest_path, serde_json::to_vec(&edited).unwrap()).unwrap();
+
+    let mut problems = Vec::new();
+    for token in [&viewer, &tray] {
+        let (status, res) = call(&w.loopback, Method::GET, &path, Some(token), None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{res}");
+        let e = &res["error"];
+        assert_eq!(e["code"], "project_needs_attention", "{res}");
+        assert_eq!(e["detail"]["project_id"], json!(id), "{res}");
+        assert_eq!(e["detail"]["name"], "Knob", "{res}");
+        let problem = e["detail"]["needs_attention"]["problem"].as_str().unwrap();
+        assert!(problem.contains("note"), "{problem}");
+        assert!(!problem.contains(&*w.app.files.dir().to_string_lossy()));
+        problems.push(problem.to_owned());
+    }
+    // The list says the same.
+    let (status, res) = call(
+        &w.loopback,
+        Method::GET,
+        "/v1/projects?status=all",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(
+        res["projects"][0]["needs_attention"],
+        json!({"problem": problems[0]}),
+        "{res}"
+    );
+    // Changing it reads it first, and is refused the same way.
+    let (status, res) = call(
+        &w.loopback,
+        Method::PATCH,
+        &path,
+        Some(&tray),
+        Some(json!({"name": "Knob 2"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{res}");
+    assert_eq!(res["error"]["code"], "project_needs_attention");
+
+    // Put back: the read passes again, and the list's mark is gone.
+    std::fs::write(&manifest_path, &good).unwrap();
+    let (status, res) = call(&w.loopback, Method::GET, &path, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["project"]["name"], "Knob");
+    let (_, res) = call(
+        &w.loopback,
+        Method::GET,
+        "/v1/projects",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(res["projects"][0]["needs_attention"], Value::Null, "{res}");
+
+    // Broken again: a person can still delete it.
+    std::fs::write(&manifest_path, b"[]").unwrap();
+    let (status, _) = call(&w.loopback, Method::GET, &path, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, res) = call(&w.loopback, Method::DELETE, &path, Some(&tray), None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let (status, _) = call(&w.loopback, Method::GET, &path, Some(&viewer), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(attention_of(&w.app, &id).is_none());
 }
 
 /// Editing `project.json` on the PC can never approve a design: a version
