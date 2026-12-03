@@ -4,7 +4,13 @@ version = "0.0.0"
 description = "Refab Python workers: photogrammetry, mesh cleanup, CAD generation, slicing, renders"
 requires-python = ">=3.13"
 license = "MIT"
-dependencies = ["pydantic>=2.14.4,<3"]
+dependencies = [
+    "pydantic>=2.14.4,<3",
+    # The mesh worker (P1-07; ADR-0032): permissive only, pinned.
+    "numpy==2.5.5",
+    "trimesh==5.2.2",
+    "manifold3d==3.5.5",
+]
 
 [dependency-groups]
 dev = ["pytest>=8.4", "jsonschema==4.26.0"]
