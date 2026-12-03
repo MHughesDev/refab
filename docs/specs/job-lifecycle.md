@@ -3,7 +3,7 @@
 A **design** turns inputs into a printable model; a **print job** puts a sliced model on a printer. Both are explicit state machines stored in the server's SQLite database on the PC (ADR-0007, ADR-0028). Every transition is logged with actor and timestamp.
 
 ## Design states
-In v1, milestone P1 (ADR-0031). The flow, the workers and the errors are in `photos-to-cad.md`; the document a version holds is in `design-document.md`. A design (`dsn_…`) has a source (`photos`, `model` or `description`), a state, and versions.
+In v1, milestone P1 (ADR-0031). The flow, the workers and the errors are in `photos-to-cad.md`; the document a version holds is in `design-document.md`. A design (`dsn_…`) has a source (`photos`, `model` or `description`), a state, and versions, and always belongs to one project (`prj_…`, `projects.md`): the one `create_design` named, or a new one made with it. Its photos, scan, versions' files and the print jobs made from it are in that project, and stay with it when the design is final.
 ```
 created
   → capturing            (source photos: the person takes photos in the capture card)
@@ -21,7 +21,7 @@ A design from a description goes from `created` to `intake`; one from an uploade
 
 | From | To | Actor | When |
 |---|---|---|---|
-| — | `created` | agent | `create_design` |
+| — | `created` | agent | `create_design`, in the project it names or in a new one |
 | `created` | `capturing` | system | Source `photos` (refused at `create_design` without an engine pack: `engine_missing`) |
 | `created` | `cleaning` | system | Source `model`: `mesh.prepare` or `cad.inspect` starts |
 | `created` | `intake` | system | Source `description` |
@@ -44,9 +44,10 @@ A design from a description goes from `created` to `intake`; one from an uploade
 building → built | build_failed
 built → approved   (person, human-only; only the latest built version, while the design is in review)
 ```
+A version records the target printer it was built against (the printer's effective profile, `photos-to-cad.md`, "The target printer"), whether it fits, and, with a `split`, its pieces (`design-document.md`, "Split"). The approval covers the version with all its pieces. A version imported or re-read from a project folder is never `approved` (`projects.md`).
 An approved version stays approved when later versions are made, and can still be sliced. Only one version builds at a time per design.
 
-**Hand-off to a print job.** `slice` (`mcp-tools.md`, scope `prepare`) with an approved version creates a print job in `draft` that references the design, the version and the version's 3MF (or STL) by hash, and moves it to `slicing`. From there it is an ordinary print job (below): `ready` with its G-code hash, then `request_print` and the approval policy. Slicing a version that is not approved is refused (`design_not_approved`), and so is slicing a file that is the output of an unapproved version. The design does not change state when it is sliced or printed.
+**Hand-off to a print job.** `slice` (`mcp-tools.md`, scope `prepare`) with an approved version creates a print job in `draft` that references the design, the version, the piece (for a split version: one piece, or the plate) and the model it slices (the version's 3MF or STL, or the piece's STL) by hash, puts the job in the design's project, and moves it to `slicing`. The slicer gets the effective profile of the job's printer (`printers-api.md`); a model that does not fit that printer is refused (`model_too_large`) and no job is made. A split version prints as one job per piece, each with its own approval. From there it is an ordinary print job (below): `ready` with its G-code hash, then `request_print` and the approval policy. Slicing a version that is not approved is refused (`design_not_approved`), and so is slicing a file that is the output of an unapproved version. The design does not change state when it is sliced or printed.
 
 ## Print job states
 ```
