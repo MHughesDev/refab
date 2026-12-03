@@ -25,6 +25,7 @@ use super::attempt::{AttemptEnd, AttemptEvent, AttemptSpec, Failure, Timing, run
 use super::compute::{self, ComputeStatus, Detection, WorkersView};
 use super::detect::Detector;
 use super::engine::EnginePack;
+use super::engine_gate::{EngineGate, ScanRunning};
 use super::firewall::{MISSING_MESSAGE, NetworkFence};
 use super::limits::{self, Lane, MAX_OUTPUT_BYTES, MAX_QUEUED};
 use super::tier::{self, Adapter, CudaNeeds, parse_tier, tier_str};
@@ -383,6 +384,9 @@ pub enum RunEvent {
 
 struct Live {
     hash: String,
+    /// A `photogrammetry.reconstruct` run: the engine pack may not change
+    /// while it is in the table (`engine_gate`).
+    scan: bool,
     design_id: Option<String>,
     state: RunState,
     cancel: watch::Sender<Option<CancelReason>>,
@@ -407,6 +411,9 @@ pub struct WorkerHost {
     light: Arc<Semaphore>,
     events: broadcast::Sender<RunEvent>,
     compute: Mutex<ComputeState>,
+    /// The engine pack's hold and the scans being submitted. Taken before
+    /// `runs` when both are needed.
+    engine_gate: Mutex<EngineGate>,
     detected: watch::Sender<bool>,
     stopping: AtomicBool,
     total_memory_mb: Option<u64>,
@@ -505,6 +512,7 @@ impl WorkerHost {
                 pinned,
                 engine,
             }),
+            engine_gate: Mutex::new(EngineGate::default()),
             detected,
             stopping: AtomicBool::new(false),
             total_memory_mb: sys::total_memory_mb(),
@@ -612,6 +620,50 @@ impl WorkerHost {
         self.detected.send_replace(true);
     }
 
+    /// Hold the engine pack for the tray (`POST /v1/compute/engine/hold`):
+    /// refused while a scan is queued, starting, running or being
+    /// submitted; while held, new scans are refused `busy`.
+    pub fn hold_engine(&self) -> Result<ComputeStatus, ScanRunning> {
+        {
+            let mut gate = self.engine_gate.lock().expect("engine gate lock");
+            let live = self.scans_live();
+            gate.hold(std::time::Instant::now(), live)?;
+        }
+        tracing::info!("the engine pack is held for the tray");
+        Ok(self.compute_status())
+    }
+
+    /// Read the engine pack's manifest again and end the hold
+    /// (`POST /v1/compute/engine/reload`); then detect again, since the
+    /// manifest names what CUDA needs. Refused while a scan is in the table
+    /// or being submitted.
+    pub fn reload_engine(self: &Arc<Self>) -> Result<ComputeStatus, ScanRunning> {
+        {
+            let mut gate = self.engine_gate.lock().expect("engine gate lock");
+            if gate.submitting() > 0 || self.scans_live() > 0 {
+                return Err(ScanRunning);
+            }
+            let engine = read_engine(&self.config.engine_root);
+            tracing::info!(
+                installed = engine.is_some(),
+                "the engine pack's manifest was read again"
+            );
+            self.compute.lock().expect("compute lock").engine = engine;
+            gate.release();
+        }
+        Ok(self.detect())
+    }
+
+    /// Scans in the table (queued, starting or running).
+    fn scans_live(&self) -> usize {
+        self.runs
+            .lock()
+            .expect("runs lock")
+            .values()
+            .filter(|l| l.scan && !l.state.is_final())
+            .count()
+    }
+
     /// Wait until no detection runs.
     pub async fn detection_done(&self) {
         let mut rx = self.detected.subscribe();
@@ -666,6 +718,14 @@ impl WorkerHost {
         if self.stopping.load(Ordering::Relaxed) {
             return Err(SubmitError::Unavailable("the server is stopping".into()));
         }
+        // A scan holds a ticket until its run is in the table, so the engine
+        // pack cannot change under it; while the tray holds the engine, a new
+        // scan waits like one for a full queue (`busy`).
+        let _ticket = if request.task == Task::PhotogrammetryReconstruct {
+            Some(ScanTicket::begin(self).ok_or(SubmitError::Busy)?)
+        } else {
+            None
+        };
         let planned = self.plan(request, fallback_of).await?;
         if let Err(e) = self.check_fence(planned.engine.as_ref()).await {
             tracing::warn!(problems = %e, "a worker run was refused: the workers' firewall rules are not in place");
@@ -887,6 +947,7 @@ impl WorkerHost {
             run_id.clone(),
             Live {
                 hash,
+                scan: planned.request.task == Task::PhotogrammetryReconstruct,
                 design_id: planned.request.design_id.clone(),
                 state: RunState::Queued,
                 cancel,
@@ -2109,5 +2170,32 @@ fn make_writable(dir: &Path) {
                 let _ = std::fs::set_permissions(e.path(), p);
             }
         }
+    }
+}
+
+/// A scan being submitted (`engine_gate`): counted from before it is
+/// planned until its run is in the table or it is refused.
+struct ScanTicket<'a>(&'a WorkerHost);
+
+impl<'a> ScanTicket<'a> {
+    fn begin(host: &'a WorkerHost) -> Option<ScanTicket<'a>> {
+        let counted = host
+            .engine_gate
+            .lock()
+            .expect("engine gate lock")
+            .begin_scan(std::time::Instant::now());
+        // Made only when counted: a ticket dropped while the gate's lock is
+        // held would wait on that lock.
+        counted.then(|| ScanTicket(host))
+    }
+}
+
+impl Drop for ScanTicket<'_> {
+    fn drop(&mut self) {
+        self.0
+            .engine_gate
+            .lock()
+            .expect("engine gate lock")
+            .end_scan();
     }
 }
