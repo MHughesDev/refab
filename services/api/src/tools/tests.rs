@@ -584,6 +584,38 @@ impl Backend for Fake {
         );
         crate::projects::request_change(action, project_id)
     }
+
+    async fn search_setup_guides(
+        &self,
+        who: &Principal,
+        req: guides::GuideSearch,
+    ) -> Result<Vec<guides::GuideSummary>, ServiceError> {
+        self.record(
+            "search_setup_guides",
+            json!({
+                "who": agent_of(who), "query": req.query, "printer_id": req.printer_id,
+                "topic": req.topic, "limit": req.limit,
+            }),
+        )?;
+        Ok(guides::library()
+            .search(&req.query, None, req.topic, req.limit)
+            .into_iter()
+            .map(guides::GuideSummary::from)
+            .collect())
+    }
+
+    async fn read_setup_guide(
+        &self,
+        who: &Principal,
+        guide_id: &str,
+        section: Option<&str>,
+    ) -> Result<guides::GuideText, ServiceError> {
+        self.record(
+            "read_setup_guide",
+            json!({"who": agent_of(who), "guide_id": guide_id, "section": section}),
+        )?;
+        guides::read(guide_id, section)
+    }
 }
 
 fn fake_note(agent: &AgentId) -> Note {
@@ -686,6 +718,8 @@ fn tool_registry_is_stable() {
         ("create_project", json!("design")),
         ("add_project_note", json!("design")),
         ("request_project_change", json!("view")),
+        ("search_setup_guides", json!("view")),
+        ("read_setup_guide", json!("view")),
     ];
     assert_eq!(got, want);
     for d in registry() {
@@ -781,6 +815,9 @@ fn registry_has_no_human_only_tool() {
         ("create_project", GrantScope::Design),
         ("add_project_note", GrantScope::Design),
         ("request_project_change", GrantScope::View),
+        // The set-up guide tools (mcp-tools spec, "Set-up and logbook tools").
+        ("search_setup_guides", GrantScope::View),
+        ("read_setup_guide", GrantScope::View),
     ];
     for d in registry() {
         assert!(
@@ -946,12 +983,16 @@ const NOT_SERVED_YET: &[&str] = &[
     "get_compute_status",
     "slice",
     "get_slice",
+    // The set-up and logbook tools M1-26 serves.
+    "update_printer_setup",
+    "log_printer_event",
+    "get_printer_log",
 ];
 
 /// The schemas are the spec's, word for word (mcp-tools spec, "Slice
-/// tools: schemas" and "Design tools: schemas"): each served tool's JSON
-/// block, and the shared definitions of both sections merged into one
-/// `$defs`. Every tool block in the spec is served or named as served by a
+/// tools: schemas", "Design tools: schemas" and "Set-up and logbook tools:
+/// schemas"): each served tool's JSON block, and the shared definitions of
+/// every section merged into one `$defs`. Every tool block in the spec is served or named as served by a
 /// later package, and nothing is served that the spec does not define.
 #[test]
 fn schemas_match_spec() {
@@ -959,14 +1000,20 @@ fn schemas_match_spec() {
     let spec = include_str!("../../../../docs/specs/mcp-tools.md").replace("\r\n", "\n");
     let slice = spec_blocks(&spec, "Slice tools: schemas");
     let design = spec_blocks(&spec, "Design tools: schemas");
+    let setup = spec_blocks(&spec, "Set-up and logbook tools: schemas");
     let shared = [
         "Shared definitions",
         "Shared definitions (design tools)",
         "Shared definitions (project tools)",
+        "Shared definitions (set-up and logbook tools)",
     ];
     let mut defs = Map::new();
     for name in shared {
-        let block = slice.get(name).or_else(|| design.get(name)).unwrap();
+        let block = slice
+            .get(name)
+            .or_else(|| design.get(name))
+            .or_else(|| setup.get(name))
+            .unwrap();
         for (k, v) in block["$defs"].as_object().unwrap() {
             assert!(
                 defs.insert(k.clone(), v.clone()).is_none(),
@@ -977,10 +1024,10 @@ fn schemas_match_spec() {
     let doc = schema::document();
     assert_eq!(doc["$defs"], Value::Object(defs), "shared definitions");
     let mut tools: std::collections::BTreeMap<String, Value> = slice;
-    for (k, v) in design {
+    for (k, v) in design.into_iter().chain(setup) {
         assert!(
             tools.insert(k.clone(), v).is_none(),
-            "{k} is in both sections"
+            "{k} is in two sections"
         );
     }
     for name in shared {
@@ -1194,6 +1241,20 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             method: "request_project_change",
             args: json!({"who": agent, "action": "delete", "project_id": project}),
         },
+        Case {
+            tool: "search_setup_guides",
+            input: json!({"query": "level the bed", "printer_id": p, "topic": "levelling", "limit": 3}),
+            required: &["query"],
+            method: "search_setup_guides",
+            args: json!({"who": agent, "query": "level the bed", "printer_id": p, "topic": "levelling", "limit": 3}),
+        },
+        Case {
+            tool: "read_setup_guide",
+            input: json!({"guide_id": "marlin-manual-levelling", "section": "Level"}),
+            required: &["guide_id"],
+            method: "read_setup_guide",
+            args: json!({"who": agent, "guide_id": "marlin-manual-levelling", "section": "Level"}),
+        },
     ]
 }
 
@@ -1341,6 +1402,8 @@ per_tool!(
     create_project,
     add_project_note,
     request_project_change,
+    search_setup_guides,
+    read_setup_guide,
 );
 
 /// Each tool body is one service call (`tools_hold_no_business_logic`):
@@ -2336,4 +2399,113 @@ async fn agent_cannot_set_machine_profile() {
             "{key}"
         );
     }
+}
+
+// --- Set-up guides (M1-28) ---------------------------------------------------
+
+/// `search_setup_guides` with "level the bed" and an Ender 3 returns the
+/// Marlin manual-levelling guide first, through the real services: the
+/// printer's family comes from the make and model the person set, its
+/// firmware from its driver (it has not reported yet). Guides only for
+/// other firmware are left out (`setup-guides.md`, Tests).
+#[tokio::test]
+async fn search_finds_levelling_for_ender3() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    crate::config::change(
+        &w.app,
+        &Principal::Person(w.person.clone()),
+        &Target::Printer(p.clone()),
+        &ChangeRequest {
+            set: serde_json::from_value(json!({
+                "identity.make": "Creality", "identity.model": "Ender 3",
+            }))
+            .unwrap(),
+            ..ChangeRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    let out = w
+        .real(
+            &w.assistant,
+            "search_setup_guides",
+            json!({"query": "level the bed", "printer_id": p, "limit": 20}),
+        )
+        .await
+        .unwrap();
+    schema::validate(&def("search_setup_guides").output_schema, &out.result).unwrap();
+    let results = out.result["results"].as_array().unwrap();
+    assert_eq!(results[0]["guide_id"], "marlin-manual-levelling");
+    assert!(
+        out.summary.contains("marlin-manual-levelling"),
+        "{}",
+        out.summary
+    );
+    for r in results {
+        let applies: Vec<&str> = r["applies_to"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        assert!(
+            applies
+                .iter()
+                .any(|a| ["any", "marlin", "creality-ender-3"].contains(a)),
+            "{} is only for other firmware",
+            r["guide_id"]
+        );
+    }
+
+    // Read it whole through the tool; an unknown guide is not found.
+    let out = w
+        .real(
+            &w.assistant,
+            "read_setup_guide",
+            json!({"guide_id": "marlin-manual-levelling"}),
+        )
+        .await
+        .unwrap();
+    schema::validate(&def("read_setup_guide").output_schema, &out.result).unwrap();
+    assert!(!out.result["sources"].as_array().unwrap().is_empty());
+    let err = w
+        .real(
+            &w.assistant,
+            "read_setup_guide",
+            json!({"guide_id": "no-such-guide"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "not_found");
+}
+
+/// The guide tools are `view`: a view-only grant reads them. A printer
+/// outside the allow-list is refused before anything is searched, and no
+/// match is an empty list.
+#[tokio::test]
+async fn guide_tools_are_view_and_respect_the_allow_list() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let other = w.add_printer("Voron").await;
+    let agent = w.grant(&[GrantScope::View], Some(vec![p.clone()])).await;
+    let out = w
+        .real(&agent, "search_setup_guides", json!({"query": "stringing"}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["results"][0]["guide_id"], "stringing");
+    let err = w
+        .real(
+            &agent,
+            "search_setup_guides",
+            json!({"query": "stringing", "printer_id": other}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "printer_not_allowed");
+    let out = w
+        .real(&agent, "search_setup_guides", json!({"query": "zzzz"}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["results"], json!([]));
 }
