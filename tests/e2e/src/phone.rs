@@ -213,6 +213,29 @@ impl Phone {
         body["file"].clone()
     }
 
+    /// A request with a raw body of `content_type` (a capture photo,
+    /// `image/jpeg`); the status and the JSON answer.
+    pub async fn post_bytes(&self, path: &str, content_type: &str, bytes: Vec<u8>) -> (u16, Value) {
+        let res = self
+            .client
+            .post(self.url(path))
+            .header(
+                "authorization",
+                format!("Bearer {}", self.credential.as_deref().unwrap()),
+            )
+            .header("content-type", content_type)
+            .body(bytes)
+            .send()
+            .await
+            .expect("the request is answered");
+        let status = res.status().as_u16();
+        let bytes = res.bytes().await.unwrap_or_default();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
     /// Open the app socket with the phone's credential.
     pub async fn socket(&self) -> AppSocket {
         let cred = self.credential.clone();

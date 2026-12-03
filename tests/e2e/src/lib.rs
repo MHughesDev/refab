@@ -21,6 +21,11 @@
 //! - the Assistant's model: a scripted [`model::ScriptedModel`]; no test
 //!   calls any model API.
 //!
+//! The P1 tests (`tests/photos_cad.rs`, P1-12) add the PC's workers to
+//! this install: the worker host and design service on the real Python
+//! workers, a fake engine pack, the fake slicer and an agent on `/v1/mcp`
+//! ([`p1`]).
+//!
 //! The local-network listener is bound on 127.0.0.1 through the
 //! `test-support` seam `listen::run_with_unchecked_lan` (a CI machine has no
 //! known private address); `e2e_no_public_listener` runs the unmodified
@@ -31,6 +36,7 @@ pub mod gcode;
 pub mod listeners;
 pub mod logs;
 pub mod model;
+pub mod p1;
 pub mod phone;
 pub mod proxy;
 pub mod server;
