@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { TrayNotification } from "./api";
 import { useApi, useServer } from "./context";
 import { LiveContext, staleFor, useLive, useLiveSource } from "./live";
+import { AssistantPage } from "./assistant/AssistantPage";
 import { ConnectionsPage, Placeholder, SettingsPage } from "./pages/Other";
 import { Home } from "./pages/Home";
 import { PrinterPage } from "./pages/Printer";
@@ -154,7 +155,7 @@ export function App() {
       case "projects":
         return <Placeholder title="Projects" line="Your models and their files come here with Photos to CAD." />;
       case "assistant":
-        return <Placeholder title="Assistant" line="The Refab Assistant comes to this window soon. It already works in the phone app." />;
+        return <AssistantPage onGo={go} onOpenPrinter={openPrinter} />;
       case "activity":
         return <Placeholder title="Activity" line="Everything that happened, who did it and what came of it, comes here next. Home shows today's." />;
       case "connections":
