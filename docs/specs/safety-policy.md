@@ -8,9 +8,9 @@ Physical actions are enforced in three layers (ADR-0005): **server policy → br
 | Observe | status, telemetry, camera | Allowed for granted scopes |
 | Prepare | upload model, slice, queue | Allowed for granted scopes |
 | **Start** | start a queued print | **A human tap** (`always_ask`), unless the printer is in `auto_approve` for this agent and every limit holds (see Approval modes) |
-| Control | pause, cancel, emergency stop | Allowed (stopping is the safe direction) |
+| Control | pause, cancel, emergency stop, turning a heater off (a target of 0) | Allowed in any printer state (stopping is the safe direction) |
 | Resume | resume a paused print | Allowed after a plain pause; **after a fault, a human tap always**, in every mode |
-| Heat / move | set temperature, home, jog | Scope-gated, within caps, printer must be idle or paused |
+| Heat / move | set a temperature above 0, home, jog | Scope-gated, within caps, printer must be idle or paused |
 | Raw G-code | arbitrary commands | Off by default; user opt-in per printer |
 
 ## Human-only actions
