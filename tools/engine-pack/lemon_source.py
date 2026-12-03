@@ -38,7 +38,11 @@ class SourceError(RuntimeError):
 
 
 def hg(repo: Path, *args: str) -> str:
-    res = subprocess.run(["hg", "--repository", str(repo), *args], capture_output=True, text=True)
+    # From inside the clone: `hg files` prints paths relative to the current
+    # folder, so run anywhere else they gain a prefix (`../clone/...`).
+    res = subprocess.run(
+        ["hg", "--repository", str(repo), *args], capture_output=True, text=True, cwd=str(repo)
+    )
     if res.returncode != 0:
         raise SourceError(f"hg {' '.join(args)} failed: {res.stderr.strip()}")
     return res.stdout
@@ -54,7 +58,10 @@ def tracked_files(repo: Path, rev: str, run=hg) -> list[str]:
     names = [n for n in run(repo, "files", "-r", rev, "--print0").split("\0") if n]
     if not names:
         raise SourceError("the changeset lists no files")
-    return sorted(n.replace("\\", "/") for n in names)
+    names = sorted(n.replace("\\", "/") for n in names)
+    if "CMakeLists.txt" not in names:
+        raise SourceError("the changeset has no top-level CMakeLists.txt; are the paths relative to the clone?")
+    return names
 
 
 def write_archive(repo: Path, rev: str, names: list[str], out: Path) -> str:

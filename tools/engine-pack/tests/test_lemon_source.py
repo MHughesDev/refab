@@ -94,9 +94,40 @@ class LemonSource(unittest.TestCase):
         self.assertEqual(hg.calls, [])
 
     def test_an_unsafe_path_fails(self):
-        code, _, err = self.run_main(FakeHg(REV, ["../outside"]))
+        code, _, err = self.run_main(FakeHg(REV, ["CMakeLists.txt", "../outside"]))
         self.assertEqual(code, 1)
         self.assertIn("unsafe path", err)
+
+
+
+class RealHgCall(unittest.TestCase):
+    def test_hg_runs_from_inside_the_clone(self):
+        """`hg files` prints paths relative to the current folder, so hg must
+        run with the clone as its folder or every path gains a prefix."""
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen.update(kw, cmd=cmd)
+
+            class R:
+                returncode, stdout, stderr = 0, "", ""
+
+            return R()
+
+        real = ls.subprocess.run
+        ls.subprocess.run = fake_run
+        try:
+            ls.hg(Path("/x/clone"), "files", "-r", REV, "--print0")
+        finally:
+            ls.subprocess.run = real
+        self.assertEqual(seen["cwd"], str(Path("/x/clone")))
+        self.assertEqual(seen["cmd"][:3], ["hg", "--repository", str(Path("/x/clone"))])
+
+    def test_paths_with_a_prefix_are_refused(self):
+        repo = Path("/x/clone")
+        hg = FakeHg(REV, ["../clone/CMakeLists.txt", "../clone/lemon/core.h"])
+        with self.assertRaises(ls.SourceError):
+            ls.tracked_files(repo, REV, run=hg)
 
 
 if __name__ == "__main__":
