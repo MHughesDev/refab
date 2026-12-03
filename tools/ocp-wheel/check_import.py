@@ -28,7 +28,20 @@ def loaded_modules() -> list[str]:
 
     psapi = ctypes.WinDLL("psapi", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # Declare every signature: without argtypes, ctypes passes a handle as a
+    # C int, and the current-process pseudo-handle (-1 as a 64-bit pointer)
+    # overflows it.
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    psapi.EnumProcessModules.restype = wintypes.BOOL
+    psapi.EnumProcessModules.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.HMODULE),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    psapi.GetModuleFileNameExW.restype = wintypes.DWORD
+    psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
     process = kernel32.GetCurrentProcess()
     needed = wintypes.DWORD()
     handles = (wintypes.HMODULE * 4096)()
@@ -38,7 +51,9 @@ def loaded_modules() -> list[str]:
     out = []
     buf = ctypes.create_unicode_buffer(1024)
     for h in handles[:count]:
-        psapi.GetModuleFileNameExW(process, wintypes.HMODULE(h), buf, len(buf))
+        if not h:
+            continue
+        psapi.GetModuleFileNameExW(process, h, buf, len(buf))
         out.append(buf.value)
     return out
 
