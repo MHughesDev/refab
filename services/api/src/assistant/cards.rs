@@ -214,24 +214,27 @@ fn progress_cards(result: &Value) -> Vec<Card> {
     cards
 }
 
+/// `get_slice` with a `done` slice (app-socket.md, "Cards"): the job's
+/// name, the slicer's print time and filament, and the material (with the
+/// quality). None for a slice still `slicing`, `failed`, missing (a job
+/// made from ready G-code) or without its time or filament.
 fn slice_card(result: &Value) -> Option<Card> {
-    let time = result.get("print_time_s")?.as_f64()?;
-    let grams = result.get("filament_g")?.as_f64()?;
+    let slice = result.get("slice").filter(|s| s["state"] == "done")?;
+    let time = slice.get("print_time_s")?.as_f64()?;
+    let grams = slice.get("filament_g")?.as_f64()?;
     let mut root = json!({
         "id": "root",
         "component": "SliceSummary",
-        "title": short(&result["name"]).unwrap_or_else(|| "Sliced".into()),
+        "title": short(&result["job"]["name"]).unwrap_or_else(|| "Sliced".into()),
         "printTimeSeconds": time,
         "filamentGrams": grams,
     });
-    for (from, to) in [
-        ("printer_name", "printerName"),
-        ("material", "material"),
-        ("cost", "cost"),
-    ] {
-        if let Some(s) = short(&result[from]) {
-            root[to] = json!(s);
-        }
+    let material = match (short(&slice["material"]), short(&slice["quality"])) {
+        (Some(m), Some(q)) => Some(format!("{m}, {q}")),
+        (m, _) => m,
+    };
+    if let Some(m) = material {
+        root["material"] = json!(m);
     }
     Some(surface(root, Vec::new()))
 }
@@ -395,7 +398,9 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
                 Vec::new()
             }
         }
-        ("slice", Ok(out)) => slice_card(&out.result).into_iter().collect(),
+        // `slice` answers only `{job}`, still slicing: the summary comes
+        // from `get_slice` once the slice is done.
+        ("get_slice", Ok(out)) => slice_card(&out.result).into_iter().collect(),
         ("pick_best_printer", Ok(out)) => picker_card(&out.result).into_iter().collect(),
         // A printer an agent added has no machine profile, so its caps are
         // unknown: the person picks the profile (M1-20; ADR-0029). An agent
