@@ -1,6 +1,6 @@
 # G-05 · Assistant surfaces: the slice summary card, the provider, and one set of types
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** M1-30, M1-31, P1-10, W-04, W-06
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** M1-30, M1-31, P1-10, W-04, W-06
 
 ## Goal
 Close three gaps between `app-socket.md` and what is built:

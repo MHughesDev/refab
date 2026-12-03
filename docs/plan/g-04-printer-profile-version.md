@@ -1,6 +1,6 @@
 # G-04 · A version on the printer profile, so a stale edit is refused
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** G-01, M1-23, M2-04
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** G-01, M1-23, M2-04
 
 ## Goal
 The printer profile (`GET /v1/printers/{id}/profile`, `printers-api.md` "Printer profile") has no `version`, and the clients' profile and catalog changes (`packages/client/src/status/profile.ts` `profileChange`/`catalogChange`) send no `base_version`, so two editors (the phone and the window, or a person and an applied proposal) can overwrite each other silently. Give `{profile}` the `version` its settings layer already has, have every profile change send `base_version`, and answer a stale one with the same `409 version_conflict` (with the values now) the configuration API uses (`configuration.md`). Update the phone's Add printer and profile views and the window's Add printer and profile form to send it, and on a conflict show the values now and let the next Save use the new version (as the proposal card already does).
