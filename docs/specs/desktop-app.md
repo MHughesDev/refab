@@ -111,7 +111,8 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 **Assistant.**
 - The same conversation as the phone (one Assistant, one history), with a wider layout.
 - The Refab cards render as web components of the same catalog (`app-socket.md`, "Cards"). Human-only cards complete only with a click in this window.
-- Without a model API key, the page shows the key's secret field.
+- When the Assistant cannot answer (`app-socket.md`, "Degraded states"), the page shows the status's message and one button that fixes it, as on the phone: without the provider's key, the key's secret field (the window's own, as for an access code: the value goes from Rust to the server, never to the web view or a log); otherwise `Assistant settings`.
+- **When the Assistant is off** (`turned_off`; ADR-0038): `The Assistant is off`, one muted line `Use Claude Code, Claude Desktop or another agent on this PC.`, the primary `Set up an agent`, which opens Phones & agents at the agents' set-up, and `Assistant settings` (outlined). The earlier conversation stays readable; there is no composer. Everything else in the window works without a model.
 
 **Phones & agents.**
 - **Phones:**
@@ -121,8 +122,51 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 - **Agents:**
   - grants (name, scopes, printers, last used) with `Create`, `Edit` and `Revoke`;
   - a new grant's token, shown once with `Copy`;
-  - the MCP set-up text for Claude Desktop and Claude Code, ready to paste (M3).
+  - for each grant, the set-up text for Claude Code, Claude Desktop and other MCP clients, ready to paste (W-04; see "Set-up for agents on the PC" below).
 - Everything on this page is tray-only (`safety-policy.md`).
+
+### Set-up for agents on the PC (ADR-0038)
+For each grant, ready-made set-up for Claude Code, Claude Desktop and any other MCP client, so an agent on this PC can use Refab with that grant's scopes. This page is tray-only, and so is this text. The agents sign in to their own services, never to Refab, and reach only the local MCP server: over stdio, or Streamable HTTP on 127.0.0.1 (`mcp-tools.md`). Nothing here opens a port or reaches the PC from outside (rule 4); remote connectors (claude.ai on the web, the Claude phone app, ChatGPT) stay out of scope.
+
+**When it is shown.** With the grant's token, once: after `Create`, and after `New token` (`POST /v1/grants`, `POST /v1/grants/{agent_id}/token`). The token appears in the text only then. Afterwards the same text shows `<your token>` in its place, with one line `The token was shown once. Make a new token to fill it in.` and `New token`.
+
+**The values.** The window fills them in from what it knows; none comes from an agent:
+- `{exe}`: the full path of `refab-api.exe` in the folder this app is installed in, as Windows reports it, in quotes where the client needs them, and with `\` doubled in JSON;
+- `{port}`: the loopback listener's port (`REFAB_LISTEN_ADDR`, default `47100`);
+- `{token}`: the grant's token (`rfa.…`).
+
+The stdio command (`{exe} mcp`, with the token in the environment variable `REFAB_AGENT_TOKEN`) and the HTTP address (`http://127.0.0.1:{port}/v1/mcp`) are the MCP server's transports. The package that builds the MCP server confirms them in `mcp-tools.md` before W-04 builds this text; if they differ, this text follows `mcp-tools.md`.
+
+**Tabs** (one per client), each with `Copy` and one muted line saying where it goes:
+- **Claude Code**: `Run this in a terminal.`
+
+  ```
+  claude mcp add --scope user --transport stdio --env REFAB_AGENT_TOKEN={token} refab -- "{exe}" mcp
+  ```
+  and, under `Or over HTTP`:
+  ```
+  claude mcp add --scope user --transport http refab http://127.0.0.1:{port}/v1/mcp --header "Authorization: Bearer {token}"
+  ```
+- **Claude Desktop**: `Add this to %APPDATA%\Claude\claude_desktop_config.json under "mcpServers", then restart Claude Desktop.` Refab never opens or writes that file itself.
+
+  ```json
+  {
+    "mcpServers": {
+      "refab": {
+        "command": "{exe}",
+        "args": ["mcp"],
+        "env": {"REFAB_AGENT_TOKEN": "{token}"}
+      }
+    }
+  }
+  ```
+- **Other MCP client**: two blocks. `Command (stdio)`: command `{exe}`, arguments `mcp`, environment `REFAB_AGENT_TOKEN={token}`. `HTTP (Streamable HTTP)`: URL `http://127.0.0.1:{port}/v1/mcp`, header `Authorization: Bearer {token}`. One muted line: `Only works on this PC.`
+
+**Keeping the token safe** (rule 5).
+- Refab never writes the token to a file, a log or the clipboard history: `Copy` puts the text on the clipboard marked as excluded from Windows clipboard history and cloud clipboard, and clears it after 60 s if it still holds the text.
+- One muted line under each tab: `The client keeps this token in its own settings. Anyone who can read them can use this grant. Revoke it here if you stop using the client.`
+- The Assistant, and every other agent, never sees the text or the token: no tool and no card shows it, and the page is tray-only.
+- Later (W-07), `Add to Claude Desktop` saves a Claude Desktop extension (`.mcpb`) that holds no token; Claude Desktop asks for it in its own secure field.
 
 **Activity.**
 - The activity log, newest first: time, who (you at the PC, a phone by name, the Assistant, an agent by grant name), what, and the printer or job.
@@ -131,7 +175,7 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 
 **Settings**, a list of groups on the left:
 - **General:** `Start with Windows`, `Keep running when closed`, light, dark or system theme.
-- **Assistant:** the model API key (secret field; `Replace`, `Remove`), and the usage cap.
+- **Assistant** (ADR-0038): the same settings, words and order as the phone's Settings → Assistant (`app-ui.md`): `Model provider` (`Anthropic`, `OpenAI-compatible`, `Off`), `Address`, `Model` with `Choose…`, `API key` (the window's own secret field for the provider's key, `Replace` and `Remove`; the value goes from Rust to the server, never to the web view or a log; the OpenAI-compatible key is saved for the saved address's origin), `Check connection` with its outcome, `Monthly limit` with this month's use (`about` when estimated), `Keep chat for`, and the primary `Save`. With `Off`, one line points to Phones & agents.
 - **Printers & safety:** per printer, the approval mode and the safety limits (the same forms as the printer page).
 - **Phones & agents:** a link to that page.
 - **Slicer:** the installed slicer found (OrcaSlicer or PrusaSlicer, path and version), `Find again`, and `Choose…` to point at it. Refab never downloads one.
@@ -184,7 +228,22 @@ The window's actions from ADR-0037 and their way from the chat (as in `app-ui.md
 | Undo a change the Assistant made (unassigned) | `update_printer_setup` (the earlier values, read with `get_printer_log`) |
 | Confirm a value the Assistant set (unassigned) | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is |
 | Save or dismiss a suggested change (unassigned) | `request_settings_change` places `SettingsCard` (`proposal`) |
-| Edit or delete any logbook entry (unassigned) | Not from the chat: an agent corrects only its own entries and deletes none | A test lists the window's commands and fails on any that has no route in `jobs-api.md`, `printers-api.md`, `projects.md`, `safety-policy.md` or this spec.
+| Edit or delete any logbook entry (unassigned) | Not from the chat: an agent corrects only its own entries and deletes none |
+
+The window's actions from ADR-0038 and their way from the chat (W-04 builds them in the window). The Assistant only prepares a change, for the person's click; it never picks the provider, the address or the model itself:
+
+| In the window | From the chat |
+|---|---|
+| Choose the model provider (W-04) | `request_settings_change` (`assistant.provider`) places `SettingsCard` (`proposal`) |
+| Set the address (W-04) | `request_settings_change` (`assistant.base_url`) places `SettingsCard` (`proposal`) |
+| Set the model, or pick one the address lists (W-04) | `request_settings_change` (`assistant.model`) places `SettingsCard` (`proposal`) |
+| Set the monthly limit and how long the chat is kept (W-04) | `request_settings_change` (`assistant.monthly_cap_tokens`, `assistant.retention_days`) places `SettingsCard` (`proposal`) |
+| Check connection (W-04) | `SettingsCard` (`assistant`) or (`proposal`): `Check connection` in the card, the person's click |
+| See this month's usage and whether it is estimated (W-04) | `SettingsCard` (`assistant`) |
+
+Not from the chat: entering, replacing or removing either model API key (only the window's own secret field, or the phone's Settings → Assistant); the set-up text for agents on the PC and its token (tray-only, like grants).
+
+A test lists the window's commands and fails on any that has no route in `jobs-api.md`, `printers-api.md`, `projects.md`, `safety-policy.md` or this spec.
 
 ## Tests
 - The web view has no access to the tray credential, the access codes or the API key (the build's command list and an IPC scan).
@@ -195,3 +254,5 @@ The window's actions from ADR-0037 and their way from the chat (as in `app-ui.md
 - The printer page shows every profile value with its source. The auto-approve tick is off, needs a click, and is greyed until M2.
 - No rendered text shows an ID, state name or code outside Diagnostics (each page in each state).
 - Light and dark render. Every control is keyboard reachable.
+- ADR-0038: the model API keys go from the window's secret field to the server without entering the web view (the IPC scan above covers both); `Save` and `Check connection` in Settings › Assistant are clicks; with `Off`, the Assistant page shows `Set up an agent` and no composer.
+- `agent_setup_text_matches_spec`: for a new grant, each tab's text is exactly the template above with `{exe}`, `{port}` and `{token}` filled in, and the JSON block parses; once the token was shown, the text shows `<your token>`; no file Refab writes, no log and no activity entry holds the token.
