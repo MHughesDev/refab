@@ -53,6 +53,8 @@ Built by M1-26 (store, routes, tools, detection, counters) and M1-27 (the phone)
 | `filament_runout` | The printer reported a runout | `problem` | `Did you load new filament?` (`filament_loaded`) |
 | `firmware_stopped_print` | The firmware stopped a print itself (a halt, a kill, a thermal error) | `problem` | none |
 
+What v0 detects from a capabilities report (M1-26): `firmware_changed` (`firmware` or `firmware_version`), `mesh_changed` (`mesh_saved` changed; the report carries no mesh fingerprint yet, so a relevel that keeps a mesh saved is not seen), `probe_offset_changed` (`probe_offset_mm`) and `limits_changed` (`max_feedrate_mm_s`, `max_accel_mm_s2`, `build_volume_mm`). `steps_changed`, `new_port` and `power_cycle` need facts the bridge does not report yet (`bridge-hub-protocol.md`, "Printer capabilities": no steps per mm, no port or reset seen); they are written once the report carries them. `filament_runout` and `firmware_stopped_print` come from the printer's state reports (a runout pause; a print the firmware stopped), not from the capabilities report.
+
 The first report after a printer is added sets the baseline and writes no entry. The same event seen again within 10 minutes with no other entry in between raises `detected.count` on the latest entry instead of adding one, so a printer that keeps restarting does not fill the logbook.
 
 ## `Did you…?`
