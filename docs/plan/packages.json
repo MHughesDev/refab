@@ -458,7 +458,7 @@
    "id": "M1-21",
    "title": "The app's frame around the chat",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-21-the-app-s-frame-around-the.md",
    "depends": [
     "M1-11",

@@ -1,6 +1,6 @@
 # M1-21 · The app's frame around the chat
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-11](m1-11-android-app-pairing-assistant-chat-human.md), [M1-18](m1-18-manual-controls-pause-heat-and-home.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-11](m1-11-android-app-pairing-assistant-chat-human.md), [M1-18](m1-18-manual-controls-pause-heat-and-home.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
 
 ## Goal
 Rebuild the paired phone's home screen to `docs/specs/app-ui.md` (ADR-0029): the chat is the home screen under a one-line header (menu, printer chips, Stop); an approvals banner and quick prompts above the composer; the Stop sheet; the printer sheet with the M1-18 controls; the menu with Kill switch, Printers (with Add printer), Jobs, Settings and Notices. Move today's stacked status strip, Stop buttons, kill switch and manual controls into that frame without changing what any of them sends. Add the `machine_profile` section to the human-only `SettingsCard`. Update the hardware-test install guide to the new screens.
