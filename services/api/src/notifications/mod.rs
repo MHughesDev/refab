@@ -53,6 +53,9 @@ pub enum EventKind {
     /// A fault pause or anything else a person must look at.
     #[serde(rename = "job.needs_attention")]
     JobNeedsAttention,
+    /// A job was re-routed to another printer (M2, ADR-0046).
+    #[serde(rename = "job.rerouted")]
+    JobRerouted,
     /// A printer was added, removed, or changed state in a way people see.
     #[serde(rename = "printer.changed")]
     PrinterChanged,
@@ -236,6 +239,7 @@ impl EventKind {
             EventKind::JobFailed => "job.failed",
             EventKind::JobCancelled => "job.cancelled",
             EventKind::JobNeedsAttention => "job.needs_attention",
+            EventKind::JobRerouted => "job.rerouted",
             EventKind::PrinterChanged => "printer.changed",
             EventKind::SettingsChanged => "settings.changed",
             EventKind::KillSwitchEngaged => "kill_switch.engaged",
@@ -248,7 +252,7 @@ impl EventKind {
         }
     }
 
-    const ALL: [EventKind; 16] = [
+    const ALL: [EventKind; 17] = [
         EventKind::JobAwaitingApproval,
         EventKind::JobAwaitingBedClear,
         EventKind::JobStarted,
@@ -256,6 +260,7 @@ impl EventKind {
         EventKind::JobFailed,
         EventKind::JobCancelled,
         EventKind::JobNeedsAttention,
+        EventKind::JobRerouted,
         EventKind::PrinterChanged,
         EventKind::SettingsChanged,
         EventKind::KillSwitchEngaged,
@@ -284,8 +289,10 @@ impl EventKind {
             | EventKind::AutoApproveOff => Some(NotifyEvent::NeedsAttention),
             // Design events show in the app; `notifications.windows` has
             // no design kind, so the tray does not show them.
+            // A re-routed job asks for approval again; that event shows.
             EventKind::JobStarted
             | EventKind::JobCancelled
+            | EventKind::JobRerouted
             | EventKind::PrinterChanged
             | EventKind::SettingsChanged
             | EventKind::DesignNeedsPhotos

@@ -33,6 +33,30 @@ pub enum ServiceError {
     Unavailable(String),
     /// A bug or an unexpected state.
     Internal(String),
+    /// A refusal with its own code and structured, non-secret detail for
+    /// the caller (e.g. `no_printer_available` with each printer and why it
+    /// was not eligible; `routing_needs_a_model`).
+    Detailed {
+        /// How the HTTP layer answers it.
+        status: DetailStatus,
+        /// Machine-readable code.
+        code: &'static str,
+        /// For people.
+        message: String,
+        /// Extra structured detail, if any.
+        detail: Option<Value>,
+    },
+}
+
+/// The HTTP class of a [`ServiceError::Detailed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetailStatus {
+    /// `400`.
+    BadRequest,
+    /// `403`.
+    Forbidden,
+    /// `409`.
+    Conflict,
 }
 
 impl ServiceError {
@@ -47,7 +71,9 @@ impl ServiceError {
             ServiceError::Sql(_) | ServiceError::Internal(_) => "internal",
             ServiceError::NotFound(_) => "not_found",
             ServiceError::Refused(r) => r.code(),
-            ServiceError::Forbidden { code, .. } | ServiceError::Conflict { code, .. } => code,
+            ServiceError::Forbidden { code, .. }
+            | ServiceError::Conflict { code, .. }
+            | ServiceError::Detailed { code, .. } => code,
             ServiceError::BadRequest(_) => "bad_request",
             ServiceError::Unavailable(_) => "unavailable",
         }
@@ -70,6 +96,7 @@ impl std::fmt::Display for ServiceError {
             ServiceError::Refused(r) => write!(f, "{r}"),
             ServiceError::Forbidden { message, .. }
             | ServiceError::Conflict { message, .. }
+            | ServiceError::Detailed { message, .. }
             | ServiceError::BadRequest(message)
             | ServiceError::Unavailable(message)
             | ServiceError::Internal(message) => f.write_str(message),

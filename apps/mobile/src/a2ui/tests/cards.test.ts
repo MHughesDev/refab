@@ -172,6 +172,16 @@ test('human_only_actions_require_user_activation: approval runs from a tap with 
   await view.unmount();
 });
 
+test('approval card says Picked for you when the router chose the printer', async () => {
+  const routed = await render([{ id: 'root', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_routed_1' }]);
+  assert.match(textOf(routed.view.find('a2ui:root:picked')), /Picked for you/);
+  assert.match(textOf(routed.view.find('a2ui:root')), /Bracket v2 on Workshop Mk4/);
+  await routed.view.unmount();
+  const fixed = await render([{ id: 'root', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_42' }]);
+  assert.equal(fixed.view.find('a2ui:root:picked'), undefined);
+  await fixed.view.unmount();
+});
+
 test('human_only_actions_require_user_activation: programmatic invocation of a human-only card does nothing', async () => {
   const { view, session, api, agent } = await render([
     { id: 'root', component: 'Column', children: ['approve', 'kill'] },

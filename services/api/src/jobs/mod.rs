@@ -34,6 +34,8 @@ pub(crate) mod facts;
 pub mod gcode;
 pub mod machine;
 pub(crate) mod policy;
+pub mod route;
+pub(crate) mod routing;
 mod runtime;
 pub(crate) mod store;
 #[cfg(test)]
@@ -133,6 +135,45 @@ pub struct JobView {
     pub created_at: Timestamp,
     /// When it last changed state.
     pub updated_at: Timestamp,
+    /// Whether it named its printer or asked for the best one (M2,
+    /// ADR-0046).
+    pub routing: Routing,
+    /// The last time the router placed or moved it.
+    pub routed: Option<Routed>,
+    /// `printer`: a job to re-route that found no other printer.
+    pub waiting_for: Option<String>,
+    /// The slicer profile its G-code was made with, for a job Refab sliced.
+    pub slice_profile_sha256: Option<Sha256Hex>,
+}
+
+/// Whether a job named its printer or asked for the best one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Routing {
+    /// It named its printer.
+    Fixed,
+    /// It asked for the best printer.
+    Best,
+}
+
+/// `printer: "best"`: let the router pick (ADR-0046).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Best {
+    /// The only value.
+    Best,
+}
+
+/// The last time the router placed or moved a job.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Routed {
+    /// When.
+    pub at: Timestamp,
+    /// The printer it was on before, if it moved.
+    pub from_printer_id: Option<PrinterId>,
+    /// `picked`, or a re-route reason (`printer_removed`, `printer_disabled`,
+    /// `printer_offline`, `printer_error`, `needs_person`, `not_accepting`).
+    pub reason: String,
 }
 
 /// `queue_job`: create a job for an uploaded file on a printer.
@@ -146,6 +187,69 @@ pub struct QueueJob {
     /// Display name; defaults to the file's name.
     #[serde(default)]
     pub name: Option<String>,
+}
+
+/// `POST /v1/jobs` and `queue_job` (jobs-api spec, "Routing (M2)"):
+/// exactly one of `printer_id` and `printer: "best"` (a model file only).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueRequest {
+    /// The printer.
+    #[serde(default)]
+    pub printer_id: Option<PrinterId>,
+    /// `best`: the router picks the printer, before slicing.
+    #[serde(default)]
+    pub printer: Option<Best>,
+    /// An uploaded G-code or model file (`fil_…`).
+    pub file_id: String,
+    /// Display name; defaults to the file's name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Create a job from a [`QueueRequest`]: on the printer named, or on the
+/// one the router picks (`routing: best`; for a model only, before it is
+/// sliced). With `best` and no printer that qualifies, nothing is made
+/// (`no_printer_available`).
+pub async fn queue_request(
+    app: &AppState,
+    who: &Principal,
+    req: QueueRequest,
+) -> Result<JobView, ServiceError> {
+    let printer_id = match (req.printer_id, req.printer) {
+        (Some(p), None) => p,
+        (None, Some(Best::Best)) => {
+            let file = crate::files::get_file(app, who, &req.file_id).await?;
+            let p = route::pick_for_model(app, who, &file, None).await?;
+            let view = queue(
+                app,
+                who,
+                QueueJob {
+                    printer_id: p,
+                    file_id: req.file_id,
+                    name: req.name,
+                },
+            )
+            .await?;
+            route::mark_picked(app, &view.job_id, ActorRef::from(who)).await?;
+            return view_of(app, &view.job_id).await;
+        }
+        _ => {
+            return Err(ServiceError::BadRequest(
+                "give exactly one of printer_id and printer: \"best\"".into(),
+            ));
+        }
+    };
+    queue(
+        app,
+        who,
+        QueueJob {
+            printer_id,
+            file_id: req.file_id,
+            name: req.name,
+        },
+    )
+    .await
 }
 
 /// `list_jobs` filter.
@@ -290,6 +394,105 @@ pub(crate) async fn expire_pending(tx: &mut Tx, job: &JobId, now: i64) -> Result
     Ok(())
 }
 
+/// Expire the job's pending approval request with `reason` (`rerouted`).
+pub(crate) async fn expire_pending_because(
+    tx: &mut Tx,
+    job: &JobId,
+    now: i64,
+    reason: &str,
+) -> Result<(), ServiceError> {
+    sqlx::query(
+        "UPDATE approval_requests SET status = 'expired', decided_at = ?, expired_reason = ?
+         WHERE job_id = ? AND status = 'pending'",
+    )
+    .bind(now)
+    .bind(reason)
+    .bind(job.as_str())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Open a new approval request for `job` as it is now, inside the caller's
+/// transaction: it names the job's printer and G-code (what approving it
+/// approves, ADR-0046) and whether the router chose the printer. The job's
+/// `approval` is set to `code` and `message`. The caller has moved the job
+/// to `awaiting_approval` and expired any earlier request. Returns the
+/// request's ID and the printer's name.
+pub(crate) async fn open_request_in(
+    tx: &mut Tx,
+    job: &JobRow,
+    code: &str,
+    message: &str,
+    actor: &ActorRef,
+    now: i64,
+) -> Result<(String, Option<String>), ServiceError> {
+    let id = crate::ids::new_id("apr");
+    sqlx::query("UPDATE jobs SET approval_code = ?, approval_message = ? WHERE job_id = ?")
+        .bind(code)
+        .bind(message)
+        .bind(job.job_id.as_str())
+        .execute(&mut **tx)
+        .await?;
+    let kind = match job.requested_by_kind.as_deref() {
+        Some("agent") => "agent",
+        Some("person") => "person",
+        _ if actor.kind == "agent" => "agent",
+        _ => "person",
+    };
+    let id_of = job.requested_by_id.as_deref().or(actor.id.as_deref());
+    let name = facts::requester_name(tx, kind, id_of).await?;
+    sqlx::query(
+        "INSERT INTO approval_requests (approval_request_id, job_id, reason_code, reason_message,
+                                        requested_by_kind, requested_by_name, created_at,
+                                        printer_id, gcode_sha256, routed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(job.job_id.as_str())
+    .bind(code)
+    .bind(message)
+    .bind(kind)
+    .bind(&name)
+    .bind(now)
+    .bind(job.printer_id.as_str())
+    .bind(job.gcode_sha256.as_str())
+    .bind(job.routing == "best")
+    .execute(&mut **tx)
+    .await?;
+    let printer_name: Option<(String,)> = sqlx::query_as(concat!(
+        "SELECT ",
+        crate::fleet::display_name_sql!(),
+        " FROM printers p WHERE p.printer_id = ?"
+    ))
+    .bind(job.printer_id.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok((id, printer_name.map(|(n,)| n)))
+}
+
+/// Tell the app and the PC that `job` waits for approval request `id`.
+pub(crate) async fn notify_awaiting(
+    app: &AppState,
+    job: &JobRow,
+    id: &str,
+    printer_name: Option<&str>,
+    message: &str,
+) {
+    let on = printer_name.map_or_else(String::new, |n| format!(" on {n}"));
+    notifications::notify(
+        app,
+        NewEvent::new(
+            EventKind::JobAwaitingApproval,
+            format!("Approve {}{on}?", job.name),
+        )
+        .detail(message)
+        .job(&job.job_id, &job.printer_id)
+        .approval(id),
+    )
+    .await;
+}
+
 /// Move a job to `awaiting_approval` with a new approval request, and tell
 /// the app and the PC. Returns the request's ID.
 pub(crate) async fn ask_approval(
@@ -300,7 +503,6 @@ pub(crate) async fn ask_approval(
     actor: ActorRef,
 ) -> Result<String, ServiceError> {
     let now = now_s(app);
-    let id = crate::ids::new_id("apr");
     let mut tx = app.db.write().await?;
     store::transition(
         &mut tx,
@@ -309,56 +511,12 @@ pub(crate) async fn ask_approval(
         now,
     )
     .await?;
-    sqlx::query("UPDATE jobs SET approval_code = ?, approval_message = ? WHERE job_id = ?")
-        .bind(code)
-        .bind(message)
-        .bind(job.job_id.as_str())
-        .execute(&mut *tx)
-        .await?;
     expire_pending(&mut tx, &job.job_id, now).await?;
-    let kind = match job.requested_by_kind.as_deref() {
-        Some("agent") => "agent",
-        Some("person") => "person",
-        _ if actor.kind == "agent" => "agent",
-        _ => "person",
-    };
-    let id_of = job.requested_by_id.as_deref().or(actor.id.as_deref());
-    let name = facts::requester_name(&mut tx, kind, id_of).await?;
-    sqlx::query(
-        "INSERT INTO approval_requests (approval_request_id, job_id, reason_code, reason_message,
-                                        requested_by_kind, requested_by_name, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(job.job_id.as_str())
-    .bind(code)
-    .bind(message)
-    .bind(kind)
-    .bind(&name)
-    .bind(now)
-    .execute(&mut *tx)
-    .await?;
-    let printer_name: Option<(String,)> = sqlx::query_as(concat!(
-        "SELECT ",
-        crate::fleet::display_name_sql!(),
-        " FROM printers p WHERE p.printer_id = ?"
-    ))
-    .bind(job.printer_id.as_str())
-    .fetch_optional(&mut *tx)
-    .await?;
+    // The request names the job as it is now (its printer may have moved).
+    let current = store::load(&mut tx, &job.job_id).await?;
+    let (id, printer_name) = open_request_in(&mut tx, &current, code, message, &actor, now).await?;
     tx.commit().await?;
-    let on = printer_name.map_or_else(String::new, |(n,)| format!(" on {n}"));
-    notifications::notify(
-        app,
-        NewEvent::new(
-            EventKind::JobAwaitingApproval,
-            format!("Approve {}{on}?", job.name),
-        )
-        .detail(message)
-        .job(&job.job_id, &job.printer_id)
-        .approval(&id),
-    )
-    .await;
+    notify_awaiting(app, &current, &id, printer_name.as_deref(), message).await;
     Ok(id)
 }
 
@@ -557,6 +715,22 @@ pub async fn request_print(
     who: &Principal,
     job: &JobId,
 ) -> Result<JobView, ServiceError> {
+    request_print_with(app, who, job, None).await
+}
+
+/// [`request_print`], with `printer: "best"` (ADR-0046): a `ready` job Refab
+/// sliced may first move to a printer with the same slicing profile and
+/// fewer jobs ahead, and is marked `routing: best`; the policy then decides
+/// for the printer it is on.
+pub async fn request_print_with(
+    app: &AppState,
+    who: &Principal,
+    job: &JobId,
+    best: Option<Best>,
+) -> Result<JobView, ServiceError> {
+    if best.is_some() {
+        route::best_at_request(app, who, job).await?;
+    }
     let row = load(app, job).await?;
     let actor = facts::actor(app, who).await?;
     let ctx = ctx_of(app, &row.printer_id).await?;
@@ -587,7 +761,8 @@ pub async fn request_print(
         refab_policy::Outcome::Allow(Grounds::Person { by_user, at, .. }) => {
             sqlx::query(
                 "UPDATE jobs SET approved_by_user = ?, approved_by_id = ?, approved_at = ?,
-                        approval_code = NULL, approval_message = NULL
+                        approval_code = NULL, approval_message = NULL,
+                        approved_printer_id = printer_id, approved_gcode_sha256 = gcode_sha256
                  WHERE job_id = ?",
             )
             .bind(by_user.as_str())
@@ -607,7 +782,8 @@ pub async fn request_print(
         refab_policy::Outcome::Allow(Grounds::Standing { .. }) => {
             sqlx::query(
                 "UPDATE jobs SET approved_by_user = NULL, approved_by_id = NULL, approved_at = NULL,
-                        approval_code = NULL, approval_message = NULL
+                        approval_code = NULL, approval_message = NULL,
+                        approved_printer_id = printer_id, approved_gcode_sha256 = gcode_sha256
                  WHERE job_id = ?",
             )
             .bind(job.as_str())
@@ -879,6 +1055,9 @@ pub struct JobRecord {
     pub printer_name: Option<String>,
     /// The pending approval request, while `awaiting_approval`.
     pub approval_request_id: Option<String>,
+    /// M2: the name of the printer it was moved from (`Moved from …`), if
+    /// the router moved it and that printer still exists.
+    pub routed_from_name: Option<String>,
 }
 
 /// The app's record of a job view.
@@ -892,6 +1071,20 @@ pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceEr
     .bind(job.printer_id.as_str())
     .fetch_optional(&mut *tx)
     .await?;
+    let from = job.routed.as_ref().and_then(|r| r.from_printer_id.as_ref());
+    let from_name: Option<(String,)> = match from {
+        Some(from) => {
+            sqlx::query_as(concat!(
+                "SELECT ",
+                crate::fleet::display_name_sql!(),
+                " FROM printers p WHERE p.printer_id = ?"
+            ))
+            .bind(from.as_str())
+            .fetch_optional(&mut *tx)
+            .await?
+        }
+        None => None,
+    };
     let apr: Option<(String,)> = sqlx::query_as(
         "SELECT approval_request_id FROM approval_requests WHERE job_id = ? AND status = 'pending'",
     )
@@ -903,5 +1096,6 @@ pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceEr
         job,
         printer_name: printer.map(|(n,)| n),
         approval_request_id: apr.map(|(a,)| a),
+        routed_from_name: from_name.map(|(n,)| n),
     })
 }

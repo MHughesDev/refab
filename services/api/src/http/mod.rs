@@ -112,6 +112,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/jobs", get(list_jobs).post(queue_job))
         .route("/v1/jobs/{job_id}", get(get_job))
         .route("/v1/jobs/{job_id}/request-print", post(job_request_print))
+        .route("/v1/jobs/{job_id}/route", get(job_route))
         .route("/v1/jobs/{job_id}/approve", post(job_approve))
         .route("/v1/jobs/{job_id}/deny", post(job_deny))
         .route("/v1/jobs/{job_id}/bed-clear", post(job_bed_clear))
@@ -862,10 +863,10 @@ async fn list_jobs(
 async fn queue_job(
     State(app): State<AppState>,
     principal: Principal,
-    body: JsonBody<jobs::QueueJob>,
+    body: JsonBody<jobs::QueueRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let Json(req) = body?;
-    let view = jobs::queue(&app, &principal, req).await?;
+    let view = jobs::queue_request(&app, &principal, req).await?;
     Ok((StatusCode::CREATED, job_json(&app, view).await?))
 }
 
@@ -878,13 +879,38 @@ async fn get_job(
     job_json(&app, view).await
 }
 
+/// `request-print`'s body: `{}`, none, or `{printer: "best"}` (M2).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RequestPrintBody {
+    #[serde(default)]
+    printer: Option<jobs::Best>,
+}
+
 async fn job_request_print(
     State(app): State<AppState>,
     principal: Principal,
     Path(job): Path<String>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    let view = jobs::request_print(&app, &principal, &parse_job(&job)?).await?;
+    let req: RequestPrintBody = if body.iter().all(u8::is_ascii_whitespace) {
+        RequestPrintBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ServiceError::BadRequest(format!("invalid body: {e}")))?
+    };
+    let view = jobs::request_print_with(&app, &principal, &parse_job(&job)?, req.printer).await?;
     job_json(&app, view).await
+}
+
+/// `GET /v1/jobs/{job_id}/route` (M2): what the router would choose now.
+async fn job_route(
+    State(app): State<AppState>,
+    principal: Principal,
+    Path(job): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let route = jobs::route::for_job(&app, &principal, &parse_job(&job)?).await?;
+    Ok(Json(json!({ "route": route })))
 }
 
 async fn job_approve(

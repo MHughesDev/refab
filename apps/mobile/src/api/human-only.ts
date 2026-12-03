@@ -114,6 +114,7 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
       estimatedSeconds: r.estimated_s,
       requestedBy: r.requested_by.name,
       bedClearRequired: r.bed_clear_required,
+      routed: r.routed === true,
     };
   }
 

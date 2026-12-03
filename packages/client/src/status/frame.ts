@@ -112,6 +112,19 @@ export function stateText(state: string): string {
   return JOB_WORDS[state] ?? 'In progress';
 }
 
+/**
+ * What routing did to a job, in words (desktop-app.md, Jobs; ADR-0046):
+ * `Moved from <printer>` after a re-route, `Picked for you` when the router
+ * chose its printer, and `Waiting for a printer` while no other printer can
+ * take it. `undefined` for a job that named its printer.
+ */
+export function routingNote(job: Pick<JobRecord, 'routing' | 'routed' | 'waiting_for' | 'routed_from_name'>): string | undefined {
+  if (job.waiting_for === 'printer') return 'Waiting for a printer';
+  if (job.routed?.from_printer_id) return `Moved from ${job.routed_from_name ?? 'a removed printer'}`;
+  if (job.routing === 'best') return 'Picked for you';
+  return undefined;
+}
+
 /** Whether a job state is final: nothing left to cancel. */
 export function isFinal(state: string): boolean {
   return statesOf('finished').includes(state);

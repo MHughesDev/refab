@@ -30,7 +30,7 @@ use crate::jobs::{self, JobState, QueueJob};
 // --- Models -------------------------------------------------------------------
 
 /// A binary STL of one triangle per corner pair of a box `x × y × z` mm.
-fn binary_stl(x: f32, y: f32, z: f32) -> Vec<u8> {
+pub(crate) fn binary_stl(x: f32, y: f32, z: f32) -> Vec<u8> {
     let tris = [
         [[0.0, 0.0, 0.0], [x, 0.0, 0.0], [x, y, 0.0]],
         [[0.0, 0.0, z], [x, y, z], [0.0, y, z]],
@@ -430,7 +430,7 @@ fn slicer_figures_read_from_comments() {
 
 /// What the stand-in slicer does on one run.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
+pub(crate) enum Mode {
     Ok,
     Hot,
     Outside,
@@ -443,14 +443,14 @@ enum Mode {
 
 /// An in-process slicer: answers `--help` like PrusaSlicer and writes
 /// G-code from the `refab.ini` it was given.
-struct FakeRunner {
+pub(crate) struct FakeRunner {
     modes: Mutex<VecDeque<Mode>>,
     runs: Mutex<Vec<RunSpec>>,
     started: tokio::sync::Notify,
 }
 
 impl FakeRunner {
-    fn new(modes: &[Mode]) -> Arc<FakeRunner> {
+    pub(crate) fn new(modes: &[Mode]) -> Arc<FakeRunner> {
         Arc::new(FakeRunner {
             modes: Mutex::new(modes.iter().copied().collect()),
             runs: Mutex::default(),
@@ -533,7 +533,7 @@ impl Runner for FakeRunner {
 }
 
 /// Slicing on `t`'s install through `runner`, with short retry waits.
-fn use_runner(t: &T, runner: Arc<FakeRunner>) {
+pub(crate) fn use_runner(t: &T, runner: Arc<FakeRunner>) {
     register(
         &t.app.install.install_id.to_string(),
         SlicerConfig {
@@ -560,7 +560,7 @@ fn no_slicer(t: &T) {
     );
 }
 
-async fn upload(t: &T, kind: FileKind, name: &str, bytes: Vec<u8>) -> String {
+pub(crate) async fn upload(t: &T, kind: FileKind, name: &str, bytes: Vec<u8>) -> String {
     crate::files::store(
         &t.app,
         &t.tray(),
@@ -578,7 +578,8 @@ async fn upload(t: &T, kind: FileKind, name: &str, bytes: Vec<u8>) -> String {
 
 fn by_file(printer: &PrinterId, file: &str) -> SliceRequest {
     SliceRequest {
-        printer_id: printer.clone(),
+        printer_id: Some(printer.clone()),
+        printer: None,
         design_id: None,
         version: None,
         piece: None,
@@ -883,7 +884,8 @@ async fn design_version_must_be_approved() {
         .unwrap_err();
     assert_eq!(code(&e), "design_not_approved");
     let by_design = |piece| SliceRequest {
-        printer_id: printer.clone(),
+        printer_id: Some(printer.clone()),
+        printer: None,
         design_id: Some(design.clone()),
         version: Some(1),
         piece,
@@ -978,7 +980,8 @@ async fn split_version_slices_each_piece_as_its_own_job() {
     .await;
     let agent = t.assistant().await;
     let by_design = |piece| SliceRequest {
-        printer_id: printer.clone(),
+        printer_id: Some(printer.clone()),
+        printer: None,
         design_id: Some(design.clone()),
         version: Some(1),
         piece,
@@ -1076,7 +1079,8 @@ async fn plate_too_big_is_refused_with_slice_pieces_instead() {
     .await;
     let agent = t.assistant().await;
     let by_design = |piece| SliceRequest {
-        printer_id: printer.clone(),
+        printer_id: Some(printer.clone()),
+        printer: None,
         design_id: Some(design.clone()),
         version: Some(1),
         piece,
@@ -1389,6 +1393,7 @@ fn slice_result_fits_schema_when_failed_or_slicing() {
         "pause_reason": null, "reason": null, "held": false, "queue_position": null,
         "approval": null, "queued_by": {"kind": "agent", "id": crate::ids::new_id("agt")},
         "created_at": "2026-12-02T15:00:00Z", "updated_at": "2026-12-02T15:00:00Z",
+        "routing": "fixed", "routed": null, "waiting_for": null, "slice_profile_sha256": null,
     });
     let r = SliceResult {
         state: "failed".into(),
@@ -1533,7 +1538,8 @@ async fn output_changed_after_approval_is_refused() {
     approve_v1(&t, &s.design).await;
     let agent = t.assistant().await;
     let by_design = |piece| SliceRequest {
-        printer_id: printer.clone(),
+        printer_id: Some(printer.clone()),
+        printer: None,
         design_id: Some(s.design.clone()),
         version: Some(1),
         piece,

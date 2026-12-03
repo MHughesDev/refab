@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
-use crate::error::ServiceError;
+use crate::error::{DetailStatus, ServiceError};
 use crate::principal::AuthError;
 
 /// An error response.
@@ -108,10 +108,21 @@ impl From<ServiceError> for ApiError {
             ServiceError::Conflict { .. } => StatusCode::CONFLICT,
             ServiceError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ServiceError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            ServiceError::Detailed { status, .. } => match status {
+                DetailStatus::BadRequest => StatusCode::BAD_REQUEST,
+                DetailStatus::Forbidden => StatusCode::FORBIDDEN,
+                DetailStatus::Conflict => StatusCode::CONFLICT,
+            },
         };
         let mut err = ApiError::new(status, e.code(), e.to_string());
         if let ServiceError::Refused(r) = &e {
             err = err.with("key", r.key.clone());
+        }
+        if let ServiceError::Detailed {
+            detail: Some(d), ..
+        } = &e
+        {
+            err = err.with("detail", d.clone());
         }
         err
     }

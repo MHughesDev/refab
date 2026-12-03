@@ -53,6 +53,8 @@ export interface World {
   renameError?: { status: number; code: string; message: string };
   /** The profile `GET …/profile` answers, in place of `profile()`. */
   profile?: PrinterProfile;
+  /** The approval request's `routed` (M2-05): the router chose the printer. */
+  approvalRouted?: boolean;
 }
 
 export function world(overrides: Partial<World> = {}): World {
@@ -149,6 +151,7 @@ export function answer(w: World, r: WindowRequest): WindowAnswer {
         estimated_s: 4320,
         requested_by: { kind: "agent", name: "Refab Assistant" },
         bed_clear_required: true,
+        routed: w.approvalRouted ?? false,
       },
     });
   if (path.startsWith("/v1/activity"))

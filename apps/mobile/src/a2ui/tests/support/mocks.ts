@@ -152,6 +152,8 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
       estimatedSeconds: 5400,
       requestedBy: 'Refab Assistant',
       bedClearRequired: true,
+      // `apr_routed…`: a job the router placed (M2-05).
+      routed: id.startsWith('apr_routed'),
     };
   }
   async approveJob(id: string, options: { bedClearConfirmed: boolean }): Promise<void> {

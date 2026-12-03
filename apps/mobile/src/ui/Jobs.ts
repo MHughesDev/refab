@@ -10,7 +10,7 @@ import type { RefabA2uiSession } from '#a2ui';
 import type { PrinterId } from '@refab/protocol';
 import type { RefabClient } from '../api/client.ts';
 import type { JobRecord } from '../api/pending.ts';
-import { groupJobs, isFinal, printerJobs, recentPrints, stateText } from '../status/frame.ts';
+import { groupJobs, isFinal, printerJobs, recentPrints, routingNote, stateText } from '../status/frame.ts';
 import { agoLabel } from '../status/strip.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { GroupLabel, h, usePlatform } from './kit.ts';
@@ -51,7 +51,14 @@ export function JobRow({
   const { styles: s } = useTheme();
   const waiting = job.state === 'awaiting_approval' && job.approval_request_id;
   const state = progressPct !== undefined ? `${stateText(job.state)} ${Math.round(progressPct)}%` : stateText(job.state);
-  const line = [showPrinter ? (job.printer_name ?? 'Removed printer') : undefined, showState ? state : undefined, timeOf(job, nowS)].filter(Boolean).join(' · ');
+  const line = [
+    showPrinter ? (job.printer_name ?? 'Removed printer') : undefined,
+    showState ? state : undefined,
+    isFinal(job.state) ? undefined : routingNote(job),
+    timeOf(job, nowS),
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const cancel = !waiting && !isFinal(job.state) && job.state !== 'awaiting_approval';
   return h(
     P.View as never,

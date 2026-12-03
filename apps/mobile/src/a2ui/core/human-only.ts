@@ -40,6 +40,8 @@ export interface ApprovalRequestView {
   estimatedSeconds: number;
   requestedBy: string;
   bedClearRequired: boolean;
+  /** M2: the router chose the printer: the card says `Picked for you` (ADR-0046). */
+  routed?: boolean;
 }
 
 export interface JobView {

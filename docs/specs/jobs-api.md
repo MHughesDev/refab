@@ -8,7 +8,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 
 ## Objects
 
-**Job** (`{job}`): the job service's view (`jobs::JobView`) and two fields for the app:
+**Job** (`{job}`): the job service's view (`jobs::JobView`) and three fields for the app (`printer_name`, `approval_request_id`, `routed_from_name`):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -27,6 +27,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `routing` | `fixed` \| `best` | M2: whether it named its printer or asked for the best one ("Routing (M2)"). |
 | `routed` | `{at, from_printer_id?, reason}`? | M2: the last time the router placed or moved it; `reason` `picked` or a re-route reason (`printer_removed`, `printer_disabled`, `printer_offline`, `printer_error`, `needs_person`, `not_accepting`). |
 | `waiting_for` | `printer`? | M2: a job to re-route that found no other printer. |
+| `routed_from_name` | string? | M2: the name of the printer it was moved from, for `Moved from <printer>`; `null` when it was not moved or that printer was removed. |
 | `slice_profile_sha256` | sha256? | M2: the slicer profile its G-code was made with, for a job Refab sliced; `null` for uploaded G-code. |
 | `created_at`, `updated_at` | timestamp | |
 
@@ -84,6 +85,12 @@ ADR-0046; the router is `configuration.md`, "Routing rules"; the transitions are
 - **What the router would do.** `GET /v1/jobs/{job_id}/route` → `{route: {printer_id?, candidates: [{printer_id, name, eligible, reason?, jobs_ahead, can_start_now}]}}`, in the router's order, eligible ones first, `printer_id` the choice or `null`; only printers the caller may see. It changes nothing. `pick_best_printer` (`mcp-tools.md`) reads the same.
 - **Approvals name the printer.** The approval request carries `printer_id` and `gcode_sha256`, and the card shows the printer (`Picked for you` when the router chose it). Approving is approving that print on that printer. A job moved after its approval asks again (`approval.code` `approval_printer_changed`), and the token is minted only for the printer and G-code of the approval. Under auto-approve a moved job is decided again for the new printer.
 - **Re-routing** is the system's (`job-lifecycle.md`): `job.rerouted` tells the app and the PC (`title` "<job> moved to <printer>: <old printer> is offline"), `job.routed` is in the activity log. A held job is never re-routed.
+- **As built (M2-05).** These read the rules of `configuration.md`, "Routing rules", for the cases it leaves open:
+  - `routing_needs_a_model` is its own code: `400 routing_needs_a_model` for `POST /v1/jobs` with `best` and a G-code file, and for `request-print` with `{printer: "best"}` on a job made from uploaded G-code (it has no slicing profile, so it can never move); nothing changes. For an agent it is the tool error `routing_needs_a_model`, logged as an error like `bad_input`.
+  - A model not sliced yet is matched by what slicing would use: the material asked for, else the printer's first loaded material (a printer with none loaded fails `material_not_loaded`); the nozzle and the caps only need to be known (the job is sliced for that nozzle, with the material preset's temperatures); the model's bounding box fits as `slice` would fit it (as it is or turned by multiples of 90°); G-code's extents fit as they are. A STEP model is measured by the slicer, so its size is not a constraint before slicing.
+  - `no_printer_available` is `409` with `detail.printers` (`[{printer_id, name, reason}]`); with the kill switch engaged nothing is routed and the call is `403 suspended_by_kill_switch`.
+  - `GET /v1/jobs/{job_id}/route` and `pick_best_printer` rank for a `ready` (or later) job with constraint 8, and for a job not sliced yet (or a model `file_id`) without it. A candidate's `reason` is `null` when it is eligible.
+  - The approval request (`{approval_request}`) carries `gcode_sha256` and `routed`; approving records the request's printer and G-code on the job, and the token is minted only while the job's printer and G-code hash are those (`approval_printer_changed` otherwise: the job goes back to `awaiting_approval` through `queued`). A person's own `request-print` that the policy allows, and a standing decision, are recorded the same way.
 
 ## Approval requests
 | Route | Who | Answer |

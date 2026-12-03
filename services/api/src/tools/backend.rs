@@ -22,7 +22,8 @@ use crate::fleet::profile::PrinterProfile;
 use crate::fleet::setup::{self, Proposed, SetupChange, SetupResult};
 use crate::fleet::{self, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
 use crate::grants;
-use crate::jobs::{self, JobView, ListJobs, QueueJob};
+use crate::jobs::routing::Route;
+use crate::jobs::{self, Best, JobView, ListJobs, QueueRequest};
 use crate::principal::Principal;
 use crate::projects::manifest::Note;
 use crate::projects::{self, ListProjects, NewProject, PersonAction, Project, Summary};
@@ -99,14 +100,23 @@ pub(crate) trait Backend: Send + Sync {
     /// `files::create_upload`.
     async fn create_upload(&self, who: &Principal, req: NewFile)
     -> Result<UploadUrl, ServiceError>;
-    /// `jobs::queue`.
-    async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError>;
+    /// `jobs::queue_request`.
+    async fn queue_job(&self, who: &Principal, req: QueueRequest) -> Result<JobView, ServiceError>;
     /// `slicing::slice`.
     async fn slice(&self, who: &Principal, req: SliceRequest) -> Result<JobView, ServiceError>;
     /// `slicing::get_slice`.
     async fn get_slice(&self, who: &Principal, job: &JobId) -> Result<SliceView, ServiceError>;
-    /// `jobs::request_print`.
-    async fn request_print(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
+    /// `jobs::request_print_with`.
+    async fn request_print(
+        &self,
+        who: &Principal,
+        job: &JobId,
+        best: Option<Best>,
+    ) -> Result<JobView, ServiceError>;
+    /// `jobs::route::for_job`: the router's dry run for a job.
+    async fn route_job(&self, who: &Principal, job: &JobId) -> Result<Route, ServiceError>;
+    /// `jobs::route::for_file`: the router's dry run for a model file.
+    async fn route_file(&self, who: &Principal, file_id: &str) -> Result<Route, ServiceError>;
     /// `jobs::get`.
     async fn get_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
     /// `jobs::list`.
@@ -326,8 +336,8 @@ impl Backend for AppBackend<'_> {
         files::create_upload(self.0, who, &req).await
     }
 
-    async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError> {
-        jobs::queue(self.0, who, req).await
+    async fn queue_job(&self, who: &Principal, req: QueueRequest) -> Result<JobView, ServiceError> {
+        jobs::queue_request(self.0, who, req).await
     }
 
     async fn slice(&self, who: &Principal, req: SliceRequest) -> Result<JobView, ServiceError> {
@@ -338,8 +348,21 @@ impl Backend for AppBackend<'_> {
         slicing::get_slice(self.0, who, job).await
     }
 
-    async fn request_print(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
-        jobs::request_print(self.0, who, job).await
+    async fn request_print(
+        &self,
+        who: &Principal,
+        job: &JobId,
+        best: Option<Best>,
+    ) -> Result<JobView, ServiceError> {
+        jobs::request_print_with(self.0, who, job, best).await
+    }
+
+    async fn route_job(&self, who: &Principal, job: &JobId) -> Result<Route, ServiceError> {
+        jobs::route::for_job(self.0, who, job).await
+    }
+
+    async fn route_file(&self, who: &Principal, file_id: &str) -> Result<Route, ServiceError> {
+        jobs::route::for_file(self.0, who, file_id).await
     }
 
     async fn get_job(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {

@@ -8,7 +8,7 @@
 // detail panel's Approve and Not now are the same human-only band as Home's.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { JOB_GROUPS, isFinal, stateText, type JobRecord } from "@refab/client";
+import { JOB_GROUPS, isFinal, routingNote, stateText, type JobRecord } from "@refab/client";
 import { errorMessage, type DeskJob } from "../api";
 import { useApi, useServer } from "../context";
 import { useLive } from "../live";
@@ -188,7 +188,10 @@ function Detail({ job, onClose, onChanged }: { job: JobRecord; onClose: () => vo
         <dt>Status</dt>
         <dd>{stateText(job.state)}</dd>
         <dt>Printer</dt>
-        <dd>{job.printer_name ?? "Removed"}</dd>
+        <dd>
+          {job.printer_name ?? "Removed"}
+          {routingNote(job) && <span className="muted"> · {routingNote(job)}</span>}
+        </dd>
         <dt>File</dt>
         <dd>{file ?? "Reading…"}</dd>
       </dl>
@@ -318,7 +321,10 @@ export function JobsPage() {
                     {j.name}
                   </button>
                 </td>
-                <td>{j.printer_name ?? "Removed"}</td>
+                <td>
+                  {j.printer_name ?? "Removed"}
+                  {!isFinal(j.state) && routingNote(j) && <div className="muted small">{routingNote(j)}</div>}
+                </td>
                 <td>{stateText(j.state)}</td>
                 <td className="muted">{progress(j)}</td>
                 <td className="muted">Not stated</td>

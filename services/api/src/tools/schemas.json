@@ -281,6 +281,55 @@
         },
         "updated_at": {
           "type": "string"
+        },
+        "routing": {
+          "enum": [
+            "fixed",
+            "best"
+          ],
+          "description": "fixed: it named its printer; best: the router chose it."
+        },
+        "routed": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The last time the router placed or moved it.",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "from_printer_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "picked, or why it was moved: printer_removed, printer_disabled, printer_offline, printer_error, needs_person, not_accepting."
+            }
+          },
+          "required": [
+            "at",
+            "from_printer_id",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        "waiting_for": {
+          "enum": [
+            "printer",
+            null
+          ],
+          "description": "printer: its printer can no longer run it and no other printer with the same slicing profile can yet."
+        },
+        "slice_profile_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The slicer profile its G-code was made with; null for uploaded G-code."
         }
       },
       "required": [
@@ -296,7 +345,11 @@
         "approval",
         "queued_by",
         "created_at",
-        "updated_at"
+        "updated_at",
+        "routing",
+        "routed",
+        "waiting_for",
+        "slice_profile_sha256"
       ],
       "additionalProperties": false
     },
@@ -2706,10 +2759,14 @@
             "type": "string",
             "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
           },
+          "printer": {
+            "const": "best",
+            "description": "In place of printer_id: let the router pick the best printer (model files only)."
+          },
           "file_id": {
             "type": "string",
             "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-            "description": "An uploaded G-code file."
+            "description": "An uploaded G-code or model file."
           },
           "name": {
             "type": "string",
@@ -2719,8 +2776,19 @@
           }
         },
         "required": [
-          "printer_id",
           "file_id"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "printer_id"
+            ]
+          },
+          {
+            "required": [
+              "printer"
+            ]
+          }
         ],
         "additionalProperties": false
       },
@@ -2744,6 +2812,10 @@
           "job_id": {
             "type": "string",
             "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "printer": {
+            "const": "best",
+            "description": "Let the router move this ready job to a printer with the same slicing profile and fewer jobs ahead before asking."
           }
         },
         "required": [
@@ -2764,12 +2836,99 @@
               "started",
               "not_started"
             ],
-            "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved, waiting for the printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
+            "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved for job.printer_id, waiting for that printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
           }
         },
         "required": [
           "job",
           "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "pick_best_printer": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "A job to route: what the router would choose for it now."
+          },
+          "file_id": {
+            "type": "string",
+            "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "A model file not queued yet: where it would go with printer: best."
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "job_id"
+            ]
+          },
+          {
+            "required": [
+              "file_id"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The router's choice, or null when no printer qualifies."
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "printer_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "eligible": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The first hard constraint it failed (configuration.md, Routing rules), or null."
+                },
+                "jobs_ahead": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "can_start_now": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "printer_id",
+                "name",
+                "eligible",
+                "reason",
+                "jobs_ahead",
+                "can_start_now"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "printer_id",
+          "candidates"
         ],
         "additionalProperties": false
       }
@@ -4261,6 +4420,10 @@
             "type": "string",
             "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
           },
+          "printer": {
+            "const": "best",
+            "description": "In place of printer_id: let the router pick the best printer before slicing."
+          },
           "design_id": {
             "type": "string",
             "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
@@ -4296,8 +4459,17 @@
             "maxLength": 32
           }
         },
-        "required": [
-          "printer_id"
+        "oneOf": [
+          {
+            "required": [
+              "printer_id"
+            ]
+          },
+          {
+            "required": [
+              "printer"
+            ]
+          }
         ],
         "additionalProperties": false
       },

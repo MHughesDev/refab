@@ -96,6 +96,8 @@ ADR-0046; the router's constraints and order are in `configuration.md`, "Routing
 
 **Re-routing.** Only a job with `routing: best`, not held, while `awaiting_approval` or `queued`, and only when its printer can no longer run it: removed, disabled, its bridge or the printer offline for 5 minutes, in `error`, held for a person (a fault pause, an identity check), or no longer accepting it (`queue.accept`). The router then picks among printers with the same slicing profile (`configuration.md`, constraint 8), excluding the old one. With none, the job stays and waits (`waiting_for: printer`) and is re-routed when one qualifies, or goes on when its own printer can run it again. A job is never moved once it is `delivering` or later, never re-sliced by a re-route, and never moved because another printer became free earlier. The app and the PC are told (`job.rerouted`), and the agent sees it in `get_job`.
 
+**When the server checks.** The re-route check runs every 30 s and after every queue pass of a printer, on the printers' last reported state. "Offline for 5 minutes" counts from the moment the server last saw the bridge (its disconnect) or from the printer's last reported `offline` state, whichever is earlier, read on the server's clock. A job moved to `awaiting_approval` by a re-route carries `approval.code` `approval_printer_changed`, with the old and new printer and, under auto-approve, the rule that failed in its message. An identity check (M2-04) counts as held for a person once M2-04 reports it; until then only a fault pause does.
+
 **Queue order** per printer: the time the job entered that printer's `queued` (ties by job ID). `job.priority` is not used in M2.
 
 ## Slicing

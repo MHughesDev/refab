@@ -44,11 +44,17 @@ pub enum Event {
     Fail,
     /// A person, an agent or the kill switch cancelled it.
     Cancel,
+    /// Re-routed to another printer (ADR-0046): a new approval request
+    /// names the new printer.
+    Reroute,
+    /// Re-routed under auto-approve with the standing decision for the new
+    /// printer allowing it: it joins that printer's queue at its end.
+    RerouteQueued,
 }
 
 impl Event {
     /// Every event, for the table test.
-    pub const ALL: [Event; 17] = [
+    pub const ALL: [Event; 19] = [
         Event::StartSlicing,
         Event::Prepared,
         Event::SliceFailed,
@@ -66,6 +72,8 @@ impl Event {
         Event::Finish,
         Event::Fail,
         Event::Cancel,
+        Event::Reroute,
+        Event::RerouteQueued,
     ];
 
     /// The name stored with the transition.
@@ -88,6 +96,8 @@ impl Event {
             Event::Finish => "finish",
             Event::Fail => "fail",
             Event::Cancel => "cancel",
+            Event::Reroute => "reroute",
+            Event::RerouteQueued => "reroute_queued",
         }
     }
 }
@@ -178,6 +188,8 @@ pub fn next(from: JobState, event: Event) -> Result<JobState, Illegal> {
         (S::Draft | S::Slicing, E::SliceFailed) => S::Failed,
         (S::Ready | S::Queued, E::AskApproval) => S::AwaitingApproval,
         (S::Ready | S::AwaitingApproval, E::Approve) => S::Queued,
+        (S::AwaitingApproval | S::Queued, E::Reroute) => S::AwaitingApproval,
+        (S::Queued, E::RerouteQueued) => S::Queued,
         (S::AwaitingApproval, E::Deny) => S::Cancelled,
         (S::Queued, E::Deliver) => S::Delivering,
         (S::Delivering, E::AwaitBedClear) => S::AwaitingBedClear,
@@ -233,6 +245,9 @@ mod tests {
             (S::Starting, E::Finish, S::Completed),
             (S::Printing, E::Finish, S::Completed),
             (S::Paused, E::Finish, S::Completed),
+            (S::AwaitingApproval, E::Reroute, S::AwaitingApproval),
+            (S::Queued, E::Reroute, S::AwaitingApproval),
+            (S::Queued, E::RerouteQueued, S::Queued),
         ];
         for s in [
             S::Queued,
@@ -282,6 +297,14 @@ mod tests {
         assert!(next(JobState::Queued, Event::Start).is_err());
         assert!(next(JobState::AwaitingApproval, Event::Deliver).is_err());
         assert!(next(JobState::Ready, Event::Deliver).is_err());
+        // Never moved once delivering or later (ADR-0046).
+        for s in STATES
+            .into_iter()
+            .filter(|s| on_printer(*s) || s.is_final())
+        {
+            assert!(next(s, Event::Reroute).is_err(), "{s:?}");
+            assert!(next(s, Event::RerouteQueued).is_err(), "{s:?}");
+        }
     }
 
     #[test]

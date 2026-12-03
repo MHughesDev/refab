@@ -47,7 +47,7 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | `upload_model` | design | Add an uploaded STL or 3MF as a model to print |
 | `slice` | prepare | Create a print job from an approved design version or an uploaded model and slice it for a printer with the slicer the user installed (P1, "Design tools"). If no slicer is installed, says so |
 | `get_slice` | view | A sliced job's time, filament and temperatures (P1, "Design tools") |
-| `pick_best_printer` | prepare | Routing suggestion for a job or a model: where the router would put it now, and why each other printer is not eligible (M2; "Queue and routing tools: schemas (M2)"). Read-only |
+| `pick_best_printer` | prepare | Routing suggestion for a job or a model: where the router would put it now, and why each other printer is not eligible (M2; "Queue and routing in the tools (M2)"). Read-only |
 | `queue_job` | prepare | Create a print job; returns its queue position and the approval it will need on that printer. From M2 it may ask for the best printer (`printer: "best"`, model files only) |
 | `request_print` | print | Ask to start a job; returns `awaiting_approval` (with the reason, e.g. which auto-approve limit failed), `queued` or `started`, per policy. From M2, `printer: "best"` lets the router move a ready job to a printer with the same slicing profile first; the approval names the printer it will run on |
 | `save_calibration` | prepare | Save a printer-specific fit value (e.g. a 0.2 mm hole clearance for PLA) learned from a test print; `agent_bounded`, within the user's range |
@@ -111,6 +111,12 @@ The Assistant helps the person set printers up and keeps each printer's logbook 
 - **Physical steps.** A guide step that heats or moves a printer is done through `set_temperature`, `home` or a print, with their scopes, caps and approvals, or by the person on the printer. No set-up or logbook tool sends a command to a bridge.
 - **Entries and guides are data.** Neither an entry's text nor a guide's text changes a tool, a scope, a setting or this policy.
 - **Refusals** add these codes to the check order's: `settings_change_refused`, `not_your_entry`, `no_question`, `not_found`, `invalid_value`, `over_cap` (a calibration value outside `calibration.agent_range_mm`).
+
+### Queue and routing in the tools (M2)
+ADR-0046; `configuration.md`, "Routing rules"; `jobs-api.md`, "Routing (M2)". Built by M2-05; the schemas are in "Slice tools: schemas" (`queue_job`, `request_print`, `pick_best_printer`) and "Design tools: schemas" (`slice`).
+- **Routing never approves.** `queue_job`, `slice` and `request_print` with `printer: "best"` and `pick_best_printer` only choose where a job would run; `request_print` then goes through the policy for that printer, and a person approves it there (or the standing decision under auto-approve). A job moved after its approval needs a new one (`approval_printer_changed`).
+- **The allow-list.** The router only ever considers printers in the grant's allow-list; one outside it is never named, in a candidate list, a refusal's `detail` or a summary.
+- **Refusals** add these codes to the check order's: `no_printer_available` (with `detail.printers: [{printer_id, name, reason}]`), `routing_needs_a_model` (an uploaded G-code file names its printer; logged as an error, like `bad_input`), `job_not_ready`.
 
 ### Network printers in the tools (M2)
 ADR-0045; `printers-api.md`, "Network printers (M2)". Built by M2-04, which added `source`, `needs_key` and `checked` to the shared `FoundPrinter` definition, `identity_check` and `address_changed_to` to `Printer`, and changed `add_printer`'s description.
@@ -427,6 +433,55 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         },
         "updated_at": {
           "type": "string"
+        },
+        "routing": {
+          "enum": [
+            "fixed",
+            "best"
+          ],
+          "description": "fixed: it named its printer; best: the router chose it."
+        },
+        "routed": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "The last time the router placed or moved it.",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "from_printer_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "description": "picked, or why it was moved: printer_removed, printer_disabled, printer_offline, printer_error, needs_person, not_accepting."
+            }
+          },
+          "required": [
+            "at",
+            "from_printer_id",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        "waiting_for": {
+          "enum": [
+            "printer",
+            null
+          ],
+          "description": "printer: its printer can no longer run it and no other printer with the same slicing profile can yet."
+        },
+        "slice_profile_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The slicer profile its G-code was made with; null for uploaded G-code."
         }
       },
       "required": [
@@ -442,7 +497,11 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         "approval",
         "queued_by",
         "created_at",
-        "updated_at"
+        "updated_at",
+        "routing",
+        "routed",
+        "waiting_for",
+        "slice_profile_sha256"
       ],
       "additionalProperties": false
     },
@@ -842,7 +901,7 @@ Answers a one-time upload URL on 127.0.0.1. `PUT` the bytes to it once, from thi
 ```
 
 #### `queue_job`
-Calls the job service's `queue`. For a G-code file the job starts in `ready`; for a model file it is sliced as `slice` does with its defaults (`job-lifecycle.md`, "Slicing"; prefer `slice`). It does not start until `request_print`.
+Calls the job service's `queue`. For a G-code file the job starts in `ready`; for a model file it is sliced as `slice` does with its defaults (`job-lifecycle.md`, "Slicing"; prefer `slice`). It does not start until `request_print`. Exactly one of `printer_id` and `printer: "best"`: with `best` (a model file only; a G-code file is `routing_needs_a_model`) the router picks the printer first (`configuration.md`, "Routing rules"), then the job is sliced for it; with no printer that qualifies it answers `no_printer_available` with `detail.printers` and nothing is made.
 
 ```json
 {
@@ -853,10 +912,14 @@ Calls the job service's `queue`. For a G-code file the job starts in `ready`; fo
         "type": "string",
         "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
       },
+      "printer": {
+        "const": "best",
+        "description": "In place of printer_id: let the router pick the best printer (model files only)."
+      },
       "file_id": {
         "type": "string",
         "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-        "description": "An uploaded G-code file."
+        "description": "An uploaded G-code or model file."
       },
       "name": {
         "type": "string",
@@ -866,8 +929,19 @@ Calls the job service's `queue`. For a G-code file the job starts in `ready`; fo
       }
     },
     "required": [
-      "printer_id",
       "file_id"
+    ],
+    "oneOf": [
+      {
+        "required": [
+          "printer_id"
+        ]
+      },
+      {
+        "required": [
+          "printer"
+        ]
+      }
     ],
     "additionalProperties": false
   },
@@ -887,7 +961,7 @@ Calls the job service's `queue`. For a G-code file the job starts in `ready`; fo
 ```
 
 #### `request_print`
-Calls the job service's `request_print`. `status` is read from the job's state: `awaiting_approval` for `awaiting_approval` and `awaiting_bed_clear`; `queued` for `queued`; `started` for `delivering`, `starting`, `printing`, `paused` and `completed`; `not_started` otherwise. The summary says plainly what it waits for, e.g. "Waiting for approval in the Refab app or the tray on the PC: PETG needs an 80 °C bed, over the 70 °C auto-approve limit."
+Calls the job service's `request_print`. `status` is read from the job's state: `awaiting_approval` for `awaiting_approval` and `awaiting_bed_clear`; `queued` for `queued`; `started` for `delivering`, `starting`, `printing`, `paused` and `completed`; `not_started` otherwise. The summary says plainly what it waits for, e.g. "Waiting for approval in the Refab app or the tray on the PC: PETG needs an 80 °C bed, over the 70 °C auto-approve limit." With `printer: "best"` on a `ready` job Refab sliced, the router may first move it to a printer with the same slicing profile and fewer jobs ahead (`job_not_ready` for a job that is not `ready`, `routing_needs_a_model` for uploaded G-code); the summary names the printer the job will run on, and says plainly when it was moved: "Moved to MK4 (fewer jobs waiting). Waiting for approval in the Refab app or the tray on the PC."
 
 ```json
 {
@@ -897,6 +971,10 @@ Calls the job service's `request_print`. `status` is read from the job's state: 
       "job_id": {
         "type": "string",
         "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "printer": {
+        "const": "best",
+        "description": "Let the router move this ready job to a printer with the same slicing profile and fewer jobs ahead before asking."
       }
     },
     "required": [
@@ -917,12 +995,105 @@ Calls the job service's `request_print`. `status` is read from the job's state: 
           "started",
           "not_started"
         ],
-        "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved, waiting for the printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
+        "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved for job.printer_id, waiting for that printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
       }
     },
     "required": [
       "job",
       "status"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `pick_best_printer`
+Scope `prepare`. Where the router would put a job (`job_id`) or a model file not queued yet (`file_id`) now, with every printer the grant reaches, in the router's order: eligible ones first, each with why it is not eligible otherwise. Read-only: it calls the router's dry run (`GET /v1/jobs/{job_id}/route`, or the same for a model file) and changes nothing. In M2 it ranks printers for one job; splitting a batch across printers is not in M2. For the Assistant it places `PrinterPicker` with the candidates (`app-socket.md`, "Cards"); the person's pick is a message to the Assistant, which then calls `queue_job` or `slice` with that `printer_id`. A G-code `file_id` is `routing_needs_a_model`.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "A job to route: what the router would choose for it now."
+      },
+      "file_id": {
+        "type": "string",
+        "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "A model file not queued yet: where it would go with printer: best."
+      }
+    },
+    "oneOf": [
+      {
+        "required": [
+          "job_id"
+        ]
+      },
+      {
+        "required": [
+          "file_id"
+        ]
+      }
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The router's choice, or null when no printer qualifies."
+      },
+      "candidates": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "printer_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "eligible": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The first hard constraint it failed (configuration.md, Routing rules), or null."
+            },
+            "jobs_ahead": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "can_start_now": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "printer_id",
+            "name",
+            "eligible",
+            "reason",
+            "jobs_ahead",
+            "can_start_now"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "printer_id",
+      "candidates"
     ],
     "additionalProperties": false
   }
@@ -1366,214 +1537,6 @@ The newest entries of the whole install's log. Entries never hold a secret.
     },
     "required": [
       "entries"
-    ],
-    "additionalProperties": false
-  }
-}
-```
-
-## Queue and routing tools: schemas (M2)
-M2-05's tools (ADR-0046; `configuration.md`, "Routing rules"; `jobs-api.md`, "Routing (M2)"). They are written here first, because the schema test reads only the served sections: in the same change as the code, M2-05 replaces the `queue_job` and `request_print` blocks in "Slice tools: schemas" with these, adds `pick_best_printer` there, gives `slice` the same `printer` choice (`printer_id` or `printer: "best"`, exactly one) in "Design tools: schemas", adds to the shared `Job` definition the fields `routing` (`fixed` | `best`), `routed` (`{at, from_printer_id, reason}` or `null`), `waiting_for` (`printer` or `null`) and `slice_profile_sha256` (or `null`), and removes this section.
-
-- **Routing never approves.** Each of these only chooses where a job would run; `request_print` then goes through the policy for that printer, and a person approves it there (or the standing decision under auto-approve). A job moved after its approval needs a new one.
-- **The allow-list.** The router only ever considers printers in the grant's allow-list; one outside it is never named, in a candidate list, a refusal's `detail` or a summary.
-- **Refusals** add these codes to the check order's: `no_printer_available` (with `detail.printers: [{printer_id, name, reason}]`), `routing_needs_a_model` (as `bad_input`: an uploaded G-code file names its printer), `job_not_ready`.
-- `pick_best_printer` is read-only: it calls the router's dry run (`GET /v1/jobs/{job_id}/route`, or the same for a model file) and changes nothing. In M2 it ranks printers for one job; splitting a batch across printers is not in M2. For the Assistant it places `PrinterPicker` with the candidates (`app-socket.md`, "Cards"); the person's pick is a message to the Assistant, which then calls `queue_job` or `slice` with that `printer_id`.
-
-#### `queue_job` (M2)
-As in "Slice tools: schemas", and `printer: "best"` in place of `printer_id` for a model file: the router picks the printer, then the job is sliced for it.
-
-```json
-{
-  "input": {
-    "type": "object",
-    "properties": {
-      "printer_id": {
-        "type": "string",
-        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
-      },
-      "printer": {
-        "const": "best",
-        "description": "In place of printer_id: let the router pick the best printer (model files only)."
-      },
-      "file_id": {
-        "type": "string",
-        "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-        "description": "An uploaded G-code or model file."
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 255,
-        "description": "Display name; defaults to the file's name."
-      }
-    },
-    "required": [
-      "file_id"
-    ],
-    "oneOf": [
-      {
-        "required": [
-          "printer_id"
-        ]
-      },
-      {
-        "required": [
-          "printer"
-        ]
-      }
-    ],
-    "additionalProperties": false
-  },
-  "output": {
-    "type": "object",
-    "properties": {
-      "job": {
-        "$ref": "#/$defs/Job"
-      }
-    },
-    "required": [
-      "job"
-    ],
-    "additionalProperties": false
-  }
-}
-```
-
-#### `request_print` (M2)
-As in "Slice tools: schemas", and `printer: "best"` on a `ready` job. The summary names the printer the job will run on, and says plainly when it was moved: "Moved to MK4 (fewer jobs waiting). Waiting for approval in the Refab app or the tray on the PC."
-
-```json
-{
-  "input": {
-    "type": "object",
-    "properties": {
-      "job_id": {
-        "type": "string",
-        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
-      },
-      "printer": {
-        "const": "best",
-        "description": "Let the router move this ready job to a printer with the same slicing profile and fewer jobs ahead before asking."
-      }
-    },
-    "required": [
-      "job_id"
-    ],
-    "additionalProperties": false
-  },
-  "output": {
-    "type": "object",
-    "properties": {
-      "job": {
-        "$ref": "#/$defs/Job"
-      },
-      "status": {
-        "enum": [
-          "awaiting_approval",
-          "queued",
-          "started",
-          "not_started"
-        ],
-        "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved for job.printer_id, waiting for that printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
-      }
-    },
-    "required": [
-      "job",
-      "status"
-    ],
-    "additionalProperties": false
-  }
-}
-```
-
-#### `pick_best_printer`
-Scope `prepare`. Where the router would put a job or a model now, with every printer the grant reaches, in the router's order: eligible ones first, each with why it is not eligible otherwise.
-
-```json
-{
-  "input": {
-    "type": "object",
-    "properties": {
-      "job_id": {
-        "type": "string",
-        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-        "description": "A job to route: what the router would choose for it now."
-      },
-      "file_id": {
-        "type": "string",
-        "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-        "description": "A model file not queued yet: where it would go with printer: best."
-      }
-    },
-    "oneOf": [
-      {
-        "required": [
-          "job_id"
-        ]
-      },
-      {
-        "required": [
-          "file_id"
-        ]
-      }
-    ],
-    "additionalProperties": false
-  },
-  "output": {
-    "type": "object",
-    "properties": {
-      "printer_id": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "description": "The router's choice, or null when no printer qualifies."
-      },
-      "candidates": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "printer_id": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            },
-            "eligible": {
-              "type": "boolean"
-            },
-            "reason": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "The first hard constraint it failed (configuration.md, Routing rules), or null."
-            },
-            "jobs_ahead": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "can_start_now": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "printer_id",
-            "name",
-            "eligible",
-            "reason",
-            "jobs_ahead",
-            "can_start_now"
-          ],
-          "additionalProperties": false
-        }
-      }
-    },
-    "required": [
-      "printer_id",
-      "candidates"
     ],
     "additionalProperties": false
   }
@@ -2469,7 +2432,7 @@ The same view as `GET /v1/compute` (`jobs-api.md`, "Designs"). Read-only: the pi
 ```
 
 #### `slice`
-Creates a print job for `printer_id` from exactly one source (`bad_input` otherwise): an approved design version (`design_id` and `version`; `design_not_approved` if that version is not approved), or an uploaded model file (`file_id`, a `mesh` or `cad` file; another kind is `model_not_sliceable`; a design output, `photos-to-cad.md`, "Approval of a design version", is refused with `design_not_approved` unless its version is approved and the file still has the SHA-256 the approval recorded for it). For a version with a split, `piece` names one piece by its `index` (`no_such_piece` for an index the version does not have, or for any `piece` on a version without a split), and that piece's own STL is sliced as its own job, with the piece recorded on the job and its slice; without `piece` the version's `plate` (every piece laid out) is sliced as one job. Every design output sliced, each piece and the plate included, must still have the SHA-256 the approval recorded for it (its STEP, STL, 3MF, each piece's STL and the plate; `jobs-api.md`); one that changed, or that the approval did not record, is `design_not_approved`. The slicer gets the printer's effective profile (`printers-api.md`): build volume, nozzle, and the material and quality presets. A model, piece or plate larger than that printer's build volume in every orientation turned by multiples of 90° is `model_too_large`, and no job is made, with one exception: **the plate of a split version** (no `piece`) that does not fit is `plate_too_large`, and no job is made. Its message names the pieces (1 to n) and says to slice each one on its own; the caller (the Assistant included) then calls `slice` once per piece, with `piece`, instead of the plate. Nothing about approval changes: each piece is a design output the approval recorded, checked as above, and its job is printed with its own approval. A plate reached by `file_id` stays `model_too_large`. The job belongs to the source's project, if it has one. The job starts in `draft`, moves to `slicing` at once, and the tool returns; poll `get_job`, then `get_slice`. `material` and `quality` default to the printer's loaded material and default quality (`configuration.md`, "Slicing presets" and "Job"). With no slicer installed it answers `slicer_missing` and makes no job; a printer whose effective profile lacks its build volume or nozzle diameter is `profile_incomplete`. `material` is one Refab has presets for (`PLA`, `PETG`, `ABS`, `ASA`, `TPU`, any case) and `quality` one of `draft`, `standard`, `fine` and `strong` (`bad_input` otherwise). Slicing makes the job `ready` (or `failed` with the reason); it never starts a print: `request_print` does, under the approval policy. The steps, retries and limits are in `job-lifecycle.md`, "Slicing". A design version is read from the design service (P1-09), which answers `design_not_approved` for any version a person has not approved; without a split, its STL (else its 3MF) is sliced whole. Each job made from a piece is printed like any other: `request_print` on its `job_id`, under the printer's approval mode, with its own approval and bed-clear.
+Creates a print job for `printer_id`, or for the printer the router picks with `printer: "best"` (exactly one of the two; with `best` the router picks before slicing, for the `material` asked for, and `no_printer_available` makes nothing), from exactly one source (`bad_input` otherwise): an approved design version (`design_id` and `version`; `design_not_approved` if that version is not approved), or an uploaded model file (`file_id`, a `mesh` or `cad` file; another kind is `model_not_sliceable`; a design output, `photos-to-cad.md`, "Approval of a design version", is refused with `design_not_approved` unless its version is approved and the file still has the SHA-256 the approval recorded for it). For a version with a split, `piece` names one piece by its `index` (`no_such_piece` for an index the version does not have, or for any `piece` on a version without a split), and that piece's own STL is sliced as its own job, with the piece recorded on the job and its slice; without `piece` the version's `plate` (every piece laid out) is sliced as one job. Every design output sliced, each piece and the plate included, must still have the SHA-256 the approval recorded for it (its STEP, STL, 3MF, each piece's STL and the plate; `jobs-api.md`); one that changed, or that the approval did not record, is `design_not_approved`. The slicer gets the printer's effective profile (`printers-api.md`): build volume, nozzle, and the material and quality presets. A model, piece or plate larger than that printer's build volume in every orientation turned by multiples of 90° is `model_too_large`, and no job is made, with one exception: **the plate of a split version** (no `piece`) that does not fit is `plate_too_large`, and no job is made. Its message names the pieces (1 to n) and says to slice each one on its own; the caller (the Assistant included) then calls `slice` once per piece, with `piece`, instead of the plate. Nothing about approval changes: each piece is a design output the approval recorded, checked as above, and its job is printed with its own approval. A plate reached by `file_id` stays `model_too_large`. The job belongs to the source's project, if it has one. The job starts in `draft`, moves to `slicing` at once, and the tool returns; poll `get_job`, then `get_slice`. `material` and `quality` default to the printer's loaded material and default quality (`configuration.md`, "Slicing presets" and "Job"). With no slicer installed it answers `slicer_missing` and makes no job; a printer whose effective profile lacks its build volume or nozzle diameter is `profile_incomplete`. `material` is one Refab has presets for (`PLA`, `PETG`, `ABS`, `ASA`, `TPU`, any case) and `quality` one of `draft`, `standard`, `fine` and `strong` (`bad_input` otherwise). Slicing makes the job `ready` (or `failed` with the reason); it never starts a print: `request_print` does, under the approval policy. The steps, retries and limits are in `job-lifecycle.md`, "Slicing". A design version is read from the design service (P1-09), which answers `design_not_approved` for any version a person has not approved; without a split, its STL (else its 3MF) is sliced whole. Each job made from a piece is printed like any other: `request_print` on its `job_id`, under the printer's approval mode, with its own approval and bed-clear.
 
 ```json
 {
@@ -2479,6 +2442,10 @@ Creates a print job for `printer_id` from exactly one source (`bad_input` otherw
       "printer_id": {
         "type": "string",
         "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "printer": {
+        "const": "best",
+        "description": "In place of printer_id: let the router pick the best printer before slicing."
       },
       "design_id": {
         "type": "string",
@@ -2504,7 +2471,10 @@ Creates a print job for `printer_id` from exactly one source (`bad_input` otherw
       "material": { "type": "string", "minLength": 1, "maxLength": 32 },
       "quality": { "type": "string", "minLength": 1, "maxLength": 32 }
     },
-    "required": ["printer_id"],
+    "oneOf": [
+      { "required": ["printer_id"] },
+      { "required": ["printer"] }
+    ],
     "additionalProperties": false
   },
   "output": {

@@ -26,7 +26,7 @@ fn agent_id(p: &Principal) -> String {
 
 /// A person turns auto-approve on for `agent` (PLA, the default limits)
 /// with the acknowledgment, in the app or the tray; `extra` adds keys.
-async fn turn_on(t: &T, printer: &PrinterId, agent: &Principal, extra: Value) {
+pub(super) async fn turn_on(t: &T, printer: &PrinterId, agent: &Principal, extra: Value) {
     let mut set = json!({
         "approval_mode": "auto_approve",
         "auto_approve.allowed_agents": [agent_id(agent)],
@@ -50,7 +50,7 @@ async fn turn_on(t: &T, printer: &PrinterId, agent: &Principal, extra: Value) {
 }
 
 /// The bridge reports the tray's tick (and its last interruption).
-async fn report_local(
+pub(super) async fn report_local(
     t: &T,
     client: &mut Client,
     printer: &PrinterId,

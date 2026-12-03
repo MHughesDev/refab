@@ -252,11 +252,24 @@ pub async fn start(world: &World, cfg: Workers) -> Option<Arc<WorkerHost>> {
     })
     .await;
 
-    let slicer = if cfg.slicer {
-        Some(install_fake_slicer(&install.join("slicer")))
+    if cfg.slicer {
+        start_slicer(world);
     } else {
-        None
-    };
+        register_slicer(world, None);
+    }
+    Some(host)
+}
+
+/// Install the fake slicer for `world`'s server and register it, without
+/// the workers: what a test that only slices needs (M2-05).
+pub fn start_slicer(world: &World) {
+    let install = world.dir.path().join("install");
+    let slicer = install_fake_slicer(&install.join("slicer"));
+    register_slicer(world, Some(slicer));
+}
+
+fn register_slicer(world: &World, slicer: Option<FakeSlicer>) {
+    let state = &world.server.state;
     let runner: Arc<dyn slicing::Runner> = match &slicer {
         Some(FakeSlicer::Program(_)) | None => Arc::new(ProcessRunner),
         Some(FakeSlicer::InProcess) => Arc::new(InProcessSlicer),
@@ -275,7 +288,6 @@ pub async fn start(world: &World, cfg: Workers) -> Option<Arc<WorkerHost>> {
             work_dir: Some(world.dir.path().join("slicing")),
         },
     );
-    Some(host)
 }
 
 enum FakeSlicer {

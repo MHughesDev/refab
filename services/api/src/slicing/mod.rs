@@ -35,7 +35,7 @@ pub mod run;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -401,11 +401,15 @@ pub async fn choose(
 
 /// `slice` (mcp-tools spec): exactly one source, a design version or a
 /// model file.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliceRequest {
-    /// The printer to slice for.
-    pub printer_id: PrinterId,
+    /// The printer to slice for; exactly one of this and `printer`.
+    #[serde(default)]
+    pub printer_id: Option<PrinterId>,
+    /// `best`: the router picks the printer before slicing (ADR-0046).
+    #[serde(default)]
+    pub printer: Option<jobs::Best>,
     /// A design (with `version`).
     #[serde(default)]
     pub design_id: Option<String>,
@@ -527,11 +531,39 @@ pub async fn slice(
             ));
         }
     };
+    let printer_id = match (req.printer_id, req.printer) {
+        (Some(p), None) => p,
+        (None, Some(jobs::Best::Best)) => {
+            // The router picks before slicing, for the material asked for.
+            let file = crate::files::get_file(app, who, &file_id).await?;
+            let p = jobs::route::pick_for_model(app, who, &file, req.material.as_deref()).await?;
+            let view = slice_model(
+                app,
+                who,
+                ModelSlice {
+                    printer_id: p,
+                    model_file_id: file_id,
+                    source,
+                    name: req.name,
+                    material: req.material,
+                    quality: req.quality,
+                },
+            )
+            .await?;
+            jobs::route::mark_picked(app, &view.job_id, ActorRef::from(who)).await?;
+            return jobs::view_of(app, &view.job_id).await;
+        }
+        _ => {
+            return Err(ServiceError::BadRequest(
+                "give exactly one of printer_id and printer: \"best\"".into(),
+            ));
+        }
+    };
     slice_model(
         app,
         who,
         ModelSlice {
-            printer_id: req.printer_id,
+            printer_id,
             model_file_id: file_id,
             source,
             name: req.name,
@@ -540,6 +572,57 @@ pub async fn slice(
         },
     )
     .await
+}
+
+/// A model's bounding box for routing (configuration spec, "Routing
+/// rules", constraint 7), read as [`start_checked`] reads it: `None` for a
+/// STEP model (the slicer measures it). An uploaded G-code file is never
+/// routed (`routing_needs_a_model`); any other kind is `model_not_sliceable`.
+pub(crate) async fn model_size(
+    app: &AppState,
+    who: &Principal,
+    file: &FileRecord,
+) -> Result<Option<[f64; 3]>, ServiceError> {
+    match file.kind.as_str() {
+        "gcode" => return Err(jobs::route::needs_a_model()),
+        "mesh" | "cad" => {}
+        other => {
+            return Err(conflict(
+                "model_not_sliceable",
+                format!(
+                    "a {other} file cannot be sliced: give an STL or 3MF (mesh) or a STEP (cad) file"
+                ),
+            ));
+        }
+    }
+    let bytes = crate::files::content(app, who, &file.file_id).await?.1;
+    let format = model::Format::detect(&file.kind, &file.name, &bytes).ok_or_else(|| {
+        conflict(
+            "model_not_sliceable",
+            "the file is not a model Refab can slice",
+        )
+    })?;
+    Ok(model::measure(format, &bytes)
+        .map_err(|e| conflict("model_not_sliceable", e.to_string()))?
+        .map(|s| [s.x, s.y, s.z]))
+}
+
+/// What job `job` was sliced with: the slicer, the material and the
+/// quality (as its plan stores them), or `None` for a job Refab did not
+/// slice.
+pub(crate) async fn sliced_with(
+    app: &AppState,
+    job: &JobId,
+) -> Result<Option<(SlicerKind, String, String)>, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let row: Option<(String,)> = sqlx::query_as("SELECT plan FROM slices WHERE job_id = ?")
+        .bind(job.as_str())
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    let Some((plan,)) = row else { return Ok(None) };
+    let plan: plan::Plan = serde_json::from_str(&plan).map_err(ServiceError::internal)?;
+    Ok(Some((plan.slicer, plan.settings.material, plan.quality)))
 }
 
 /// The model file of design `design` version `version`, if a person
@@ -888,6 +971,13 @@ async fn create(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    // The profile the G-code is made with (ADR-0046, constraint 8): a
+    // re-route may only move the job to a printer with the same one.
+    sqlx::query("UPDATE jobs SET slice_profile_sha256 = ? WHERE job_id = ?")
+        .bind(plan.profile_sha256().as_str())
+        .bind(job.as_str())
+        .execute(&mut *tx)
+        .await?;
     jobs::start_slicing_in(&mut tx, &job, by.clone(), now).await?;
     activity::record(
         &mut tx,

@@ -59,7 +59,7 @@ use crate::fleet::logbook::{Kind as LogKind, LogEvent, LogFilter, Source as LogS
 use crate::fleet::setup::SetupChange;
 use crate::fleet::{Added, HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
 use crate::grants::GrantRecord;
-use crate::jobs::{JobState, JobView, ListJobs, QueueJob};
+use crate::jobs::{Best, JobState, JobView, ListJobs, QueueRequest};
 use crate::principal::Principal;
 use crate::projects::{Brief, ListProjects, NewProject, PersonAction};
 use crate::slicing::SliceRequest;
@@ -161,12 +161,17 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
     (
         "queue_job",
         GrantScope::Prepare,
-        "Create a print job for an uploaded G-code file on a printer. It does not start; it returns the job, its queue position and the approval it will need. Then call request_print.",
+        "Create a print job for an uploaded file on a printer (printer_id), or with printer: \"best\" (a model file only) on the printer the router picks: connected, free to take it, the model fits and the material and nozzle match, then fewest jobs ahead. It does not start; it returns the job, its queue position and the approval it will need. Then call request_print. no_printer_available (with each printer and why) makes nothing.",
     ),
     (
         "request_print",
         GrantScope::Print,
-        "Ask to start a queued job. Answers awaiting_approval (a person approves in the Refab app or the tray; the reason is given), queued or started, per the printer's approval policy. Poll get_job for progress.",
+        "Ask to start a queued job. Answers awaiting_approval (a person approves in the Refab app or the tray; the reason is given), queued or started, per the printer's approval policy. With printer: \"best\" a ready job Refab sliced may first move to a printer with the same slicing profile and fewer jobs ahead. Poll get_job for progress.",
+    ),
+    (
+        "pick_best_printer",
+        GrantScope::Prepare,
+        "Where the router would put a job (job_id) or a model file not queued yet (file_id) now: every printer you may use, best first, with why each one is not eligible. Read-only; it changes nothing and never approves.",
     ),
     (
         "get_job",
@@ -327,7 +332,7 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
     (
         "slice",
         GrantScope::Prepare,
-        "Make a print job from an uploaded STL, 3MF or STEP model (file_id) or an approved design version (design_id and version), sliced for a printer with the slicer installed on the PC (OrcaSlicer or PrusaSlicer) and that printer's profile: build volume, nozzle, levelling. material (PLA, PETG, ABS, ASA, TPU) and quality (draft, standard, fine, strong) default to the printer's loaded material and the install's default quality. Returns at once with the job slicing; poll get_job until it is ready (or failed), then read get_slice. For a split version, piece slices one piece as its own job; without piece the plate (every piece laid out) is sliced, and a plate that does not fit the printer is refused with plate_too_large: then slice each piece instead, one call per piece (piece 1 to n), never the plate. Refused with slicer_missing when no slicer is installed, model_too_large when a model or piece does not fit the printer, profile_incomplete when the printer's build volume or nozzle is unknown. It never starts a print: request_print does, under the printer's approval policy.",
+        "Make a print job from an uploaded STL, 3MF or STEP model (file_id) or an approved design version (design_id and version), sliced for a printer (printer_id, or printer: \"best\" to let the router pick before slicing) with the slicer installed on the PC (OrcaSlicer or PrusaSlicer) and that printer's profile: build volume, nozzle, levelling. material (PLA, PETG, ABS, ASA, TPU) and quality (draft, standard, fine, strong) default to the printer's loaded material and the install's default quality. Returns at once with the job slicing; poll get_job until it is ready (or failed), then read get_slice. For a split version, piece slices one piece as its own job; without piece the plate (every piece laid out) is sliced, and a plate that does not fit the printer is refused with plate_too_large: then slice each piece instead, one call per piece (piece 1 to n), never the plate. Refused with slicer_missing when no slicer is installed, model_too_large when a model or piece does not fit the printer, profile_incomplete when the printer's build volume or nozzle is unknown. It never starts a print: request_print does, under the printer's approval policy.",
     ),
     (
         "get_slice",
@@ -490,6 +495,14 @@ pub(crate) fn service_error(e: ServiceError) -> ToolError {
     match e {
         ServiceError::Sql(_) | ServiceError::Internal(_) => internal(e),
         ServiceError::BadRequest(message) => ToolError::new("bad_input", message),
+        ServiceError::Detailed { ref detail, .. } => {
+            let detail = detail.clone();
+            let err = ToolError::new(e.code(), e.to_string());
+            match detail {
+                Some(d) => err.with_detail(d),
+                None => err,
+            }
+        }
         ServiceError::Refused(ref r) => {
             let key = r.key.clone();
             ToolError::new(e.code(), e.to_string()).with_detail(json!({ "key": key }))
@@ -504,9 +517,12 @@ fn outcome_of(result: &Result<ToolOutput, ToolError>) -> Outcome {
     match result {
         Ok(_) => Outcome::Ok,
         Err(e) => match e.code.as_str() {
-            "unknown_tool" | "bad_input" | "not_found" | "unavailable" | "internal" => {
-                Outcome::Error
-            }
+            "unknown_tool"
+            | "bad_input"
+            | "not_found"
+            | "unavailable"
+            | "internal"
+            | "routing_needs_a_model" => Outcome::Error,
             _ => Outcome::Refused,
         },
     }
@@ -569,6 +585,23 @@ struct AddPrinterInput {
 #[serde(deny_unknown_fields)]
 struct JobInput {
     job_id: JobId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestPrintInput {
+    job_id: JobId,
+    #[serde(default)]
+    printer: Option<Best>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickInput {
+    #[serde(default)]
+    job_id: Option<JobId>,
+    #[serde(default)]
+    file_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1114,20 +1147,58 @@ async fn run(
             )
         }
         "queue_job" => {
-            let req: QueueJob = parse(input)?;
+            let req: QueueRequest = parse(input)?;
             let job = b.queue_job(who, req).await.map_err(service_error)?;
             output(json!({ "job": to_json(&job)? }), job_summary(&job))
         }
         "request_print" => {
-            let i: JobInput = parse(input)?;
+            let i: RequestPrintInput = parse(input)?;
             let job = b
-                .request_print(who, &i.job_id)
+                .request_print(who, &i.job_id, i.printer)
                 .await
                 .map_err(service_error)?;
+            let mut summary = job_summary(&job);
+            if i.printer.is_some()
+                && let Some(r) = &job.routed
+                && r.from_printer_id.is_some()
+            {
+                summary = format!(
+                    "Moved to printer {} (fewer jobs waiting). {summary}",
+                    job.printer_id
+                );
+            }
             output(
                 json!({ "job": to_json(&job)?, "status": start_status(job.state) }),
-                job_summary(&job),
+                summary,
             )
+        }
+        "pick_best_printer" => {
+            let i: PickInput = parse(input)?;
+            let route = match (&i.job_id, &i.file_id) {
+                (Some(job), None) => b.route_job(who, job).await,
+                (None, Some(file)) => b.route_file(who, file).await,
+                _ => {
+                    return Err(ToolError::new(
+                        "bad_input",
+                        "give exactly one of job_id, file_id",
+                    ));
+                }
+            }
+            .map_err(service_error)?;
+            let summary = match &route.printer_id {
+                Some(p) => {
+                    let c = route.candidates.iter().find(|c| &c.printer_id == p);
+                    format!(
+                        "Best printer now: {} ({} job(s) ahead). Nothing was changed; queue_job, slice or request_print acts on it.",
+                        c.map_or_else(|| p.to_string(), |c| c.name.clone()),
+                        c.map_or(0, |c| c.jobs_ahead)
+                    )
+                }
+                None => {
+                    "No printer you may use can take it now; each candidate says why.".to_owned()
+                }
+            };
+            output(to_json(&route)?, summary)
         }
         "get_job" => {
             let i: JobInput = parse(input)?;
