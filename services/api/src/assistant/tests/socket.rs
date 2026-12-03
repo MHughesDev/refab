@@ -360,3 +360,32 @@ async fn socket_never_accepts_human_only_action() {
     }
     assert!(codes.contains(&json!("too_large")), "{codes:?}");
 }
+
+/// `design.progress` frames published by the design service reach every
+/// open socket in their own shape (`app-socket.md`, "Server → app").
+#[tokio::test]
+async fn socket_forwards_design_progress() {
+    let (world, _a) = setup(FakeModel::new(vec![]), FakeTools::new(), Limits::default()).await;
+    let lan = serve(&world, Side::Lan).await;
+    let (_, phone) = world.pair_phone("Pixel").await;
+    let mut ws = open(&lan, Some(&phone)).await.expect("the phone opens it");
+    assert_eq!(next(&mut ws).await["type"], "assistant.status");
+
+    world
+        .app
+        .notifier
+        .publish_design_progress(crate::notifications::DesignProgressFrame {
+            design_id: "dsn_1".into(),
+            task: "cad.build".into(),
+            stage: "building".into(),
+            fraction: 0.5,
+            message: None,
+            queued: false,
+        });
+    let f = until(&mut ws, "design.progress").await.pop().unwrap();
+    assert_eq!(
+        f,
+        json!({"type": "design.progress", "design_id": "dsn_1", "task": "cad.build",
+               "stage": "building", "fraction": 0.5, "queued": false})
+    );
+}

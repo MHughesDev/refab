@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use super::frames::{self, AppFrame, MAX_IN_BYTES, MAX_OUT_BYTES, Refused, ServerFrame};
 use super::{Assistant, for_app};
-use crate::notifications::AppEvent;
+use crate::notifications::{AppEvent, DesignProgressFrame};
 use crate::principal::Person;
 use crate::state::AppState;
 
@@ -101,6 +101,13 @@ fn encode(frame: &ServerFrame) -> Option<Message> {
     Some(Message::text(text))
 }
 
+/// A `design.progress` frame as a socket message (its own `type`, so not a
+/// [`ServerFrame`] variant), under the same size limit.
+fn encode_progress(frame: &DesignProgressFrame) -> Option<Message> {
+    let text = serde_json::to_string(frame).ok()?;
+    (text.len() <= MAX_OUT_BYTES).then(|| Message::text(text))
+}
+
 /// What one inbound frame leads to.
 enum Inbound {
     /// Answer with this error frame.
@@ -171,6 +178,7 @@ pub async fn run<S>(
     let (mut sink, mut stream) = ws.split();
     let mut frames_rx = assistant.subscribe();
     let mut events_rx = app.notifier.subscribe();
+    let mut progress_rx = app.notifier.subscribe_design_progress();
     let (errors_tx, mut errors_rx) = tokio::sync::mpsc::channel::<Refused>(16);
 
     let first = ServerFrame::AssistantStatus(assistant.refresh_status().await);
@@ -217,6 +225,20 @@ pub async fn run<S>(
                 Err(RecvError::Closed) => break,
             },
             refused = errors_rx.recv() => refused.map(ServerFrame::Error),
+            progress = progress_rx.recv() => match progress {
+                // Already paced by the design service; a lagging socket
+                // skips frames (the cards read the design again anyway).
+                Ok(p) => {
+                    if let Some(m) = encode_progress(&p)
+                        && sink.send(m).await.is_err()
+                    {
+                        break;
+                    }
+                    None
+                }
+                Err(RecvError::Lagged(_)) => None,
+                Err(RecvError::Closed) => break,
+            },
         };
         if let Some(frame) = out
             && let Some(m) = encode(&frame)
