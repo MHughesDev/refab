@@ -833,15 +833,20 @@ impl ResolvedPrinter {
         min_known(&[self.machine.max_bed_c, self.capabilities.max_bed_c])
     }
 
-    /// The effective nozzle cap: the user's cap and the printer's max, the
-    /// lower where both are known. `None` means unknown: refuse heating.
+    /// The effective nozzle cap: the person's value (`safety.max_nozzle_c`
+    /// and `machine.max_nozzle_c`, the lower where both are set), lowered by
+    /// the printer's detected max where known. A detected max only lowers a
+    /// cap (ADR-0045): with no person's value the cap is `None`, unknown,
+    /// and heating is refused, whatever the printer reports.
     pub fn nozzle_cap_c(&self) -> Option<u16> {
-        min_known(&[self.safety.max_nozzle_c, self.printer_max_nozzle_c()])
+        let person = min_known(&[self.safety.max_nozzle_c, self.machine.max_nozzle_c])?;
+        min_known(&[Some(person), self.capabilities.max_nozzle_c])
     }
 
     /// The effective bed cap (see [`Self::nozzle_cap_c`]).
     pub fn bed_cap_c(&self) -> Option<u16> {
-        min_known(&[self.safety.max_bed_c, self.printer_max_bed_c()])
+        let person = min_known(&[self.safety.max_bed_c, self.machine.max_bed_c])?;
+        min_known(&[Some(person), self.capabilities.max_bed_c])
     }
 
     /// The lifetime of commands to this printer, never over 600 s.
