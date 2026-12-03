@@ -1405,7 +1405,7 @@ Where an input cannot say in this subset that exactly one of some fields must be
         },
         "state_reason": {
           "type": ["object", "null"],
-          "description": "Why it is in this state, when that needs saying: more_photos_needed, or why it failed.",
+          "description": "Why it is in this state, when that needs saying: more_photos_needed; reapproval_needed (back in review: an approved version's model files changed, or it was approved before an update, so a person approves it again); or why it failed.",
           "properties": {
             "code": { "type": "string" },
             "message": { "type": "string" }
@@ -1601,12 +1601,17 @@ Where an input cannot say in this subset that exactly one of some fields must be
         },
         "approved": {
           "type": ["object", "null"],
-          "description": "Who approved it for printing, and when. Only ever a person.",
+          "description": "Who approved it for printing, and when, and the SHA-256 of each design output the approval recorded. Only ever a person.",
           "properties": {
             "by": { "type": "string", "description": "tray or phone:<id>." },
-            "at": { "type": "string" }
+            "at": { "type": "string" },
+            "hashes": {
+              "type": "object",
+              "maxProperties": 20,
+              "description": "By output name (step, stl, threemf, plate, piece_<n>): the SHA-256 the approval recorded. Only these files, with these hashes, can be sliced from this version; an output missing here was not recorded and cannot be (photos-to-cad.md, \"Approval of a design version\")."
+            }
           },
-          "required": ["by", "at"],
+          "required": ["by", "at", "hashes"],
           "additionalProperties": false
         },
         "created_by": { "$ref": "#/$defs/Actor" },

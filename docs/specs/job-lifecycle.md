@@ -35,7 +35,7 @@ A design from a description goes from `created` to `intake`; one from an uploade
 | `modeling` | `review` | system | The build succeeded: the new version is `built` |
 | `modeling` | `intake`, `review` or `approved` | system | The build failed: the version is `build_failed`, and the design goes back to where it was before the revision |
 | `review` | `approved` | person (human-only) | The latest built version approved (`POST /v1/design-versions/{version_id}/approve`) |
-| `approved` | `review` | system | Only migration `0012_design_outputs`: an approval made before every design output's hash was recorded could not be carried over, and no approved version is left (`photos-to-cad.md`, "Approval of a design version"); the person approves the latest version again |
+| `approved` | `review` | system | Only migration `0012_design_outputs` (an approval made before every design output's hash was recorded could not be carried over) and a re-read of the project's folder that withdrew an approval (a design output changed there, `projects.md`), when no approved version is left (`photos-to-cad.md`, "Approval of a design version"); `state_reason: reapproval_needed`; the person approves the latest version again |
 | any but `failed`, `abandoned` | `abandoned` | agent or person | `abandon_design`, or the person's `POST /v1/designs/{design_id}/abandon`; its queued and running worker runs are cancelled |
 
 `answer_intake` changes answers without changing the state. `update_design` is refused while the design is `created`, `capturing`, `reconstructing`, `cleaning` or `modeling` (`design_busy`), or final (`design_final`), and in `intake` until the required answers are in (`intake_incomplete`).
@@ -44,7 +44,7 @@ A design from a description goes from `created` to `intake`; one from an uploade
 ```
 building → built | build_failed
 built → approved   (person, human-only; only the latest built version, while the design is in review)
-approved → built   (system; only migration 0012_design_outputs, for an approval it could not carry over)
+approved → built   (system; only migration 0012_design_outputs, for an approval it could not carry over, and a project folder re-read that withdrew it)
 ```
 A version records the target printer it was built against (the printer's effective profile, `photos-to-cad.md`, "The target printer"), whether it fits, and, with a `split`, its pieces (`design-document.md`, "Split"). The approval covers the version with all its pieces. A version imported or re-read from a project folder is never `approved` (`projects.md`).
 An approved version stays approved when later versions are made, and can still be sliced. Only one version builds at a time per design.
