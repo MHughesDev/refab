@@ -7,7 +7,8 @@ import { approvalLabel, lastSeenLabel, stateOf } from '../src/status/strip.ts';
 import { mountApp, pairedStorage } from '../testkit/app.ts';
 import { FakePc, NOW_S, QR } from '../testkit/fake-pc.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
-import { backToChat, openMenu, openPrinter, openSettings } from './nav.ts';
+import { withAssistant } from './assistant-pc.ts';
+import { backToChat, openAssistantSettings, openMenu, openPrinter } from './nav.ts';
 
 test('status_strip_shows_last_seen_and_both_auto_approve_switches', async () => {
   const pc = new FakePc();
@@ -62,7 +63,7 @@ test('status_strip_shows_last_seen_and_both_auto_approve_switches: labels', () =
 });
 
 test('degraded_mode_when_assistant_unavailable: the model is down', async () => {
-  const { view, pc } = await mountApp({ paired: true });
+  const { view, pc } = await mountApp({ paired: true, pc: withAssistant(new FakePc()) });
   pc.push({ type: 'assistant.status', available: true });
   await flush();
   assert.equal(view.find('degraded'), undefined);
@@ -90,8 +91,8 @@ test('degraded_mode_when_assistant_unavailable: the model is down', async () => 
   // The kill switch, the settings and the key input are still reachable.
   await openMenu(view);
   assert.equal(isDisabled(view.find('kill-switch')), false);
-  await openSettings(view);
-  assert.ok(view.find('api-key:control'));
+  await openAssistantSettings(view);
+  assert.ok(view.find('assistant:key:enter'));
   await backToChat(view);
   await view.unmount();
 });

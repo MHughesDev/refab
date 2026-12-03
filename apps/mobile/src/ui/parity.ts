@@ -38,7 +38,6 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: 'Find and add a USB printer', controls: [/^add-printer:(scan|port:.+|name)$/], cards: [] },
   { row: 'Approval mode, safety limits', controls: [], cards: ['SettingsCard'] },
   { row: "A network printer's access code", controls: [], cards: ['SecureInput'] },
-  { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
   { row: 'See projects: files, photos, renders, versions, notes, print jobs', controls: [], cards: [] },
   { row: 'Add a note to a project', controls: [/^project:[^:]+:note:(input|add)$/], cards: [] },
   // The project page's Rename, Archive, Export, Delete and each note's Edit and Delete are ProjectCard's (P1-17).
@@ -55,6 +54,14 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   },
   { row: 'Confirm a value the Assistant set', controls: [/^printer:[^:]+:profile:confirm$/], cards: [] },
   { row: 'Save or dismiss a suggested change', controls: [], cards: ['SettingsCard'] },
+  // Settings → Assistant (ADR-0038). Its one `Save` saves whatever the person changed
+  // on the screen; it is listed under the provider's row, the change it exists for.
+  { row: 'Choose the model provider (Anthropic, OpenAI-compatible, Off)', controls: [/^assistant:provider:(anthropic|openai_compatible|none)$/, /^assistant:save$/], cards: [] },
+  { row: 'Set the address (OpenAI-compatible)', controls: [/^assistant:address$/], cards: [] },
+  { row: 'Set the model, or pick one the address lists', controls: [/^assistant:model$/, /^assistant:model:choose$/, /^assistant:model:pick:\d+$/], cards: [] },
+  { row: 'Set the monthly limit and how long the chat is kept', controls: [/^assistant:(cap|retention)$/], cards: [] },
+  { row: 'Check connection', controls: [/^assistant:check$/], cards: [] },
+  { row: "See this month's usage and whether it is estimated", controls: [], cards: [] },
 ];
 
 /** Actions that are not from the chat, each named in the spec's "Not from the chat" line. */
@@ -62,6 +69,8 @@ export const NOT_FROM_CHAT: readonly { named: string; controls: readonly RegExp[
   { named: 'releasing the kill switch', controls: [/^kill-switch:release$/] },
   { named: 'the licence notices', controls: [/^settings:licences$/, /^notices:show-packages$/] },
   { named: 'editing or deleting a logbook entry a person or detection wrote', controls: [/^log-entry:(kind:[a-z_]+|text|save|delete)$/] },
+  // Entering, replacing or removing a key: only the secure field of Settings → Assistant.
+  { named: 'either model API key', controls: [/^assistant:key:(enter|control|save|remove)$/] },
 ];
 
 /** Controls that only open or close a screen or a sheet: no action of their own. */
@@ -78,7 +87,11 @@ export const NAVIGATION: readonly RegExp[] = [
   /^approval-pin:more$/,
   /^stop:scrim$/,
   /^add-printer:(back|help|change)$/,
-  /^degraded:enter-key$/,
+  // The chat's ways to Settings → Assistant, and Settings' own row to it.
+  /^degraded:(enter-key|settings)$/,
+  /^assistant-off:settings$/,
+  /^settings:assistant$/,
+  /^assistant:reload$/,
   // The logbook: `Log a change` and `See all` open a sheet or a screen; its filters and `Show more` only change what it lists.
   /^printer:[^:]+:log:(add|see-all)$/,
   /^logbook:[^:]+:(filter:(source|kind):[a-z_]+|more)$/,

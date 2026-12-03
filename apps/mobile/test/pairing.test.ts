@@ -78,7 +78,7 @@ test('pinned_certificate_mismatch_refuses: a paired phone never talks to a serve
 test('unpaired_app_shows_only_pairing: no chat, strip, controls or network until paired', async () => {
   const { view, pc } = await mountApp({ paired: false });
   assert.ok(view.find('pairing'));
-  for (const id of ['home', 'strip', 'chat', 'safety', 'kill-switch', 'settings', 'notices', 'api-key']) {
+  for (const id of ['home', 'strip', 'chat', 'safety', 'kill-switch', 'settings', 'notices', 'assistant-settings']) {
     assert.equal(view.find(id), undefined, `${id} must not show before pairing`);
   }
   assert.equal(view.byTestId(/^tab:/).length, 0);

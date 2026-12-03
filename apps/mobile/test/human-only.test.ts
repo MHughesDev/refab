@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import type { ReactTestInstance } from 'react-test-renderer';
 import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '#a2ui';
 import { mountApp } from '../testkit/app.ts';
+import { FakePc } from '../testkit/fake-pc.ts';
 import type { TestApp } from '../testkit/app.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
-import { backToChat, openMenu, openPrinter, openSettings } from './nav.ts';
+import { withAssistant } from './assistant-pc.ts';
+import { backToChat, openAssistantSettings, openMenu, openPrinter } from './nav.ts';
 
 const REFAB = { '@catalogId': REFAB_CATALOG_ID };
 
@@ -33,7 +35,7 @@ function surfaceRoot(app: TestApp, surfaceId: string): ReactTestInstance | undef
 }
 
 async function openApp(): Promise<TestApp> {
-  const app = await mountApp({ paired: true });
+  const app = await mountApp({ paired: true, pc: withAssistant(new FakePc()) });
   assert.ok(app.pc.socket, 'the app socket is open');
   app.pc.push({ type: 'assistant.status', available: true });
   await flush();
@@ -161,9 +163,10 @@ test('human_only_taps_call_api_not_assistant: Approve, Deny, Cancel, Stop, kill 
   await press(app.view.find('stop:prn_mk4'));
   await openMenu(app.view);
   await press(app.view.find('kill-switch'));
-  await openSettings(app.view);
-  await fire(app.view.find('api-key:control'), 'onChangeText', 'sk-ant-TEST-KEY');
-  await press(app.view.find('api-key:save'));
+  await openAssistantSettings(app.view);
+  await press(app.view.find('assistant:key:enter'));
+  await fire(app.view.find('assistant:key:control'), 'onChangeText', 'sk-ant-TEST-KEY');
+  await press(app.view.find('assistant:key:save'));
 
   const calls = app.pc.actions.map(r => `${r.method} ${r.path}`);
   assert.deepEqual(calls, [
@@ -245,11 +248,12 @@ test('secure_input_value_never_in_chat_or_data_model', async () => {
   assert.ok(!app.view.text().includes(SECRET));
   assert.equal(one(app, /^a2ui:secret.*:control$/).props.value, '');
 
-  // The model API key input works the same way.
-  await openSettings(app.view);
-  await fire(app.view.find('api-key:control'), 'onChangeText', 'sk-ant-VERY-SECRET');
-  await press(app.view.find('api-key:save'));
-  assert.equal(app.view.find('api-key:control')?.props.value, '');
+  // The model API key input works the same way (Settings → Assistant).
+  await openAssistantSettings(app.view);
+  await press(app.view.find('assistant:key:enter'));
+  await fire(app.view.find('assistant:key:control'), 'onChangeText', 'sk-ant-VERY-SECRET');
+  await press(app.view.find('assistant:key:save'));
+  assert.equal(app.view.find('assistant:key:control'), undefined, 'the field closes, empty');
   assert.ok(!JSON.stringify(app.pc.framesFromApp).includes('sk-ant-VERY-SECRET'));
   await app.view.unmount();
 });

@@ -132,7 +132,6 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Find and add a USB printer | `scan_for_printers`, `add_printer`, then `SettingsCard` (`machine_profile`) |
 | Approval mode, safety limits | `get_settings`; `request_settings_change` places `SettingsCard` |
 | A network printer's access code | `SecureInput` (`access_code`) |
-| The model API key | `SecureInput` (as M1-14 built it; M1-31 removes this row with the old control: from then on no key is entered from the chat, see "Settings → Assistant (ADR-0038)" below) |
 | See projects: files, photos, renders, versions, notes, print jobs | `list_projects`, `get_project` |
 | Add a note to a project | `add_project_note` (the Assistant writes it, as the author) |
 | Edit or delete a note; rename, archive, export or delete a project | `request_project_change` places `ProjectCard` |
@@ -146,19 +145,19 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Confirm a value the Assistant set | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is; saving it makes it the person's |
 | Save or dismiss a suggested change | `request_settings_change` places `SettingsCard` (`proposal`) |
 
-Not from the chat: the OpenAI-compatible key, and from M1-31 the Anthropic key too (a secure field in Settings → Assistant only; ADR-0038), releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), editing or deleting a logbook entry a person or detection wrote (an agent corrects only its own entries with `log_printer_event`, and never deletes one; ADR-0037), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-27)`) is planned, and the package removes the tag.
+Not from the chat: either model API key (the Anthropic key and the OpenAI-compatible key: a secure field in Settings → Assistant only; ADR-0038), releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), editing or deleting a logbook entry a person or detection wrote (an agent corrects only its own entries with `log_printer_event`, and never deletes one; ADR-0037), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-27)`) is planned, and the package removes the tag.
 
 ### Settings → Assistant (ADR-0038)
-M1-31 builds these on the phone and removes each row's tag. The Assistant can only prepare these changes, for the person's own tap: a `SettingsCard` with the proposed values (`section: "proposal"`), or the Assistant section as a card (`section: "assistant"`). It never chooses the provider, the address or the model itself: those decide where the person's data goes. A key is entered only in the secure field of Settings → Assistant.
+M1-31 built these on the phone: the frame's screen Settings → Assistant. The Assistant can only prepare these changes, for the person's own tap: a `SettingsCard` with the proposed values (`section: "proposal"`), or the Assistant section as a card (`section: "assistant"`). It never chooses the provider, the address or the model itself: those decide where the person's data goes. A key is entered only in the secure field of Settings → Assistant.
 
 | In the frame | From the chat |
 |---|---|
-| Choose the model provider (Anthropic, OpenAI-compatible, Off) (M1-31) | `request_settings_change` (`assistant.provider`) places `SettingsCard` (`proposal`) |
-| Set the address (OpenAI-compatible) (M1-31) | `request_settings_change` (`assistant.base_url`) places `SettingsCard` (`proposal`) |
-| Set the model, or pick one the address lists (M1-31) | `request_settings_change` (`assistant.model`) places `SettingsCard` (`proposal`) |
-| Set the monthly limit and how long the chat is kept (M1-31) | `request_settings_change` (`assistant.monthly_cap_tokens`, `assistant.retention_days`) places `SettingsCard` (`proposal`) |
-| Check connection (M1-31) | `SettingsCard` (`assistant`) or (`proposal`): `Check connection` in the card, the person's press |
-| See this month's usage and whether it is estimated (M1-31) | `SettingsCard` (`assistant`) |
+| Choose the model provider (Anthropic, OpenAI-compatible, Off) | `request_settings_change` (`assistant.provider`) places `SettingsCard` (`proposal`) |
+| Set the address (OpenAI-compatible) | `request_settings_change` (`assistant.base_url`) places `SettingsCard` (`proposal`) |
+| Set the model, or pick one the address lists | `request_settings_change` (`assistant.model`) places `SettingsCard` (`proposal`) |
+| Set the monthly limit and how long the chat is kept | `request_settings_change` (`assistant.monthly_cap_tokens`, `assistant.retention_days`) places `SettingsCard` (`proposal`) |
+| Check connection | `SettingsCard` (`assistant`) or (`proposal`): `Check connection` in the card, the person's press |
+| See this month's usage and whether it is estimated | `SettingsCard` (`assistant`) |
 
 Not from the chat: entering, replacing or removing either key (the Anthropic key and the OpenAI-compatible key), which only the secure field of Settings → Assistant takes; and, while the Assistant is off or cannot answer, every row above, since there is no chat to ask: Settings → Assistant is the way back.
 

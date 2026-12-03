@@ -3,8 +3,9 @@
 // release, the person's controls, a printer scan, adding a printer, the
 // printer profile (printers-api.md, "Printer profile"), settings changes,
 // saved projects (projects.md, "HTTP API": the list, one project, a person's note),
-// and the printer logbook with Undo, confirming and proposals (printers-api.md,
-// "Logbook" and "Set-up changes, Undo, confirming and proposals").
+// the printer logbook with Undo, confirming and proposals (printers-api.md,
+// "Logbook" and "Set-up changes, Undo, confirming and proposals"), and
+// Settings → Assistant (./assistant-pc.ts).
 
 import type { LogAuthor, LogEntry, LogKind, LogPage, Proposal, SettingsMark } from '@refab/client/api/logbook';
 import type { JobRecord } from '../src/api/pending.ts';
@@ -13,6 +14,7 @@ import { TransportError } from '../src/api/transport.ts';
 import type { PinnedRequest, PinnedResponse } from '../src/api/transport.ts';
 import type { FoundPrinter, PrinterProfile, PrinterSettingsDoc, ScanResponse, Sourced } from '../src/api/types.ts';
 import { CREDENTIAL, FakePc, NOW_S } from '../testkit/fake-pc.ts';
+import { AssistantServer, withAssistant } from './assistant-pc.ts';
 
 function json(status: number, value: unknown): PinnedResponse {
   return { status, body: JSON.stringify(value) };
@@ -416,6 +418,13 @@ export class FramePc extends FakePc {
   undoError?: PinnedResponse;
   private reads = new Map<string, number>();
   private nextEntry = 1;
+  /** Settings → Assistant's routes (./assistant-pc.ts). */
+  readonly assistant = new AssistantServer();
+
+  constructor() {
+    super();
+    withAssistant(this, this.assistant);
+  }
 
   override async request(r: PinnedRequest): Promise<PinnedResponse> {
     const url = new URL(r.url);
