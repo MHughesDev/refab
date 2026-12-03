@@ -4021,7 +4021,7 @@
   "postgres": {
    "name": "SQLite Database",
    "group": "Storage",
-   "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab)",
+   "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab Data, ADR-0044)",
    "state": "b",
    "text": "The record, in one SQLite file: settings versions, printers, jobs, the queue, approvals, paired phones, grants and the activity log.",
    "specs": [
@@ -4039,7 +4039,7 @@
   "object-store": {
    "name": "Files Folder",
    "group": "Storage",
-   "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab)",
+   "where": "the app's data folder on the PC (%LOCALAPPDATA%\\Refab Data, ADR-0044)",
    "state": "b",
    "text": "Models, G-code, photos, renders and snapshots, by version and hash, in a folder on the PC. The app sends files over the paired connection; the bridge fetches G-code from the server over 127.0.0.1 with its sha256.",
    "specs": [

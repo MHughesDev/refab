@@ -51,8 +51,7 @@ Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key
 ## 4. Turn on phone access
 1. In the Refab window, open **Phones & agents** and find **Phones**.
 2. If there is more than one network address, pick the one your phone's Wi-Fi uses (usually `192.168.…` or `10.…`). Then choose **Turn on phone access**.
-3. Windows Defender Firewall may ask whether to allow Refab to talk on networks. Tick **Private networks** only (never Public) and choose **Allow**.
-   - If you missed or refused the prompt, the phone will not connect. Fix it in *Windows Security → Firewall & network protection → Allow an app through firewall*: allow **refab-api** on **Private** only.
+3. The installer already added Refab's Windows Firewall rule for phones (Private networks only), so Windows should not ask about the firewall. The pairing panel shows a note if the rule is missing; then choose **Fix** and answer **Yes** to Windows' administrator prompt (or run the installer again). Make sure Windows calls your home network **Private**, not Public.
 4. A QR code appears under **Phones**. It expires after a few minutes; choose **New code** for a fresh one.
 
 ## 5. Install the app on the phone and pair
