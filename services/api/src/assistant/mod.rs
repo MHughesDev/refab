@@ -1074,13 +1074,12 @@ impl Assistant {
                                 .as_str()
                                 .and_then(|p| refab_protocol::PrinterId::parse(p).ok())
                         });
-                        if let Some(printer) = printer {
-                            if let Ok(name) =
+                        if let Some(printer) = printer
+                            && let Ok(name) =
                                 crate::jobs::route::printer_name(&self.app, &printer).await
-                            {
-                                for card in &mut placed {
-                                    cards::name_slice_printer(card, &name);
-                                }
+                        {
+                            for card in &mut placed {
+                                cards::name_slice_printer(card, &name);
                             }
                         }
                     }

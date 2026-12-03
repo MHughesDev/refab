@@ -249,10 +249,10 @@ pub fn name_slice_printer(card: &mut Card, printer_name: &str) {
     else {
         return;
     };
-    if root["component"] == "SliceSummary" {
-        if let Some(name) = short(&json!(printer_name)) {
-            root["printerName"] = json!(name);
-        }
+    if root["component"] == "SliceSummary"
+        && let Some(name) = short(&json!(printer_name))
+    {
+        root["printerName"] = json!(name);
     }
 }
 
