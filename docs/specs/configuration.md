@@ -133,16 +133,27 @@ scopes, printer allow-list, activity log, revoke, suspended (by the kill switch)
 v0 grant fields (all user-owned; agents, the Assistant included, can change none of them, not even on their own grant): `name`, `scopes` (from `view`, `design`, `prepare`, `print`, `control`, `raw_gcode`), `printers` (allow-list of `prn_…`; `null` = every printer of the install), `revoked`, `suspended`. A suspended grant keeps only `view`; a revoked grant has no scope. The activity log is a record, not a field. A grant's token is a secret, not a field: the tray shows it once and the server stores only its hash (safety policy, "Phone pairing and agent credentials").
 
 ## Assistant
-model (default: a Claude model), monthly usage cap, conversation retention. Owner: user; usage counters system. The Assistant uses the user's own model API key. The key is a secret, entered once in a secure input, held with DPAPI, and never a settings field. The usage cap guards the user's own spend on that key.
+The model provider, its address and model, the monthly usage cap, conversation retention (ADR-0038). Owner: user; usage counters system. The Assistant uses the person's own model: Anthropic's API with their key, any OpenAI-compatible endpoint (a cloud, or a server on this PC or the local network), or none. Keys are secrets, entered only in a secure input, held with DPAPI, and never settings fields. The usage cap guards the person's own spend.
 
 | Field | Owner | Default |
 |---|---|---|
+| model provider | user | `anthropic` |
+| address (OpenAI-compatible only) | user | none |
 | model | user | `claude-sonnet-5-5` |
 | monthly usage cap | user | 5 000 000 tokens a month |
 | conversation retention | user | 90 d |
 | usage this month | system | — |
 
-v0 keys and types: `assistant.model`, a model API model ID (1–64 of `a-z 0-9 - .`); `assistant.monthly_cap_tokens` (1 – 10<sup>12</sup>), counted as the model API reports usage, input, output, cache-write and cache-read tokens alike, per calendar month in UTC; `assistant.retention_days` (1–3650): conversation messages older than this are deleted. In v0 these three are held by the Assistant service, not yet as a layer of `refab-config`: only a person changes them (`PATCH /v1/assistant/settings`, `app-socket.md`), and each change is written to the activity log with the old and new values; versions and revert come when they move into the install layer. The key's secret name is `model-api-key`; the usage counters, the conversation and its summaries are system-owned (`app-socket.md`).
+v0 keys and types:
+- `assistant.provider`: `anthropic` \| `openai_compatible` \| `none`. `anthropic` calls the Claude Messages API at `https://api.anthropic.com` (no other address); `openai_compatible` calls the Chat Completions API at `assistant.base_url`; `none` makes no model request at all, and the Assistant reports `turned_off` (`app-socket.md`, "Degraded states").
+- `assistant.base_url`: an absolute URL, at most 2048 characters, or `null`. Used only while the provider is `openai_compatible`, and then required (not `null`); kept, unused, under the other two, so turning the provider back restores it. Requests go to `{base_url}/chat/completions` (and `{base_url}/models` for the list of models). It must pass the address rules (`safety-policy.md`, "The Assistant's model (ADR-0038)"): `https`, or `http` only to a loopback or private-network address; no user name or password, no query, no fragment; not one of the server's own listeners. Saved without a trailing `/`. Examples: `http://127.0.0.1:11434/v1` (Ollama on this PC), `http://192.168.1.20:1234/v1` (LM Studio on another PC), `https://openrouter.ai/api/v1`. The address is not a secret: it is shown and logged like any value, so an address that holds a secret in its path is not supported (a key goes only in the `Authorization` header).
+- `assistant.model`: free text, since IDs vary by provider. Under `anthropic`: 1–64 of `a-z 0-9 - .` (as before). Under `openai_compatible`: 1–128 of `A-Z a-z 0-9 . _ - : / @ +`, no spaces (`llama3.1:8b`, `openai/gpt-…`, `Qwen/Qwen2.5-7B-Instruct`). Under `none`: kept, unused, and checked against the provider it is next used with.
+- `assistant.monthly_cap_tokens` (1 – 10<sup>12</sup>): counted as the provider reports usage (input, output, cache-write and cache-read tokens alike), or as the server estimates it when the provider reports none (`app-socket.md`, "Usage meter"), per calendar month in UTC.
+- `assistant.retention_days` (1–3650): conversation messages older than this are deleted.
+
+A change is checked as a whole, against the provider it leaves in place: one that leaves `assistant.model` invalid for that provider, or `openai_compatible` without a `base_url`, is `422 invalid_value` naming the key, and nothing changes. The settings forms fill in the provider's default model (`claude-sonnet-5-5` for Anthropic; none for an OpenAI-compatible endpoint, where the person types one or picks one the endpoint lists). In v0 these keys are held by the Assistant service, not yet as a layer of `refab-config`, with a version number that each change raises: only a person changes them (`PATCH /v1/assistant/settings`, `app-socket.md`), and each change is written to the activity log with the old and new values; history and revert come when they move into the install layer.
+
+The secrets: `model-api-key` (Anthropic) and `openai-compatible-api-key` (optional: local servers usually need none), each used only by its own provider; the second is bound to the origin it was entered for (`app-socket.md`, "The model API keys"). The usage counters, the last connection check, the conversation and its summaries are system-owned (`app-socket.md`).
 
 ## Classes: set-up and safety (ADR-0037)
 Every settings key has exactly one class. The class is the ceiling on who may ever write a key; the owner says who writes it today.
@@ -223,7 +234,10 @@ The install's, the location's and the bridge's set-up keys stay owned by `user` 
 | Slicing presets: tier and profile choices (no keys yet) | user | setup | When they get keys, choices that are not limits are `assistant` |
 | Slicing presets: field locks and `agent_bounded` ranges | user | safety | Limits on agents |
 | The slicer program's path (the window's Settings › Slicer) | user | safety | It picks a program Refab runs |
-| `assistant.model`, `assistant.monthly_cap_tokens`, `assistant.retention_days` | user | safety | The Assistant's own limits, the person's spend and data |
+| `assistant.provider` | user | safety | Picks where the conversation and tool results are sent (ADR-0038) |
+| `assistant.base_url` | user | safety | An address Refab sends data, and a key, to (ADR-0038) |
+| `assistant.model` | user | safety | Picks the model, and so the spend, at that address (ADR-0038) |
+| `assistant.monthly_cap_tokens`, `assistant.retention_days` | user | safety | The Assistant's own limits, the person's spend and data |
 | Agent grants: `name`, `scopes`, `printers`, `revoked`, `suspended` | user (tray only) | safety | Permissions |
 | Paired phones; the kill switch | user | safety | Human-only install state |
 

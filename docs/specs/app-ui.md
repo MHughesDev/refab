@@ -14,7 +14,14 @@ From top to bottom, on one screen:
 4. **Approval card**, pinned above the composer only while a print waits for this person's approval: the human-only `ApprovalCard` itself, placed by the app by approval request ID, so one look and one tap decide. It shows `Needs your OK`, the job and printer (`Wall bracket on MK4`), one line of facts (time, material, temperatures; from M1-27 a nozzle or loaded material an agent set carries `Told the Assistant`, and a printer name an agent set carries `Named by the Assistant` and the connection, `configuration.md`), who asked for it (`Asked by Refab Assistant`), the bed-clear tick `The bed is clear` where required, and `Not now` (deny) and `Approve`. With several waiting it shows the oldest and `+N more`, which opens Jobs at `Waiting for approval`. The card comes from `GET /v1/jobs?active_only=true` (jobs `awaiting_approval` with an `approval_request_id`) on the same refresh as the chips, so it works without the model.
 5. **Composer**, as today.
 
-When the Assistant cannot answer (no model API key, the model is down; `app-socket.md`, "Degraded states"), the conversation shows the notice, and with no key an `Enter your API key` button opens Settings. Everything in the frame keeps working.
+When the Assistant cannot answer (`app-socket.md`, "Degraded states"), the conversation shows the status's `message` in one line, and one button that fixes it where one can: `Enter your API key` (`no_api_key`) or `Assistant settings` (`tools_unsupported`, or `model_unreachable` for the address), each opening Settings → Assistant. Everything in the frame keeps working.
+
+**When the Assistant is off** (`turned_off`, the provider `none`; ADR-0038): the conversation shows the earlier messages, if any, and at the bottom, in place of the composer and the suggestions:
+- `The Assistant is off`;
+- one muted line: `Use Claude or another agent on your PC: open the Windows app, then Phones & agents.`;
+- `Assistant settings` (outlined), which opens Settings → Assistant.
+
+Nothing can be typed to the Assistant while it is off, so the composer is not shown. The header, the approval card, Stop, the kill switch, the printers, Jobs and Settings work as always: none of them needs a model.
 
 The frame refreshes from the API every few seconds and after each of its own taps: `GET /v1/printers`, `GET /v1/devices`, each printer's settings, `GET /v1/jobs?active_only=true` and `GET /v1/kill-switch`. None of it needs the app socket or the model. A read that fails leaves the part it feeds as it was (no jobs: no approval card and no Pause or Resume; no kill-switch state: Stop shows).
 
@@ -56,7 +63,29 @@ A list that replaces the chat until Back. Each entry is a row with a mark, a tit
 - **Printers:** see "Printers and the printer page".
 - **Jobs:** every job from `GET /v1/jobs`, newest first, grouped as `Waiting for approval` (`awaiting_approval`), `Active` (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), `Up next` (`draft`, `slicing`, `ready`, `queued`) and `Finished` (`completed`, `failed`, `cancelled`, `not_delivered`). A row shows the job's name, printer, state in plain words and time. A waiting job shows its approval card; an active or queued job shows `Cancel` (human-only `CancelJobButton`). There is no button that creates a job.
 - **Projects** (P1-14; `projects.md`): every project from `GET /v1/projects?status=all`, most recently updated first, the active ones and then `Archived`. A row shows a folder mark, the name and one muted line (`2 designs · 14 files · 3 notes · 2 h ago`); a tap opens the project (`GET /v1/projects/{project_id}`): top to bottom, its designs and their versions, each version with its state in plain words and its change summary (with the human-only `Approve for printing` on a design's latest built version while it is in review, and a version opening the 3D preview, once `ApproveDesignButton` and `DesignPreview` are built, P1-11); its files grouped by role (`Photos`, `Renders`, `Models`, `CAD`, `G-code`, `Scans`, `Other files`), each file named in plain words (`Photo 1`, `Control knob v1 · STL`, an uploaded file by its name) with its size, the first six of a group and `and N more`; its notes, newest first, each with its author and when, and `Add note` (an active project only: a line under the input says notes are not for passwords or codes; `POST /v1/projects/{project_id}/notes`, a person's tap); its print jobs, each with its printer, state in plain words and when. `Ask about this project` fills the composer with the project's name (`Amplifier knob: `), returns to the chat and sends nothing. No button there starts a design, slices, uploads or prints. The person's own `Rename`, `Archive`, `Export` (Android's share sheet), `Delete` (with a confirmation naming what goes), and editing and deleting a note come to the page with `ProjectCard`, their way from the chat (`app-socket.md`, "Cards"; parity rule), and Export also needs the pinned transport to download a file; until then the phone does not offer them. Thumbnails and photos show as marks and names until the pinned transport reads images.
-- **Settings:** the model API key; each printer's approval mode, safety limits and (network printers) access code; from P1 the scan tier: the detected tier, the GPU and the pin (`photos-to-cad.md`, "A pinned lower tier"). At the bottom, one `Open-source licences` link opens the third-party notices (as today).
+- **Settings:** `Assistant` (see "Settings → Assistant"); each printer's approval mode, safety limits and (network printers) access code; from P1 the scan tier: the detected tier, the GPU and the pin (`photos-to-cad.md`, "A pinned lower tier"). At the bottom, one `Open-source licences` link opens the third-party notices (as today).
+
+## Settings → Assistant (ADR-0038)
+Which model the Assistant uses, its key, its limits. A full screen from Settings; everything on it is a person's own action (`app-socket.md`, "Settings", "Check connection", "The model API keys"). From top to bottom:
+1. **`Model provider`**, three choices, each with one muted line:
+   - `Anthropic` · `Claude, with your Anthropic API key.`
+   - `OpenAI-compatible` · `A cloud provider, or a model on this PC or your network.`
+   - `Off` · `No built-in Assistant. Use an agent on your PC instead.`
+2. **`Address`** (OpenAI-compatible only): a text field, with the hint `http://127.0.0.1:11434/v1`. Under it one muted line: `http only for this PC or your local network; https for anything else.` A refused address says why in one line, in the words of the address rule (`Use https for this address.`, `Remove the name and password from the address.`, `Remove the part after ? or #.`, `That's Refab's own address.`).
+3. **`Model`**: a text field; for Anthropic it starts as `claude-sonnet-5-5`. For OpenAI-compatible, `Choose…` lists the models the address offers (`GET /v1/assistant/models`), as suggestions the person picks from; with none listed, the person types the ID.
+4. **`API key`**, a secure field, never shown, never in the chat:
+   - Anthropic: the `model-api-key`. Shows `Set` or `Not set`, with `Enter key` or `Replace` and `Remove`.
+   - OpenAI-compatible: the `openai-compatible-api-key`, marked `Optional`, with one muted line `Most models on your own PC need no key.` Shows `Set for <origin>` (`Set for https://openrouter.ai`), `Not set`, or, when the address changed to another origin, `Enter it again for the new address` with `Enter key` and `Remove`. The key is saved for the origin of the saved address (`PUT … {value, origin}`), so the address is saved first.
+   - Off: not shown.
+5. **`Check connection`** (outlined; not shown when Off): runs Check connection on the saved settings and shows the outcome in place, as a mark and its `message` (`app-socket.md`): `Works` (green), `Can't use tools`, `Key refused` or `Can't reach it` (amber), each with its one line.
+6. **`Monthly limit`**: the cap in tokens, with this month's use under it (`1.2 M of 5 M tokens this month`), and `about` before the number when the month is estimated (`about 1.2 M`), with one muted line `This address doesn't report usage, so Refab estimates it.`
+7. **`Keep chat for`**: the retention, in days.
+
+At the bottom, the primary **`Save`** sends the changes on the screen as one change by the person (`PATCH /v1/assistant/settings` with `base_version`). A save that changed the provider, address or model runs Check connection at once and shows its outcome. Switching to OpenAI-compatible needs an address and a model before `Save` is offered; switching to Off asks nothing and keeps the address and model for later. A `409 version_conflict` reloads the screen with the values now.
+
+One muted line under the provider choice while OpenAI-compatible is chosen: `Smaller models may use tools less reliably.`
+
+The Assistant may suggest a change here: it shows as the `SettingsCard` proposal, the same now-and-proposed view as a printer's (`app-socket.md`, "Settings"), and `Save` there is this screen's `Save`. A key is never suggested and never asked for in the chat.
 
 ## Design
 The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer page, Printers, the menu, Add printer find and confirm, Projects, a project; the Windows app's screens are `Desktop*` and follow `desktop-app.md`). Where this text and the screens differ, this text wins.
@@ -100,7 +129,7 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Find and add a USB printer | `scan_for_printers`, `add_printer`, then `SettingsCard` (`machine_profile`) |
 | Approval mode, safety limits | `get_settings`; `request_settings_change` places `SettingsCard` |
 | A network printer's access code | `SecureInput` (`access_code`) |
-| The model API key | `SecureInput` (once the Assistant can answer) |
+| The model API key | `SecureInput` (as M1-14 built it; M1-31 removes this row with the old control: from then on no key is entered from the chat, see "Settings → Assistant (ADR-0038)" below) |
 | See projects: files, photos, renders, versions, notes, print jobs | `list_projects`, `get_project` |
 | Add a note to a project | `add_project_note` (the Assistant writes it, as the author) |
 | Edit or delete a note; rename, archive, export or delete a project (P1) | `request_project_change` places `ProjectCard` |
@@ -114,7 +143,21 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Confirm a value the Assistant set (M1-27) | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is; saving it makes it the person's |
 | Save or dismiss a suggested change (M1-27) | `request_settings_change` places `SettingsCard` (`proposal`) |
 
-Not from the chat: the API key while the Assistant has none, releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), editing or deleting a logbook entry a person or detection wrote (an agent corrects only its own entries with `log_printer_event`, and never deletes one; ADR-0037), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-23)`) is planned, and the package removes the tag.
+Not from the chat: the OpenAI-compatible key, and from M1-31 the Anthropic key too (a secure field in Settings → Assistant only; ADR-0038), releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), editing or deleting a logbook entry a person or detection wrote (an agent corrects only its own entries with `log_printer_event`, and never deletes one; ADR-0037), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-23)`) is planned, and the package removes the tag.
+
+### Settings → Assistant (ADR-0038)
+M1-31 builds these on the phone and removes each row's tag. The Assistant can only prepare these changes, for the person's own tap: a `SettingsCard` with the proposed values (`section: "proposal"`), or the Assistant section as a card (`section: "assistant"`). It never chooses the provider, the address or the model itself: those decide where the person's data goes. A key is entered only in the secure field of Settings → Assistant.
+
+| In the frame | From the chat |
+|---|---|
+| Choose the model provider (Anthropic, OpenAI-compatible, Off) (M1-31) | `request_settings_change` (`assistant.provider`) places `SettingsCard` (`proposal`) |
+| Set the address (OpenAI-compatible) (M1-31) | `request_settings_change` (`assistant.base_url`) places `SettingsCard` (`proposal`) |
+| Set the model, or pick one the address lists (M1-31) | `request_settings_change` (`assistant.model`) places `SettingsCard` (`proposal`) |
+| Set the monthly limit and how long the chat is kept (M1-31) | `request_settings_change` (`assistant.monthly_cap_tokens`, `assistant.retention_days`) places `SettingsCard` (`proposal`) |
+| Check connection (M1-31) | `SettingsCard` (`assistant`) or (`proposal`): `Check connection` in the card, the person's press |
+| See this month's usage and whether it is estimated (M1-31) | `SettingsCard` (`assistant`) |
+
+Not from the chat: entering, replacing or removing either key (the Anthropic key and the OpenAI-compatible key), which only the secure field of Settings → Assistant takes; and, while the Assistant is off or cannot answer, every row above, since there is no chat to ask: Settings → Assistant is the way back.
 
 ## The `machine_profile` settings section
 A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so does `saveSettings`, whose patch is `{section: "machine_profile", profileId}`). It shows the app's machine profiles (`printers-api.md`, "Machine profiles"; the one table in `refab-catalog.ts`, shared with Add printer) and a `None of these` choice that opens the safety limits section in the same card. Saving applies the chosen profile as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}` with the profile's settings in `set`), exactly as the Add printer flow does. It is placed by printer ID like every human-only card.
@@ -128,6 +171,7 @@ A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so doe
 - The printer page lists its running job and its queued jobs in order, each with the human-only Cancel; its parts appear only in the states that allow them; `This printer` shows every profile value with its source.
 - Printers lists every printer with one status word; Add printer starts the scan on open and offers only printers not yet added.
 - The parity table covers every action the frame offers.
+- Settings → Assistant (ADR-0038): `assistant_settings_saves_as_the_person` (one `PATCH` with `base_version`, only from `Save`'s press); `assistant_key_only_in_secure_field` (no key field in any card, the composer or a `SettingsCard`; the OpenAI-compatible key is sent with the saved address's origin); `check_connection_shows_four_outcomes` (each outcome's mark and message, from a recorded answer); `assistant_off_shows_notice_without_composer` (the notice, the muted line and `Assistant settings`; the frame, Stop and the approval card still render).
 - `machine_profile`: the card saves the profile as the person; a card without a printer ID is not placed.
 - Logbook (M1-27): `log_a_change_writes_one_entry_as_the_person`; `did_you_yes_no_answers_the_detected_entry`; `undo_reverts_the_assistant_change`; the source marks show for every entry and every profile value; nothing in the logbook sends anything to the Assistant.
 - Proposals (M1-27): `proposal_card_shows_now_and_proposed_and_saves_only_on_tap` (the values come from the API by ID; `Save` sends one change by the person with `proposal_id`; `Not now` dismisses; no code path saves without the button's own press).

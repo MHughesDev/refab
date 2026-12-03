@@ -37,7 +37,7 @@ The socket **never carries a human-only action or a secret** (`safety-policy.md`
 
 Refused, with an `error` frame and nothing else happening:
 - any other `type`, including anything that names a human-only action (`approve`, `deny`, `bed_clear`, `cancel`, `stop`, `kill_switch`, `settings`, `secret`, …): `human_only`;
-- an `a2ui` message that is `callAgentFunction` or `rendererFunctionResponse` (the Assistant exposes no agent functions), names an action the Assistant did not place, or refers anywhere to a human-only function or component (`approveJob`, `denyJob`, `cancelJob`, `stopPrinter`, `engageKillSwitch`, `submitSecret`, `saveSettings`, `dismissProposal`, `ApprovalCard`, `SecureInput`, `SettingsCard`, …): `not_allowed` (`human_only` when it names a human-only function).
+- an `a2ui` message that is `callAgentFunction` or `rendererFunctionResponse` (the Assistant exposes no agent functions), names an action the Assistant did not place, or refers anywhere to a human-only function or component (`approveJob`, `denyJob`, `cancelJob`, `stopPrinter`, `engageKillSwitch`, `submitSecret`, `saveSettings`, `dismissProposal`, `checkAssistantConnection`, `ApprovalCard`, `SecureInput`, `SettingsCard`, …): `not_allowed` (`human_only` when it names a human-only function).
 
 An A2UI action's `context` may hold only strings, numbers, booleans and `null`, at most 16 keys.
 
@@ -52,35 +52,168 @@ An A2UI action's `context` may hold only strings, numbers, booleans and `null`, 
 ## The agent loop
 For each person's message (or card action, or file):
 1. Check the Assistant can run (the degraded states below, in that order). If not, send `assistant.status` with the reason and stop; the message stays in the conversation.
-2. Send the model the system prompt, the conversation, and as tools **exactly the tool layer's definitions** (`tools::registry()`: name, description, input schema, in registry order), and nothing else.
+2. Send the model the system prompt, the conversation, and as tools **exactly the tool layer's definitions** (`tools::registry()`: name, description, input schema, in registry order), and nothing else, through the chosen provider's adapter ("Model providers").
 3. Store the model's turn. Send each text block as `assistant.text`.
 4. For each tool call, in order: run it through the tool layer (`tools::call`) **under the install's Assistant grant** (`agent_grants` where `kind = 'assistant'`), which checks the grant, scope, allow-list and kill switch on every call. The result (or the tool's error, marked as an error) is fed back to the model; a result over 50 000 characters is cut, with a marker saying so. From each result the card builder may place cards.
 5. Repeat from 2 until the model stops calling tools, or **8 model requests** in this turn (the step limit): then the Assistant says it stopped and the person can ask it to go on.
 
-Before each model request the grant is read again: if the kill switch suspends it mid-turn, the turn stops at once.
+Before each model request the grant is read again: if the kill switch suspends it mid-turn, the turn stops at once. The Assistant's settings and keys are read again too: if a person changed the provider, the address or the model, or the key no longer matches the address, the turn stops at once, before anything is sent, with one line saying the settings changed; the next message uses the new settings.
 
-The model is never given a secret: the API key travels only in the model API's authentication header, tool results never hold secrets (mcp-tools spec, Behavior), and the socket refuses secret traffic. The model is never told what a person did on a human-only card except through tool results and notes.
+The model is never given a secret: a model API key travels only in its own provider's authentication header, to the origin it is bound to ("The model API keys"), tool results never hold secrets (mcp-tools spec, Behavior), and the socket refuses secret traffic. The model is never told what a person did on a human-only card except through tool results and notes.
 
 ## Degraded states
-`assistant.status` with `available: false` and a `reason`, checked in this order:
+`assistant.status` with `available: false`, a `reason` and a `message`, checked in this order. The `message` is one sentence in plain words, as listed (the first that applies), shown as is:
 
-| `reason` | When |
-|---|---|
-| `not_available` | The install has no Assistant grant, or a person revoked it in the tray; or the model API refused the request as malformed. |
-| `suspended_by_kill_switch` | The Assistant's grant is suspended (the kill switch). No turn runs until a person re-enables agents. |
-| `no_api_key` | No model API key is set, or the model API refused it (401/403). A person enters it in a secure input: `PUT /v1/secrets/model-api-key` (human-only). |
-| `usage_cap_reached` | This month's tokens have reached the monthly cap (below). |
-| `model_unreachable` | The model API could not be reached, timed out, or answered 429, 5xx or 529. The message says to try again later. |
+| `reason` | When | `message` |
+|---|---|---|
+| `turned_off` | The provider is `none` (ADR-0038). No model request is made, Check connection included. | `The Assistant is off. Turn it on in Settings, or connect Claude or another agent on your PC.` |
+| `not_available` | The install has no Assistant grant, or a person revoked it in the tray; or the model API refused the request as malformed (see the adapters). | `The Assistant isn't available.` / `The model refused the request.` |
+| `suspended_by_kill_switch` | The Assistant's grant is suspended (the kill switch). No turn runs until a person re-enables agents. | `Agents are paused by the kill switch.` |
+| `no_api_key` | The provider's key is missing, refused or not for this address: Anthropic with no `model-api-key`, or a 401/403; OpenAI-compatible with a 401/403 (with or without a key), or a key stored for another origin than the saved address's ("The model API keys"). A person enters it in Settings → Assistant (`PUT /v1/secrets/…`, human-only). | `Enter your API key in Settings.` / `The address changed. Enter the key for the new address, or remove the key if it needs none.` / `This address needs a key. Enter it in Settings.` |
+| `usage_cap_reached` | This month's tokens have reached the monthly cap (below). | `This month's limit is reached.` |
+| `tools_unsupported` | The last Check connection of the saved provider, address and model was `no_tool_calls` ("Check connection"). It clears when a later check works, or when the provider, address or model changes. | `This model can't use Refab's tools. Choose another model in Settings.` |
+| `model_unreachable` | The model API could not be reached, timed out, redirected, or answered with something that is not a model response or with a status the adapters map here; or the address rules refused the address (`address_not_allowed`). | `Can't reach the model. Try again later.` / `The address has no such model or API. Check it in Settings.` / `Refab uses http only on this PC or your local network. Use https for this address.` |
 
-The printer chips, the approvals banner, the approval cards, Cancel, Stop and the kill switch work without the Assistant (ADR-0021, ADR-0029; `app-ui.md`).
+`assistant.status` also carries `provider` (`anthropic`, `openai_compatible` or `none`), so the app can word its notice. It never carries a key.
+
+The printer chips, the approvals banner, the approval cards, Cancel, Stop and the kill switch work without the Assistant (ADR-0021, ADR-0029; `app-ui.md`). With `turned_off`, the chat says the Assistant is off and points to the Windows app's Phones & agents page, where Claude Code, Claude Desktop or another MCP client is connected (`app-ui.md`, `desktop-app.md`).
 
 ## Usage meter
-- Every model response's usage is counted: input, output, cache-write and cache-read tokens, each as one token, per **calendar month in UTC** (`YYYY-MM`). Summary requests count too.
+- Every model response's usage is counted: input, output, cache-write and cache-read tokens, each as one token, per **calendar month in UTC** (`YYYY-MM`). Summary requests and Check connection count too.
+- **Estimated usage (ADR-0038).** When a response reports no usage, or only part of it (an OpenAI-compatible endpoint without a `usage` block, or with `prompt_tokens` or `completion_tokens` missing or not a non-negative integer), the server estimates the missing count at 4 characters per token, rounded up, as the context budget does: input from the characters of the request body it sent, output from the characters of the reply's text and of its tool calls' names and arguments. A reported count is always used as reported. The month is then marked **estimated** until it ends.
 - Before each model request, if the month's count has reached the cap, the request is not sent (`usage_cap_reached`). A request that starts under the cap may finish over it; the next one is refused. The count starts again at the next month.
-- `GET /v1/assistant` (a person only) → `{settings, usage: {month, used_tokens, cap_tokens}, status: {available, reason?}}`.
+- The cap applies to reported and estimated tokens alike.
+- `GET /v1/assistant` (a person only) → `{settings, keys, usage: {month, used_tokens, cap_tokens, estimated}, status: {available, reason?, message?, provider}, check}`:
+  - `settings`: `{provider, base_url, model, monthly_cap_tokens, retention_days, version}`;
+  - `keys`: `{model_api_key: {set}, openai_compatible_api_key: {set, origin, matches}}`: `origin` is the origin the key was entered for (`null` with no key), `matches` whether it is the saved address's origin. Never a key or a part of one;
+  - `check`: the last Check connection of the saved settings ("Check connection"), or `null`.
 
 ## Settings
-`PATCH /v1/assistant/settings` (a person only; an agent gets `403 human_only`) with any of `model`, `monthly_cap_tokens`, `retention_days` (configuration.md, "Assistant"). Each change is written to the activity log with the person as the actor.
+`PATCH /v1/assistant/settings` (a person only; an agent gets `403 human_only`) with any of `provider`, `base_url`, `model`, `monthly_cap_tokens`, `retention_days` (configuration.md, "Assistant"), and optionally:
+- `base_version`: the settings' `version` the person saw; another is `409 version_conflict`, and nothing changes;
+- `proposal_id`: the person is saving that proposal (below).
+
+The change is checked as a whole: `422 invalid_value` naming the key, with the address rule's `detail.reason` for `base_url` (`safety-policy.md`, "The Assistant's model (ADR-0038)"). It answers `200` with the same document as `GET /v1/assistant`. Each change is written to the activity log with the person as the actor and the old and new values (the address is not a secret; a key is never in the log).
+
+A change of provider, address or model:
+- clears the last Check connection, and with it `tools_unsupported`;
+- stops a running turn before its next request ("The agent loop");
+- leaves the keys as they are: a key that does not match the new address is not sent ("The model API keys").
+
+**Proposals (ADR-0037, ADR-0038).** An agent may propose `assistant.*` keys with `request_settings_change` and no `printer_id` (the install's settings, `mcp-tools.md`). The proposal's `scope` is `install` and its `base_version` the Assistant settings' `version`; it is held, listed, expired and dismissed like any other (`printers-api.md`, "Proposal"). The card is the `SettingsCard` (`section: "proposal"`, `proposalId`, no `printerId`). The person's `Save` sends `PATCH /v1/assistant/settings` with the values on screen, `base_version` and `proposal_id`. A proposal never carries a key: one that names `model_api_key` or `openai_compatible_api_key` stores nothing and drops the value (`mcp-tools.md`, "A secret is never proposed"), and the reply points to Settings → Assistant. After a `Save` that changed the provider, address or model, the card runs Check connection and shows its outcome. In the `SettingsCard` (`proposal` and `assistant`) `Check connection` is the renderer-only function `checkAssistantConnection` (`POST /v1/assistant/check`), run only from the person's own press, like `saveSettings`; the socket refuses an `a2ui` message that names it (`human_only`).
+
+## Model providers
+`assistant.provider` (ADR-0038) picks one **adapter**. An adapter only translates, both ways, between the server's own form (below) and the provider's wire format: the system prompt, the conversation, the tool layer's definitions, tool calls, tool results, errors and usage. It holds no business logic and decides nothing about tools, scopes or cards; both adapters are given the same request. Cards are placed by the card builder from tool results, so they work with any provider. The server speaks HTTP itself, with the HTTPS client it already has (rustls, `ring`, the operating system's trust store): no vendor SDK and no new dependency.
+
+| Provider | Adapter | Address | Key |
+|---|---|---|---|
+| `anthropic` (default) | The Claude Messages API ("The Anthropic adapter") | `https://api.anthropic.com/v1/messages`, fixed | `model-api-key`, required |
+| `openai_compatible` | Chat Completions with tool calls ("The OpenAI-compatible adapter"): OpenAI, OpenRouter, Together, Groq and other clouds; Ollama, LM Studio, vLLM, llama.cpp's server | `{assistant.base_url}/chat/completions`, under the address rules | `openai-compatible-api-key`, optional, bound to its origin |
+| `none` | None: no model request is made (`turned_off`) | — | — |
+
+**The server's own form**, which the conversation stores and both adapters translate: messages with `role` `user` or `assistant`, each a list of content blocks:
+- `text` `{text}`;
+- `tool_use` `{id, name, input}`, where `input` is a JSON object;
+- `tool_result` `{tool_use_id, content, is_error}`, where `content` is text;
+- `thinking`: Anthropic's, kept as returned.
+
+A response is `{content, stop_reason, usage: {input_tokens?, output_tokens?, cache_creation_input_tokens?, cache_read_input_tokens?}}`, with `stop_reason` `end_turn`, `tool_use`, `max_tokens` or `refusal`. The loop goes on while a response has `tool_use` blocks, whatever its `stop_reason`.
+
+**Changing provider or model.** The one conversation goes on: the new adapter translates the whole history at the next request. `thinking` blocks are sent only to the provider and model that wrote them, so after a change earlier turns' `thinking` blocks are left out. A summary made through one provider is used by the next.
+
+**Not streamed.** Neither adapter streams in v1 (`stream` is `false` or absent): the Assistant sends whole replies to the app (`assistant.text`), a step's `max_tokens` is small (8 000; 2 000 for a summary), and tool-call streaming is where OpenAI-compatible servers differ most.
+
+**Limits.** 15 s to connect and 300 s for a request (Check connection: 120 s, since a local server may first load the model). A response body over 4 MiB is not read (`bad_response`). Neither adapter follows a redirect (`redirect`), uses a proxy, or keeps cookies.
+
+### The Anthropic adapter
+As built by M1-14: `POST https://api.anthropic.com/v1/messages`, the key in `x-api-key`, the server's own form as the body (`model`, `max_tokens`, `system`, `messages`, `tools`), plus automatic prompt caching, effort where the model takes it, and refusal fallbacks. Errors: 401 and 403 are `no_api_key`; 408, 409, 429 and 5xx (529 included), no connection, a timeout, a redirect or an answer that does not parse are `model_unreachable`; any other status is `not_available`. `assistant.base_url` is not used.
+
+### The OpenAI-compatible adapter
+`POST {base_url}/chat/completions` with `Content-Type: application/json`, `Accept: application/json`, `User-Agent: Refab/<version>`, and `Authorization: Bearer <key>` only when `openai-compatible-api-key` is stored and bound to this origin. No other header carries anything of the person's.
+
+**Request: the server's form → Chat Completions.**
+
+| Server's form | Chat Completions |
+|---|---|
+| `model` | `model`: `assistant.model`, as typed |
+| `system` | the first message: `{"role": "system", "content": <system>}` |
+| a `user` message's `tool_result` blocks | one message each, in order, before that message's text: `{"role": "tool", "tool_call_id": <tool_use_id>, "content": <content>}`. Chat Completions has no error flag, so an error result's `content` (`is_error: true`) starts with `ERROR: `; a cut result keeps its marker |
+| a `user` message's `text` blocks (the person's words, notes, a card action, a file) | `{"role": "user", "content": <the texts joined with a blank line>}`; none when the message holds only tool results |
+| an `assistant` message's `text` blocks | `{"role": "assistant", "content": <the texts joined with a blank line>}`, or `null` when there are none |
+| an `assistant` message's `tool_use` blocks | that message's `tool_calls`: `[{"id": <id>, "type": "function", "function": {"name": <name>, "arguments": <input as a JSON string>}}]`, in order |
+| an `assistant` message's `thinking` blocks | left out |
+| `tools`: the tool layer's, in registry order | `tools`: `[{"type": "function", "function": {"name", "description", "parameters": <input_schema>}}]`; left out when there are none (a summary) |
+| `max_tokens` | `max_tokens`. An endpoint that answers `400` naming `max_tokens` gets the same request once more with `max_completion_tokens` instead; the server remembers that for this origin and model until the settings change |
+| — | `"stream": false` |
+
+**Not used:** prompt caching, thinking and reasoning settings, effort, refusal fallbacks, `tool_choice` (the endpoint's default, `auto`, applies), `parallel_tool_calls`, `temperature`, `top_p`, `stop`, `n` (one choice), `response_format`, `seed`, `logprobs`, `user`, `stream_options`, images and files, and the older `functions` and `function_call`. A response field not listed below is ignored.
+
+**Response: Chat Completions → the server's form.** Only `choices[0]` is read.
+
+| Chat Completions | Server's form |
+|---|---|
+| `choices[0].message.content`: a string, `null`, or a list of parts whose `text` parts are joined | one `text` block, when not empty after trimming |
+| `choices[0].message.tool_calls[]` | one `tool_use` block each, in order: `id` (an empty or missing one gets `call_<n>`, unique in the turn), `name` (`function.name`), `input` (`function.arguments` parsed as JSON; an object sent in place of the string, as Ollama does, is taken as is; an empty string is `{}`) |
+| `choices[0].message.reasoning_content`, `reasoning` | ignored: never stored, shown or sent back |
+| `choices[0].finish_reason` | `stop_reason`: `stop` → `end_turn`, `tool_calls` → `tool_use`, `length` → `max_tokens`, `content_filter` → `refusal`; anything else, or none, → `tool_use` when there are tool calls, else `end_turn` |
+| `usage.prompt_tokens` | `input_tokens`. It already includes cached tokens, so `prompt_tokens_details.cached_tokens` is not added again |
+| `usage.completion_tokens` | `output_tokens` (reasoning tokens included, as reported) |
+| no `usage`, or a count missing | the missing count is estimated ("Usage meter"); `total_tokens` alone is counted as input |
+| — | `cache_creation_input_tokens`, `cache_read_input_tokens`: none |
+
+**A malformed tool call** (no `function.name`, or `arguments` that do not parse as JSON or parse to something other than an object) is never run. It is stored as a `tool_use` with the name as given (else `unknown`) and `input` `{}`, and its result, fed back to the model like any tool error, is `ERROR: The tool call could not be read (its arguments are not a JSON object). Nothing was run.` It counts as a step. A call to a name the tool layer does not have gets the tool layer's own error, as with any provider.
+
+**Not a model response:** no `choices`, a `choices[0]` without `message`, a body that is not JSON, or a `200` body holding an `error` object. That is `bad_response` (`model_unreachable`), and nothing is stored as a model turn.
+
+**Errors.** By HTTP status. The body is read up to 64 KiB, and only its `error.type` or `error.code` is kept (at most 64 of `A-Z a-z 0-9 _ . -`). Its message is never logged or stored: some providers echo part of the key in it.
+
+| Status or failure | Reason |
+|---|---|
+| 401, 403 | `no_api_key` (`This address needs a key.` when none was sent) |
+| 400 (other than the `max_tokens` retry), 413, 422, and any other 4xx not listed | `not_available` (the request was refused) |
+| 404 | `model_unreachable` (`The address has no such model or API.`) |
+| 3xx | `model_unreachable` (`redirect`; never followed) |
+| 408, 409, 429, 5xx | `model_unreachable` |
+| no connection, a DNS or TLS failure, a timeout | `model_unreachable` |
+| an address the address rules refuse | `model_unreachable` (`address_not_allowed`); nothing is sent |
+
+**List of models.** For the settings forms only: `GET /v1/assistant/models` (a person only) asks `GET {base_url}/models` under the same address rules and key binding, and answers `200 {models: [id]}`: at most 200 IDs from `data[].id` that fit `assistant.model`'s pattern, in the endpoint's order. A failure is `502 model_unreachable` with Check connection's `detail`. The IDs are suggestions: the server never picks one, and no agent reaches this route. Under another provider it is `409 not_openai_compatible`.
+
+## Check connection
+`POST /v1/assistant/check`, a person only (an agent gets `403 human_only`), from Settings → Assistant on the phone and in the Windows app, and from the `SettingsCard` after a save. No body: it checks the **saved** provider, address, model and key.
+- Refused under `none` (`409 turned_off`) and at the cap (`409 usage_cap_reached`).
+- At most one runs at a time (`409 check_running`), and at most 6 a minute (`429 rate_limited`).
+- It does not touch the conversation, runs no tool of the tool layer and needs no grant, so it also works while the kill switch is on.
+
+**The request.** Through the provider's adapter: the system prompt `This is a connection test. Call the tool refab_connection_check once, with {"ok": true}.`, one user message `Run the connection test.`, `max_tokens` 1024, and one test tool, nothing else:
+
+```json
+{
+  "name": "refab_connection_check",
+  "description": "Reports that tool calls work. Call it once with {\"ok\": true}.",
+  "input_schema": {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}},
+    "required": ["ok"],
+    "additionalProperties": false
+  }
+}
+```
+
+The call is never run; only its arguments are read. Its usage counts toward the month.
+
+**The four outcomes.** `200 {outcome, detail?, message, at, provider, base_url, model}`, the first that applies:
+
+| `outcome` | When | `detail` | `message` |
+|---|---|---|---|
+| `works` | A response holds a tool call named `refab_connection_check` whose arguments are a JSON object. A model that answers in text first gets one more try with the same request; either try working is `works`. | — | `Works. The model can use Refab's tools.` |
+| `no_tool_calls` | Reached, but no try held that call: only text (`no_tool_call`); a malformed call or another name (`bad_tool_call`); or the endpoint refused `tools` (a `400` or `422` with tools, then a `2xx` for the same request without them: `tools_refused`). The Assistant then reports `tools_unsupported` until a later check works or the settings change. | `no_tool_call`, `bad_tool_call`, `tools_refused` | `Reached, but this model can't use tools. Choose a model that supports tool calling.` |
+| `key_refused` | A 401 or 403. | `unauthorized`; `no_key` when none was sent | `The key was refused.` / `This address needs a key.` |
+| `unreachable` | Anything else: an address the address rules refuse, a DNS, connection or TLS failure, a timeout, a redirect, 404, 429, 5xx, another 4xx, or an answer that is not a model response. | `address_not_allowed`, `dns`, `connect`, `tls`, `timeout`, `redirect`, `not_found`, `rate_limited`, `server_error`, `rejected`, `bad_response` | `Can't reach the address.`, and one line for the `detail`: `Refab uses http only on this PC or your local network.`, `The name wasn't found.`, `Nothing answered.`, `This PC doesn't trust its certificate.`, `It took too long.`, `It redirected, and Refab doesn't follow.`, `It has no such model or API.`, `It's busy. Try again later.`, `It had an error.`, `It refused the request.`, `Its answer wasn't a model's.` |
+
+The latest result is kept with the settings it checked, shown in Settings and in `GET /v1/assistant`'s `check`, and written to the activity log (`assistant.checked`, with the outcome and detail; never a key or a response body).
+
+**Tests** (`refab-api`, against recorded responses from Ollama, LM Studio, vLLM and an OpenAI-style cloud; no network in CI): `openai_adapter_maps_request` and `openai_adapter_maps_response` (every row of both tables); `openai_malformed_tool_call_fed_back_as_error`; `openai_missing_usage_estimated_and_month_marked`; `openai_errors_map_to_reasons` (every row); `check_connection_four_outcomes`; `turned_off_makes_no_request`; `settings_change_stops_running_turn`; and the safety tests in `safety-policy.md`, "The Assistant's model (ADR-0038)".
 
 ## Cards
 The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2ui/catalogs/refab-catalog.ts`, catalog ID `https://refab.ai/a2ui/catalogs/refab/v1/catalog.json`). The model never writes A2UI: the server's card builder makes each card from a tool result. Each card is one `createSurface` message with a fresh `surfaceId` (`srf_…`), the Refab catalog, and a component list whose root is the card.
@@ -100,6 +233,9 @@ The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2
 | `request_settings_change` refused (`settings_change_refused`) with `detail.proposal_id` (ADR-0037, from M1-26) | `SettingsCard` (`section: "proposal"`, `proposalId`, and `printerId` for a printer's layer): the proposal filled in (see "Proposals") |
 | `request_settings_change` refused (`settings_change_refused`) without a proposal, for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, `machine_profile` when it is a `machine.*` or `identity.*` field, else `safety_limits`); none when `detail.where.surfaces` is `["tray"]` (the reply points to the Windows app) |
 | `request_settings_change` refused with `detail.secret` `access_code`, for the call's `printer_id` (ADR-0037) | `SecureInput` (`printerId`, `secret: "access_code"`) |
+| `request_settings_change` with `assistant.*` keys, refused with a `detail.proposal_id` (ADR-0038) | `SettingsCard` (`section: "proposal"`, `proposalId`, no `printerId`; see "Settings") |
+| `request_settings_change` refused for an `assistant.*` key without a proposal (ADR-0038) | `SettingsCard` (`section: "assistant"`, no ID): Settings → Assistant in a card, the same form as the phone's (`app-ui.md`), with `Check connection`. Its keys show only whether each is set, and `Enter in Settings` opens Settings → Assistant: no key is typed in the card |
+| `request_settings_change` refused with `detail.secret` `model_api_key` or `openai_compatible_api_key` (ADR-0038) | None: the reply points to Settings → Assistant |
 
 **Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`, and from P1 `CaptureCard`, `ApproveDesignButton`, `ComputeTierCard`, `ProjectCard`, `ProjectImportCard`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
 
@@ -119,7 +255,16 @@ The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2
 - None of these functions is ever an agent function. The socket refuses an `a2ui` message that names one (`approveDesign`, `finishCapture`, `uploadPhoto`, `removePhoto`, `setComputePin`, `renameProject`, `archiveProject`, `exportProject`, `deleteProject`, `importProject`, `editProjectNote`, `deleteProjectNote`) or one of these cards: `human_only`.
 - **What the Assistant learns.** Nothing from the renderer. The design events (`jobs-api.md`, "Designs": photos needed, ready for intake, version built, approved, failed) and the project events add short system notes to the conversation, as job events do, and the Assistant reads the state with `get_design` and `get_project`.
 
-## The model API key
-The user's own key (ADR-0028), a secret named **`model-api-key`** in the server's secret store (DPAPI on the PC). A person sets it through `PUT /v1/secrets/model-api-key` from a secure input card or the tray, and clears it with `DELETE`. The server reads it only to call the model API; it is never logged, never in the conversation, never in a model request body, and never sent on the socket.
+## The model API keys
+The person's own keys (ADR-0028, ADR-0038), secrets in the server's secret store (DPAPI on the PC), each used only by its own provider:
+- **`model-api-key`**: Anthropic's. Sent only to `https://api.anthropic.com`, in `x-api-key`.
+- **`openai-compatible-api-key`**: optional, since a local server usually needs none. Stored with the **origin** it was entered for (scheme, host, port) and sent only there, in `Authorization: Bearer` (`safety-policy.md`, "The Assistant's model (ADR-0038)").
 
-The Assistant calls the model API (`https://api.anthropic.com/v1/messages`, the Claude Messages API) over HTTPS with rustls (`ring`) and the operating system's trust store; this and the update check are the server's only outbound traffic (ADR-0028).
+A person sets a key through `PUT /v1/secrets/{name}` from the secure field in Settings → Assistant, on the phone or in the Windows app, and clears it with `DELETE`. Both are human-only and logged (`secret.set`, `secret.removed`, never the value). `GET /v1/secrets` lists both with `{set}`.
+- `PUT /v1/secrets/openai-compatible-api-key` takes `{value, origin}`. `origin` must be the origin of the saved `assistant.base_url` (`409 origin_changed` otherwise; `409 no_base_url` when there is none), so the person always enters a key for the address on their screen.
+- A key is never entered or proposed from the chat: no card asks for one, and `request_settings_change` drops a key's value ("Settings").
+- When the saved address's origin is not the key's, the key is not sent, and the Assistant reports `no_api_key` until the person enters a key for the new origin, or removes the key because the new address needs none.
+
+The server reads a key only to call its provider. It is never logged, never in the conversation, never in a model request body, and never sent on the socket.
+
+The Assistant's model requests (to Anthropic, or to the OpenAI-compatible address the person chose) and the update check are the server's only outbound traffic (ADR-0028, ADR-0038). None of it makes the server listen anywhere new.
