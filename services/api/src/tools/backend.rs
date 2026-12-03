@@ -21,6 +21,8 @@ use crate::fleet::{self, Added, HomeRequest, PrinterRecord, SentCommand, SetTemp
 use crate::grants;
 use crate::jobs::{self, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
+use crate::projects::manifest::Note;
+use crate::projects::{self, ListProjects, NewProject, PersonAction, Project, Summary};
 use crate::state::AppState;
 
 /// What an agent asked to change, and where.
@@ -122,6 +124,36 @@ pub(crate) trait Backend: Send + Sync {
     ) -> Result<SettingsVerdict, ServiceError>;
     /// `activity::recent`.
     async fn activity(&self, who: &Principal, limit: u32) -> Result<Vec<Record>, ServiceError>;
+    /// `projects::list`.
+    async fn list_projects(
+        &self,
+        who: &Principal,
+        q: ListProjects,
+    ) -> Result<Vec<Summary>, ServiceError>;
+    /// `projects::get`.
+    async fn get_project(&self, who: &Principal, project_id: &str)
+    -> Result<Project, ServiceError>;
+    /// `projects::create`.
+    async fn create_project(
+        &self,
+        who: &Principal,
+        req: NewProject,
+    ) -> Result<Project, ServiceError>;
+    /// `projects::add_note`.
+    async fn add_project_note(
+        &self,
+        who: &Principal,
+        project_id: &str,
+        text: String,
+    ) -> Result<Note, ServiceError>;
+    /// `projects::request_change`: always `human_only`, with where the
+    /// person does it.
+    async fn request_project_change(
+        &self,
+        who: &Principal,
+        action: PersonAction,
+        project_id: Option<&str>,
+    ) -> (ServiceError, Value);
 }
 
 /// The real services.
@@ -314,6 +346,48 @@ impl Backend for AppBackend<'_> {
         let entries = activity::recent(&mut tx, i64::from(limit)).await?;
         tx.rollback().await?;
         Ok(entries)
+    }
+
+    async fn list_projects(
+        &self,
+        who: &Principal,
+        q: ListProjects,
+    ) -> Result<Vec<Summary>, ServiceError> {
+        projects::list(self.0, who, q).await
+    }
+
+    async fn get_project(
+        &self,
+        who: &Principal,
+        project_id: &str,
+    ) -> Result<Project, ServiceError> {
+        projects::get(self.0, who, project_id).await
+    }
+
+    async fn create_project(
+        &self,
+        who: &Principal,
+        req: NewProject,
+    ) -> Result<Project, ServiceError> {
+        projects::create(self.0, who, req).await
+    }
+
+    async fn add_project_note(
+        &self,
+        who: &Principal,
+        project_id: &str,
+        text: String,
+    ) -> Result<Note, ServiceError> {
+        projects::add_note(self.0, who, project_id, text).await
+    }
+
+    async fn request_project_change(
+        &self,
+        _who: &Principal,
+        action: PersonAction,
+        project_id: Option<&str>,
+    ) -> (ServiceError, Value) {
+        projects::request_change(action, project_id)
     }
 }
 

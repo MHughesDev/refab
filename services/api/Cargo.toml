@@ -42,6 +42,12 @@ path = "src/main.rs"
 #   through rustls-platform-verifier (MIT OR Apache-2.0), as in the bridge,
 #   at the versions the bridge already uses: the Claude Messages API with
 #   the user's own key.
+# - Projects (P1-13): zip 9.9.0 (MIT) for the `.refab` export and import,
+#   with deflate only (no other codec, no encryption); flate2 1.1.11 (MIT OR
+#   Apache-2.0) is named only to pick its pure-Rust backend, miniz_oxide
+#   (MIT OR Zlib OR Apache-2.0). zip's own dependencies: crc32fast, indexmap,
+#   typed-path, zeroize (MIT OR Apache-2.0), memchr (Unlicense OR MIT),
+#   constant_time_eq (CC0-1.0 OR MIT-0 OR Apache-2.0).
 # `log` turns sqlx's statement logging off. `max_level_debug` compiles out
 # every TRACE record of the `log` facade, as in the bridge (docs/plan
 # "Rulings": tungstenite logs whole frames at TRACE, and `printer.add`
@@ -53,6 +59,7 @@ refab-policy.workspace = true
 async-trait = "0.1.89"
 axum = "0.8.9"
 bytes = "1.11.1"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"
 hmac = "0.13.0"
@@ -76,6 +83,7 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter"] }
 zeroize = "1.9.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 # Windows DPAPI for the secret store (`secrets::dpapi`).
 [target.'cfg(windows)'.dependencies]

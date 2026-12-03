@@ -33,6 +33,10 @@ use crate::ids;
 use crate::jobs::ApprovalNeed;
 use crate::listen::testing::{TempDir, state};
 use crate::principal::{AgentKind, Person, PersonVia};
+use crate::projects::manifest::{
+    self, Author, AuthorKind, FileEntry, FileFrom, JobEntry, Manifest, Note, Role, Status,
+};
+use crate::projects::{ListProjects, NewProject, PersonAction, Project, Summary};
 use crate::secrets::MemorySecretStore;
 
 // --- World -------------------------------------------------------------------
@@ -507,6 +511,131 @@ impl Backend for Fake {
             detail: json!({"tool": "list_printers", "code": "ok"}),
         }])
     }
+
+    async fn list_projects(
+        &self,
+        who: &Principal,
+        q: ListProjects,
+    ) -> Result<Vec<Summary>, ServiceError> {
+        self.record(
+            "list_projects",
+            json!({"who": agent_of(who), "status": q.status, "limit": q.limit}),
+        )?;
+        Ok(vec![Summary {
+            project_id: ids::new_id("prj"),
+            name: "Amplifier knob".into(),
+            status: Status::Active,
+            designs: 0,
+            files: 1,
+            jobs: 0,
+            notes: 1,
+            bytes_total: 2048,
+            thumbnail_file_id: None,
+            updated_at: ts(),
+        }])
+    }
+
+    async fn get_project(
+        &self,
+        who: &Principal,
+        project_id: &str,
+    ) -> Result<Project, ServiceError> {
+        self.record(
+            "get_project",
+            json!({"who": agent_of(who), "project_id": project_id}),
+        )?;
+        Ok(fake_project(project_id, &self.agent))
+    }
+
+    async fn create_project(
+        &self,
+        who: &Principal,
+        req: NewProject,
+    ) -> Result<Project, ServiceError> {
+        self.record(
+            "create_project",
+            json!({"who": agent_of(who), "name": req.name, "file_ids": req.file_ids, "note": req.note}),
+        )?;
+        Ok(fake_project(&ids::new_id("prj"), &self.agent))
+    }
+
+    async fn add_project_note(
+        &self,
+        who: &Principal,
+        project_id: &str,
+        text: String,
+    ) -> Result<Note, ServiceError> {
+        self.record(
+            "add_project_note",
+            json!({"who": agent_of(who), "project_id": project_id, "text": text}),
+        )?;
+        Ok(fake_note(&self.agent))
+    }
+
+    async fn request_project_change(
+        &self,
+        who: &Principal,
+        action: PersonAction,
+        project_id: Option<&str>,
+    ) -> (ServiceError, Value) {
+        let _ = self.record(
+            "request_project_change",
+            json!({"who": agent_of(who), "action": action, "project_id": project_id}),
+        );
+        crate::projects::request_change(action, project_id)
+    }
+}
+
+fn fake_note(agent: &AgentId) -> Note {
+    Note {
+        note_id: ids::new_id("nte"),
+        author: Author {
+            kind: AuthorKind::Agent,
+            id: agent.to_string(),
+            name: "Refab Assistant".into(),
+        },
+        text: "The shaft is a 6 mm D-shaft.".into(),
+        imported: false,
+        created_at: ts(),
+        updated_at: ts(),
+    }
+}
+
+/// A project with one file, one job and one note, as the services answer.
+fn fake_project(project_id: &str, agent: &AgentId) -> Project {
+    let mut m = Manifest::new(project_id.into(), "Amplifier knob".into(), ts());
+    m.files.push(FileEntry {
+        file_id: ids::new_id("fil"),
+        role: Role::Model,
+        path: "models/knob.stl".into(),
+        sha256: "0".repeat(64),
+        bytes: 1024,
+        media_type: "model/stl".into(),
+        created_by: manifest::Actor {
+            kind: manifest::ActorKind::Agent,
+            id: Some(agent.to_string()),
+        },
+        created_at: ts(),
+        from: FileFrom::upload(),
+    });
+    m.jobs.push(JobEntry {
+        job_id: ids::new_id("job"),
+        name: "Knob".into(),
+        printer_id: ids::new_id("prn"),
+        printer_name: Some("Ender 3".into()),
+        state: "completed".into(),
+        design_id: None,
+        version: None,
+        piece: None,
+        gcode_file_id: None,
+        created_at: ts(),
+        updated_at: ts(),
+    });
+    m.notes.push(fake_note(agent));
+    Project {
+        manifest: m,
+        bytes_total: 2048,
+    }
 }
 
 fn def(name: &str) -> &'static ToolDef {
@@ -552,6 +681,11 @@ fn tool_registry_is_stable() {
         ("get_settings", json!("view")),
         ("request_settings_change", json!("view")),
         ("get_activity_log", json!("view")),
+        ("list_projects", json!("view")),
+        ("get_project", json!("view")),
+        ("create_project", json!("design")),
+        ("add_project_note", json!("design")),
+        ("request_project_change", json!("view")),
     ];
     assert_eq!(got, want);
     for d in registry() {
@@ -641,6 +775,12 @@ fn registry_has_no_human_only_tool() {
         ("get_activity_log", GrantScope::View),
         ("get_settings", GrantScope::View),
         ("request_settings_change", GrantScope::View),
+        // The project tools (mcp-tools spec, "Design tools").
+        ("list_projects", GrantScope::View),
+        ("get_project", GrantScope::View),
+        ("create_project", GrantScope::Design),
+        ("add_project_note", GrantScope::Design),
+        ("request_project_change", GrantScope::View),
     ];
     for d in registry() {
         assert!(
@@ -767,16 +907,12 @@ fn every_schema_keyword_is_supported() {
     }
 }
 
-/// The schemas are the spec's, word for word (mcp-tools spec, "Slice
-/// tools: schemas"): each tool's JSON block and the shared definitions.
-#[test]
-fn schemas_match_spec() {
-    // Windows checkouts may turn the spec's line endings into CRLF.
-    let spec = include_str!("../../../../docs/specs/mcp-tools.md").replace("\r\n", "\n");
+/// The JSON blocks of one schema section of the spec, by heading.
+fn spec_blocks(spec: &str, section: &str) -> std::collections::BTreeMap<String, Value> {
     let section = spec
-        .split("\n## Slice tools: schemas\n")
+        .split(&format!("\n## {section}\n"))
         .nth(1)
-        .expect("the spec has a \"Slice tools: schemas\" section");
+        .unwrap_or_else(|| panic!("the spec has a \"{section}\" section"));
     let section = section.split("\n## ").next().unwrap();
     let mut blocks = std::collections::BTreeMap::new();
     let mut heading = String::new();
@@ -791,24 +927,90 @@ fn schemas_match_spec() {
             blocks.insert(heading.clone(), v);
         }
     }
+    blocks
+}
+
+/// The design tools the spec defines that later packages serve (P1-09 the
+/// design tools, P1-10 `slice` and `get_slice`); the project tools are
+/// served now (P1-13).
+const NOT_SERVED_YET: &[&str] = &[
+    "create_design",
+    "list_designs",
+    "get_design",
+    "get_design_schema",
+    "answer_intake",
+    "update_design",
+    "measure_model",
+    "render_preview",
+    "abandon_design",
+    "get_compute_status",
+    "slice",
+    "get_slice",
+];
+
+/// The schemas are the spec's, word for word (mcp-tools spec, "Slice
+/// tools: schemas" and "Design tools: schemas"): each served tool's JSON
+/// block, and the shared definitions of both sections merged into one
+/// `$defs`. Every tool block in the spec is served or named as served by a
+/// later package, and nothing is served that the spec does not define.
+#[test]
+fn schemas_match_spec() {
+    // Windows checkouts may turn the spec's line endings into CRLF.
+    let spec = include_str!("../../../../docs/specs/mcp-tools.md").replace("\r\n", "\n");
+    let slice = spec_blocks(&spec, "Slice tools: schemas");
+    let design = spec_blocks(&spec, "Design tools: schemas");
+    let shared = [
+        "Shared definitions",
+        "Shared definitions (design tools)",
+        "Shared definitions (project tools)",
+    ];
+    let mut defs = Map::new();
+    for name in shared {
+        let block = slice.get(name).or_else(|| design.get(name)).unwrap();
+        for (k, v) in block["$defs"].as_object().unwrap() {
+            assert!(
+                defs.insert(k.clone(), v.clone()).is_none(),
+                "{k} is defined twice"
+            );
+        }
+    }
     let doc = schema::document();
-    assert_eq!(
-        blocks.get("Shared definitions"),
-        Some(&json!({"$defs": doc["$defs"]})),
-        "shared definitions"
-    );
+    assert_eq!(doc["$defs"], Value::Object(defs), "shared definitions");
+    let mut tools: std::collections::BTreeMap<String, Value> = slice;
+    for (k, v) in design {
+        assert!(
+            tools.insert(k.clone(), v).is_none(),
+            "{k} is in both sections"
+        );
+    }
+    for name in shared {
+        tools.remove(name);
+    }
     for d in registry() {
         assert_eq!(
-            blocks.get(d.name),
+            tools.get(d.name),
             Some(&doc["tools"][d.name]),
             "{} differs from the spec",
             d.name
         );
     }
+    for name in tools.keys() {
+        assert!(
+            registry().iter().any(|d| d.name == name) || NOT_SERVED_YET.contains(&name.as_str()),
+            "{name} is in the spec but not served"
+        );
+    }
+    for name in NOT_SERVED_YET {
+        assert!(tools.contains_key(*name), "{name} is not in the spec");
+        assert!(
+            registry().iter().all(|d| d.name != *name),
+            "{name} is served"
+        );
+    }
     assert_eq!(
-        blocks.len(),
-        registry().len() + 1,
-        "no extra tools in the spec"
+        doc["tools"].as_object().unwrap().len(),
+        registry().len(),
+        "schemas.json holds exactly the served tools"
     );
 }
 
@@ -829,6 +1031,7 @@ struct Case {
 
 fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
     let device = ids::device();
+    let project = ids::new_id("prj");
     vec![
         Case {
             tool: "list_printers",
@@ -956,6 +1159,41 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             method: "activity",
             args: json!({"who": agent, "limit": 5}),
         },
+        Case {
+            tool: "list_projects",
+            input: json!({"status": "all", "limit": 10}),
+            required: &[],
+            method: "list_projects",
+            args: json!({"who": agent, "status": "all", "limit": 10}),
+        },
+        Case {
+            tool: "get_project",
+            input: json!({"project_id": project}),
+            required: &["project_id"],
+            method: "get_project",
+            args: json!({"who": agent, "project_id": project}),
+        },
+        Case {
+            tool: "create_project",
+            input: json!({"name": "Amplifier knob", "file_ids": [file], "note": "A 6 mm D-shaft."}),
+            required: &["name"],
+            method: "create_project",
+            args: json!({"who": agent, "name": "Amplifier knob", "file_ids": [file], "note": "A 6 mm D-shaft."}),
+        },
+        Case {
+            tool: "add_project_note",
+            input: json!({"project_id": project, "text": "Printed in PETG; tight by 0.2 mm."}),
+            required: &["project_id", "text"],
+            method: "add_project_note",
+            args: json!({"who": agent, "project_id": project, "text": "Printed in PETG; tight by 0.2 mm."}),
+        },
+        Case {
+            tool: "request_project_change",
+            input: json!({"action": "delete", "project_id": project, "reason": "tidy up"}),
+            required: &["action"],
+            method: "request_project_change",
+            args: json!({"who": agent, "action": "delete", "project_id": project}),
+        },
     ]
 }
 
@@ -1015,6 +1253,9 @@ async fn schema_test(tool: &str) {
             schema::validate(&d.output_schema, &out.result)
                 .unwrap_or_else(|e| panic!("{tool}: output does not fit its schema: {e}"));
             assert!(!out.summary.is_empty());
+        }
+        Err(e) if tool == "request_project_change" => {
+            assert_eq!(e.code, "human_only");
         }
         Err(e) => {
             assert_eq!(tool, "request_settings_change", "{tool}: {e:?}");
@@ -1095,6 +1336,11 @@ per_tool!(
     get_settings,
     request_settings_change,
     get_activity_log,
+    list_projects,
+    get_project,
+    create_project,
+    add_project_note,
+    request_project_change,
 );
 
 /// Each tool body is one service call (`tools_hold_no_business_logic`):
@@ -1162,7 +1408,7 @@ async fn tool_without_scope_refused() {
     for case in cases(&p, &job, &file, &viewer) {
         let res = w.fake(&fake, &viewer, case.tool, case.input.clone()).await;
         if def(case.tool).scope == GrantScope::View {
-            if case.tool != "request_settings_change" {
+            if !case.tool.starts_with("request_") {
                 res.unwrap_or_else(|e| panic!("{}: {e:?}", case.tool));
             }
         } else {
@@ -1182,6 +1428,8 @@ async fn tool_without_scope_refused() {
         "resume_job",
         "set_temperature",
         "home",
+        "create_project",
+        "add_project_note",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -1200,7 +1448,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 10);
+    assert_eq!(not_view, 12);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
@@ -1356,7 +1604,7 @@ async fn suspended_by_kill_switch_refused_except_view() {
         for case in cases(&p, &job, &file, &agent) {
             let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
             if def(case.tool).scope == GrantScope::View {
-                if case.tool != "request_settings_change" {
+                if !case.tool.starts_with("request_") {
                     res.unwrap_or_else(|e| panic!("{} while suspended: {e:?}", case.tool));
                 }
             } else {

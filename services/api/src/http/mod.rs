@@ -18,6 +18,7 @@
 
 pub mod error;
 pub mod extract;
+pub mod projects;
 
 use std::time::Instant;
 
@@ -131,6 +132,9 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::auth::tokens::routes())
         // The Refab Assistant and the app socket (M1-14), for a person only.
         .merge(crate::assistant::http::routes())
+        // Saved projects (P1-13, projects spec): reading with `view`; every
+        // change is a person's (agents create and add notes through tools).
+        .merge(projects::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
