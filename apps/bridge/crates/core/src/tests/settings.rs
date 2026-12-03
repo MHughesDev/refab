@@ -132,3 +132,64 @@ async fn config_sync_cannot_set_allow_auto_approve() {
     let start = standing(&mut h);
     Harness::accepted(&h.send(start).await);
 }
+
+/// Builds spy drivers and keeps the caps handle each one was given.
+#[derive(Default)]
+struct CapsSpy {
+    inner: SpyDrivers,
+    caps: Mutex<Vec<refab_driver_moonraker::UserCaps>>,
+}
+
+impl DriverFactory for CapsSpy {
+    fn supports(&self, name: &DriverName) -> bool {
+        self.inner.supports(name)
+    }
+
+    fn create(
+        &self,
+        printer: &PrinterId,
+        config: &PrinterConfig,
+        access_code: Option<Secret>,
+    ) -> Result<Box<dyn PrinterDriver>, String> {
+        self.inner.create(printer, config, access_code)
+    }
+
+    fn create_with_caps(
+        &self,
+        printer: &PrinterId,
+        config: &PrinterConfig,
+        access_code: Option<Secret>,
+        caps: &refab_driver_moonraker::UserCaps,
+    ) -> Result<Box<dyn PrinterDriver>, String> {
+        self.caps.lock().unwrap().push(caps.clone());
+        self.inner.create(printer, config, access_code)
+    }
+
+    fn discover(&self) -> Vec<PrinterDiscovered> {
+        Vec::new()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn drivers_get_the_persons_caps_from_every_sync() {
+    use refab_driver_moonraker::TempCaps;
+    let drivers = Arc::new(CapsSpy::default());
+    let mut h = Harness::ready(drivers.clone()).await;
+    let caps = drivers.caps.lock().unwrap()[0].clone();
+    assert_eq!(
+        caps.get(),
+        TempCaps {
+            nozzle_c: Some(250.0),
+            bed_c: Some(100.0),
+        }
+    );
+    // The person lowers a cap: the driver's handle follows the next sync.
+    h.printer_settings.safety.max_nozzle_c = Some(220);
+    h.sync().await;
+    assert_eq!(caps.get().nozzle_c, Some(220.0));
+    // A cap that becomes unknown refuses heat in the driver too.
+    h.printer_settings.safety.max_bed_c = None;
+    h.printer_settings.machine.max_bed_c = None;
+    h.sync().await;
+    assert_eq!(caps.get().bed_c, None);
+}

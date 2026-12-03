@@ -594,6 +594,30 @@ pub struct Safety {
     pub on_filament_runout: FaultResponse,
     /// Raw G-code allowed.
     pub raw_gcode_allowed: bool,
+    /// Klipper extended commands and macros a job file or raw line may call
+    /// beyond the gate's own list, by name (G-07, ADR-0050). Their
+    /// temperature-like parameters are still checked against the caps.
+    #[serde(default)]
+    pub allowed_macros: Vec<String>,
+}
+
+/// Most names in `safety.allowed_macros`.
+pub const MAX_ALLOWED_MACROS: usize = 64;
+
+/// Longest name in `safety.allowed_macros`.
+pub const MACRO_NAME_MAX: usize = 64;
+
+/// Is `name` a valid `safety.allowed_macros` entry: 1–64 characters from
+/// ASCII letters, digits and `_`, starting with a letter or `_` (the form
+/// of a Klipper command name).
+pub fn valid_macro_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    name.len() <= MACRO_NAME_MAX
+        && (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Auto-approve limits (user only, ADR-0023).
@@ -810,6 +834,7 @@ impl Default for ResolvedPrinter {
                 max_job_duration_s: 8 * 3600,
                 on_filament_runout: FaultResponse::PauseAndNotify,
                 raw_gcode_allowed: false,
+                allowed_macros: Vec::new(),
             },
             command_expiry_s: DEFAULT_COMMAND_LIFETIME.as_secs() as u32,
             approval_mode: ApprovalMode::AlwaysAsk,
@@ -1204,6 +1229,21 @@ impl SettingsView for ResolvedPrinter {
             60,
             MAX_DURATION_S,
         );
+        // Compared case-insensitively by the gate, so unique that way too.
+        let upper: Vec<String> = s
+            .allowed_macros
+            .iter()
+            .map(|n| n.to_ascii_uppercase())
+            .collect();
+        c.list("safety.allowed_macros", &upper, MAX_ALLOWED_MACROS);
+        if !s.allowed_macros.iter().all(|n| valid_macro_name(n)) {
+            c.invalid(
+                "safety.allowed_macros",
+                format!(
+                    "each name 1 to {MACRO_NAME_MAX} characters from letters, digits and _, not starting with a digit"
+                ),
+            );
+        }
 
         c.range(
             "command_expiry_s",

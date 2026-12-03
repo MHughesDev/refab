@@ -8,6 +8,7 @@ use refab_driver::{Axes, Capabilities, Heater, RelativeMove};
 use tokio::io::AsyncBufReadExt;
 
 use crate::caps::HeaterNames;
+use crate::config::{TempCaps, check_target};
 
 /// The name a job is uploaded under: `refab-<job_id>.gcode`, with anything
 /// but letters, digits, `-` and `_` replaced by `_`.
@@ -93,8 +94,14 @@ fn first_word(code: &str) -> &str {
 }
 
 /// Reads a job file once (spec: Commands): it must hold G-code, and no
-/// heater command above that heater's `max_temp_c`. Returns its size.
-pub async fn scan(path: &Path, caps: &Capabilities, heaters: &HeaterNames) -> Result<u64, String> {
+/// heater command above that heater's limit (`max_temp_c`, and the
+/// person's cap when `user` is given). Returns its size.
+pub async fn scan(
+    path: &Path,
+    caps: &Capabilities,
+    heaters: &HeaterNames,
+    user: Option<TempCaps>,
+) -> Result<u64, String> {
     let meta = tokio::fs::metadata(path)
         .await
         .map_err(|e| format!("cannot read the job file: {e}"))?;
@@ -115,7 +122,7 @@ pub async fn scan(path: &Path, caps: &Capabilities, heaters: &HeaterNames) -> Re
             continue;
         }
         any = true;
-        check_heater_line(code, caps, heaters).map_err(|e| format!("line {n}: {e}"))?;
+        check_heater_line(code, caps, heaters, user).map_err(|e| format!("line {n}: {e}"))?;
     }
     if !any {
         return Err("the job file has no G-code".into());
@@ -123,8 +130,14 @@ pub async fn scan(path: &Path, caps: &Capabilities, heaters: &HeaterNames) -> Re
     Ok(meta.len())
 }
 
-/// A heater command's targets against the printer's own maximums.
-fn check_heater_line(code: &str, caps: &Capabilities, heaters: &HeaterNames) -> Result<(), String> {
+/// A heater command's targets against the printer's own maximums and,
+/// when given, the person's caps.
+pub fn check_heater_line(
+    code: &str,
+    caps: &Capabilities,
+    heaters: &HeaterNames,
+    user: Option<TempCaps>,
+) -> Result<(), String> {
     let mut words = code.split_whitespace();
     let cmd = words.next().unwrap_or("").to_ascii_uppercase();
     let rest: Vec<&str> = words.collect();
@@ -143,7 +156,7 @@ fn check_heater_line(code: &str, caps: &Capabilities, heaters: &HeaterNames) -> 
             if v == 0.0 {
                 continue;
             }
-            caps.check_temperature(heater, v)?;
+            check_target(caps, user, heater, v)?;
         }
         Ok(())
     };
@@ -187,7 +200,12 @@ fn check_heater_line(code: &str, caps: &Capabilities, heaters: &HeaterNames) -> 
             });
             match heater {
                 Some(h) => check(h, vec![target]),
-                // A heater Refab does not model: Klipper's own max_temp applies.
+                // A heater Refab does not model, with the person's caps
+                // given: refused above 0, like a chamber (ADR-0050).
+                None if user.is_some() && target != 0.0 => {
+                    Err(format!("{name} is not a heater Refab may set (only off)"))
+                }
+                // Without them: Klipper's own max_temp applies.
                 None => Ok(()),
             }
         }
@@ -268,7 +286,7 @@ mod tests {
             "SET_HEATER_TEMPERATURE HEATER=dryer TARGET=90",
             "G1 X10 S300",
         ] {
-            assert_eq!(check_heater_line(ok, &caps, &heaters), Ok(()), "{ok}");
+            assert_eq!(check_heater_line(ok, &caps, &heaters, None), Ok(()), "{ok}");
         }
         for bad in [
             "M104 S291",
@@ -280,7 +298,10 @@ mod tests {
             "set_heater_temperature heater=extruder target=400",
             "M104 S-5",
         ] {
-            assert!(check_heater_line(bad, &caps, &heaters).is_err(), "{bad}");
+            assert!(
+                check_heater_line(bad, &caps, &heaters, None).is_err(),
+                "{bad}"
+            );
         }
     }
 
@@ -298,23 +319,23 @@ mod tests {
             "ok.gcode",
             "; sliced\nM140 S60\nM104 S215\nG28\nG1 X10 Y10\n",
         );
-        assert_eq!(scan(&ok, &caps, &heaters).await, Ok(43));
+        assert_eq!(scan(&ok, &caps, &heaters, None).await, Ok(43));
         let empty = write("empty.gcode", "; nothing\n\n   \n");
         assert!(
-            scan(&empty, &caps, &heaters)
+            scan(&empty, &caps, &heaters, None)
                 .await
                 .unwrap_err()
                 .contains("no G-code")
         );
         let hot = write("hot.gcode", "G28\nM104 S320\n");
         assert!(
-            scan(&hot, &caps, &heaters)
+            scan(&hot, &caps, &heaters, None)
                 .await
                 .unwrap_err()
                 .starts_with("line 2")
         );
         assert!(
-            scan(&dir.join("missing.gcode"), &caps, &heaters)
+            scan(&dir.join("missing.gcode"), &caps, &heaters, None)
                 .await
                 .is_err()
         );

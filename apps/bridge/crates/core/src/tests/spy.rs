@@ -100,7 +100,7 @@ fn caps() -> Capabilities {
     }
 }
 
-struct SpyDriver(Spy);
+pub(crate) struct SpyDriver(pub(crate) Spy);
 
 #[async_trait]
 impl PrinterDriver for SpyDriver {
@@ -205,6 +205,41 @@ impl PrinterDriver for SpyDriver {
     async fn snapshot(&self) -> refab_driver::Result<Option<Jpeg>> {
         self.0.record("snapshot".into());
         Ok(None)
+    }
+}
+
+/// Each printer is driven by a spy of its own.
+#[derive(Default)]
+pub(crate) struct PerPrinterSpies(Mutex<std::collections::BTreeMap<PrinterId, Spy>>);
+
+impl PerPrinterSpies {
+    /// The spy of `printer` (the same across its drivers).
+    pub(crate) fn spy(&self, printer: &PrinterId) -> Spy {
+        self.0
+            .lock()
+            .unwrap()
+            .entry(printer.clone())
+            .or_default()
+            .clone()
+    }
+}
+
+impl DriverFactory for PerPrinterSpies {
+    fn supports(&self, name: &DriverName) -> bool {
+        name.as_str() == "marlin_usb"
+    }
+
+    fn create(
+        &self,
+        printer: &PrinterId,
+        _config: &PrinterConfig,
+        _access_code: Option<Secret>,
+    ) -> Result<Box<dyn PrinterDriver>, String> {
+        Ok(Box::new(SpyDriver(self.spy(printer))))
+    }
+
+    fn discover(&self) -> Vec<PrinterDiscovered> {
+        Vec::new()
     }
 }
 

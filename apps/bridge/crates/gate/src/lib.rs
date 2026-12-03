@@ -22,6 +22,7 @@ pub mod config;
 pub mod dedupe;
 pub mod detection;
 pub mod gate;
+pub mod klipper;
 pub mod scan;
 pub mod verdict;
 
@@ -33,7 +34,8 @@ pub use config::{PrinterSettings, SyncedConfig};
 pub use dedupe::{DedupeKey, DedupeStore, FileStore, MemoryStore, StoreError, StoreStart};
 pub use detection::{DETECTION_QUERIES, QueryRefusal, check_query};
 pub use gate::{
-    Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreparedJob, StandingRecords,
+    Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreScan, PreparedJob, StandingRecords,
+    start_scan_policy,
 };
-pub use scan::{ScanError, ScanPolicy, TempLimits, Violation, check_line, scan_file};
+pub use scan::{MotionLimits, ScanError, ScanPolicy, TempLimits, Violation, check_line, scan_file};
 pub use verdict::{Rule, Verdict};

@@ -43,7 +43,7 @@ pub use owner::{Actor, AgentBounds, Class, Owner, Scope, View};
 pub use profile::{EffectiveProfile, Source, Sourced, capability_writes};
 pub use values::*;
 pub use views::{
-    ACK_LIFETIME_S, AutoApprove, DEFAULT_MAX_JOBS_PER_DAY, LocalPrinterSettings, MAX_JOBS_PER_DAY,
-    ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation, ResolvedPrinter, SettingsView,
-    ack_current,
+    ACK_LIFETIME_S, AutoApprove, DEFAULT_MAX_JOBS_PER_DAY, LocalPrinterSettings, MACRO_NAME_MAX,
+    MAX_ALLOWED_MACROS, MAX_JOBS_PER_DAY, ResolvedBridge, ResolvedInstall, ResolvedJob,
+    ResolvedLocation, ResolvedPrinter, SettingsView, ack_current, valid_macro_name,
 };

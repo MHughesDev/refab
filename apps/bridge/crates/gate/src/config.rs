@@ -58,6 +58,12 @@ impl SyncedConfig {
         self.config_version
     }
 
+    /// Every printer it names: the whole set of the bridge's printers (G-07;
+    /// bridge-hub protocol, "Delivery rules"). The bridge forgets any other.
+    pub fn printer_ids(&self) -> impl Iterator<Item = &PrinterId> {
+        self.printers.keys()
+    }
+
     /// What it says about `printer`.
     pub fn printer(&self, printer: &PrinterId) -> PrinterSettings<'_> {
         match self.printers.get(printer) {

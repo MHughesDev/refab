@@ -92,18 +92,21 @@ impl BridgeCore {
     /// `discovery.scan`: the USB ports, then (when discovery is on) the
     /// services one-shot mDNS finds, each identified with its driver's
     /// read-only request, at most 8 at once, 2 s each. The `result` follows
-    /// the last report.
+    /// the last report. All of it runs on a task of its own, after the
+    /// gate's lock is released (G-07: listing the ports never holds up a
+    /// stop).
     pub(super) fn scan(&self, command_id: MessageId) {
-        for found in self.inner.drivers.discover() {
-            self.send(None, BridgeBody::PrinterDiscovered(found));
-        }
-        let (enabled, networks) = self.discovery_settings();
-        if !enabled || self.inner.drivers.network_drivers().is_empty() {
-            self.result(None, command_id, Outcome::Ok);
-            return;
-        }
         let core = self.clone();
         tokio::spawn(async move {
+            let usb = crate::blocking::blocking(|| core.inner.drivers.discover());
+            for found in usb {
+                core.send(None, BridgeBody::PrinterDiscovered(found));
+            }
+            let (enabled, networks) = core.discovery_settings();
+            if !enabled || core.inner.drivers.network_drivers().is_empty() {
+                core.result(None, command_id, Outcome::Ok);
+                return;
+            }
             let services =
                 tokio::time::timeout(BROWSE_TIMEOUT, core.inner.drivers.browse(&networks))
                     .await

@@ -14,7 +14,7 @@ use refab_driver::{
 use refab_driver_moonraker::sim::{FakeMoonraker, FakeMoonrakerConfig, SimModel};
 use refab_driver_moonraker::{
     DETECTION_QUERIES, ERROR_KLIPPY_DISCONNECTED, ERROR_PRINTER_PAUSED, MoonrakerConfig,
-    MoonrakerDriver, QUERY_SYSTEM_INFO,
+    MoonrakerDriver, QUERY_SYSTEM_INFO, TempCaps, UserCaps,
 };
 
 fn fake(model: SimModel) -> FakeMoonraker {
@@ -122,6 +122,65 @@ async fn prepare_job_refuses_hot_or_empty_files_without_uploading() {
     }
     assert!(sim.files().is_empty());
     assert!(!sim.requests().iter().any(|r| r.starts_with("POST")));
+}
+
+/// The person's caps, handed in by the bridge core, limit the driver as well
+/// as Klipper's `max_temp` (G-07, ADR-0050): typed controls, raw lines and
+/// job files; unknown caps and a chamber refuse anything above 0.
+#[tokio::test(start_paused = true)]
+async fn moonraker_uses_the_persons_caps() {
+    let sim = fake(SimModel::Voron);
+    let caps = UserCaps::new();
+    let (mut driver, _cable) = sim.driver(MoonrakerConfig {
+        user_caps: Some(caps.clone()),
+        ..MoonrakerConfig::default()
+    });
+    driver.connect().await.unwrap();
+    wait_state(&driver, "Idle", |s| *s == PrinterState::Idle).await;
+    let refused = |r: Result<(), DriverError>| matches!(r, Err(DriverError::InvalidArgument(_)));
+
+    // Unknown caps (before the first config.sync): only off.
+    assert!(refused(
+        driver.set_temperature(Heater::Nozzle(0), 200.0).await
+    ));
+    driver
+        .set_temperature(Heater::Nozzle(0), 0.0)
+        .await
+        .unwrap();
+
+    caps.set(TempCaps {
+        nozzle_c: Some(240.0),
+        bed_c: Some(90.0),
+    });
+    driver
+        .set_temperature(Heater::Nozzle(0), 240.0)
+        .await
+        .unwrap();
+    driver.set_temperature(Heater::Bed, 90.0).await.unwrap();
+    // Under Klipper's max_temp (Voron: 300 °C nozzle, 120 °C bed) but over
+    // the person's caps.
+    assert!(refused(
+        driver.set_temperature(Heater::Nozzle(0), 260.0).await
+    ));
+    assert!(refused(driver.set_temperature(Heater::Bed, 100.0).await));
+    assert!(refused(driver.set_temperature(Heater::Chamber, 40.0).await));
+    for bad in [
+        "M104 S250",
+        "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=250",
+        "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=95",
+        "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=40",
+        "SET_HEATER_TEMPERATURE HEATER=dryer TARGET=50",
+    ] {
+        assert!(refused(driver.send_gcode(bad).await), "{bad}");
+    }
+    driver.send_gcode("M104 S230").await.unwrap();
+    let hot = JobFile::with_text("G28\nM104 S245\nG1 X1\n");
+    assert!(matches!(
+        driver.prepare_job(&hot.job).await,
+        Err(DriverError::InvalidArgument(_))
+    ));
+    let ok = JobFile::with_text("G28\nM104 S240\nM140 S90\nG1 X1\n");
+    driver.prepare_job(&ok.job).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

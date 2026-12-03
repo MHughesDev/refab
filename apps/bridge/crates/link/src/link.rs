@@ -2,7 +2,9 @@
 //!
 //! Connect (challenge, session token, upgrade) → `hello` → `state.snapshot`
 //! → flush the outbox → then, until the socket drops: hand each command to
-//! the [`CommandHandler`] and send back its ack, record each `pong` in the
+//! the [`CommandHandler`] as it is read and send back its ack when it is
+//! ready, without a slow check holding up a stop ([`crate::dispatch`],
+//! G-07), record each `pong` in the
 //! [`Clock`], `ping` every 20 s, drop a socket silent for 60 s. Between
 //! connections, wait with jittered backoff (1 s → 60 s).
 //!
@@ -32,6 +34,7 @@ use crate::backoff::{BACKOFF_MAX, BACKOFF_MIN, Backoff};
 use crate::buffer::{DEFAULT_BUFFER_CAPACITY, Outbox};
 use crate::clock::Clock;
 use crate::cloud::{Cloud, ConnectError, HubSocket};
+use crate::dispatch::Lanes;
 use crate::handler::{CommandHandler, SnapshotProvider};
 use crate::identity::DeviceKeyStore;
 
@@ -168,6 +171,8 @@ pub struct Link<H, S> {
     snapshots: Arc<S>,
     config: LinkConfig,
     outbox: Outbox,
+    /// Commands still being checked, which later ones may have to follow.
+    lanes: std::sync::Mutex<Lanes>,
     backoff: Backoff,
     status: watch::Sender<LinkStatus>,
     stop: Arc<watch::Sender<bool>>,
@@ -199,6 +204,7 @@ impl<H: CommandHandler, S: SnapshotProvider> Link<H, S> {
             backoff: Backoff::new(config.backoff_min, config.backoff_max),
             config,
             outbox,
+            lanes: std::sync::Mutex::new(Lanes::default()),
             status,
             stop,
         };
@@ -390,14 +396,13 @@ impl<H: CommandHandler, S: SnapshotProvider> Link<H, S> {
                 Ok(true)
             }
             Ok(HubMessage::Command(command)) => {
-                let command_id = command.id().clone();
-                let printer_id = command.printer_id().cloned();
-                tracing::debug!(%command_id, kind = command.body().type_name(), "command to the gate");
-                let ack = self.handler.handle(*command).await;
-                if ack.command_id != command_id {
-                    tracing::warn!(%command_id, "the handler acked another command ID");
-                }
-                self.send_ack(sink, printer_id, ack).await.map(|()| false)
+                tracing::debug!(command_id = %command.id(), kind = command.body().type_name(), "command to the gate");
+                // Handed over now; the ack follows through the outbox.
+                self.lanes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .dispatch(&*self.handler, *command, &self.outbox, &self.config.clock);
+                Ok(false)
             }
             Err(_) => {
                 // Never log the parse error or the text: either may hold a secret.
@@ -462,7 +467,7 @@ async fn send(sink: &mut Sink, message: &BridgeMessage) -> Result<(), tungstenit
     sink.send(Message::text(text)).await
 }
 
-fn new_message(
+pub(crate) fn new_message(
     clock: &Clock,
     printer_id: Option<PrinterId>,
     body: BridgeBody,

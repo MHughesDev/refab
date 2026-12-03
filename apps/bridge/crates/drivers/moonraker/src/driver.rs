@@ -26,7 +26,7 @@ use crate::api::{self, encode_query_value, is_unreachable};
 use crate::caps::{
     self, HeaterNames, KlipperConfig, PrinterInfo, ServerInfo, identity_from_system_info,
 };
-use crate::config::MoonrakerConfig;
+use crate::config::{MoonrakerConfig, UserCaps, check_target};
 use crate::conn::{ConnTask, Shared};
 use crate::gcode;
 use crate::rpc::{self, Incoming};
@@ -484,7 +484,8 @@ impl PrinterDriver for MoonrakerDriver {
         let caps = self.live()?.clone();
         self.not_stopped("prepare a job")?;
         let heaters = self.heaters();
-        let size = gcode::scan(&job.path, &caps, &heaters)
+        let user = self.config.user_caps.as_ref().map(UserCaps::get);
+        let size = gcode::scan(&job.path, &caps, &heaters, user)
             .await
             .map_err(DriverError::InvalidArgument)?;
         let name = gcode::remote_name(&job.job_id);
@@ -631,8 +632,8 @@ impl PrinterDriver for MoonrakerDriver {
 
     async fn set_temperature(&mut self, heater: Heater, celsius: f32) -> Result<()> {
         let caps = self.live()?;
-        caps.check_temperature(heater, celsius)
-            .map_err(DriverError::InvalidArgument)?;
+        let user = self.config.user_caps.as_ref().map(UserCaps::get);
+        check_target(caps, user, heater, celsius).map_err(DriverError::InvalidArgument)?;
         self.not_stopped("set a temperature")?;
         let heaters = self.heaters();
         let Some(object) = heaters.name_of(heater) else {
@@ -669,6 +670,10 @@ impl PrinterDriver for MoonrakerDriver {
             return Err(DriverError::Unsupported("raw G-code".into()));
         }
         let code = gcode::check_raw_line(line).map_err(DriverError::InvalidArgument)?;
+        // The heater commands of a raw line meet the same limits as a job's.
+        let user = self.config.user_caps.as_ref().map(UserCaps::get);
+        gcode::check_heater_line(&code, caps, &self.heaters(), user)
+            .map_err(DriverError::InvalidArgument)?;
         self.not_stopped("send G-code")?;
         self.script(&code).await
     }

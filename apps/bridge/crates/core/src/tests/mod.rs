@@ -10,8 +10,10 @@
 
 mod capabilities;
 mod faults;
+mod forget;
 mod jobs;
 mod network;
+mod ordering;
 mod safety;
 mod settings;
 mod spy;
@@ -166,6 +168,8 @@ pub(crate) struct Harness {
     pub(crate) printer: PrinterId,
     pub(crate) printer_settings: ResolvedPrinter,
     pub(crate) bridge_settings: ResolvedBridge,
+    /// More printers the harness `config.sync` names (it is the whole set).
+    pub(crate) other_printers: Vec<PrinterId>,
     next: u128,
     config_version: u64,
 }
@@ -237,6 +241,7 @@ impl Harness {
             printer: PrinterId::parse(&format!("prn_{}", ulid(1))).unwrap(),
             printer_settings: printer_settings(),
             bridge_settings: ResolvedBridge::default(),
+            other_printers: Vec::new(),
             next: 1000,
             config_version: 0,
         }
@@ -418,15 +423,31 @@ impl Harness {
         })
     }
 
-    /// `config.sync` with the harness settings (a new version each time).
+    /// `config.sync` with the harness settings (a new version each time),
+    /// for the harness printer and `other_printers`.
     pub(crate) async fn sync(&mut self) {
-        self.config_version += 1;
-        let sync = config_sync(
-            self.config_version,
-            &self.bridge_settings,
-            &[(self.printer.clone(), self.printer_settings.clone())],
-        );
+        let mut printers = vec![self.printer.clone()];
+        printers.extend(self.other_printers.clone());
+        self.sync_only(&printers).await;
+    }
+
+    /// `config.sync` naming only `printers`, each with the harness settings.
+    pub(crate) async fn sync_only(&mut self, printers: &[PrinterId]) {
+        let sync = self.sync_body(printers);
         self.run_ok(CommandBody::ConfigSync(sync)).await;
+    }
+
+    /// The next `config.sync` naming only `printers`.
+    pub(crate) fn sync_body(
+        &mut self,
+        printers: &[PrinterId],
+    ) -> refab_protocol::commands::ConfigSync {
+        self.config_version += 1;
+        let printers: Vec<_> = printers
+            .iter()
+            .map(|p| (p.clone(), self.printer_settings.clone()))
+            .collect();
+        config_sync(self.config_version, &self.bridge_settings, &printers)
     }
 
     /// `printer.add` of the harness printer (USB), then wait until idle.

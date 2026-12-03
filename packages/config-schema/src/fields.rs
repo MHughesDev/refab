@@ -226,6 +226,7 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("safety.max_job_duration_s", USER, SAFETY),
     printer("safety.on_filament_runout", USER, SAFETY),
     printer("safety.raw_gcode_allowed", USER, SAFETY),
+    printer("safety.allowed_macros", USER, SAFETY),
     f(
         "command_expiry_s",
         View::Printer,
