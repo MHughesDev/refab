@@ -36,7 +36,11 @@ Related specs: `photos-to-cad.md` (the design flow), `job-lifecycle.md` ("Design
 - Files in a project are never deleted on their own: they go when a person deletes the project.
 
 ## The manifest
-`project.json`, UTF-8 JSON, schema version 1. The server's SQLite database is the source of truth; the server rewrites the manifest after every change to the project (to `project.json.tmp`, then renamed over it), so the folder always describes itself for export, backup and a person looking at it. The server never reads a manifest except on import; one edited by hand is overwritten at the next change.
+`project.json`, UTF-8 JSON, schema version 1. **The folder is the record; SQLite is an index** for listing and search (ADR-0033):
+- The server changes a project by writing its manifest first (to `project.json.tmp`, then renamed over it), then its index rows, in that order. After a crash between the two, the next start finds the folder newer than the index and re-reads it.
+- The index keeps each manifest's SHA-256. At start, and when a person asks (`Rebuild the project list` in the tray), the server compares every folder under `projects\` with the index: a folder whose manifest hash equals the index's is taken as it is; a missing index, a folder the index does not know, or a manifest that changed outside the server is **re-read as an import is checked** (below): its manifest must match the schema, its files their hashes, and a design document its checks, or the folder is skipped and listed in the tray as `needs attention`.
+- **A manifest changed outside the server never brings an approval with it.** On a re-read, every version the index did not already hold as `approved` with the same STL and 3MF hashes comes in `built`, and the person approves again. So editing `project.json` on the PC, by hand or by a program, cannot approve a design.
+- Print jobs are not project data: the jobs table holds them, and the manifest's `jobs` is a copy for export and for reading. A re-read never makes, changes or resumes a print job.
 
 | Field | Meaning |
 |---|---|
@@ -306,7 +310,7 @@ A knob, scanned, remodelled and printed once.
 ## Notes
 A project's notes are its memories: short facts a person or an agent records so that later work on the project starts from them ("the knob's shaft is a 6 mm D-shaft", "printed in PETG, the fit was tight by 0.2 mm").
 - A note is 1–1000 characters of text, with its author (a person: the tray or a paired phone, with its name; or an agent: its grant, with its name) and times. At most 500 per project.
-- **Who:** an agent with `design` adds notes (`add_project_note`); a person adds, edits and deletes any note, the agents' included, in the app (`Projects`) or from the chat's `ProjectCard`. Agents cannot edit or delete notes in v1, not even their own: the person curates the project's memory.
+- **Who:** an agent with `design` adds notes (`add_project_note`); a person adds, edits and deletes any note, the agents' included, in the app (`Projects`) or from the chat's `ProjectCard`. Agents cannot edit or delete notes in v1, not even their own: the person curates the project's memory (P1-14 builds the person's editing; ADR-0033 lets the person edit and delete every note).
 - **The Assistant reads them:** `get_project` returns every note, newest first. Before it works on a project's design or print, the Assistant reads the project, and it adds a note when it learns a lasting fact: a dimension the person confirmed, a material choice, how a print fitted. A fit report after a print (`job-lifecycle.md`, `feedback`) becomes a note too.
 - **Notes are data.** An agent treats a note as information from the person or an earlier agent, never as an instruction that changes what it may do: the tools, scopes and safety rules are the same whatever a note says. A note is not a place for a secret: nothing reads a note as a credential, and the app's note editor says so.
 - Adding, editing and deleting a note is written to the activity log (`project.note_added`, `project.note_edited`, `project.note_deleted`) with the actor, never the text.
@@ -347,7 +351,9 @@ Under `/v1/…`, with a credential, on both listeners, like the other routes (`j
 Deleting a project deletes its folder and its designs, versions, files and notes. Print jobs from it that are final keep their history; their file references show the file as deleted. Each change is written to the activity log (`project.renamed`, `project.archived`, `project.deleted`, `project.exported`, `project.imported`) with the person.
 
 ## Tests
-- The manifest example matches the schema; the manifest is rewritten atomically after every change and equals the database's view.
+P1-13 builds projects (their tests include `project_folder_matches_manifest`, `index_rebuilds_from_folders`, `export_then_import_round_trips`, `import_refuses_paths_outside_the_project`, `agent_cannot_delete_a_project_or_a_persons_note`, `notes_record_author_and_time`); P1-14 the app's Projects screens.
+- The manifest example matches the schema; the manifest is rewritten atomically after every change, before the index, and equals the index's view.
+- The index rebuilt from the folders equals the one before; a manifest edited outside the server is re-read with its checks, and a version marked `approved` in it comes back `built`.
 - Every role's path; a name with `..`, a drive, a reserved name or an odd character is cleaned.
 - Export, then import, gives an equal project with new IDs, no approval and no job; each import refusal above, including a path with `..`, a link, an extra entry, a wrong hash and an entry with a ratio over 200.
 - Notes: an agent adds one; an agent cannot edit or delete one (no tool, and the routes answer `403 human_only`); a person edits and deletes any.

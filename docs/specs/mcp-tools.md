@@ -34,7 +34,7 @@ Every tool calls the same application services as the app's human actions (ADR-0
 | `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, scopes), with a pointer to the setting in the app or the tray; nothing changes |
 
 ### Design tools (P1, ADR-0031)
-Photos → CAD is in v1, milestone P1 (`photos-to-cad.md`). The design tools work on designs and their versions (`job-lifecycle.md`, "Design states"); a version holds a design document (`design-document.md`), a JSON feature tree the CAD worker builds. **The model never writes code that runs**: no tool takes code, a script, a path or a command, and a design document outside its schema is refused (`design_invalid`). All of them are served from P1: P1-09 builds the design tools, P1-10 `slice` and `get_slice`; the project tools (`projects.md`) come with the design tools, the package to confirm in the plan. Their exact schemas are in "Design tools: schemas" below.
+Photos → CAD is in v1, milestone P1 (`photos-to-cad.md`). The design tools work on designs and their versions (`job-lifecycle.md`, "Design states"); a version holds a design document (`design-document.md`), a JSON feature tree the CAD worker builds. **The model never writes code that runs**: no tool takes code, a script, a path or a command, and a design document outside its schema is refused (`design_invalid`). All of them are served from P1: P1-09 builds the design tools, P1-10 `slice` and `get_slice`; P1-13 builds the project tools (`projects.md`). Their exact schemas are in "Design tools: schemas" below.
 
 | Tool | Scope | Purpose |
 |---|---|---|
