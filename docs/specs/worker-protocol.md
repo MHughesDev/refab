@@ -11,7 +11,7 @@ A **run** is one task on one set of inputs; an **attempt** is one process for it
 |---|---|
 | Program | `<install>\workers\python\python.exe`, the embeddable CPython shipped with the install (ADR-0032), with the arguments `-I -B -X utf8 -m refab_workers`. `-I` ignores every `PYTHON*` variable and the user's site folder. |
 | Working folder | The attempt's run folder (see "Job folder"). |
-| Environment | Built from nothing, never inherited: `SystemRoot`; `PATH` (the Python folder, the engine pack's programs folder for a photogrammetry run, `%SystemRoot%\System32`); `TEMP` and `TMP` set to the run's `tmp\`; `PYTHONUTF8=1`; `REFAB_WORKER_RUN` (the run ID); for a CUDA run, `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES` (the chosen GPU). Never a proxy variable, a credential, a token, a key or any other `REFAB_*` value. |
+| Environment | Built from nothing, never inherited: `SystemRoot`; `PATH` (the Python folder, the engine pack's programs folder for a photogrammetry run, `%SystemRoot%\System32`); `TEMP` and `TMP` set to the run's `tmp\`; `PYTHONUTF8=1`; `REFAB_WORKER_RUN` (the run ID); for a CUDA run, `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES` (the chosen GPU, as its index among the NVIDIA GPUs in PCI bus order: CUDA takes an index or a UUID there, not a bus ID). Never a proxy variable, a credential, a token, a key or any other `REFAB_*` value. |
 | Pipes | Standard input and output carry the protocol (below). Standard error is the worker's log. |
 | Priority | Below normal, so the bridge's USB streaming and the server stay responsive while a scan runs. |
 
@@ -22,7 +22,7 @@ A **run** is one task on one set of inputs; an **attempt** is one process for it
 - `DIE_ON_UNHANDLED_EXCEPTION`, no breakaway, and the UI limits (no clipboard, desktop, global atoms, display or system settings, or exiting Windows);
 - the below-normal priority class.
 
-On Linux and macOS (development and CI only; the product ships on Windows) the worker runs in its own process group; the host checks the group's resident memory every second (and uses a cgroup where one is available) and kills the whole group on any limit. P1-04 tests both.
+On Linux and macOS (development and CI only; the product ships on Windows) the worker runs in its own process group at a lower priority (`nice` 10); the host checks the group's resident memory every second (on Linux from `/proc`; a cgroup is not used yet, and macOS has no memory check) and kills the whole group on any limit, on cancel and when the host stops. P1-04 tests the Linux side in CI; the job object is built and type-checked for Windows but tested only on a Windows PC.
 
 **No network.** A worker never needs the network, and cannot use it:
 - the installer adds Windows Firewall rules that block all outbound traffic for the workers' `python.exe` and for every program in the engine pack;
@@ -31,7 +31,7 @@ On Linux and macOS (development and CI only; the product ships on Windows) the w
 
 A test (P1-04, P1-05) runs a worker that tries to reach 127.0.0.1 and a public address, and both fail.
 
-**Files.** The worker reads only its run folder's `in\` (and, for its own code, the install's workers folder, and for a photogrammetry run, the engine pack), and writes only to `out\` and `tmp\`. Every path in a message is relative to the run folder, with `/` separators, and never absolute, never with `..`, a drive or a link; the worker refuses any other (`bad_request`), and the server refuses any such output (`protocol_error`). Exactly: 1 to 16 segments, each 1 to 128 of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`, not starting or ending with a dot (`^[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?(/…){0,15}$`), so `.`, `..`, a drive, a backslash, a space and an empty segment are all refused by the type itself (P1-03, `RunPath`). Whether workers also run under a restricted token or an AppContainer is to confirm in P1-04 (it must work with CUDA and the engine pack).
+**Files.** The worker reads only its run folder's `in\` (and, for its own code, the install's workers folder, and for a photogrammetry run, the engine pack), and writes only to `out\` and `tmp\`. Every path in a message is relative to the run folder, with `/` separators, and never absolute, never with `..`, a drive or a link; the worker refuses any other (`bad_request`), and the server refuses any such output (`protocol_error`). Exactly: 1 to 16 segments, each 1 to 128 of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_` and `-`, not starting or ending with a dot (`^[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?(/…){0,15}$`), so `.`, `..`, a drive, a backslash, a space and an empty segment are all refused by the type itself (P1-03, `RunPath`). Workers do not run under a restricted token or an AppContainer in v1: the job object, the firewall rules, the inputs copied into the run folder and the audit hook are the fence. Adding one is to try on a Windows PC with CUDA and the engine pack before the M4 security review (P1-04 could not test it).
 
 **No secrets.** Nothing the server gives a worker is a secret, and a worker never asks for one. Its log therefore holds none; it still never logs a photo's content or metadata.
 
@@ -167,7 +167,7 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 4. On `result` it checks every output (below) and moves each into the files store as a file (`fil_…`) linked to the run, in the design's project folder under its role (`projects.md`, "The project folder"); the run is `succeeded`. On `error` or a limit, the run is `failed` with its code, or retried (see "Retries and idempotency").
 5. The run folder is removed. A failed attempt's folder is kept for 24 hours for diagnosis (at most 5 at a time), then removed.
 
-**Checking outputs.** Each output must be a regular file (not a link or a reparse point) under `out/`, named by the task, with the media type the task gives it, of the stated size and SHA-256, at most 512 MiB, and all together within `output_mb`. `data` must match the task's type (P1-03). Anything else fails the run (`protocol_error`) and nothing is stored.
+**Checking outputs.** Each output must be a regular file (not a link or a reparse point) under `out/`, named by the task, with the media type its file type gives it (`.stl` `model/stl`, `.3mf` `model/3mf`, `.step` `model/step`, `.glb` `model/gltf-binary`, `.ply` `application/x-ply`, `.png` `image/png`, `.json` `application/json`; `noop.echo`'s `echo` `application/octet-stream`), of the stated size and SHA-256, at most 512 MiB, and all together within `output_mb`. `data` must match the task's type (P1-03). Anything else fails the run (`protocol_error`) and nothing is stored.
 
 Run states: `queued → starting → running → succeeded | failed | cancelled`. The worker host records each run and attempt in SQLite: run ID, attempt, task, design, tier, input hash, state, outcome code, times and the worker version. The activity log has `worker.run_finished` for each run (actor `system`, the design as subject, the outcome code), never its inputs.
 
@@ -177,7 +177,7 @@ Run states: `queued → starting → running → succeeded | failed | cancelled`
 - **Disk:** before a run starts, the data folder's disk must have `disk_mb` free plus 1 GiB (`disk_full`, not retried). The host checks the run folder's size every 10 s and ends a run over `disk_mb` (`disk_exceeded`).
 - **Lanes:** a `heavy` lane (`photogrammetry.reconstruct`, `mesh.clean_scale`) runs one run at a time; a `light` lane (every other task) runs up to two. Each lane is first in, first out. At most 20 runs wait in all; more are refused (`busy`).
 - **Cancel:** abandoning a design, or a person's cancel, cancels its queued and running runs.
-- **Server stop:** the host sends `cancel` (`shutdown`) to every running attempt, waits up to 5 s, then closes the job objects. At the next start, runs that were `starting` or `running` are `interrupted` and retried once (see below).
+- **Server stop:** the host sends `cancel` (`shutdown`) to every running attempt, waits up to 5 s, then closes the job objects. At the next start, runs that were `starting` or `running` are `interrupted` and retried once (see below), and runs that were `queued` are queued again in their order.
 
 ## Job folder
 Under the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`):
@@ -216,7 +216,7 @@ The engine pack is optional and is always our own CI build (P1-15, ADR-0034): Al
 **Compute tier:** the `tier` and `gpu` fields of `run`, and the `pipeline` param. The host picks them from the PC's effective tier (`photos-to-cad.md`, "Compute tiers"): the `full` pipeline on the effective tier when the manifest lists that tier for `full`, otherwise the `draft` pipeline on `cpu` with `gpu: null`. Every task but `photogrammetry.reconstruct` gets `cpu`. The Open CASCADE libraries the CAD worker loads are not part of the engine pack: they ship in their own folder under the workers (`<install>\workers\occt\`), under their real names with their licence files, from our own OCP build without FreeImage (P1-15, ADR-0034), replaceable as ADR-0032 requires.
 
 ## Retries and idempotency
-A run is a function of its inputs. Its **input hash** is the SHA-256 of the canonical JSON (sorted keys, no spaces) of `{task, params, tier, engine: {name, version}, worker_version, inputs: {name: sha256 of each file, in order}}`.
+A run is a function of its inputs. Its **input hash** is the SHA-256 of the canonical JSON (sorted keys, no spaces) of `{task, params, tier, engine: {name, version}, worker_version, inputs: {name: sha256 of each file, in order}}`. `params` are the ones sent (for a reconstruction, with the `pipeline` the host chose); `engine` is `null` without one; `worker_version` is the version the installed workers last reported in `hello` (the host records it; empty before the first run). A run's hash is computed when it is asked for; if its first `hello` reports another version, the hash is computed again with it.
 - A request whose input hash matches a `succeeded` run whose outputs are still stored reuses that run; one that matches a `queued` or `running` run joins it. So a retry, a repeated tool call or a server restart never runs the same work twice at once. (A GPU reconstruction is not bit-for-bit repeatable; reuse avoids repeating work, it does not promise equal output.)
 - Each attempt is its own process, pipes and folder: nothing from an earlier attempt is read after it ended, and a new attempt starts from the inputs, never from an earlier attempt's files.
 
