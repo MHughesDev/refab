@@ -366,9 +366,9 @@ export function accessibilityFor(state: HarnessState, componentId: string): Reco
   assert.ok(root, `${componentId} not rendered`);
   const control = state.view?.find(controlTestIdOf(node)) ?? root;
   const p = control.props as Record<string, unknown>;
-  const role = (p.role as string | undefined) ?? (control.type === 'TextInput' ? 'textbox' : undefined);
+  const role = (p.role as string | undefined) ?? (String(control.type) === 'TextInput' ? 'textbox' : undefined);
   const accessible = p.accessible === true || role !== undefined;
-  const label = (p.accessibilityLabel as string | undefined) ?? (accessible && control.type !== 'TextInput' ? textOf(control) || undefined : undefined);
+  const label = (p.accessibilityLabel as string | undefined) ?? (accessible && String(control.type) !== 'TextInput' ? textOf(control) || undefined : undefined);
   const live = (p.accessibilityLiveRegion ?? root.props.accessibilityLiveRegion) as string | undefined;
   return {
     label,

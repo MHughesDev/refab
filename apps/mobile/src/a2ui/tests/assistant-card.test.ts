@@ -83,16 +83,16 @@ test('check_connection_only_from_a_press', async () => {
   assert.equal(t.session.getSurface('s1'), undefined);
   t.session.receive({ version: '1.0', callRendererFunction: { surfaceId: 's1', functionCallId: 'c1', '@call': 'checkAssistantConnection', catalogId: REFAB_CATALOG_ID, args: {} } });
   await settle();
-  assert.deepEqual(t.api.calls, []);
+  assert.deepEqual([...t.api.calls], []);
 
   // The card: reading it checks nothing.
   const { view, api, agent, session } = await render({ section: 'assistant' });
   assert.deepEqual(api.calls.map(c => c.method), ['getAssistant']);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   // The gate without a tap, and the button's handler without a tap's event, run nothing.
   await assert.rejects(session.humanOnly!.run('checkAssistantConnection', {}, undefined), HumanOnlyActivationError);
   await fire(view.find('a2ui:root:check-connection'), 'onPress', undefined);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.match(textOf(view.find('a2ui:root')), /Tap the button/);
   // The person's press: one check, its outcome in place, nothing to the agent.
   await press(view.find('a2ui:root:check-connection'));
@@ -126,7 +126,7 @@ test('assistant section: placed with no ID; the form reads GET /v1/assistant and
   assert.equal(view.find('a2ui:root:api-key'), undefined);
   await press(view.find('a2ui:root:enter-key'));
   assert.equal(api.assistant!.opened.length, 1);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   // Save is offered only once something changed.
   assert.equal(view.find('a2ui:root:save'), undefined);
   await view.unmount();
@@ -145,7 +145,7 @@ test('assistant section: Save sends only the changes, then checks the connection
   await fire(view.find('a2ui:root:address'), 'onChangeText', 'http://127.0.0.1:11434/v1');
   await fire(view.find('a2ui:root:model'), 'onChangeText', 'llama3.1:8b');
   // Choosing and typing send nothing.
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   await press(view.find('a2ui:root:save'));
   assert.deepEqual(api.actions, [
     { method: 'changeAssistantSettings', args: [{ base_version: 4, provider: 'openai_compatible', base_url: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b' }] },

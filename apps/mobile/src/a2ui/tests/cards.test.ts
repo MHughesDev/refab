@@ -61,7 +61,7 @@ test('agent_card_action_sends_event_to_agent: picking a printer answers the agen
   assert.equal('catalogId' in actions[0], false);
   assert.deepEqual(session.getSurface('chat-1')?.dataModel.get('/printer'), 'prn_x1');
   assert.equal(view.find('a2ui:root:printer:prn_x1')?.props.accessibilityState.checked, true);
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   assertOutboundValid(agent.messages);
   await view.unmount();
 });
@@ -86,7 +86,7 @@ test('agent_card_action_sends_event_to_agent: a slice summary button answers the
   agent.clear();
   await press(view.find('a2ui:root:action'));
   assert.deepEqual(agent.actions().map(a => [a.name, a.context]), [['slice_accepted', { file: 'bracket.stl' }]]);
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   await view.unmount();
 });
 
@@ -158,13 +158,13 @@ test('human_only_actions_require_user_activation: approval runs from a tap with 
   // A press handler called without a real press event does nothing.
   await view.find('a2ui:root:approve')?.props.onPress({});
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   await press(view.find('a2ui:root:bed-clear'));
   assert.equal(view.find('a2ui:root:approve')?.props.disabled, false);
   // A synthetic call without the tap's event is refused.
   await fire(view.find('a2ui:root:approve'), 'onPress', undefined);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   await press(view.find('a2ui:root:approve'));
   assert.deepEqual(api.actions, [{ method: 'approveJob', args: ['apr_42', { bedClearConfirmed: true }] }]);
@@ -191,14 +191,14 @@ test('bed_clear_card_is_human_only: Confirm and start waits for the tick and run
   assert.equal(view.find('a2ui:root:confirm')?.props.disabled, true);
   await view.find('a2ui:root:confirm')?.props.onPress({ nativeEvent: {} });
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   await press(view.find('a2ui:root:bed-clear'));
   assert.equal(view.find('a2ui:root:confirm')?.props.disabled, false);
   // A call without the tap's own event is refused.
   await fire(view.find('a2ui:root:confirm'), 'onPress', undefined);
   await view.find('a2ui:root:confirm')?.props.onPress({});
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   await press(view.find('a2ui:root:confirm'));
   assert.deepEqual(api.actions, [{ method: 'confirmBedClear', args: ['job_bed'] }]);
@@ -264,7 +264,7 @@ test('human_only_actions_require_user_activation: programmatic invocation of a h
     }
   }
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.deepEqual(agent.actions(), []);
   resolver.dispose();
   await view.unmount();
@@ -578,7 +578,7 @@ test('profile_form_saves_as_one_person_change: nothing to change sends nothing; 
     { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile' },
   ]);
   await press(view.find('a2ui:root:save'));
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.match(textOf(view.find('a2ui:root')), /Nothing to change/);
   // A bed size with one axis missing, or a temperature that is not whole, cannot be saved.
   await fire(view.find('a2ui:root:bed-z'), 'onChangeText', '');
@@ -623,5 +623,5 @@ test('machine_profile_card_without_printer_id_not_placed', () => {
     },
   });
   assert.ok(t.session.getSurface('ok'));
-  assert.deepEqual(t.api.calls, []);
+  assert.deepEqual([...t.api.calls], []);
 });
