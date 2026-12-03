@@ -34,7 +34,8 @@ Do not use the artifacts of a **Release** workflow *dry run*: they are signed wi
 ## 2. Install Refab on the PC
 1. Run `Refab_…_x64-setup.exe`.
 2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the draft release or the CI run above.
-3. Finish the installer. Refab starts and its icon appears in the system tray, by the clock. Click it to open the Refab window.
+3. Finish the installer. Refab starts, opens its window the first time, and its icon appears in the system tray, by the clock. The window has the pages on the left (**Home**, **Printers**, **Jobs**, … **Settings**; **Ctrl+1** to **Ctrl+8** go to them) and red **Stop everything** at the bottom left.
+   - Closing the window keeps Refab running in the tray, so printers stay watched; click the tray icon to open it again. To quit, right-click the icon and choose **Quit Refab**. While a printer is printing or heating, Refab asks first.
 
 What the installer puts in Refab's install folder (the folder it showed; it installs for your user only):
 - `refab-bridge.exe`, the tray app and the bridge;
@@ -42,13 +43,13 @@ What the installer puts in Refab's install folder (the folder it showed; it inst
 - `workers\`, the Photos → CAD workers: their own Python runtime (`workers\python\`, the Windows embeddable Python 3.13 with the `refab_workers` code and its pinned libraries) and `workers\licences-native.md`, the licence of every native file in it. Nothing in it runs until a design task starts one, and this hardware test does not use it. The CAD kernel and the optional photogrammetry engine pack are not in this build yet.
 
 ## 3. Enter your API key on the PC
-1. In the Refab window, find **Refab Assistant**.
+1. In the Refab window, open **Settings** (bottom of the left side) and find **Refab Assistant**.
 2. Paste your key into **Model API key** and choose **Save**.
 
 Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key again, never logs it, and never sends it anywhere except to Anthropic when the Assistant answers you. You can also enter it later from the phone, in its Settings.
 
 ## 4. Turn on phone access
-1. In the Refab window, find **Phones**.
+1. In the Refab window, open **Phones & agents** and find **Phones**.
 2. If there is more than one network address, pick the one your phone's Wi-Fi uses (usually `192.168.…` or `10.…`). Then choose **Turn on phone access**.
 3. Windows Defender Firewall may ask whether to allow Refab to talk on networks. Tick **Private networks** only (never Public) and choose **Allow**.
    - If you missed or refused the prompt, the phone will not connect. Fix it in *Windows Security → Firewall & network protection → Allow an app through firewall*: allow **refab-api** on **Private** only.
@@ -59,7 +60,7 @@ Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key
 2. Android asks to allow installs from that app (Files, Drive or the browser). Allow it for this install, then install **Refab**. You can turn the permission off again afterwards.
 3. Open Refab, give the phone a name (the tray lists it by this name), and allow the camera. The camera is used only to scan the code.
 4. Scan the QR code shown in the Refab window. The phone pairs and opens the chat: a one-line header on top (**☰** for the menu, one chip per printer, and red **Stop** once there is a printer), **What shall we make?** with three suggestions, and the message box at the bottom. The app follows the phone's light or dark setting.
-5. Check the Refab window: under **Phones → Paired phones**, your phone is listed.
+5. Check the Refab window: under **Phones & agents → Phones**, your phone is listed.
 
 ## 6. Add the Ender 3
 1. Plug the printer into the PC by USB and switch it on.
@@ -70,7 +71,7 @@ Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key
 5. Within a few seconds the header shows an **Ender 3** chip with a green dot and **Ready**. Tap the chip: the printer's page opens with **Back**, its name and a red **Stop** on top; then its status, two big **Nozzle** and **Bed** tiles (for example **24°** and **Off**), **Heat and home** (the heater fields and **Home all**), **Up next** (**Nothing queued**), **This printer**, **Before each print** and **Ask about this printer**. Do not tap Home all or set a heater now.
 6. On the page, tap **Before each print** (it reads **Always ask me**) and check that the **Approval** card says **Always ask me**. Every print waits for your approval on the phone. The same cards are under **☰ → Settings**, by printer name. Choose **Back** to return.
 
-You can also do all of this by asking the Assistant in the chat (for example "add my Ender 3 on USB"); it shows the same cards for you to tap.
+You can also add it on the PC: in the Refab window, **Printers → Add printer** finds it, you pick it, name it and choose **Add printer**; **Is this right?** shows what Refab read with **Creality Ender 3 (stock firmware)** ticked, and **Looks right** opens the printer's page (its temperatures, controls, **This printer**, **Safety** and **Connection**). Home then shows it as a card. You can also do all of this by asking the Assistant in the chat (for example "add my Ender 3 on USB"); it shows the same cards for you to tap.
 
 ## 7. You are ready
 Where things are on the phone:
