@@ -136,7 +136,7 @@ After `result` or `error` the worker writes nothing more and exits. The host wai
 | `mesh.prepare` | `model` (STL, 3MF, OBJ or PLY) | as `mesh.clean_scale` | 10 min · 4 GiB |
 | `cad.inspect` | `model` (STEP) | `clean` (STL), `preview`, `render_<view>` | 5 min · 4 GiB |
 | `mesh.measure` | `mesh` (STL) | none | 2 min · 2 GiB |
-| `cad.build` | `document` (JSON), `references` (id → STL or STEP) | `step` (not for a mesh-only document), `stl`, `3mf`, `glb`, `render_<view>` | 5 min · 4 GiB |
+| `cad.build` | `document` (JSON), `references` (id → STL or STEP) | `step` (not for a mesh-only document), `stl`, `3mf`, `glb`, `render_<view>`; with a `split`, also `piece_<n>` (STL, from 1) and `plate` (3MF, every piece turned to print and laid out) | 5 min (10 min with a `split`) · 4 GiB |
 
 Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `disk_mb` 2048 (30 720 for `photogrammetry.reconstruct`). The numbers are a first setting, to confirm in P1-06, P1-07 and P1-08 on real scans; they live in the worker host's code, not in settings.
 
@@ -156,7 +156,7 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 
 `data`: `{results: [result]}` in the same order.
 
-**`cad.build`** (P1-08; `design-document.md`). `params`: `{exports: ["step", "stl", "3mf", "glb"], renders: ["iso", "front", "top", "right"], render_px: 1024}`. STL and 3MF are tessellated at 0.01 mm linear and 0.2 rad angular deflection (to confirm in P1-08). Stages: `check`, `build`, `export`, `render`. `data`: `{bounding_box_mm, volume_mm3, solids, mesh_only, key_dimensions: [{name, value, unit}]}` (the parameters marked `key`, in document order, plus `size_x`, `size_y`, `size_z` from the built part). A document that fails its checks ends with `design_invalid` and `detail.errors` as in `design-document.md`, "Checking and refusal".
+**`cad.build`** (P1-08; `design-document.md`). `params`: `{exports: ["step", "stl", "3mf", "glb"], renders: ["iso", "front", "top", "right"], render_px: 1024, target}`. `target` is the printer the design is for, from its effective profile (`photos-to-cad.md`, "The target printer"): `{printer_id, build_volume_mm: {x, y, z}, nozzle_diameter_mm, hole_clearance_mm, chosen: "intake" | "largest"}`, or `null` when no printer's build volume is known. STL and 3MF are tessellated at 0.01 mm linear and 0.2 rad angular deflection (to confirm in P1-08). Stages: `check`, `build`, `split` (only with a `split`), `export`, `render`. `data`: `{bounding_box_mm, volume_mm3, solids, mesh_only, fits_target, key_dimensions: [{name, value, unit}], pieces}`: the key dimensions are the parameters marked `key`, in document order, plus `size_x`, `size_y`, `size_z` from the built part; `fits_target` says whether the whole part fits the target's build volume in some orientation turned by multiples of 90° (`null` without a target); `pieces` is `[]` without a split, else one `{index, kind: "part" | "dowels", bounding_box_mm, fits_target}` per piece, as turned to print. A document that fails its checks ends with `design_invalid` and `detail.errors` as in `design-document.md`, "Checking and refusal".
 
 **Renders** (`mesh.clean_scale`, `mesh.prepare`, `cad.inspect`, `cad.build`): PNG, `render_px` square (512–2048, default 1024), views `iso` (from +X −Y +Z), `front` (from −Y), `top` (from +Z), `right` (from +X), drawn off-screen without a display, with a scale bar in mm. The library is P1-08's choice within the licence policy.
 
@@ -164,7 +164,7 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 1. A service asks the worker host for a run: task, inputs (file IDs), params, and the design it belongs to. The host computes the run's **input hash** (see "Retries and idempotency") and either reuses a run with that hash or queues a new one (`queued`).
 2. When its lane is free (see "Limits"), the host checks the disk, makes the run folder, copies the inputs into `in/` (read-only), writes `run.json`, starts the process (`starting`) and waits for `hello`.
 3. It sends `run` (`running`), then reads messages until `result` or `error`, enforcing the limits.
-4. On `result` it checks every output (below) and moves each into the files store as a file (`fil_…`) linked to the run; the run is `succeeded`. On `error` or a limit, the run is `failed` with its code, or retried (see "Retries and idempotency").
+4. On `result` it checks every output (below) and moves each into the files store as a file (`fil_…`) linked to the run, in the design's project folder under its role (`projects.md`, "The project folder"); the run is `succeeded`. On `error` or a limit, the run is `failed` with its code, or retried (see "Retries and idempotency").
 5. The run folder is removed. A failed attempt's folder is kept for 24 hours for diagnosis (at most 5 at a time), then removed.
 
 **Checking outputs.** Each output must be a regular file (not a link or a reparse point) under `out/`, named by the task, with the media type the task gives it, of the stated size and SHA-256, at most 512 MiB, and all together within `output_mb`. `data` must match the task's type (P1-03). Anything else fails the run (`protocol_error`) and nothing is stored.
@@ -183,7 +183,7 @@ Run states: `queued → starting → running → succeeded | failed | cancelled`
 Under the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`):
 
 ```
-files\                      the files store (photos, meshes, STEP, G-code, renders), as today
+files\                      the files store; a project's files are under files\projects\<project_id>\ (projects.md)
 work\
   wrk_<ULID>.<attempt>\     one folder per attempt
     run.json                the run message, for diagnosis
