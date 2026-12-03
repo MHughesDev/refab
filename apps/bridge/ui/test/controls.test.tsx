@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Grants } from "../src/components/Grants";
 import { KillSwitch, ModelApiKey } from "../src/components/Settings";
 import { serverText } from "../src/components/Status";
@@ -47,6 +47,49 @@ describe("controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
     expect(screen.queryByLabelText("Agent token")).toBeNull();
     expect(document.body.innerHTML).not.toContain(token);
+  });
+
+  test("grant_with_chosen_printers", async () => {
+    const rows = [
+      { printer_id: "prn_ender", name: "Ender 3", state: null, job_id: null },
+      { printer_id: "prn_mk4", name: "MK4", state: null, job_id: null },
+    ];
+    const limited: Grant = {
+      agent_id: "agt_2",
+      name: "Claude Code",
+      scopes: ["view", "print"],
+      printers: ["prn_mk4", "prn_gone"],
+      revoked: false,
+      suspended: false,
+      kind: "mcp",
+    };
+    const all: Grant = { ...limited, agent_id: "agt_1", name: "Claude Desktop", printers: null };
+    const api = fakeApi({
+      grants: () => Promise.resolve([all, limited]),
+      printers: () => Promise.resolve(rows as never),
+      createGrant: (_n, _s, printers) => Promise.resolve({ grant: { ...limited, printers }, token: "rfa.0123456789abcdef" }),
+    });
+    renderWith(api, <Grants />);
+    // Each grant shows its printers in words; an ID the PC no longer knows is a removed printer.
+    await waitFor(() => expect(screen.getByTestId("grant-printers-agt_2").textContent).toBe("MK4, a removed printer"));
+    expect(screen.getByTestId("grant-printers-agt_1").textContent).toBe("All printers");
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Claude Code" } });
+    // `All printers` is the default.
+    expect((screen.getByLabelText("All printers") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByLabelText("Chosen printers"));
+    // Chosen with none ticked: nothing can be created.
+    const create = screen.getByRole("button", { name: "Create agent token" }) as HTMLButtonElement;
+    expect(create.disabled).toBe(true);
+    screen.getByText("Tick at least one printer.");
+    fireEvent.click(screen.getByLabelText("MK4"));
+    expect(create.disabled).toBe(false);
+    fireEvent.click(create);
+    await screen.findByLabelText("Agent token");
+    expect(api.createGrant).toHaveBeenCalledTimes(1);
+    expect(api.createGrant).toHaveBeenCalledWith("Claude Code", ["view"], ["prn_mk4"]);
+    // The form is back to `All printers` for the next grant.
+    expect((screen.getByLabelText("All printers") as HTMLInputElement).checked).toBe(true);
   });
 
   test("model_api_key_is_sent_once_and_cleared", async () => {
