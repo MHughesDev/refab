@@ -365,6 +365,14 @@ pub(crate) fn forget_printer(printer: &PrinterId) {
 
 // ---------------------------------------------------------------- identity
 
+/// Is `printer` held until a person confirms its identity? Read on its own.
+pub async fn identity_held(app: &AppState, printer: &PrinterId) -> Result<bool, ServiceError> {
+    let mut tx = app.db.write().await?;
+    let held = identity_check(&mut tx, printer).await?;
+    tx.rollback().await?;
+    Ok(held)
+}
+
 /// Is `printer` held until a person confirms its identity?
 pub async fn identity_check(tx: &mut Tx, printer: &PrinterId) -> Result<bool, ServiceError> {
     let sql = concat!(
@@ -995,6 +1003,9 @@ pub async fn change_connection(
     let record = super::get_printer(&mut tx, printer).await?;
     tx.commit().await?;
     config::send_syncs(app, syncs).await;
+    // A new address is a change of the printer's connection: it ends
+    // auto-approve (safety-policy.md, "What ends it").
+    crate::jobs::auto_approve::end(app, printer, crate::jobs::EndReason::ConnectionChanged).await?;
     Ok(record)
 }
 

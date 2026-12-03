@@ -655,6 +655,7 @@ async fn apply(
     .execute(&mut *tx)
     .await?;
     let keys: Vec<&str> = applied.writes.iter().map(|w| w.key.as_str()).collect();
+    let connection_changed = keys.iter().any(|k| k.starts_with("connection."));
     let mut entry = Entry::new(who, action, Outcome::Ok)
         .subject(subject)
         .detail(json!({"version": version, "keys": keys, "reverts_version": reverts}));
@@ -667,6 +668,11 @@ async fn apply(
     let settings = get(&mut tx, target).await?;
     tx.commit().await?;
     send_syncs(app, syncs).await;
+    // A change of the printer's connection ends auto-approve on it
+    // (safety-policy.md, "What ends it").
+    if connection_changed && let Target::Printer(p) = target {
+        crate::jobs::auto_approve::end(app, p, crate::jobs::EndReason::ConnectionChanged).await?;
+    }
     Ok(Changed {
         version,
         writes,

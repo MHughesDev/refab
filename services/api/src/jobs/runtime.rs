@@ -1044,6 +1044,14 @@ impl Runtime {
                 }
                 Ok(())
             }
+            BridgeBody::PrinterCapabilities(_) => {
+                // A report that held the printer for an identity check ends
+                // auto-approve on it (safety-policy.md, "What ends it").
+                if crate::fleet::network::identity_held(&self.app, printer).await? {
+                    auto_approve::end(&self.app, printer, EndReason::IdentityCheck).await?;
+                }
+                Ok(())
+            }
             BridgeBody::JobFailed(f) => {
                 if let Some(job) = self.job_on(printer, &f.job_id).await?
                     && super::machine::on_printer(job.state)

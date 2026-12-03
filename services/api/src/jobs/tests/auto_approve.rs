@@ -609,3 +609,71 @@ async fn agent_cannot_write_ack_or_daily_limit() {
     .unwrap_err();
     assert_eq!(code(&e), "bed_clear_ack_required");
 }
+
+/// A person's change of a USB printer's connection setting ends it
+/// (safety-policy.md, "What ends it").
+#[tokio::test]
+async fn auto_approve_ended_by_persons_connection_setting() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    auto_on(&t, &mut client, &printer, json!({})).await;
+    crate::config::change_as_person(
+        &t.app,
+        &person(&t),
+        &Target::Printer(printer.clone()),
+        &ChangeRequest {
+            set: serde_json::from_value(json!({"connection.serial_port": "COM9"})).unwrap(),
+            ..ChangeRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    wait_off(&t, &printer, "connection_changed").await;
+}
+
+/// A capabilities report that holds a network printer for an identity check
+/// ends it (safety-policy.md, "What ends it"; printers-api.md, "Network
+/// printers (M2)").
+#[tokio::test]
+async fn auto_approve_ended_by_identity_hold() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    // An OctoPrint is known by its address alone: its reports can hold it.
+    sqlx::query("UPDATE printers SET driver = 'octoprint' WHERE printer_id = ?")
+        .bind(printer.as_str())
+        .execute(t.app.db.pool())
+        .await
+        .unwrap();
+    auto_on(&t, &mut client, &printer, json!({})).await;
+    let report = |firmware: &str, x: f64| {
+        serde_json::from_value::<refab_protocol::events::CapabilitiesReport>(json!({
+            "firmware": firmware,
+            "machine_type": "Prusa MK3S",
+            "build_volume_mm": {"x": x, "y": 210.0, "z": 210.0},
+            "sd_upload": true,
+            "auto_temp_report": true,
+            "filament_sensor": false,
+            "abl": true,
+            "camera": false,
+            "material_slots": 1,
+        }))
+        .unwrap()
+    };
+    // The baseline report holds nothing; auto-approve stays on.
+    client
+        .send(
+            Some(printer.clone()),
+            BridgeBody::PrinterCapabilities(Box::new(report("Prusa-Firmware", 250.0))),
+        )
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(mode(&t, &printer).await, json!("auto_approve"));
+    // Another machine at the address: held, and auto-approve ends.
+    client
+        .send(
+            Some(printer.clone()),
+            BridgeBody::PrinterCapabilities(Box::new(report("Marlin", 220.0))),
+        )
+        .await;
+    wait_off(&t, &printer, "identity_check").await;
+}
