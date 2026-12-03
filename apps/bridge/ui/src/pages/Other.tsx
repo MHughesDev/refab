@@ -298,6 +298,39 @@ function Licences() {
   );
 }
 
+/** Where the privacy policy lives: docs/privacy.md on GitHub. The window
+ * cannot open a browser yet, so it is shown as text. */
+export const PRIVACY_POLICY_URL = "https://github.com/MHughesDev/refab/blob/main/docs/privacy.md";
+
+/**
+ * Settings › About's `Save diagnostics…` (M4-01; desktop-app.md, "Save
+ * diagnostics"): a press, then Rust's save dialog; the file holds versions,
+ * states and the last log lines with every key, name and address removed.
+ */
+function SaveDiagnostics() {
+  const tray = useApi();
+  const { busy, result, run } = useOutcome();
+  return (
+    <>
+      <p className="muted small">
+        One file to send with a bug report: versions, the state of the server, the bridge and the printers, and the last lines of the logs. Keys, tokens,
+        names, file names, addresses and your Windows user name are taken out. Refab sends it nowhere: you choose where to save it and who to give it to.
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          className="outlined"
+          disabled={busy}
+          onClick={onPress(() => void run(async () => ((await tray.saveDiagnostics()) === null ? null : "Saved. Attach the file to your bug report.")))}
+        >
+          Save diagnostics…
+        </button>
+      </div>
+      <Result result={result} />
+    </>
+  );
+}
+
 export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "connections") => void; onOpenPrinter?: (printerId: string) => void; start?: SettingsGroup }) {
   const tray = useApi();
   const live = useLive();
@@ -360,6 +393,12 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
             <dt>Open-source licences</dt>
             <dd>
               <Licences />
+            </dd>
+            <dt>Privacy policy</dt>
+            <dd>{PRIVACY_POLICY_URL}</dd>
+            <dt>Diagnostics</dt>
+            <dd>
+              <SaveDiagnostics />
             </dd>
           </dl>
         );

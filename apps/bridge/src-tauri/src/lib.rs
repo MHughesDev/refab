@@ -23,6 +23,7 @@
 //!   checked against the values built into the app (P1-26);
 //! - [`firewall`]: Refab's Windows Firewall rules as Home › This PC shows
 //!   them, and `Fix` (ADR-0048);
+//! - [`diagnostics`]: Settings › About's `Save diagnostics…` (M4-01);
 //! - [`window`]: the window's commands, the press behind the ones that
 //!   act, its one way to the server, and closing and quitting.
 //!
@@ -33,6 +34,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod data;
 pub mod data_folder;
+pub mod diagnostics;
 pub mod engine_pack;
 pub mod firewall;
 pub mod host;

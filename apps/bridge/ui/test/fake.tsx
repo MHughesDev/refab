@@ -63,6 +63,7 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "removeScanEngine",
     "fixFirewall",
     "chooseSlicer",
+    "saveDiagnostics",
     "onNotification",
     "onConfirmQuit",
   ];

@@ -87,4 +87,7 @@ pub const COMMANDS: &[&str] = &[
     // G-01, Settings › Slicer. Acts: the open dialog, then the picked
     // program to `PUT /v1/slicer`; the web view never names a path.
     "choose_slicer",
+    // M4-01, Settings › About. Acts: `Save diagnostics…` opens the save
+    // dialog, then writes the server's redacted diagnostics there.
+    "save_diagnostics",
 ];

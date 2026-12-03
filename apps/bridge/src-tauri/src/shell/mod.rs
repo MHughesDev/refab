@@ -422,6 +422,7 @@ pub fn run() {
             remove_scan_engine,
             fix_firewall,
             choose_slicer,
+            save_diagnostics,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1066,6 +1067,32 @@ async fn save_support_bundle(
         return Ok(None);
     };
     desk::save_support_bundle(&host, &dest).await.map(Some)
+}
+
+/// `Save diagnostics…` (Settings › About; M4-01): the press, then the save
+/// dialog, then the server's redacted diagnostics written there. Cancelling
+/// sends and writes nothing.
+#[tauri::command]
+async fn save_diagnostics(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<()>> {
+    pressed(&guard, "save_diagnostics", activation.as_ref())?;
+    let name = crate::diagnostics::suggested_name();
+    let Some(dest) = choose_file(&app, ("JSON", &["json"]), Some(name)).await else {
+        return Ok(None);
+    };
+    let client = host.client().ok_or_else(|| UiError {
+        code: "server_down".into(),
+        message: "The Refab server is not running right now, so the diagnostics cannot be made."
+            .into(),
+    })?;
+    let facts = crate::diagnostics::facts(&host);
+    crate::diagnostics::save(&client, facts, &dest)
+        .await
+        .map(Some)
 }
 
 /// The OpenAI-compatible key, saved for the saved address's origin. The

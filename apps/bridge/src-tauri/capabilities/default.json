@@ -62,6 +62,7 @@
     "allow-update-scan-engine",
     "allow-remove-scan-engine",
     "allow-fix-firewall",
-    "allow-choose-slicer"
+    "allow-choose-slicer",
+    "allow-save-diagnostics"
   ]
 }
