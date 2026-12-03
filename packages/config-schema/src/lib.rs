@@ -9,6 +9,8 @@
 //! - [`apply_change`]: the ownership rule (no agent changes a user field:
 //!   `settings_change_refused`), agent bounds, the auto-approve
 //!   acknowledgment (ADR-0023) and the cross-field limits;
+//! - [`profile`]: the detected settings a capabilities report writes, and
+//!   the effective printer profile (person, then printer, then catalog);
 //! - [`sync`]: the serde form of resolved views inside `config.sync`;
 //! - [`schema`]: the JSON Schema export for the app (`just schema`).
 //!
@@ -21,6 +23,7 @@ pub mod fields;
 pub mod grant;
 pub mod layer;
 pub mod owner;
+pub mod profile;
 pub mod schema;
 pub mod sync;
 pub mod values;
@@ -35,6 +38,7 @@ pub use fields::{FIELDS, FieldSpec, field, local_fields};
 pub use grant::{AgentGrant, GRANT_FIELDS, GrantScope};
 pub use layer::{Layer, LayerStack, Resolved, StackError};
 pub use owner::{Actor, AgentBounds, Owner, Scope, View};
+pub use profile::{EffectiveProfile, Source, Sourced, capability_writes};
 pub use values::*;
 pub use views::{
     LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,

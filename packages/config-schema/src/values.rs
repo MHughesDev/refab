@@ -354,6 +354,75 @@ pub struct BuildVolume {
     pub z: f64,
 }
 
+/// The bed probe's offset from the nozzle, mm, as the printer reported it.
+/// Some firmware reports only Z.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ProbeOffset {
+    /// X, mm, if reported.
+    pub x: Option<f64>,
+    /// Y, mm, if reported.
+    pub y: Option<f64>,
+    /// Z, mm.
+    pub z: f64,
+}
+
+/// Per-axis limits as the printer reported them: maximum feed rates (mm/s)
+/// or maximum accelerations (mm/s²).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AxisLimits {
+    /// X.
+    pub x: f64,
+    /// Y.
+    pub y: f64,
+    /// Z.
+    pub z: f64,
+    /// The extruder, if reported.
+    pub e: Option<f64>,
+}
+
+/// The catalog profile a person picked in the app (ADR-0033): which one,
+/// and the values it gave. The catalog lives in the app; this is the
+/// server's record of the pick. Its values fill the effective profile only
+/// where neither the person nor the printer gives one, and never set a cap.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogProfile {
+    /// The catalog's ID for it, e.g. `creality_ender_3`.
+    pub id: String,
+    /// Its name as the app showed it.
+    pub name: String,
+    /// Build volume.
+    #[serde(default)]
+    pub build_volume_mm: Option<BuildVolume>,
+    /// Nozzle diameter, mm.
+    #[serde(default)]
+    pub nozzle_diameter_mm: Option<f64>,
+    /// Nozzle material.
+    #[serde(default)]
+    pub nozzle_material: Option<String>,
+    /// Extruder type.
+    #[serde(default)]
+    pub extruder: Option<Extruder>,
+    /// Has a heated bed.
+    #[serde(default)]
+    pub heated_bed: Option<bool>,
+    /// Max nozzle temperature, °C.
+    #[serde(default)]
+    pub max_nozzle_c: Option<u16>,
+    /// Max bed temperature, °C.
+    #[serde(default)]
+    pub max_bed_c: Option<u16>,
+    /// Levelling.
+    #[serde(default)]
+    pub leveling: Option<Leveling>,
+    /// Max speed, mm/s.
+    #[serde(default)]
+    pub max_speed_mm_s: Option<u16>,
+    /// Max acceleration, mm/s².
+    #[serde(default)]
+    pub max_accel_mm_s2: Option<u32>,
+}
+
 /// The standing bed-clear acknowledgment (ADR-0023): "I'm responsible for
 /// keeping this printer's bed clear."
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

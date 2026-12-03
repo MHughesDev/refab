@@ -162,6 +162,14 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("capabilities.abl", DETECTED),
     printer("capabilities.camera", DETECTED),
     printer("capabilities.material_slots", DETECTED),
+    printer("capabilities.firmware_version", DETECTED),
+    printer("capabilities.machine_type", DETECTED),
+    printer("capabilities.leveling", DETECTED),
+    printer("capabilities.mesh_saved", DETECTED),
+    printer("capabilities.heated_bed", DETECTED),
+    printer("capabilities.probe_offset_mm", DETECTED),
+    printer("capabilities.max_feedrate_mm_s", DETECTED),
+    printer("capabilities.max_accel_mm_s2", DETECTED),
     // Printer: machine profile
     printer("machine.build_volume_mm", USER),
     printer("machine.nozzle_diameter_mm", USER),
@@ -174,6 +182,8 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("machine.leveling", USER),
     printer("machine.max_speed_mm_s", USER),
     printer("machine.max_accel_mm_s2", USER),
+    printer("machine.heated_bed", USER),
+    printer("machine.catalog_profile", USER),
     // Printer: materials loaded
     printer("materials_loaded", USER),
     // Printer: calibration

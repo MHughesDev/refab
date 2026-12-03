@@ -219,6 +219,14 @@ fn defaults_match_spec() {
         ("capabilities.abl", json!(false)),
         ("capabilities.camera", json!(false)),
         ("capabilities.material_slots", json!(1)),
+        ("capabilities.firmware_version", json!(null)),
+        ("capabilities.machine_type", json!(null)),
+        ("capabilities.leveling", json!(null)),
+        ("capabilities.mesh_saved", json!(null)),
+        ("capabilities.heated_bed", json!(null)),
+        ("capabilities.probe_offset_mm", json!(null)),
+        ("capabilities.max_feedrate_mm_s", json!(null)),
+        ("capabilities.max_accel_mm_s2", json!(null)),
         // Printer: machine profile (pre-filled from the template)
         ("machine.build_volume_mm", json!(null)),
         ("machine.nozzle_diameter_mm", json!(null)),
@@ -231,6 +239,8 @@ fn defaults_match_spec() {
         ("machine.leveling", json!(null)),
         ("machine.max_speed_mm_s", json!(null)),
         ("machine.max_accel_mm_s2", json!(null)),
+        ("machine.heated_bed", json!(null)),
+        ("machine.catalog_profile", json!(null)),
         ("materials_loaded", json!([])),
         // Printer: calibration
         ("calibration.fit_clearances_mm", json!({})),
@@ -1888,4 +1898,300 @@ fn on_server_disconnect_replaces_on_cloud_disconnect() {
     map.insert("on_cloud_disconnect".into(), value);
     let e = from_settings::<ResolvedBridge>(&Settings::new(map.clone())).unwrap_err();
     assert_eq!(e[0].key, "bridge.on_server_disconnect");
+}
+
+// ---------------------------------------------------------------- printer profile (M1-22)
+
+/// A BLTouch Ender 3 as its bridge reports it (Marlin 2.x).
+fn bltouch_report() -> refab_protocol::events::CapabilitiesReport {
+    serde_json::from_value(json!({
+        "firmware": "Marlin 2.0.8.2", "firmware_version": "2.0.8.2", "machine_type": "Ender-3",
+        "sd_upload": false, "auto_temp_report": true, "filament_sensor": false, "abl": true,
+        "camera": false, "material_slots": 1, "leveling": "mesh", "mesh_saved": true,
+        "heated_bed": true,
+        "probe_offset_mm": {"x": -44.0, "y": -6.0, "z": -2.05},
+        "max_feedrate_mm_s": {"x": 500.0, "y": 450.5, "z": 5.0, "e": 25.0},
+        "max_accel_mm_s2": {"x": 500.0, "y": 500.0, "z": 100.0, "e": 5000.0}
+    }))
+    .unwrap()
+}
+
+fn detect(stack: &LayerStack, report: &refab_protocol::events::CapabilitiesReport) -> LayerStack {
+    let writes = capability_writes(stack.layer(Scope::Printer).unwrap(), report);
+    commit(stack, Scope::Printer, &Actor::Detection, &writes)
+}
+
+fn catalog_ender3() -> Value {
+    json!({
+        "id": "creality_ender_3", "name": "Creality Ender 3",
+        "build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+        "nozzle_diameter_mm": 0.4, "nozzle_material": "brass", "extruder": "bowden",
+        "heated_bed": true, "max_nozzle_c": 260, "max_bed_c": 110, "leveling": "manual",
+        "max_speed_mm_s": 180, "max_accel_mm_s2": 1000
+    })
+}
+
+/// Each effective value is the person's if set, else the printer's, else the
+/// catalog's, and says which; nothing known is `{value: null, source: null}`.
+#[test]
+fn effective_profile_prefers_person_then_detected_then_catalog() {
+    use crate::profile::Source::*;
+
+    // Nothing known yet.
+    let p = printer(&stack()).effective_profile();
+    let v = serde_json::to_value(&p).unwrap();
+    for (name, entry) in v["values"].as_object().unwrap() {
+        assert_eq!(entry, &json!({"value": null, "source": null}), "{name}");
+    }
+    assert_eq!(v["catalog_profile"], json!(null));
+    assert_eq!(
+        v["temperature_caps"],
+        json!({"nozzle_c": null, "bed_c": null})
+    );
+
+    // Catalog only.
+    let s = commit(
+        &stack(),
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("machine.catalog_profile", catalog_ender3())],
+    );
+    let p = printer(&s).effective_profile();
+    assert_eq!(p.values.leveling.source, Some(Catalog));
+    assert_eq!(p.values.leveling.value, Some(Leveling::Manual));
+    assert_eq!(p.values.nozzle_diameter_mm.value, Some(0.4));
+    assert_eq!(p.values.build_volume_mm.source, Some(Catalog));
+    assert_eq!(p.values.max_nozzle_c.value, Some(260));
+    assert_eq!(p.values.max_nozzle_c.source, Some(Catalog));
+    assert_eq!(p.catalog_profile.as_ref().unwrap().id, "creality_ender_3");
+    // A catalog value never sets a cap.
+    assert_eq!(p.temperature_caps.nozzle_c, None);
+    assert_eq!(p.temperature_caps.bed_c, None);
+    // The printer-only values stay unknown.
+    assert_eq!(p.values.mesh_saved.source, None);
+    assert_eq!(p.values.probe_offset_mm.source, None);
+
+    // The printer reports: its values win over the catalog's.
+    let s = detect(&s, &bltouch_report());
+    let p = printer(&s).effective_profile();
+    assert_eq!(p.values.leveling.value, Some(Leveling::Mesh));
+    assert_eq!(p.values.leveling.source, Some(Detected));
+    assert_eq!(p.values.heated_bed.source, Some(Detected));
+    assert_eq!(p.values.mesh_saved.value, Some(true));
+    assert_eq!(p.values.mesh_saved.source, Some(Detected));
+    assert_eq!(
+        p.values.probe_offset_mm.value,
+        Some(ProbeOffset {
+            x: Some(-44.0),
+            y: Some(-6.0),
+            z: -2.05
+        })
+    );
+    // The lower of X and Y, rounded down.
+    assert_eq!(p.values.max_speed_mm_s.value, Some(450));
+    assert_eq!(p.values.max_speed_mm_s.source, Some(Detected));
+    assert_eq!(p.values.max_accel_mm_s2.value, Some(500));
+    assert_eq!(p.values.firmware.value.as_deref(), Some("Marlin 2.0.8.2"));
+    assert_eq!(p.values.firmware.source, Some(Detected));
+    // Not reported: still the catalog's.
+    assert_eq!(p.values.build_volume_mm.source, Some(Catalog));
+    assert_eq!(p.values.nozzle_diameter_mm.source, Some(Catalog));
+    assert_eq!(p.values.max_nozzle_c.source, Some(Catalog));
+
+    // The person's values win over both.
+    let s = commit(
+        &s,
+        Scope::Printer,
+        &as_user(),
+        &[
+            Write::set("machine.leveling", "abl"),
+            Write::set("machine.max_speed_mm_s", 120),
+            Write::set("machine.nozzle_diameter_mm", 0.6),
+            Write::set("machine.max_nozzle_c", 250),
+            Write::set(
+                "machine.build_volume_mm",
+                json!({"x": 230.0, "y": 230.0, "z": 250.0}),
+            ),
+        ],
+    );
+    let p = printer(&s).effective_profile();
+    assert_eq!(p.values.leveling.value, Some(Leveling::Abl));
+    assert_eq!(p.values.leveling.source, Some(Person));
+    assert_eq!(p.values.max_speed_mm_s.value, Some(120));
+    assert_eq!(p.values.max_speed_mm_s.source, Some(Person));
+    assert_eq!(p.values.nozzle_diameter_mm.value, Some(0.6));
+    assert_eq!(p.values.nozzle_diameter_mm.source, Some(Person));
+    assert_eq!(p.values.build_volume_mm.value.unwrap().x, 230.0);
+    assert_eq!(p.values.build_volume_mm.source, Some(Person));
+    assert_eq!(p.values.max_nozzle_c.source, Some(Person));
+    // The person's max is a cap; the catalog's bed max still is not.
+    assert_eq!(p.temperature_caps.nozzle_c, Some(250));
+    assert_eq!(p.temperature_caps.bed_c, None);
+    // Detected values the person did not set stay detected.
+    assert_eq!(p.values.heated_bed.source, Some(Detected));
+    assert_eq!(p.values.max_accel_mm_s2.source, Some(Detected));
+}
+
+/// Rule 6: no agent, the Assistant included, writes a `machine.*` field
+/// (the profile and the caps come from it), and detection writes only
+/// `capabilities.*`. A person cannot write what the printer reported.
+#[test]
+fn agent_cannot_write_machine_fields() {
+    let values: &[(&str, Value)] = &[
+        (
+            "machine.build_volume_mm",
+            json!({"x": 200.0, "y": 200.0, "z": 200.0}),
+        ),
+        ("machine.nozzle_diameter_mm", json!(0.4)),
+        ("machine.nozzle_material", json!("brass")),
+        ("machine.extruder", json!("direct")),
+        ("machine.max_nozzle_c", json!(300)),
+        ("machine.max_bed_c", json!(120)),
+        ("machine.start_gcode", json!("G28")),
+        ("machine.end_gcode", json!("M84")),
+        ("machine.leveling", json!("mesh")),
+        ("machine.max_speed_mm_s", json!(500)),
+        ("machine.max_accel_mm_s2", json!(5000)),
+        ("machine.heated_bed", json!(true)),
+        ("machine.catalog_profile", catalog_ender3()),
+    ];
+    let machine: Vec<&str> = FIELDS
+        .iter()
+        .map(|f| f.key)
+        .filter(|k| k.starts_with("machine."))
+        .collect();
+    assert_eq!(
+        machine,
+        values.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        "every machine field is tested"
+    );
+    for (key, value) in values {
+        assert_eq!(field(key).unwrap().owner, Owner::User, "{key}");
+        for actor in non_user_actors() {
+            let r = assert_refused(
+                apply(&stack(), Scope::Printer, &actor, &[Write::set(*key, value)]),
+                "settings_change_refused",
+            );
+            assert_eq!(r.key, *key);
+            // Unsetting is a write too.
+            assert_refused(
+                apply(&stack(), Scope::Printer, &actor, &[Write::unset(*key)]),
+                "settings_change_refused",
+            );
+        }
+        // The person may.
+        apply(
+            &stack(),
+            Scope::Printer,
+            &as_user(),
+            &[Write::set(*key, value)],
+        )
+        .unwrap_or_else(|e| panic!("{key}: {e}"));
+    }
+    // What the printer reported is the printer's: nobody else writes it.
+    for key in crate::profile::CAPABILITY_KEYS {
+        assert_eq!(field(key).unwrap().owner, Owner::Detected, "{key}");
+        for actor in [
+            as_user(),
+            as_agent(),
+            Actor::Agent(assistant()),
+            Actor::System,
+        ] {
+            assert_refused(
+                apply(&stack(), Scope::Printer, &actor, &[Write::unset(*key)]),
+                "settings_change_refused",
+            );
+        }
+    }
+}
+
+/// A report becomes exactly the detected keys: only changed keys are
+/// written, unreported ones are unset, out-of-range ones are left out.
+#[test]
+fn capability_writes_follow_the_report() {
+    let report = bltouch_report();
+    let s = detect(&stack(), &report);
+    let layer = s.layer(Scope::Printer).unwrap();
+    assert_eq!(layer.get("capabilities.leveling"), Some(&json!("mesh")));
+    assert_eq!(
+        layer.get("capabilities.probe_offset_mm"),
+        Some(&json!({"x": -44.0, "y": -6.0, "z": -2.05}))
+    );
+    // Not reported: not written.
+    assert_eq!(layer.get("capabilities.build_volume_mm"), None);
+    assert_eq!(layer.get("capabilities.max_nozzle_c"), None);
+
+    // The same report again changes nothing.
+    assert!(capability_writes(layer, &report).is_empty());
+
+    // The printer no longer reports a mesh or a probe; its feed rate is out
+    // of range (left out, as if not reported).
+    let mut next = report.clone();
+    next.mesh_saved = None;
+    next.probe_offset_mm = None;
+    next.max_feedrate_mm_s = Some(refab_protocol::events::AxisLimits {
+        x: 50_000.0,
+        y: 500.0,
+        z: 5.0,
+        e: None,
+    });
+    next.firmware_version = Some("2.1.2".into());
+    let writes = capability_writes(layer, &next);
+    assert_eq!(
+        writes,
+        vec![
+            Write::set("capabilities.firmware_version", "2.1.2"),
+            Write::unset("capabilities.mesh_saved"),
+            Write::unset("capabilities.probe_offset_mm"),
+            Write::unset("capabilities.max_feedrate_mm_s"),
+        ]
+    );
+    let s = commit(&s, Scope::Printer, &Actor::Detection, &writes);
+    assert_eq!(printer(&s).capabilities.mesh_saved, None);
+
+    // A detected max lowers the caps; one out of range is left out.
+    let mut hot = report.clone();
+    hot.max_nozzle_c = Some(280);
+    hot.max_bed_c = Some(900);
+    let s = detect(&s, &hot);
+    let p = printer(&s);
+    assert_eq!(p.nozzle_cap_c(), Some(280));
+    assert_eq!(p.bed_cap_c(), None);
+    // Manual levelling cannot be detected.
+    assert_refused(
+        apply(
+            &s,
+            Scope::Printer,
+            &Actor::Detection,
+            &[Write::set("capabilities.leveling", "manual")],
+        ),
+        "invalid_value",
+    );
+}
+
+/// `machine.catalog_profile` takes only the catalog's known values, with
+/// the machine fields' ranges.
+#[test]
+fn catalog_profile_is_checked() {
+    let set = |v: Value| {
+        apply(
+            &stack(),
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("machine.catalog_profile", v)],
+        )
+    };
+    set(json!({"id": "creality_ender_3", "name": "Creality Ender 3"})).unwrap();
+    set(catalog_ender3()).unwrap();
+    for bad in [
+        json!({"id": "Creality Ender", "name": "x"}),
+        json!({"id": "", "name": "x"}),
+        json!({"id": "a", "name": ""}),
+        json!({"id": "a", "name": "x", "max_nozzle_c": 900}),
+        json!({"id": "a", "name": "x", "nozzle_diameter_mm": 5.0}),
+        json!({"id": "a", "name": "x", "safety": {"max_nozzle_c": 300}}),
+        json!({"name": "x"}),
+    ] {
+        assert_refused(set(bad.clone()), "invalid_value");
+    }
 }
