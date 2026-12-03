@@ -764,6 +764,20 @@
    "parts": []
   },
   {
+   "id": "P1-18",
+   "title": "Photos → CAD wiring: engine.json, the scale card route, the shipped CAD worker, design events",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-18-photos-cad-wiring-engine-json-the.md",
+   "depends": [
+    "P1-06",
+    "P1-08",
+    "P1-09",
+    "P1-15"
+   ],
+   "parts": []
+  },
+  {
    "id": "P1-12",
    "title": "Photos → CAD end to end",
    "milestone": "P1",
