@@ -29,6 +29,13 @@ export function profile(): PrinterProfile {
       probe_offset_mm: { value: null, source: null },
       max_nozzle_c: { value: 260, source: "catalog" },
       max_bed_c: { value: 110, source: "catalog" },
+      // The server sends every value; unknown ones are null with no source.
+      nozzle_material: { value: null, source: null },
+      extruder: { value: null, source: null },
+      mesh_saved: { value: null, source: null },
+      heated_bed: { value: null, source: null },
+      max_speed_mm_s: { value: null, source: null },
+      max_accel_mm_s2: { value: null, source: null },
     },
     temperature_caps: { nozzle_c: 260, bed_c: 110 },
   };
