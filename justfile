@@ -129,8 +129,8 @@ page-check:
     cmp "$out" RefabArchitecture.html
     echo "page-check ok: RefabArchitecture.html equals the build"
 
-# docs/specs/releases.md. The version files agree, the workflows' actions are
-# pinned and their permissions minimal, and the release tools' tests pass:
+# docs/specs/releases.md: the version files agree, the workflows' actions are
+# pinned and their permissions minimal, and the release tools' tests pass.
 # Release checks: version files, workflow pins and permissions, tools/release tests
 release-check:
     uv run --no-project python tools/release/release.py check
