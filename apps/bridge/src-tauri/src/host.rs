@@ -32,6 +32,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::channel::Notification;
+use crate::firewall::{Firewall, SystemFirewall};
 use crate::http::TrayClient;
 use crate::lan;
 use crate::pairing::{self, BridgePairError, same_keys};
@@ -169,6 +170,8 @@ pub(crate) struct Inner {
     /// The person must pair again (the server revoked the bridge).
     revoked: Mutex<bool>,
     pub(crate) notifier: Arc<dyn Notifier>,
+    /// The firewall rules' state and `Fix` (ADR-0048).
+    firewall: Arc<Firewall>,
 }
 
 /// The tray's host. Cheap to clone.
@@ -248,6 +251,10 @@ impl Host {
         let busy: Arc<dyn BusyProbe> = Arc::new(move || printing(&busy_core.snapshot_now()));
         let supervisor = Supervisor::start(server, config.timing.clone(), busy);
 
+        // The firewall rules, read through the server program (G-03).
+        let firewall = Firewall::new(Arc::new(SystemFirewall::new(&config.server_program)));
+        firewall.watch();
+
         let paired = identity.load().ok().flatten().is_some();
         let (bridge, _) = watch::channel(BridgeStatus {
             paired,
@@ -268,6 +275,7 @@ impl Host {
                 pair_lock: tokio::sync::Mutex::new(()),
                 revoked: Mutex::new(false),
                 notifier,
+                firewall,
             }),
         };
         host.spawn_server_watch();
@@ -287,6 +295,11 @@ impl Host {
     /// The server's status.
     pub fn server_status(&self) -> ServerStatus {
         self.inner.supervisor.status().borrow().clone()
+    }
+
+    /// The firewall rules' state and `Fix`.
+    pub fn firewall(&self) -> &Arc<Firewall> {
+        &self.inner.firewall
     }
 
     /// The bridge's status.
@@ -527,6 +540,7 @@ impl Host {
     /// Quit: stop the link, send the server `shutdown`, stop the printers'
     /// tasks.
     pub async fn shutdown(&self) {
+        self.inner.firewall.stop();
         self.stop_link();
         self.inner.supervisor.shutdown().await;
         self.inner.core.shutdown().await;

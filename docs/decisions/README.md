@@ -35,7 +35,7 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0029 | [Chat-first app with a minimal UI around the chat](0029-chat-first-app-with-a-minimal-ui.md) | Accepted; amended by 0035 |
 | 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |
 | 0031 | [Photos → CAD is a core v1 feature, on the PC](0031-photos-to-cad-is-core-on-the-pc.md) | Accepted |
-| 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted; amended by 0034 and 0043 |
+| 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted; amended by 0034 and 0043; its inbound-rule clause superseded by 0045 |
 | 0033 | [Saved projects, and printer profiles detected from the printer](0033-saved-projects-and-detected-printer-profiles.md) | Accepted; amended by 0037 |
 | 0034 | [Our own engine pack, and the licences allowed in native libraries](0034-engine-pack-and-native-library-licences.md) | Accepted; extended by 0039 and 0041 |
 | 0035 | [The Windows app is the full control centre; the phone stays minimal](0035-windows-app-is-the-full-control-centre.md) | Accepted |
@@ -45,9 +45,10 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0039 | [Notice-only licences are allowed for the workers' Python packages too](0039-notice-only-licences-for-worker-python-packages.md) | Accepted |
 | 0040 | [The MCP server uses the tray's local grant tokens, not OAuth](0040-mcp-server-uses-local-grant-tokens-not-oauth.md) | Accepted |
 | 0041 | [SciPy's bundled licences are allowed in the workers' native files](0041-scipy-bundled-licences-in-the-workers-native-files.md) | Accepted |
-| 0042 | [One administrator prompt at install, for the workers' firewall rules](0042-one-administrator-prompt-for-the-workers-firewall-rules.md) | Accepted |
+| 0042 | [One administrator prompt at install, for the workers' firewall rules](0042-one-administrator-prompt-for-the-workers-firewall-rules.md) | Accepted; extended by 0045 |
 | 0043 | [The engine pack and Open CASCADE's source are separate files on each release](0043-engine-pack-and-occt-source-as-release-files.md) | Accepted |
 | 0044 | [The data folder is `%LOCALAPPDATA%\Refab Data`, not the install folder](0044-data-folder-beside-the-install-folder.md) | Accepted |
 | 0045 | [Network printers: the bridge reaches them on the private local network only, finds them by one-shot mDNS, and keeps their keys](0045-network-printers-on-the-private-lan-only.md) | Accepted |
 | 0046 | [The queue routes "best available" when a job is queued, and an approval is bound to one printer](0046-queue-routes-best-available-and-binds-the-approval-to-a-printer.md) | Accepted |
 | 0047 | [Auto-approve in M2: how a standing token is minted and checked, how long the acknowledgment lasts, and what ends it](0047-auto-approve-standing-tokens-ack-lifetime-and-bridge-checks.md) | Accepted |
+| 0048 | [The server's inbound rule for phones, in the same administrator prompt](0048-server-inbound-rule-for-phones-in-the-same-prompt.md) | Accepted |

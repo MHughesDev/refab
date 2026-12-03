@@ -1,19 +1,30 @@
-//! The workers' firewall rules (`worker-protocol.md`, "No network" and "The
-//! firewall rules"; ADR-0032; P1-22): one outbound block rule per program
-//! the workers run, named after the program's path in the install folder.
+//! Refab's Windows Firewall rules (`worker-protocol.md`, "No network" and
+//! "The firewall rules"; ADR-0042, ADR-0048; P1-22, G-03): one outbound
+//! block rule per program the workers run, named after the program's path
+//! in the install folder, and one inbound rule that lets paired phones reach
+//! the server's local-network listener, on private networks only.
 //!
-//! - [`rule_list`]: the rules for an install folder: the workers' Python and
-//!   every program `tools/engine-pack/pack.toml` lists, whether or not the
-//!   engine pack is installed yet.
+//! - [`rule_list`]: the workers' rules for an install folder: the workers'
+//!   Python and every program `tools/engine-pack/pack.toml` lists, whether
+//!   or not the engine pack is installed yet.
+//! - [`server_rule`]: the server's inbound rule (`refab-api.exe`, TCP on the
+//!   listener's port, Private profile only, local subnet only).
+//! - [`install_rules`]: both, the list the installer and the tray's `Fix`
+//!   add, check and remove.
+//! - [`firewall_status`]: each rule in place, missing, wrong or not
+//!   checkable (`refab-api firewall status`, which the tray reads).
 //! - [`NetworkFence`]: the host's check before a run, over
 //!   [`FirewallRules`] (Windows Firewall on Windows, rules in memory in
 //!   tests), so the logic is tested on every platform.
-//! - [`command`]: `refab-api firewall add | remove | check | present`, which
-//!   the installer's hooks run (`apps/bridge/src-tauri/windows/hooks.nsh`).
-//!   `add` and `remove` need an administrator; `check` and `present` do not.
+//! - [`command`]: `refab-api firewall add | remove | check | present |
+//!   status`, which the installer's hooks and the tray run
+//!   (`apps/bridge/src-tauri/windows/hooks.nsh`). `add` and `remove` need an
+//!   administrator; `check`, `present` and `status` do not.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 /// Every rule's name starts with this; the rest is the program's path in
 /// the install folder.
@@ -51,13 +62,35 @@ pub const ENGINE_PROGRAMS: &[&str] = &[
 /// What people are told when the rules are missing.
 pub const MISSING_MESSAGE: &str = "Designs and scans are off: Refab's firewall rules that keep its workers off the network are missing on this PC. Run the Refab installer again and allow the administrator prompt.";
 
+/// The server's inbound rule's name.
+pub const SERVER_RULE_NAME: &str = "Refab phone access: refab-api.exe";
+
+/// The server's program, in `<install>\`.
+pub const SERVER_PROGRAM: &str = "refab-api.exe";
+
+/// What a rule does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleGroup {
+    /// Blocks every outbound connection of a worker program (P1-22).
+    Workers,
+    /// Lets paired phones reach the server's local-network listener (G-03):
+    /// inbound TCP on [`port`](FenceRule::port) only, on the Private profile
+    /// only, from the local subnet only.
+    Phones,
+}
+
 /// One rule of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FenceRule {
     /// The rule's name (`Refab worker network block: workers\python\python.exe`).
     pub name: String,
-    /// The program it blocks (absolute).
+    /// The program it applies to (absolute).
     pub program: PathBuf,
+    /// What it does.
+    pub group: RuleGroup,
+    /// The local TCP port it allows ([`RuleGroup::Phones`] only).
+    pub port: Option<u16>,
 }
 
 /// The rules for the install in `install_dir`.
@@ -77,6 +110,8 @@ pub fn rule_list_named(prefix: &str, install_dir: &Path) -> Vec<FenceRule> {
         list.push(FenceRule {
             name: format!("{prefix}{}", segments.join("\\")),
             program,
+            group: RuleGroup::Workers,
+            port: None,
         });
     };
     for p in PYTHON_PROGRAMS {
@@ -88,6 +123,70 @@ pub fn rule_list_named(prefix: &str, install_dir: &Path) -> Vec<FenceRule> {
     list
 }
 
+/// The server's inbound rule for the install in `install_dir`: the
+/// program `<install>\refab-api.exe`, TCP on the local-network listener's
+/// port ([`crate::listen::DEFAULT_LAN_PORT`]), the Private profile only,
+/// the local subnet only (ADR-0048). Never Public or Domain (CLAUDE.md
+/// rule 4).
+pub fn server_rule(install_dir: &Path) -> FenceRule {
+    server_rule_named(SERVER_RULE_NAME, install_dir)
+}
+
+/// [`server_rule`] with another name (the Windows test's own rule).
+pub fn server_rule_named(name: &str, install_dir: &Path) -> FenceRule {
+    FenceRule {
+        name: name.to_owned(),
+        program: install_dir.join(SERVER_PROGRAM),
+        group: RuleGroup::Phones,
+        port: Some(crate::listen::DEFAULT_LAN_PORT),
+    }
+}
+
+/// Every rule of the install in `install_dir`: the workers' rules, then the
+/// server's. `refab-api firewall ...` acts on this list.
+pub fn install_rules(install_dir: &Path) -> Vec<FenceRule> {
+    let mut list = rule_list(install_dir);
+    list.push(server_rule(install_dir));
+    list
+}
+
+/// The firewall profiles a rule is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profiles {
+    /// Domain networks.
+    pub domain: bool,
+    /// Private networks.
+    pub private: bool,
+    /// Public networks.
+    pub public: bool,
+}
+
+impl Profiles {
+    /// Every profile.
+    pub const ALL: Profiles = Profiles {
+        domain: true,
+        private: true,
+        public: true,
+    };
+    /// The Private profile only.
+    pub const PRIVATE: Profiles = Profiles {
+        domain: false,
+        private: true,
+        public: false,
+    };
+}
+
+/// The protocol a rule is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    /// Every protocol.
+    Any,
+    /// TCP only.
+    Tcp,
+    /// Another IP protocol number.
+    Other(i32),
+}
+
 /// A rule as Windows Firewall holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FirewallRule {
@@ -95,31 +194,66 @@ pub struct FirewallRule {
     pub program: Option<String>,
     /// It is enabled.
     pub enabled: bool,
-    /// It is for outbound traffic.
+    /// It is for outbound traffic (else inbound).
     pub outbound: bool,
-    /// It blocks.
+    /// It blocks (else allows).
     pub block: bool,
-    /// On the domain, private and public profiles.
-    pub all_profiles: bool,
-    /// For every protocol.
-    pub any_protocol: bool,
-    /// For every remote address.
-    pub any_remote: bool,
+    /// The profiles it is on.
+    pub profiles: Profiles,
+    /// The protocol.
+    pub protocol: Protocol,
+    /// The local ports, as Windows Firewall writes them (`*` for any).
+    pub local_ports: String,
+    /// The remote addresses, as Windows Firewall writes them (`*` for any,
+    /// `LocalSubnet` for the local subnet).
+    pub remote_addresses: String,
+    /// Edge traversal (reachable from outside the NAT, through Teredo).
+    pub edge_traversal: bool,
 }
 
 impl FirewallRule {
-    /// A rule exactly as `add` makes it, for `program`.
+    /// A workers' rule exactly as `add` makes it, for `program`.
     pub fn blocking(program: &Path) -> FirewallRule {
         FirewallRule {
             program: Some(program.display().to_string()),
             enabled: true,
             outbound: true,
             block: true,
-            all_profiles: true,
-            any_protocol: true,
-            any_remote: true,
+            profiles: Profiles::ALL,
+            protocol: Protocol::Any,
+            local_ports: "*".into(),
+            remote_addresses: "*".into(),
+            edge_traversal: false,
         }
     }
+
+    /// The server's rule exactly as `add` makes it, for `program` and `port`.
+    pub fn phone_access(program: &Path, port: u16) -> FirewallRule {
+        FirewallRule {
+            program: Some(program.display().to_string()),
+            enabled: true,
+            outbound: false,
+            block: false,
+            profiles: Profiles::PRIVATE,
+            protocol: Protocol::Tcp,
+            local_ports: port.to_string(),
+            remote_addresses: "LocalSubnet".into(),
+            edge_traversal: false,
+        }
+    }
+
+    /// `expected` exactly as `add` makes it.
+    pub fn expected(expected: &FenceRule) -> FirewallRule {
+        match expected.group {
+            RuleGroup::Workers => FirewallRule::blocking(&expected.program),
+            RuleGroup::Phones => FirewallRule::phone_access(&expected.program, port_of(expected)),
+        }
+    }
+}
+
+/// The port a phones' rule allows.
+fn port_of(rule: &FenceRule) -> u16 {
+    rule.port.unwrap_or(crate::listen::DEFAULT_LAN_PORT)
 }
 
 /// Reads the PC's firewall rules by name.
@@ -137,7 +271,7 @@ impl FixedRules {
     pub fn all(list: &[FenceRule]) -> FixedRules {
         FixedRules(
             list.iter()
-                .map(|r| (r.name.clone(), FirewallRule::blocking(&r.program)))
+                .map(|r| (r.name.clone(), FirewallRule::expected(r)))
                 .collect(),
         )
     }
@@ -165,7 +299,7 @@ pub fn same_program(a: &str, b: &Path) -> bool {
     comparable(a) == comparable(&b.display().to_string())
 }
 
-/// Why `found` does not block `expected.program`, or `None` when it does.
+/// Why `found` is not `expected` as `add` makes it, or `None` when it is.
 pub fn rule_problem(expected: &FenceRule, found: Option<&FirewallRule>) -> Option<String> {
     let Some(rule) = found else {
         return Some(format!("{}: missing", expected.name));
@@ -176,21 +310,61 @@ pub fn rule_problem(expected: &FenceRule, found: Option<&FirewallRule>) -> Optio
         .as_deref()
         .is_some_and(|p| same_program(p, &expected.program))
     {
-        wrong.push("names another program");
+        wrong.push("names another program".to_owned());
     }
-    for (ok, what) in [
-        (rule.enabled, "is disabled"),
-        (rule.outbound, "is not outbound"),
-        (rule.block, "does not block"),
-        (rule.all_profiles, "is not on every profile"),
-        (rule.any_protocol, "is not for every protocol"),
-        (rule.any_remote, "is not for every remote address"),
-    ] {
-        if !ok {
-            wrong.push(what);
+    let checks: Vec<(bool, String)> = match expected.group {
+        RuleGroup::Workers => vec![
+            (rule.enabled, "is disabled".into()),
+            (rule.outbound, "is not outbound".into()),
+            (rule.block, "does not block".into()),
+            (
+                rule.profiles == Profiles::ALL,
+                "is not on every profile".into(),
+            ),
+            (
+                rule.protocol == Protocol::Any,
+                "is not for every protocol".into(),
+            ),
+            (
+                any_address(&rule.remote_addresses),
+                "is not for every remote address".into(),
+            ),
+        ],
+        RuleGroup::Phones => {
+            let port = port_of(expected);
+            vec![
+                (rule.enabled, "is disabled".into()),
+                (!rule.outbound, "is not inbound".into()),
+                (!rule.block, "does not allow".into()),
+                (
+                    rule.profiles.private,
+                    "is not on the private profile".into(),
+                ),
+                (!rule.profiles.public, "is on the public profile".into()),
+                (!rule.profiles.domain, "is on the domain profile".into()),
+                (rule.protocol == Protocol::Tcp, "is not for TCP only".into()),
+                (
+                    rule.local_ports.trim() == port.to_string(),
+                    format!("is not for port {port} only"),
+                ),
+                (
+                    rule.remote_addresses
+                        .trim()
+                        .eq_ignore_ascii_case("LocalSubnet"),
+                    "is not for the local subnet only".into(),
+                ),
+                (!rule.edge_traversal, "allows edge traversal".into()),
+            ]
         }
-    }
+    };
+    wrong.extend(checks.into_iter().filter(|(ok, _)| !ok).map(|(_, w)| w));
     (!wrong.is_empty()).then(|| format!("{}: {}", expected.name, wrong.join(", ")))
+}
+
+/// Whether Windows Firewall's remote addresses mean every address.
+fn any_address(remote: &str) -> bool {
+    let remote = remote.trim();
+    remote.is_empty() || remote == "*"
 }
 
 /// Check that each of `programs` has its rule of `list` in place. `Err`
@@ -296,6 +470,86 @@ impl NetworkFence {
     }
 }
 
+// ------------------------------------------------------------ the status
+
+/// A rule's state, for the tray (`desktop-app.md`, Home > This PC).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleState {
+    /// Present and exactly as `add` makes it.
+    InPlace,
+    /// No rule has its name.
+    Missing,
+    /// A rule has its name but differs (the problem says how).
+    Wrong,
+    /// It could not be read (not Windows, or the firewall did not answer).
+    Unchecked,
+}
+
+/// One rule's state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleStatus {
+    /// The rule's name.
+    pub name: String,
+    /// What it does.
+    pub group: RuleGroup,
+    /// In place, missing, wrong or not checkable.
+    pub state: RuleState,
+    /// Why it is not in place, if it is not (for the log and Diagnostics).
+    pub problem: Option<String>,
+}
+
+/// Every rule's state: what `refab-api firewall status` prints, as one
+/// line of JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirewallStatus {
+    /// Each rule of the list, in its order.
+    pub rules: Vec<RuleStatus>,
+}
+
+/// The state of each rule of `list`, read through `rules`; with `Err` (no
+/// firewall to read) every rule is [`RuleState::Unchecked`] with that
+/// reason.
+pub fn firewall_status(
+    list: &[FenceRule],
+    rules: Result<&dyn FirewallRules, String>,
+) -> FirewallStatus {
+    let state_of = |expected: &FenceRule| -> (RuleState, Option<String>) {
+        let rules = match &rules {
+            Ok(r) => *r,
+            Err(why) => return (RuleState::Unchecked, Some(why.clone())),
+        };
+        match rules.rule(&expected.name) {
+            Err(e) => (
+                RuleState::Unchecked,
+                Some(format!("{}: cannot be read: {e}", expected.name)),
+            ),
+            Ok(None) => (
+                RuleState::Missing,
+                Some(format!("{}: missing", expected.name)),
+            ),
+            Ok(Some(found)) => match rule_problem(expected, Some(&found)) {
+                None => (RuleState::InPlace, None),
+                Some(p) => (RuleState::Wrong, Some(p)),
+            },
+        }
+    };
+    FirewallStatus {
+        rules: list
+            .iter()
+            .map(|r| {
+                let (state, problem) = state_of(r);
+                RuleStatus {
+                    name: r.name.clone(),
+                    group: r.group,
+                    state,
+                    problem,
+                }
+            })
+            .collect(),
+    }
+}
+
 // ------------------------------------------------------------ adding and removing
 
 /// The `netsh` arguments (after `netsh`) that remove a rule by name.
@@ -305,11 +559,21 @@ pub fn delete_args(rule: &FenceRule) -> String {
 
 /// The `netsh` arguments (after `netsh`) that add a rule.
 pub fn add_args(rule: &FenceRule) -> String {
-    format!(
-        "advfirewall firewall add rule name=\"{}\" dir=out action=block enable=yes profile=any protocol=any program=\"{}\" description=\"Refab's Photos to CAD workers never use the network.\"",
-        rule.name,
-        rule.program.display()
-    )
+    match rule.group {
+        RuleGroup::Workers => format!(
+            "advfirewall firewall add rule name=\"{}\" dir=out action=block enable=yes profile=any protocol=any program=\"{}\" description=\"Refab's Photos to CAD workers never use the network.\"",
+            rule.name,
+            rule.program.display()
+        ),
+        // Private only, never Public or Domain; the local subnet only; no
+        // edge traversal (ADR-0048, CLAUDE.md rule 4).
+        RuleGroup::Phones => format!(
+            "advfirewall firewall add rule name=\"{}\" dir=in action=allow enable=yes profile=private protocol=TCP localport={} remoteip=localsubnet edge=no program=\"{}\" description=\"Phones paired with Refab reach this PC on your private network only.\"",
+            rule.name,
+            port_of(rule),
+            rule.program.display()
+        ),
+    }
 }
 
 /// Whether a rule can be passed to `netsh` safely: no quote in its name or
@@ -356,12 +620,28 @@ fn this_install() -> Result<PathBuf, String> {
         .ok_or_else(|| "this program has no folder".into())
 }
 
-/// `refab-api firewall <add | remove | check | present>` for the install
-/// this program is in (never a folder it is given). `Err` makes the
-/// program exit 1.
+/// `refab-api firewall <add | remove | check | present | status>` for the
+/// install this program is in (never a folder it is given), over
+/// [`install_rules`]. `Err` makes the program exit 1. `status` prints
+/// [`FirewallStatus`] as one line of JSON on standard output and exits 0
+/// on every platform (off Windows, every rule is not checkable).
 pub fn command(args: &[&str]) -> Result<(), String> {
-    let list = rule_list(&this_install()?);
+    let list = install_rules(&this_install()?);
+    if args == ["status"] {
+        let rules = system_rules();
+        let rules = match &rules {
+            Ok(r) => Ok(r as &dyn FirewallRules),
+            Err(e) => Err(e.clone()),
+        };
+        println!("{}", status_line(&firewall_status(&list, rules))?);
+        return Ok(());
+    }
     run_command(args, &list, &system_rules()?, &*system_netsh()?)
+}
+
+/// [`FirewallStatus`] as the one line `status` prints.
+pub fn status_line(status: &FirewallStatus) -> Result<String, String> {
+    serde_json::to_string(status).map_err(|e| format!("the status: {e}"))
 }
 
 /// [`command`] over `list`, `rules` and `netsh`.
@@ -396,8 +676,9 @@ pub fn run_command(
             }
             Err("none of the firewall rules exist".into())
         }
+        ["status"] => status_line(&firewall_status(list, Ok(rules))).map(drop),
         other => Err(format!(
-            "unknown options {other:?}; use firewall add, remove, check or present"
+            "unknown options {other:?}; use firewall add, remove, check, present or status"
         )),
     }
 }

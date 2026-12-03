@@ -80,4 +80,8 @@ pub const COMMANDS: &[&str] = &[
     "add_scan_engine",
     "update_scan_engine",
     "remove_scan_engine",
+    // G-03, Home > This PC. Acts: `Fix` runs Refab's firewall rules' `add`
+    // through Windows' administrator prompt (the firewall's state is in
+    // `status`, a read).
+    "fix_firewall",
 ];

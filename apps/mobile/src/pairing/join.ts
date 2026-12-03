@@ -4,7 +4,7 @@
 // the device credential with the pinned fingerprint in secure storage. From
 // then on the phone trusts no other certificate for this server.
 
-import { claimPairing, RefabApiError } from '../api/client.ts';
+import { claimPairing, PcUnreachableError, RefabApiError } from '../api/client.ts';
 import type { PairedServer } from '../api/client.ts';
 import type { PinnedTransport } from '../api/transport.ts';
 import { parsePairingQr } from './qr.ts';
@@ -18,6 +18,23 @@ export class PairingRefused extends Error {
     super(message);
     this.name = 'PairingRefused';
     this.code = code;
+  }
+}
+
+/**
+ * What the pairing screen says when the PC does not answer (ADR-0048): the
+ * phone is not on the PC's network, or Windows Firewall on the PC does not
+ * let phones in yet (a declined administrator prompt, or a network Windows
+ * calls Public).
+ */
+export const PAIRING_UNREACHABLE_MESSAGE =
+  "Can't reach your PC. Your phone must be on the same network (the same Wi-Fi) as the PC. If it is, Windows Firewall on the PC may be keeping phones out: on the PC, open Refab, go to Home, This PC, and if it says phones can't connect, press Fix and allow the prompt. Windows must also call this network Private, not Public.";
+
+/** The PC did not answer while pairing: a `PcUnreachableError` with the pairing screen's words. */
+export class PairingUnreachable extends PcUnreachableError {
+  constructor(kind: PcUnreachableError['kind']) {
+    super(kind);
+    this.message = PAIRING_UNREACHABLE_MESSAGE;
   }
 }
 
@@ -57,6 +74,7 @@ export async function joinByQr(
       }
       throw new PairingRefused(e.code, 'The PC refused to pair. Show a new code in the tray and scan it again.');
     }
+    if (e instanceof PcUnreachableError) throw new PairingUnreachable(e.kind);
     throw e;
   }
   if (!claimed || typeof claimed.phone_id !== 'string' || typeof claimed.credential !== 'string' || !isCredentialFor(claimed.credential, claimed.phone_id)) {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage, type Phone, type PhoneAccess, type QrView } from "../api";
+import { errorMessage, type FirewallView, type Phone, type PhoneAccess, type QrView } from "../api";
 import { useApi } from "../context";
 import { onPress } from "../press";
+import { PhonesFirewallNote } from "./Firewall";
 
 /** `m:ss` until `expiresAt`, never negative. */
 export function remaining(expiresAt: number, now: number): string {
@@ -190,10 +191,20 @@ export function PhoneAccessSetup({ access, onChanged }: { access: PhoneAccess; o
   );
 }
 
-export function Phones({ access, onChanged }: { access: PhoneAccess; onChanged: () => void }) {
+export function Phones({
+  access,
+  firewall,
+  onChanged,
+}: {
+  access: PhoneAccess;
+  /** Windows Firewall's rule for phones (ADR-0048): a note when it is not in place. */
+  firewall?: FirewallView;
+  onChanged: () => void;
+}) {
   return (
     <section className="card" aria-label="Phones">
       <h2>Phones</h2>
+      <PhonesFirewallNote view={firewall} />
       {access.on ? (
         <>
           <p className="note">Phone access is on at {access.address}.</p>

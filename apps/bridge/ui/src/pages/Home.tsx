@@ -10,6 +10,7 @@ import { StopButton } from "../components/Printers";
 import type { ActivityRecord } from "../server";
 import { bridgeWord, serverWord } from "../shell/Sidebar";
 import { updateLine, useUpdate } from "../components/Updates";
+import { FirewallFix, firewallLine } from "../components/Firewall";
 import { Card, PageHeader, Progress, Status } from "../ui";
 import { activityWhat, whenWord, whoWord } from "../words";
 import { NeedsYourOk } from "./NeedsYou";
@@ -126,6 +127,7 @@ function ThisPc() {
     .filter((p) => p.last_seen)
     .sort((p, q) => Date.parse(q.last_seen!) - Date.parse(p.last_seen!))[0];
   const access = live.status?.phone_access;
+  const firewall = live.status?.firewall;
   return (
     <Card title="This PC" label="This PC">
       <dl className="facts">
@@ -149,6 +151,11 @@ function ThisPc() {
         </dd>
         <dt>Updates</dt>
         <dd>{updateLine(update, live.status?.version) || "Not checked"}</dd>
+        <dt>Firewall</dt>
+        <dd data-testid="this-pc-firewall">
+          {firewallLine(firewall)}
+          {firewall && <FirewallFix view={firewall} />}
+        </dd>
       </dl>
     </Card>
   );

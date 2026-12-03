@@ -14,6 +14,7 @@ use refab_bridge_core::protocol::{AckStatus, PrinterId, Secret};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::firewall::FirewallView;
 use crate::host::{BridgeStatus, Host, printing};
 use crate::http::{ApiError, Grant, Phone, TrayClient};
 use crate::lan;
@@ -87,6 +88,9 @@ pub struct TrayStatus {
     pub bridge: BridgeStatus,
     /// Phone access.
     pub phone_access: PhoneAccess,
+    /// Refab's Windows Firewall rules (ADR-0048): Home › This PC and the
+    /// phone pairing panel.
+    pub firewall: FirewallView,
     /// A printer is printing (restarts and updates wait).
     pub printing: bool,
     /// An update waits for the printers, if any.
@@ -120,6 +124,7 @@ pub fn status(host: &Host) -> TrayStatus {
                 .map(ToString::to_string)
                 .collect(),
         },
+        firewall: host.firewall().view(),
         printing: printing(&core.snapshot_now()),
         update_waiting,
         version: env!("CARGO_PKG_VERSION"),
@@ -406,4 +411,11 @@ pub fn set_keep_running(host: &Host, on: bool) -> UiResult<WindowSettings> {
         .update(|s| s.keep_running_when_closed = on)
         .map_err(|e| UiError::new("not_saved", e.to_string()))?;
     Ok(window_settings(host))
+}
+
+/// `Fix` in Home › This PC (ADR-0048): Refab's firewall rules added again
+/// through Windows' administrator prompt, then read again. Tray only; the
+/// shell checks the press of its own button first.
+pub async fn fix_firewall(host: &Host) -> UiResult<FirewallView> {
+    host.firewall().fix().await
 }

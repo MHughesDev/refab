@@ -100,7 +100,10 @@ tauri-plugin-dialog = "=2.8.4"
 # `Copy` of an agent's set-up text (W-04): the Win32 clipboard, with the
 # formats that keep it out of clipboard history and cloud clipboard. The
 # version Tauri already uses. Licence: MIT OR Apache-2.0.
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
+# G-03's `Fix` (`src/firewall.rs`): `ShellExecuteExW` with `runas` (Windows'
+# administrator prompt) and the wait for it (UI_Shell needs System_Registry
+# for its struct).
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Updates (releases.md, "Updates"): reads latest.json from the latest GitHub
 # release (HTTPS out to github.com only; nothing listens), downloads and
 # checks the signed installer, runs it passively. No default features: no

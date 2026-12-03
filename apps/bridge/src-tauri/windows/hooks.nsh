@@ -1,11 +1,14 @@
 ; Refab's NSIS installer hooks (tauri.conf.json, bundle > windows > nsis >
 ; installerHooks; Tauri inserts them into its own installer.nsi).
 ;
-; The workers' Windows Firewall rules (P1-22; docs/specs/worker-protocol.md,
-; "The firewall rules"): the install is per user, without administrator
-; rights, so the rules are added by `refab-api firewall add` through Windows'
-; administrator prompt, and only when `refab-api firewall check` (which needs
-; no administrator) finds them missing. An update into the same folder finds
+; Refab's Windows Firewall rules (P1-22, G-03; ADR-0042, ADR-0048;
+; docs/specs/worker-protocol.md, "The firewall rules"): the workers' outbound
+; blocks, and the server's inbound rule for phones (TCP on the phones'
+; listener's port, Private profile only, the local subnet only; never Public
+; or Domain). The install is per user, without administrator rights, so the
+; rules are added by `refab-api firewall add` through Windows' administrator
+; prompt, one prompt for all of them, and only when `refab-api firewall
+; check` (which needs no administrator) finds any missing. An update into the same folder finds
 ; them in place and asks nothing. The program run as administrator is the
 ; one just installed, in $INSTDIR, and it acts only on the folder it runs
 ; from. The rule list itself is in Rust (services/api/src/workers/firewall.rs),
@@ -21,15 +24,16 @@
     nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'
     Pop $0
     ${If} $0 != 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Refab is installed, but its firewall rules that keep its workers off the network were not added, so designs and scans stay off. Printing works as usual. To turn them on, run this installer again and allow the administrator prompt." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Refab is installed, but its Windows Firewall rules were not added: phones cannot connect to this PC, and designs and scans stay off. Printing on this PC works as usual. To add them, press Fix in Refab under Home, This PC, or run this installer again, and allow the administrator prompt." /SD IDOK
     ${EndIf}
   ${EndIf}
   Pop $0
 !macroend
 
 ; Not when the uninstaller runs as part of an update ($UpdateMode): the new
-; version keeps the same rules. A declined prompt leaves rules for programs
-; that no longer exist, which is harmless.
+; version keeps the same rules. `remove` removes the workers' rules and the
+; server's rule for phones. A declined prompt leaves rules for programs that
+; no longer exist, which is harmless.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     Push $0

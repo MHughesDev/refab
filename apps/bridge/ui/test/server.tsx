@@ -146,6 +146,7 @@ export function status(): TrayStatus {
     server: { state: "running", loopback: "127.0.0.1:8484", lan: null, waiting_for_prints: null, starts: 1 },
     bridge: { paired: true, link: "connected", message: null },
     phone_access: { on: false, address: null, choices: [] },
+    firewall: { checked: true, phones: "in_place", workers: "in_place", can_fix: true, fixing: false, message: null, rules: [] },
     printing: false,
     update_waiting: null,
     version: "0.1.0",
