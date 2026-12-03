@@ -1,6 +1,6 @@
 # P1-13 · Projects in the server
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-01](p1-01-photos-cad-specs.md)
 
 ## Goal
 Saved projects (ADR-0033, `projects.md`): the project folder and its `project.json` manifest, the SQLite index (rebuildable from the folders), files by role, notes (the project's memories), export and import as one `.refab` file, the API, and the tools `list_projects`, `get_project`, `create_project`, `add_project_note`. Deleting a project or a person's note is the person's.

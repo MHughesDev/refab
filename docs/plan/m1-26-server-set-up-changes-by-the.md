@@ -20,7 +20,7 @@ Build M1-25's specs in the server: the key classes in the config schema and poli
 - packages/protocol/** unless the spec adds a message
 
 ## Implements
-- `printer-logbook.md` (new, written by P1-01)
+- [printer-logbook](../specs/printer-logbook.md)
 - [configuration](../specs/configuration.md)
 - [mcp-tools](../specs/mcp-tools.md)
 - [safety-policy](../specs/safety-policy.md)

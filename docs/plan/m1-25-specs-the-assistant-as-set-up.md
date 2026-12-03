@@ -1,6 +1,6 @@
 # M1-25 · Specs: the Assistant as set-up helper, and the printer logbook
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** nothing
+**Milestone:** M1 · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Write the contract for ADR-0037 before any code: the class of every settings key (set-up, which the Assistant may change, or safety and permission, which only the person may), the new `assistant` owner and its history, undo and source marks; the tools `update_printer_setup`, `log_printer_event`, `get_printer_log`, `search_setup_guides`, `read_setup_guide` with exact JSON schemas, and `request_settings_change` placing a filled-in `SettingsCard` (now vs proposed, the reason; `Not now` discards); the printer logbook (entry kinds, sources, detected events and the `Did you…?` confirmation, counters, who may edit or delete, retention, API routes for the person); the policy rule that under auto_approve an agent-set value the policy relies on needs a person's confirmation; the logbook and Undo on the phone's printer page and in the Windows app. Specs only; no code.

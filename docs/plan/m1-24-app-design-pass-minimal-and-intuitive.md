@@ -1,6 +1,6 @@
 # M1-24 · App design pass: minimal and intuitive
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md)
 
 ## Goal
 Give the whole app the design of `app-ui.md` "Design" and the reference screens in `docs/design/app-screens/` (the owner: "minimalistic, where users don't have to read a whole lot to get around; everything intuitive"): one theme module with the colour, type and size tokens, light and dark; a small set of line icons; bottom sheets; the empty chat's heading and suggestions; the pinned approval card; chips with a mark and one word; Printers (a list with one status word each) and the full printer page that replaces the sheet (status, big temperatures, controls by state, Up next, This printer, Approvals, Recent prints, Ask about this printer; app-ui.md "Printers and the printer page"); Add printer step 1 that scans on open; the menu rows with counts and Stop everything at the bottom; plain words everywhere; immediate tap feedback. The pairing screen, Settings, Jobs, Notices and every Refab card the Assistant places get the same tokens and shapes.

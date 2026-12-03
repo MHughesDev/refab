@@ -25,7 +25,7 @@ Close the one gap between the app's frame and the chat (ADR-0029, parity rule): 
 - [mcp-tools › Tools](../specs/mcp-tools.md)
 - [printers-api › Finding printers](../specs/printers-api.md)
 - [printers-api › Printers](../specs/printers-api.md)
-- [printers-api › Machine profiles](../specs/printers-api.md)
+- [printers-api › Printer profile](../specs/printers-api.md)
 - [app-socket › Cards](../specs/app-socket.md)
 - [app-ui › Parity with the chat](../specs/app-ui.md)
 

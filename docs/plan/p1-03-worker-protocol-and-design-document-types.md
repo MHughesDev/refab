@@ -1,6 +1,6 @@
 # P1-03 · Worker protocol and design document types
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-01](p1-01-photos-cad-specs.md)
 
 ## Goal
 Add the worker protocol messages and the design document (schema version 1) to `packages/protocol` from `worker-protocol.md` and `design-document.md`, exported to JSON Schema and TypeScript as today, and to Python (pydantic models in `services/workers`, checked equal to the JSON Schema by a test).

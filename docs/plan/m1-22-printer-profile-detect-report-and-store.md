@@ -1,6 +1,6 @@
 # M1-22 · Printer profile: detect, report and store
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-03](m1-03-marlin-usb-driver-and-fake-marlin.md), [M1-07](m1-07-server-foundation-sqlite-printers-settings-files.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
 
 ## Goal
 Pull everything a printer can tell about itself and keep it on the server (ADR-0033): the Marlin driver adds `M503` to `M115` (levelling state and mesh, probe offset, max feed rates and accelerations, and the build volume where reported); the bridge reports the detected capabilities to the server on connect and when they change; the server stores them in the system-owned `capabilities.*` keys and serves each printer's **effective profile** with every value's source (person, then detected, then catalog). Agents read it; only a person writes `machine.*`.
@@ -25,7 +25,7 @@ Pull everything a printer can tell about itself and keep it on the server (ADR-0
 - docs/specs other than those listed
 
 ## Implements
-- [printers-api › Machine profiles](../specs/printers-api.md)
+- [printers-api › Printer profile](../specs/printers-api.md)
 - [printer-driver-interface](../specs/printer-driver-interface.md)
 - [bridge-hub-protocol](../specs/bridge-hub-protocol.md)
 - [configuration › Printer](../specs/configuration.md)

@@ -21,7 +21,7 @@ In the app (ADR-0033): Add printer step 2 (`Is this right?`, with the name edita
 
 ## Implements
 - [app-ui](../specs/app-ui.md)
-- [printers-api › Machine profiles](../specs/printers-api.md)
+- [printers-api › Printer profile](../specs/printers-api.md)
 - [0033-saved-projects-and-detected-printer-profiles](../decisions/0033-saved-projects-and-detected-printer-profiles.md)
 
 ## Decisions it follows

@@ -471,7 +471,7 @@
    "id": "M1-24",
    "title": "App design pass: minimal and intuitive",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-24-app-design-pass-minimal-and-intuitive.md",
    "depends": [
     "M1-21"
@@ -484,7 +484,7 @@
    "id": "M1-22",
    "title": "Printer profile: detect, report and store",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-22-printer-profile-detect-report-and-store.md",
    "depends": [
     "M1-03",
@@ -514,7 +514,7 @@
    "id": "M1-25",
    "title": "Specs: the Assistant as set-up helper, and the printer logbook",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-25-specs-the-assistant-as-set-up.md",
    "depends": [],
    "parts": []
@@ -579,7 +579,7 @@
    "id": "P1-03",
    "title": "Worker protocol and design document types",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-03-worker-protocol-and-design-document-types.md",
    "depends": [
     "P1-01"
@@ -724,7 +724,7 @@
    "id": "P1-13",
    "title": "Projects in the server",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-13-projects-in-the-server.md",
    "depends": [
     "P1-01"

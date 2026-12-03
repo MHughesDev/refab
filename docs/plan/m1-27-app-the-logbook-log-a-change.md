@@ -19,7 +19,7 @@ On the phone (ADR-0037): the printer page's Logbook (latest entries, `Did you…
 - apps/bridge/**
 
 ## Implements
-- `printer-logbook.md` (new, written by P1-01)
+- [printer-logbook](../specs/printer-logbook.md)
 - [app-ui](../specs/app-ui.md)
 - [app-socket](../specs/app-socket.md)
 

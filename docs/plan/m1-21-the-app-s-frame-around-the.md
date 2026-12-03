@@ -28,7 +28,7 @@ Rebuild the paired phone's home screen to `docs/specs/app-ui.md` (ADR-0029): the
 - [app-socket › Cards](../specs/app-socket.md)
 - [app-socket › Degraded states](../specs/app-socket.md)
 - [jobs-api](../specs/jobs-api.md)
-- [printers-api › Machine profiles](../specs/printers-api.md)
+- [printers-api › Printer profile](../specs/printers-api.md)
 - [safety-policy › Human-only actions](../specs/safety-policy.md)
 
 ## Decisions it follows

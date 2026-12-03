@@ -7595,7 +7595,7 @@
    "name": "Projects",
    "group": "Application service",
    "where": "services/api › projects",
-   "state": "t",
+   "state": "b",
    "text": "Saved projects (ADR-0033): a folder per project in the files folder with a project.json manifest, holding its photos, scans, CAD versions, STL/3MF, G-code, renders and other files, its print jobs, and its notes, the memories the Assistant and the person record. Indexed in SQLite; exported and imported as one .refab file.",
    "specs": [
     "decisions/0033-saved-projects-and-detected-printer-profiles.md",
@@ -7613,12 +7613,12 @@
    "name": "Printer Profile",
    "group": "Application service",
    "where": "services/api › fleet",
-   "state": "t",
+   "state": "b",
    "text": "Each printer's effective profile (ADR-0033): build volume, nozzle, levelling, extruder, max temperatures, speeds and firmware, each value from the person, then what the printer reports, then the catalog, with its source shown. Slicing, the policy's fit checks and splitting large parts use it.",
    "specs": [
     "decisions/0033-saved-projects-and-detected-printer-profiles.md",
     "specs/configuration.md#Printer",
-    "specs/printers-api.md#Machine profiles"
+    "specs/printers-api.md#Printer profile"
    ],
    "decided": [
     "The person's value wins over detected, detected over the catalog (0033)."
@@ -7648,7 +7648,7 @@
    "text": "Shown while adding a printer and in its settings (ADR-0033): build volume, nozzle, levelling and the temperature caps, prefilled from what the printer reported and the catalog, each with its source. Saving is one settings change by the person.",
    "specs": [
     "decisions/0033-saved-projects-and-detected-printer-profiles.md",
-    "specs/printers-api.md#Machine profiles"
+    "specs/printers-api.md#Printer profile"
    ],
    "package": "M1-23"
   },
@@ -7789,7 +7789,7 @@
    "name": "Printers and Printer Page",
    "group": "Plain UI",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "The phone's Printers list (one status word each) and each printer's full page: status, big temperatures, controls by state, Up next, This printer (the profile with sources, what the agent reads), approvals, recent prints. Replaces the printer sheet.",
    "specs": [
     "specs/app-ui.md#Printers and the printer page"

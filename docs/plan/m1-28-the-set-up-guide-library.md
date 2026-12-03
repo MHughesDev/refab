@@ -17,7 +17,7 @@ Write the set-up guides of `docs/specs/setup-guides.md` (ADR-0037) in our own wo
 - services/api/crates/policy/**
 
 ## Implements
-- `setup-guides.md` (new, written by P1-01)
+- [setup-guides](../specs/setup-guides.md)
 - [mcp-tools](../specs/mcp-tools.md)
 
 ## Decisions it follows
