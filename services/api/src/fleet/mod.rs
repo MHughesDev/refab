@@ -264,6 +264,108 @@ pub async fn get_printer(tx: &mut Tx, printer: &PrinterId) -> Result<PrinterReco
         .ok_or(ServiceError::NotFound("printer"))
 }
 
+/// The printers `who` may see: every printer for a person, only those in
+/// its grant's allow-list for an agent (`null` = every printer).
+pub async fn list_printers_for(
+    app: &AppState,
+    who: &Principal,
+) -> Result<Vec<PrinterRecord>, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let mut printers = list_printers(&mut tx).await?;
+    tx.rollback().await?;
+    printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| who.reaches(&id)));
+    Ok(printers)
+}
+
+/// One printer, if `who` may see it. A printer outside an agent's
+/// allow-list is `not_found`, as one not on this install is.
+pub async fn get_printer_for(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<PrinterRecord, ServiceError> {
+    if !who.reaches(printer) {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let mut tx = app.db.read().await?;
+    let record = get_printer(&mut tx, printer).await;
+    tx.rollback().await?;
+    record
+}
+
+/// The job on a printer now, as `get_printer_status` shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CurrentJob {
+    /// The job.
+    pub job_id: refab_protocol::JobId,
+    /// Its name.
+    pub name: String,
+    /// `delivering`, `awaiting_bed_clear`, `starting`, `printing` or
+    /// `paused`.
+    pub state: jobs::JobState,
+    /// 0 to 100, as the bridge last reported it for this job; `None` until
+    /// it reports.
+    pub progress_pct: Option<f64>,
+}
+
+/// A printer's status (mcp-tools spec, `get_printer_status`): the record,
+/// the job on it now, and whether a camera is set up. No camera address,
+/// stream or snapshot in v1.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PrinterStatus {
+    /// The printer and the state its bridge last reported.
+    pub printer: PrinterRecord,
+    /// The job on it now, if any.
+    pub current_job: Option<CurrentJob>,
+    /// A camera is set up (`camera.source` is not `none`).
+    pub camera: bool,
+}
+
+/// The progress the bridge last reported for `job`, from the printer's
+/// telemetry; `None` when it reported none, or for another job.
+fn progress_of(record: &PrinterRecord, job: &refab_protocol::JobId) -> Option<f64> {
+    let t = record.telemetry.as_ref()?;
+    if t.get("job_id").and_then(Value::as_str) != Some(job.as_str()) {
+        return None;
+    }
+    t.get("progress_pct")
+        .and_then(Value::as_f64)
+        .filter(|p| p.is_finite())
+        .map(|p| p.clamp(0.0, 100.0))
+}
+
+/// A printer's status, if `who` may see it (see [`get_printer_for`]).
+pub async fn printer_status(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<PrinterStatus, ServiceError> {
+    if !who.reaches(printer) {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let mut tx = app.db.read().await?;
+    let record = get_printer(&mut tx, printer).await?;
+    let job = jobs::store::on_printer(&mut tx, printer).await?;
+    // Settings that do not resolve show no camera; the status still shows.
+    let camera = jobs::facts::printer_ctx(&mut tx, printer)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|c| c.settings.camera.source != refab_config::CameraSource::None);
+    tx.rollback().await?;
+    let current_job = job.map(|j| CurrentJob {
+        progress_pct: progress_of(&record, &j.job_id),
+        job_id: j.job_id,
+        name: j.name,
+        state: j.state,
+    });
+    Ok(PrinterStatus {
+        printer: record,
+        current_job,
+        camera,
+    })
+}
+
 /// A person's request to add a printer. `Debug` never shows the access code.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

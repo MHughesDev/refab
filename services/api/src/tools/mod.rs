@@ -1061,15 +1061,23 @@ async fn run(
         }
         "get_printer_status" => {
             let i: PrinterInput = parse(input)?;
-            let printer = b
-                .get_printer(who, &i.printer_id)
+            let status = b
+                .printer_status(who, &i.printer_id)
                 .await
                 .map_err(service_error)?;
-            let summary = match &printer.state {
+            let printer = &status.printer;
+            let mut summary = match &printer.state {
                 Some(_) => format!("{}: state as its bridge last reported it.", printer.name),
                 None => format!("{}: its bridge has not reported a state yet.", printer.name),
             };
-            output(json!({ "printer": to_json(&printer)? }), summary)
+            if let Some(job) = &status.current_job {
+                summary.push_str(&format!(" Job {} is {}", job.name, state_name(job.state)));
+                if let Some(p) = job.progress_pct {
+                    summary.push_str(&format!(", {p:.0}% done"));
+                }
+                summary.push('.');
+            }
+            output(to_json(&status)?, summary)
         }
         "get_printer_profile" => {
             let i: PrinterInput = parse(input)?;

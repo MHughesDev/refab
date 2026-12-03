@@ -2578,10 +2578,54 @@
         "properties": {
           "printer": {
             "$ref": "#/$defs/Printer"
+          },
+          "current_job": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The job on the printer now (delivered, starting, printing or paused); null when there is none.",
+            "properties": {
+              "job_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "delivering",
+                  "awaiting_bed_clear",
+                  "starting",
+                  "printing",
+                  "paused"
+                ]
+              },
+              "progress_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "0 to 100, as the bridge last reported it for this job; null until it reports."
+              }
+            },
+            "required": [
+              "job_id",
+              "name",
+              "state",
+              "progress_pct"
+            ],
+            "additionalProperties": false
+          },
+          "camera": {
+            "type": "boolean",
+            "description": "A camera is set up for this printer (camera.source is not none). No address or snapshot in v1."
           }
         },
         "required": [
-          "printer"
+          "printer",
+          "current_job",
+          "camera"
         ],
         "additionalProperties": false
       }

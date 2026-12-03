@@ -20,7 +20,9 @@ use crate::fleet::discovery::{self, AddFound, ScanResult};
 use crate::fleet::logbook::{self, LogEntry, LogEvent, LogFilter, LogPage};
 use crate::fleet::profile::PrinterProfile;
 use crate::fleet::setup::{self, Proposed, SetupChange, SetupResult};
-use crate::fleet::{self, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
+use crate::fleet::{
+    self, Added, HomeRequest, PrinterRecord, PrinterStatus, SentCommand, SetTemperatureRequest,
+};
 use crate::grants;
 use crate::jobs::routing::Route;
 use crate::jobs::{self, Best, JobView, ListJobs, QueueRequest};
@@ -75,14 +77,14 @@ pub(crate) struct SettingsRead {
 /// One method per application-service call a tool makes.
 #[async_trait]
 pub(crate) trait Backend: Send + Sync {
-    /// `fleet::list_printers`, only the printers `who` reaches.
+    /// `fleet::list_printers_for`: only the printers `who` reaches.
     async fn list_printers(&self, who: &Principal) -> Result<Vec<PrinterRecord>, ServiceError>;
-    /// `fleet::get_printer`.
-    async fn get_printer(
+    /// `fleet::printer_status`: the printer, its current job and camera.
+    async fn printer_status(
         &self,
         who: &Principal,
         printer: &PrinterId,
-    ) -> Result<PrinterRecord, ServiceError>;
+    ) -> Result<PrinterStatus, ServiceError>;
     /// `fleet::profile::printer_profile`.
     async fn printer_profile(
         &self,
@@ -289,23 +291,15 @@ pub(crate) struct AppBackend<'a>(pub &'a AppState);
 #[async_trait]
 impl Backend for AppBackend<'_> {
     async fn list_printers(&self, who: &Principal) -> Result<Vec<PrinterRecord>, ServiceError> {
-        let mut tx = self.0.db.read().await?;
-        let mut printers = fleet::list_printers(&mut tx).await?;
-        tx.rollback().await?;
-        // As the HTTP route does: an agent sees only its allow-list.
-        printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| who.reaches(&id)));
-        Ok(printers)
+        fleet::list_printers_for(self.0, who).await
     }
 
-    async fn get_printer(
+    async fn printer_status(
         &self,
-        _who: &Principal,
+        who: &Principal,
         printer: &PrinterId,
-    ) -> Result<PrinterRecord, ServiceError> {
-        let mut tx = self.0.db.read().await?;
-        let record = fleet::get_printer(&mut tx, printer).await?;
-        tx.rollback().await?;
-        Ok(record)
+    ) -> Result<PrinterStatus, ServiceError> {
+        fleet::printer_status(self.0, who, printer).await
     }
 
     async fn printer_profile(
