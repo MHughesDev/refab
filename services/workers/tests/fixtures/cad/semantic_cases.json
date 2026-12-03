@@ -1,0 +1,1161 @@
+{
+ "about": "Semantic checks (stage 3) of design-document.md, 'Checking and refusal', run by both checks: the server's (services/api designs::semantics, Rust) and the CAD worker's (refab_workers.cad.check, Python). Each case is a spec example (l_bracket or knob) with JSON Patch operations (add, replace, remove); errors are the refusals in order, each with its code, path and feature_id (absent for none). Every case passes the parse and schema stages.",
+ "cases": [
+  {
+   "name": "the L-bracket passes",
+   "base": "l_bracket",
+   "ops": [],
+   "errors": []
+  },
+  {
+   "name": "the knob passes",
+   "base": "knob",
+   "ops": [],
+   "errors": []
+  },
+  {
+   "name": "a division by zero",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/0",
+     "value": {
+      "op": "div",
+      "args": [
+       {
+        "param": "width"
+       },
+       0
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/features/0/size/0",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a division by an expression that is zero",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/1/size/1",
+     "value": {
+      "op": "div",
+      "args": [
+       1,
+       {
+        "op": "sub",
+        "args": [
+         {
+          "param": "width"
+         },
+         {
+          "param": "width"
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/features/1/size/1",
+     "feature_id": "wall"
+    }
+   ]
+  },
+  {
+   "name": "a division by zero inside an expression is reported where it is",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/2",
+     "value": {
+      "op": "add",
+      "args": [
+       5,
+       {
+        "op": "div",
+        "args": [
+         1,
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/features/0/size/2/args/1",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a division by negative zero",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/at/1",
+     "value": {
+      "op": "div",
+      "args": [
+       1,
+       -0.0
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/features/0/at/1",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a result that is not finite",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/at/0",
+     "value": {
+      "op": "div",
+      "args": [
+       10000,
+       1e-305
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/features/0/at/0",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a division by zero in a sketch's plane",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/sketches/0/plane/offset",
+     "value": {
+      "op": "div",
+      "args": [
+       1,
+       0
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/sketches/0/plane/offset"
+    }
+   ]
+  },
+  {
+   "name": "an expression 9 deep",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/0",
+     "value": {
+      "op": "add",
+      "args": [
+       {
+        "op": "add",
+        "args": [
+         {
+          "op": "add",
+          "args": [
+           {
+            "op": "add",
+            "args": [
+             {
+              "op": "add",
+              "args": [
+               {
+                "op": "add",
+                "args": [
+                 {
+                  "op": "add",
+                  "args": [
+                   {
+                    "op": "add",
+                    "args": [
+                     {
+                      "op": "add",
+                      "args": [
+                       1,
+                       1
+                      ]
+                     },
+                     1
+                    ]
+                   },
+                   1
+                  ]
+                 },
+                 1
+                ]
+               },
+               1
+              ]
+             },
+             1
+            ]
+           },
+           1
+          ]
+         },
+         1
+        ]
+       },
+       1
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "limit_exceeded",
+     "path": "/features/0/size/0",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "an expression 8 deep",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/0",
+     "value": {
+      "op": "add",
+      "args": [
+       {
+        "op": "add",
+        "args": [
+         {
+          "op": "add",
+          "args": [
+           {
+            "op": "add",
+            "args": [
+             {
+              "op": "add",
+              "args": [
+               {
+                "op": "add",
+                "args": [
+                 {
+                  "op": "add",
+                  "args": [
+                   {
+                    "op": "add",
+                    "args": [
+                     1,
+                     1
+                    ]
+                   },
+                   1
+                  ]
+                 },
+                 1
+                ]
+               },
+               1
+              ]
+             },
+             1
+            ]
+           },
+           1
+          ]
+         },
+         1
+        ]
+       },
+       1
+      ]
+     }
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "an unknown parameter",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/2",
+     "value": {
+      "param": "thick"
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/0/size/2/param",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "an unknown parameter in an expression",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/positions/0/0",
+     "value": {
+      "op": "mul",
+      "args": [
+       {
+        "param": "inset"
+       },
+       2
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/3/positions/0/0/args/0/param",
+     "feature_id": "base_holes"
+    }
+   ]
+  },
+  {
+   "name": "a parameter outside its bounds",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/parameters/width/value",
+     "value": 250
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/parameters/width/value"
+    }
+   ]
+  },
+  {
+   "name": "a count parameter that is not whole",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/parameters/grooves/value",
+     "value": 24.5
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/parameters/grooves/value"
+    },
+    {
+     "code": "value_out_of_range",
+     "path": "/features/3/count",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a count that names a length",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/count",
+     "value": {
+      "param": "height"
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "wrong_reference_kind",
+     "path": "/features/3/count/param",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a count that names nothing",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/count",
+     "value": {
+      "param": "rows"
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/3/count/param",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a count over 100",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/parameters/grooves",
+     "value": {
+      "value": 150,
+      "unit": "count"
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/3/count",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a length of zero once evaluated",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/0",
+     "value": {
+      "op": "sub",
+      "args": [
+       {
+        "param": "width"
+       },
+       60
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/0/size/0",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a length over 1000 mm once evaluated",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/size/1",
+     "value": {
+      "op": "mul",
+      "args": [
+       {
+        "param": "depth"
+       },
+       30
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/0/size/1",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a hole's diameter of 0.005 mm",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/diameter",
+     "value": {
+      "op": "div",
+      "args": [
+       {
+        "param": "hole_d"
+       },
+       1100
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/3/diameter",
+     "feature_id": "base_holes"
+    }
+   ]
+  },
+  {
+   "name": "a coordinate beyond 1000 mm",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/positions/0/0",
+     "value": {
+      "op": "mul",
+      "args": [
+       {
+        "param": "width"
+       },
+       20
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/3/positions/0/0",
+     "feature_id": "base_holes"
+    }
+   ]
+  },
+  {
+   "name": "a polygon point beyond 1000 mm",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/sketches/0/shapes/0/points/1/0",
+     "value": {
+      "op": "mul",
+      "args": [
+       {
+        "param": "knob_d"
+       },
+       100
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/sketches/0/shapes/0/points/1/0"
+    }
+   ]
+  },
+  {
+   "name": "a selector box beyond 1000 mm",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/2/edges/within/max/0",
+     "value": {
+      "op": "mul",
+      "args": [
+       {
+        "param": "width"
+       },
+       20
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/2/edges/within/max/0",
+     "feature_id": "inner_round"
+    }
+   ]
+  },
+  {
+   "name": "a revolve of 0 degrees",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/0/angle",
+     "value": {
+      "op": "sub",
+      "args": [
+       {
+        "param": "height"
+       },
+       15
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/0/angle",
+     "feature_id": "body"
+    }
+   ]
+  },
+  {
+   "name": "a countersink's angle of 150 degrees",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/4/countersink",
+     "value": {
+      "diameter": 9,
+      "angle": {
+       "op": "add",
+       "args": [
+        100,
+        50
+       ]
+      }
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/4/countersink/angle",
+     "feature_id": "wall_holes"
+    }
+   ]
+  },
+  {
+   "name": "a cone with both diameters 0",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/-",
+     "value": {
+      "id": "tip",
+      "type": "cone",
+      "bottom_diameter": 0,
+      "top_diameter": {
+       "op": "sub",
+       "args": [
+        {
+         "param": "width"
+        },
+        {
+         "param": "width"
+        }
+       ]
+      },
+      "height": 5,
+      "at": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/5/top_diameter",
+     "feature_id": "tip"
+    }
+   ]
+  },
+  {
+   "name": "a mirror plane beyond 1000 mm",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/-",
+     "value": {
+      "id": "twin",
+      "type": "mirror",
+      "source": [
+       "groove"
+      ],
+      "plane": {
+       "base": "XY",
+       "offset": {
+        "op": "mul",
+        "args": [
+         {
+          "param": "height"
+         },
+         100
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/features/5/plane/offset",
+     "feature_id": "twin"
+    }
+   ]
+  },
+  {
+   "name": "a joint 25 mm wide",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/split",
+     "value": {
+      "mode": "auto",
+      "joint": {
+       "kind": "pin",
+       "diameter": {
+        "op": "mul",
+        "args": [
+         {
+          "param": "thickness"
+         },
+         5
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/split/joint/diameter"
+    }
+   ]
+  },
+  {
+   "name": "a split plane divided by zero",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/split",
+     "value": {
+      "mode": "planes",
+      "planes": [
+       {
+        "base": "YZ",
+        "offset": {
+         "op": "div",
+         "args": [
+          {
+           "param": "width"
+          },
+          0
+         ]
+        }
+       }
+      ],
+      "joint": {
+       "kind": "none"
+      }
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "expression_invalid",
+     "path": "/split/planes/0/offset"
+    }
+   ]
+  },
+  {
+   "name": "a duplicate feature id",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/1/id",
+     "value": "base"
+    }
+   ],
+   "errors": [
+    {
+     "code": "duplicate_id",
+     "path": "/features/1/id",
+     "feature_id": "base"
+    }
+   ]
+  },
+  {
+   "name": "a feature with a sketch's id",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/4/id",
+     "value": "profile"
+    }
+   ],
+   "errors": [
+    {
+     "code": "duplicate_id",
+     "path": "/features/4/id",
+     "feature_id": "profile"
+    }
+   ]
+  },
+  {
+   "name": "a forward reference",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/2/edges/created_by",
+     "value": "wall_holes"
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/2/edges/created_by",
+     "feature_id": "inner_round"
+    }
+   ]
+  },
+  {
+   "name": "a selector created by a sketch",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/1/edges/created_by",
+     "value": "profile"
+    }
+   ],
+   "errors": [
+    {
+     "code": "wrong_reference_kind",
+     "path": "/features/1/edges/created_by",
+     "feature_id": "bottom_edge"
+    }
+   ]
+  },
+  {
+   "name": "an extrude of no sketch",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/4/sketch",
+     "value": "nothing"
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/4/sketch",
+     "feature_id": "shaft"
+    }
+   ]
+  },
+  {
+   "name": "an extrude of a feature",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/4/sketch",
+     "value": "body"
+    }
+   ],
+   "errors": [
+    {
+     "code": "wrong_reference_kind",
+     "path": "/features/4/sketch",
+     "feature_id": "shaft"
+    }
+   ]
+  },
+  {
+   "name": "a pattern of a chamfer",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/source/0",
+     "value": "bottom_edge"
+    }
+   ],
+   "errors": [
+    {
+     "code": "wrong_reference_kind",
+     "path": "/features/3/source/0",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a pattern of a later feature",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/features/3/source/0",
+     "value": "shaft"
+    }
+   ],
+   "errors": [
+    {
+     "code": "unknown_reference",
+     "path": "/features/3/source/0",
+     "feature_id": "grip"
+    }
+   ]
+  },
+  {
+   "name": "a boolean of a solid that is not a body",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/-",
+     "value": {
+      "id": "join",
+      "type": "boolean",
+      "operation": "add",
+      "bodies": [
+       "base"
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "wrong_reference_kind",
+     "path": "/features/5/bodies/0",
+     "feature_id": "join"
+    }
+   ]
+  },
+  {
+   "name": "a boolean of a body",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/0",
+     "value": {
+      "id": "spare",
+      "type": "sphere",
+      "mode": "body",
+      "diameter": 5,
+      "at": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "op": "add",
+     "path": "/features/-",
+     "value": {
+      "id": "join",
+      "type": "boolean",
+      "operation": "add",
+      "bodies": [
+       "spare"
+      ]
+     }
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "a cut first",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/0",
+     "value": {
+      "id": "notch",
+      "type": "box",
+      "mode": "cut",
+      "size": [
+       5,
+       5,
+       5
+      ],
+      "at": [
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "empty_part",
+     "path": "/features/0",
+     "feature_id": "notch"
+    }
+   ]
+  },
+  {
+   "name": "a counterbore and a countersink",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/3/counterbore",
+     "value": {
+      "diameter": 9,
+      "depth": 2
+     }
+    },
+    {
+     "op": "add",
+     "path": "/features/3/countersink",
+     "value": {
+      "diameter": 9,
+      "angle": 90
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "conflicting_options",
+     "path": "/features/3/countersink",
+     "feature_id": "base_holes"
+    }
+   ]
+  },
+  {
+   "name": "more than 2000 solids once patterns are expanded",
+   "base": "knob",
+   "ops": [
+    {
+     "op": "add",
+     "path": "/features/-",
+     "value": {
+      "id": "rows",
+      "type": "linear_pattern",
+      "source": [
+       "grip"
+      ],
+      "direction": [
+       0,
+       0,
+       1
+      ],
+      "spacing": 1,
+      "count": 100
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "limit_exceeded",
+     "path": "/features/5",
+     "feature_id": "rows"
+    }
+   ]
+  },
+  {
+   "name": "errors from each part of the document, in order",
+   "base": "l_bracket",
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/parameters/width/value",
+     "value": 300
+    },
+    {
+     "op": "replace",
+     "path": "/features/0/size/0",
+     "value": {
+      "op": "div",
+      "args": [
+       {
+        "param": "width"
+       },
+       0
+      ]
+     }
+    },
+    {
+     "op": "add",
+     "path": "/features/2/edges/created_by",
+     "value": "nope"
+    },
+    {
+     "op": "add",
+     "path": "/split",
+     "value": {
+      "mode": "auto",
+      "joint": {
+       "kind": "pin",
+       "clearance": 2
+      }
+     }
+    }
+   ],
+   "errors": [
+    {
+     "code": "value_out_of_range",
+     "path": "/parameters/width/value"
+    },
+    {
+     "code": "expression_invalid",
+     "path": "/features/0/size/0",
+     "feature_id": "base"
+    },
+    {
+     "code": "unknown_reference",
+     "path": "/features/2/edges/created_by",
+     "feature_id": "inner_round"
+    },
+    {
+     "code": "value_out_of_range",
+     "path": "/split/joint/clearance"
+    }
+   ]
+  }
+ ]
+}

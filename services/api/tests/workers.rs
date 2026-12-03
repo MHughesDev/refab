@@ -263,6 +263,17 @@ async fn fake_worker_error() {
         outcome.message.as_deref(),
         Some("The fake worker failed on purpose.")
     );
+    // The worker's detail comes with the outcome, live and from the
+    // database (worker-protocol spec, "A run's life").
+    let detail = json!({"errors": [{"code": "geometry_failed", "path": "/features/0",
+                                    "feature_id": "fake", "message": "On purpose."}]});
+    assert_eq!(
+        outcome.detail.clone().map(Value::Object),
+        Some(detail.clone())
+    );
+    let stored = host.outcome(&outcome.run_id).await.unwrap();
+    assert_eq!(stored.detail.map(Value::Object), Some(detail));
+    assert_eq!(stored.data, None);
     // A failed attempt's folder is kept for diagnosis.
     assert_eq!(work_folders(&h), vec![format!("{}.1", outcome.run_id)]);
 }

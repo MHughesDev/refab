@@ -24,6 +24,7 @@ pub mod project;
 pub mod revise;
 pub mod runner;
 pub mod runs;
+pub mod semantics;
 pub mod store;
 pub mod target;
 pub mod view;

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::compute::{self, WorkersView};
 use super::engine::{EnginePack, Pipeline};
-use super::host::{canonical_json, detection_from, input_hash};
+use super::host::{MAX_DETAIL_BYTES, canonical_json, detection_from, input_hash, kept_detail};
 use super::limits;
 use super::tier::{
     Adapter, CudaNeeds, MajorMinor, VENDOR_AMD, VENDOR_INTEL, VENDOR_MICROSOFT, VENDOR_NVIDIA,
@@ -351,4 +351,14 @@ fn limits_lanes_and_outputs() {
         limits::media_type(Task::CadBuild, "stl", "out/part.exe"),
         None
     );
+}
+
+#[test]
+fn a_failed_runs_detail_is_kept_up_to_64_kib() {
+    let small = json!({"errors": [{"code": "selection_empty", "path": "/features/2"}]});
+    let kept = kept_detail(small.as_object().cloned());
+    assert_eq!(kept.map(Value::Object), Some(small));
+    let big = json!({"blob": "x".repeat(MAX_DETAIL_BYTES)});
+    assert_eq!(kept_detail(big.as_object().cloned()), None);
+    assert_eq!(kept_detail(None), None);
 }

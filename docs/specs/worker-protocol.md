@@ -186,7 +186,7 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 
 **Checking outputs.** Each output must be a regular file (not a link or a reparse point) under `out/`, named by the task, with the media type its file type gives it (`.stl` `model/stl`, `.3mf` `model/3mf`, `.step` `model/step`, `.glb` `model/gltf-binary`, `.ply` `application/x-ply`, `.png` `image/png`, `.json` `application/json`; `noop.echo`'s `echo` `application/octet-stream`), of the stated size and SHA-256, at most 512 MiB, and all together within `output_mb`. `data` must match the task's type (P1-03). Anything else fails the run (`protocol_error`) and nothing is stored.
 
-Run states: `queued → starting → running → succeeded | failed | cancelled`. The worker host records each run and attempt in SQLite: run ID, attempt, task, design, tier, input hash, state, outcome code, times and the worker version. The activity log has `worker.run_finished` for each run (actor `system`, the design as subject, the outcome code), never its inputs.
+Run states: `queued → starting → running → succeeded | failed | cancelled`. The worker host records each run and attempt in SQLite: run ID, attempt, task, design, tier, input hash, state, outcome code, times and the worker version; a failed run keeps the worker's `detail` (at most 64 KiB as JSON, else none) with its code and message, for the service that asked (the design service reads `detail.errors`, `photos-to-cad.md`, "Modeling"), never in the activity log. The activity log has `worker.run_finished` for each run (actor `system`, the design as subject, the outcome code), never its inputs.
 
 ## Limits
 - **Time:** the host ends the attempt at `deadline` (`timed_out`).

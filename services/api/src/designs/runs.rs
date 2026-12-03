@@ -456,6 +456,7 @@ pub async fn finished(
         outputs: Vec::new(),
         data: None,
         warnings: Vec::new(),
+        detail: None,
         attempts: 0,
         worker_version: None,
         fallback_run_id: None,
@@ -567,12 +568,7 @@ pub async fn finished(
             } else {
                 let code = code_str(outcome.code);
                 v.state = VersionState::BuildFailed;
-                v.v.errors = vec![json!({
-                    "code": code,
-                    "path": "",
-                    "feature_id": null,
-                    "message": outcome.message.clone().unwrap_or_else(|| "The build failed.".into()),
-                })];
+                v.v.errors = build_errors(&outcome, &code);
                 v.v.warnings = warnings(&outcome);
                 store::save_version(&mut tx, v).await?;
                 let back = row.d.prior_state.unwrap_or(State::Intake);
@@ -635,4 +631,219 @@ fn built(v: &mut VersionRow, outcome: &RunOutcome, data: &Map<String, Value>) {
         .collect();
     v.v.warnings = warnings(outcome);
     v.v.errors = Vec::new();
+}
+
+// --- A failed build's errors ------------------------------------------------------------------
+
+/// The most characters of a worker error's message kept on a version.
+const MAX_MESSAGE_CHARS: usize = 300;
+/// The most characters of a worker error's path kept on a version.
+const MAX_PATH_CHARS: usize = 256;
+
+/// A failed build's errors for its version (`photos-to-cad.md`,
+/// "Modeling"): the CAD worker's `detail.errors`, each field checked as
+/// untrusted text, at most 20; else one error with the run's code and
+/// message.
+fn build_errors(outcome: &RunOutcome, run_code: &str) -> Vec<Value> {
+    let from_worker: Vec<Value> = outcome
+        .detail
+        .as_ref()
+        .and_then(|d| d.get("errors"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| worker_error(e, run_code))
+        .take(refab_protocol::design::MAX_ERRORS)
+        .collect();
+    if !from_worker.is_empty() {
+        return from_worker;
+    }
+    let message = outcome
+        .message
+        .as_deref()
+        .map(plain_message)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "The build failed.".into());
+    vec![json!({"code": run_code, "path": "", "feature_id": null, "message": message})]
+}
+
+/// One of the worker's errors, as a version keeps it: a code outside the
+/// design error codes becomes the run's, a path that is not a plain JSON
+/// Pointer into a document becomes `""`, a feature that is not a valid
+/// name none, and the message one plain line.
+fn worker_error(e: &Value, run_code: &str) -> Option<Value> {
+    let e = e.as_object()?;
+    let code = e
+        .get("code")
+        .cloned()
+        .and_then(|c| serde_json::from_value::<refab_protocol::design::DesignErrorCode>(c).ok())
+        .and_then(|c| serde_json::to_value(c).ok())
+        .unwrap_or_else(|| Value::from(run_code));
+    let path = e
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| document_pointer(p))
+        .unwrap_or("");
+    let feature_id = e
+        .get("feature_id")
+        .and_then(Value::as_str)
+        .and_then(refab_protocol::design::Name::parse)
+        .map(|n| n.as_str().to_owned());
+    let message = e
+        .get("message")
+        .and_then(Value::as_str)
+        .map(plain_message)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "The CAD kernel could not build this.".into());
+    Some(json!({"code": code, "path": path, "feature_id": feature_id, "message": message}))
+}
+
+/// `""`, or a JSON Pointer of at most 256 characters made of what a design
+/// document's keys, names and indices are made of.
+fn document_pointer(p: &str) -> bool {
+    p.is_empty()
+        || (p.starts_with('/')
+            && p.len() <= MAX_PATH_CHARS
+            && p.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '/' | '_' | '~')
+            }))
+}
+
+/// A worker's message as one plain line: control characters as spaces,
+/// secrets masked, anything that looks like a file path `[path]`, at most
+/// 300 characters.
+fn plain_message(m: &str) -> String {
+    let one_line: String = m
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let masked = crate::telemetry::redact(&one_line);
+    let words: Vec<&str> = masked
+        .split_whitespace()
+        .map(|w| {
+            if w.contains('/') || w.contains('\\') {
+                "[path]"
+            } else {
+                w
+            }
+        })
+        .collect();
+    let line = words.join(" ");
+    if line.chars().count() <= MAX_MESSAGE_CHARS {
+        return line;
+    }
+    let mut cut: String = line.chars().take(MAX_MESSAGE_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}
+
+#[cfg(test)]
+mod tests {
+    use refab_protocol::worker::{ErrorCode, RunId, Task, Tier};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn failed(detail: Option<Value>, message: &str) -> RunOutcome {
+        RunOutcome {
+            run_id: RunId::parse(&crate::ids::new_id("wrk")).unwrap(),
+            task: Task::CadBuild,
+            tier: Tier::Cpu,
+            state: RunState::Failed,
+            code: Some(ErrorCode::GeometryFailed),
+            message: Some(message.into()),
+            outputs: Vec::new(),
+            data: None,
+            warnings: Vec::new(),
+            detail: detail.and_then(|d| d.as_object().cloned()),
+            attempts: 1,
+            worker_version: None,
+            fallback_run_id: None,
+        }
+    }
+
+    #[test]
+    fn the_workers_errors_are_kept() {
+        let o = failed(
+            Some(json!({"errors": [
+                {"code": "selection_empty", "path": "/features/2", "feature_id": "inner_round",
+                 "message": "The selector matches nothing on the part."},
+                {"code": "split_impossible", "path": "/split", "message": "Too many pieces."},
+            ]})),
+            "The CAD kernel could not build the design.",
+        );
+        assert_eq!(
+            build_errors(&o, "geometry_failed"),
+            vec![
+                json!({"code": "selection_empty", "path": "/features/2", "feature_id": "inner_round",
+                       "message": "The selector matches nothing on the part."}),
+                json!({"code": "split_impossible", "path": "/split", "feature_id": null,
+                       "message": "Too many pieces."}),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_detail_the_runs_code_and_message() {
+        let o = failed(None, "The run took longer than its limit.");
+        assert_eq!(
+            build_errors(&o, "timed_out"),
+            vec![json!({"code": "timed_out", "path": "", "feature_id": null,
+                        "message": "The run took longer than its limit."})]
+        );
+        let o = failed(Some(json!({"errors": "not a list"})), "Failed.");
+        assert_eq!(
+            build_errors(&o, "geometry_failed")[0]["code"],
+            "geometry_failed"
+        );
+        let o = failed(Some(json!({"errors": [7, null]})), "Failed.");
+        assert_eq!(build_errors(&o, "geometry_failed").len(), 1);
+    }
+
+    #[test]
+    fn the_workers_words_are_untrusted() {
+        let o = failed(
+            Some(json!({"errors": [{
+                "code": "rm_rf",
+                "path": "/features/0/../../etc/passwd",
+                "feature_id": "Not A Name",
+                "message": "Failed at C:\\Users\\me\\AppData\\Local\\Refab\\work\\run.1\\in\\x.step\nwith token=abcdef123456 and /home/me/.ssh/id_rsa",
+            }]})),
+            "x",
+        );
+        let errors = build_errors(&o, "geometry_failed");
+        let e = &errors[0];
+        assert_eq!(e["code"], "geometry_failed");
+        assert_eq!(e["path"], "");
+        assert_eq!(e["feature_id"], Value::Null);
+        let m = e["message"].as_str().unwrap();
+        assert!(
+            !m.contains("Users") && !m.contains(".ssh") && !m.contains("abcdef123456"),
+            "{m}"
+        );
+        assert!(!m.contains('\n'), "{m}");
+        assert!(m.contains("[path]"), "{m}");
+    }
+
+    #[test]
+    fn the_errors_are_bounded() {
+        let many: Vec<Value> = (0..50)
+            .map(|i| {
+                json!({"code": "geometry_failed", "path": format!("/features/{i}"),
+                       "message": "x".repeat(5000)})
+            })
+            .collect();
+        let o = failed(Some(json!({ "errors": many })), "x");
+        let errors = build_errors(&o, "geometry_failed");
+        assert_eq!(errors.len(), 20);
+        for e in &errors {
+            assert!(e["message"].as_str().unwrap().chars().count() <= MAX_MESSAGE_CHARS);
+        }
+        let long = format!("/{}", "a".repeat(300));
+        assert!(!document_pointer(&long));
+        assert!(document_pointer("/parameters/hole_d/value"));
+        assert!(document_pointer("/features/3/edges/within/min/0"));
+        assert!(document_pointer(""));
+        assert!(!document_pointer("features/0"));
+    }
 }

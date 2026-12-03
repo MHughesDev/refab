@@ -132,7 +132,10 @@ fn main() {
             message: "The fake worker failed on purpose.".into(),
             retryable,
             retry_on_cpu,
-            detail: None,
+            detail: serde_json::json!({"errors": [{"code": "geometry_failed", "path": "/features/0",
+                                                   "feature_id": "fake", "message": "On purpose."}]})
+            .as_object()
+            .cloned(),
         }));
         std::process::exit(0);
     };
