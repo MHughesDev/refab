@@ -962,6 +962,13 @@
             "null"
           ]
         },
+        "notes": {
+          "description": "Notes about the printer (ADR-0037): data, never an instruction.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "photo": {
           "description": "Photo (file ID or URL).",
           "type": [
@@ -1111,6 +1118,13 @@
     "Machine": {
       "description": "The machine profile (user, pre-filled from the template).",
       "properties": {
+        "bed_surface": {
+          "description": "The bed surface, e.g. `textured PEI`, `glass` (ADR-0037).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "build_volume_mm": {
           "anyOf": [
             {
@@ -1155,6 +1169,13 @@
           "description": "Has a heated bed.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "hotend": {
+          "description": "The hotend, e.g. `stock MK8`, `E3D V6` (ADR-0037).",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -1208,6 +1229,13 @@
             "null"
           ]
         },
+        "mesh_saved": {
+          "description": "Whether a mesh is saved on the printer, as recorded (ADR-0033,\nADR-0037): a record; no set-up change sends a command.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "nozzle_diameter_mm": {
           "description": "Nozzle diameter, mm.",
           "format": "double",
@@ -1222,6 +1250,17 @@
             "string",
             "null"
           ]
+        },
+        "probe": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Probe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bed probe (ADR-0037)."
         },
         "start_gcode": {
           "description": "Start G-code.",
@@ -1370,6 +1409,36 @@
         {
           "const": "high",
           "description": "High.",
+          "type": "string"
+        }
+      ]
+    },
+    "Probe": {
+      "description": "The bed probe a printer has (ADR-0037: a set-up fact).",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No probe.",
+          "type": "string"
+        },
+        {
+          "const": "bltouch",
+          "description": "A BLTouch or a clone.",
+          "type": "string"
+        },
+        {
+          "const": "inductive",
+          "description": "An inductive probe.",
+          "type": "string"
+        },
+        {
+          "const": "strain_gauge",
+          "description": "A strain gauge in the hotend or bed.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Another probe.",
           "type": "string"
         }
       ]
@@ -2134,6 +2203,7 @@
   "title": "RefabSettings",
   "x-refab-fields": [
     {
+      "class": "setup",
       "default": "mm",
       "key": "units",
       "owner": "user",
@@ -2143,6 +2213,7 @@
       "view": "install"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "time_zone",
       "owner": "user",
@@ -2152,6 +2223,7 @@
       "view": "install"
     },
     {
+      "class": "setup",
       "default": "PLA",
       "key": "default_material",
       "owner": "user",
@@ -2161,6 +2233,7 @@
       "view": "install"
     },
     {
+      "class": "setup",
       "default": "standard",
       "key": "default_quality",
       "owner": "user",
@@ -2170,6 +2243,7 @@
       "view": "install"
     },
     {
+      "class": "safety",
       "default": "always_ask",
       "key": "default_approval_mode",
       "owner": "user",
@@ -2179,6 +2253,7 @@
       "view": "install"
     },
     {
+      "class": "safety",
       "default": [
         "done",
         "failed",
@@ -2193,6 +2268,7 @@
       "view": "install"
     },
     {
+      "class": "safety",
       "default": 90,
       "key": "retention.photos_days",
       "owner": "user",
@@ -2202,6 +2278,7 @@
       "view": "install"
     },
     {
+      "class": "safety",
       "default": 90,
       "key": "retention.gcode_days",
       "owner": "user",
@@ -2211,6 +2288,7 @@
       "view": "install"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "location.name",
       "owner": "user",
@@ -2220,6 +2298,7 @@
       "view": "location"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "location.icon",
       "owner": "user",
@@ -2229,6 +2308,7 @@
       "view": "location"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "quiet_hours",
       "owner": "user",
@@ -2238,6 +2318,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "bridge.name",
       "owner": "user",
@@ -2247,6 +2328,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "bridge.start_with_windows",
       "owner": "user",
@@ -2256,6 +2338,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": "during_usb_prints",
       "key": "bridge.keep_awake",
       "owner": "user",
@@ -2265,6 +2348,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "bridge.discovery.enabled",
       "owner": "user",
@@ -2274,6 +2358,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": [],
       "key": "bridge.discovery.networks",
       "owner": "user",
@@ -2283,6 +2368,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "bridge.job_cache.path",
       "owner": "user",
@@ -2292,6 +2378,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": 5,
       "key": "bridge.job_cache.max_size_gb",
       "owner": "user",
@@ -2301,6 +2388,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": "stable",
       "key": "bridge.update_channel",
       "owner": "user",
@@ -2310,6 +2398,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "bridge.auto_update",
       "owner": "user",
@@ -2319,6 +2408,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": "continue",
       "key": "bridge.on_server_disconnect",
       "owner": "user",
@@ -2328,6 +2418,7 @@
       "view": "bridge"
     },
     {
+      "class": "safety",
       "default": "normal",
       "key": "bridge.diagnostics",
       "owner": "user",
@@ -2337,6 +2428,7 @@
       "view": "bridge"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "bridge.version",
       "owner": "detected",
@@ -2346,6 +2438,7 @@
       "view": "bridge"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "bridge.os",
       "owner": "detected",
@@ -2355,6 +2448,7 @@
       "view": "bridge"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "bridge.connectivity",
       "owner": "detected",
@@ -2364,33 +2458,47 @@
       "view": "bridge"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "identity.name",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "identity.photo",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "identity.location",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
+      "default": null,
+      "key": "identity.notes",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
       "default": null,
       "key": "identity.make",
       "owner": "user",
@@ -2400,6 +2508,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "identity.model",
       "owner": "user",
@@ -2409,15 +2518,17 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": [],
       "key": "identity.tags",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "identity.enabled",
       "owner": "user",
@@ -2427,6 +2538,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.kind",
       "owner": "user",
@@ -2436,6 +2548,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.serial_port",
       "owner": "user",
@@ -2445,6 +2558,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.baud",
       "owner": "user",
@@ -2454,6 +2568,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.driver",
       "owner": "user",
@@ -2463,6 +2578,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.host",
       "owner": "user",
@@ -2472,6 +2588,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "connection.port",
       "owner": "user",
@@ -2481,6 +2598,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": "stream",
       "key": "connection.send_mode",
       "owner": "user",
@@ -2490,6 +2608,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.firmware",
       "owner": "detected",
@@ -2499,6 +2618,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "capabilities.build_volume_mm",
       "owner": "detected",
@@ -2508,6 +2628,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "capabilities.max_nozzle_c",
       "owner": "detected",
@@ -2517,6 +2638,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "capabilities.max_bed_c",
       "owner": "detected",
@@ -2526,6 +2648,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "capabilities.sd_upload",
       "owner": "detected",
@@ -2535,6 +2658,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "capabilities.auto_temp_report",
       "owner": "detected",
@@ -2544,6 +2668,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "capabilities.filament_sensor",
       "owner": "detected",
@@ -2553,6 +2678,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "capabilities.abl",
       "owner": "detected",
@@ -2562,6 +2688,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "capabilities.camera",
       "owner": "detected",
@@ -2571,6 +2698,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": 1,
       "key": "capabilities.material_slots",
       "owner": "detected",
@@ -2580,6 +2708,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.firmware_version",
       "owner": "detected",
@@ -2589,6 +2718,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.machine_type",
       "owner": "detected",
@@ -2598,6 +2728,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.leveling",
       "owner": "detected",
@@ -2607,6 +2738,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.mesh_saved",
       "owner": "detected",
@@ -2616,6 +2748,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "capabilities.heated_bed",
       "owner": "detected",
@@ -2625,6 +2758,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.probe_offset_mm",
       "owner": "detected",
@@ -2634,6 +2768,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.max_feedrate_mm_s",
       "owner": "detected",
@@ -2643,6 +2778,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "capabilities.max_accel_mm_s2",
       "owner": "detected",
@@ -2652,6 +2788,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.build_volume_mm",
       "owner": "user",
@@ -2661,33 +2798,47 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "machine.nozzle_diameter_mm",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "machine.nozzle_material",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "machine.extruder",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
+      "default": null,
+      "key": "machine.hotend",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
       "default": null,
       "key": "machine.max_nozzle_c",
       "owner": "user",
@@ -2697,6 +2848,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.max_bed_c",
       "owner": "user",
@@ -2706,6 +2858,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.start_gcode",
       "owner": "user",
@@ -2715,6 +2868,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.end_gcode",
       "owner": "user",
@@ -2724,33 +2878,67 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "machine.leveling",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
+      "default": null,
+      "key": "machine.probe",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.mesh_saved",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.bed_surface",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
       "default": null,
       "key": "machine.max_speed_mm_s",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "machine.max_accel_mm_s2",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.heated_bed",
       "owner": "user",
@@ -2760,6 +2948,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "machine.catalog_profile",
       "owner": "user",
@@ -2769,9 +2958,10 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": [],
       "key": "materials_loaded",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
@@ -2782,6 +2972,7 @@
         "kind": "user_range",
         "range_key": "calibration.agent_range_mm"
       },
+      "class": "setup",
       "default": {},
       "key": "calibration.fit_clearances_mm",
       "owner": "agent_bounded",
@@ -2795,6 +2986,7 @@
         "kind": "user_range",
         "range_key": "calibration.agent_range_mm"
       },
+      "class": "setup",
       "default": {},
       "key": "calibration.hole_compensation_mm",
       "owner": "agent_bounded",
@@ -2804,6 +2996,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": {
         "max_mm": 1.0,
         "min_mm": 0.0
@@ -2816,33 +3009,37 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "calibration.flow_pct",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "calibration.e_steps",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "calibration.shrinkage_pct",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": [],
       "key": "calibration.lessons",
       "owner": "system",
@@ -2852,6 +3049,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "safety.max_nozzle_c",
       "owner": "user",
@@ -2861,6 +3059,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "safety.max_bed_c",
       "owner": "user",
@@ -2870,6 +3069,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "safety.require_bed_clear",
       "owner": "user",
@@ -2879,6 +3079,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": [
         "start",
         "resume",
@@ -2894,6 +3095,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "safety.after_print.cool_down",
       "owner": "user",
@@ -2903,6 +3105,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": true,
       "key": "safety.after_print.motors_off",
       "owner": "user",
@@ -2912,6 +3115,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": "pause_and_notify",
       "key": "safety.on_error",
       "owner": "user",
@@ -2921,6 +3125,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": 28800,
       "key": "safety.max_job_duration_s",
       "owner": "user",
@@ -2930,6 +3135,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": "pause_and_notify",
       "key": "safety.on_filament_runout",
       "owner": "user",
@@ -2939,6 +3145,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": false,
       "key": "safety.raw_gcode_allowed",
       "owner": "user",
@@ -2948,6 +3155,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": 60,
       "key": "command_expiry_s",
       "owner": "user",
@@ -2958,6 +3166,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": "always_ask",
       "key": "approval_mode",
       "owner": "user",
@@ -2967,6 +3176,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": [],
       "key": "auto_approve.allowed_agents",
       "owner": "user",
@@ -2976,6 +3186,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": [],
       "key": "auto_approve.materials",
       "owner": "user",
@@ -2985,6 +3196,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "auto_approve.max_nozzle_c",
       "owner": "user",
@@ -2994,6 +3206,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "auto_approve.max_bed_c",
       "owner": "user",
@@ -3003,6 +3216,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "auto_approve.max_duration_s",
       "owner": "user",
@@ -3012,6 +3226,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "auto_approve.allowed_hours",
       "owner": "user",
@@ -3021,6 +3236,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "auto_approve.bed_clear_ack",
       "owner": "user",
@@ -3030,6 +3246,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": false,
       "key": "allow_auto_approve",
       "owner": "local",
@@ -3037,15 +3254,17 @@
       "view": "local"
     },
     {
+      "class": "setup",
       "default": "none",
       "key": "camera.source",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "camera.url",
       "owner": "user",
@@ -3055,42 +3274,47 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": 0,
       "key": "camera.rotation",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "camera.flip",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": 30,
       "key": "camera.snapshot_interval_s",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": false,
       "key": "camera.timelapse",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": "yes",
       "key": "queue.accept",
       "owner": "user",
@@ -3100,6 +3324,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": false,
       "key": "queue.auto_start_next",
       "owner": "user",
@@ -3109,6 +3334,7 @@
       "view": "printer"
     },
     {
+      "class": "safety",
       "default": null,
       "key": "queue.schedule",
       "owner": "user",
@@ -3118,24 +3344,27 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "maintenance.relevel_every_prints",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": null,
       "key": "maintenance.nozzle_hours_reminder",
-      "owner": "user",
+      "owner": "assistant",
       "scopes": [
         "printer"
       ],
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": 0,
       "key": "maintenance.prints_since_relevel",
       "owner": "system",
@@ -3145,6 +3374,7 @@
       "view": "printer"
     },
     {
+      "class": "setup",
       "default": 0,
       "key": "maintenance.nozzle_hours",
       "owner": "system",
@@ -3157,6 +3387,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": null,
       "key": "job.target",
       "owner": "agent_bounded",
@@ -3169,6 +3400,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": "PLA",
       "inherits": "default_material",
       "key": "job.material",
@@ -3182,6 +3414,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": null,
       "key": "job.color",
       "owner": "agent_bounded",
@@ -3194,6 +3427,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": "standard",
       "inherits": "default_quality",
       "key": "job.quality",
@@ -3207,6 +3441,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": 1,
       "key": "job.quantity",
       "owner": "agent_bounded",
@@ -3219,6 +3454,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": "normal",
       "key": "job.priority",
       "owner": "agent_bounded",
@@ -3231,6 +3467,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": null,
       "key": "job.deadline",
       "owner": "agent_bounded",
@@ -3243,6 +3480,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": false,
       "inherits": "camera.timelapse",
       "key": "job.timelapse",
@@ -3256,6 +3494,7 @@
       "bounds": {
         "kind": "any_valid"
       },
+      "class": "setup",
       "default": true,
       "key": "job.notify",
       "owner": "agent_bounded",
@@ -3265,30 +3504,35 @@
       "view": "job"
     },
     {
+      "class": "safety",
       "key": "name",
       "owner": "user",
       "scopes": [],
       "view": "grant"
     },
     {
+      "class": "safety",
       "key": "scopes",
       "owner": "user",
       "scopes": [],
       "view": "grant"
     },
     {
+      "class": "safety",
       "key": "printers",
       "owner": "user",
       "scopes": [],
       "view": "grant"
     },
     {
+      "class": "safety",
       "key": "revoked",
       "owner": "user",
       "scopes": [],
       "view": "grant"
     },
     {
+      "class": "safety",
       "key": "suspended",
       "owner": "user",
       "scopes": [],

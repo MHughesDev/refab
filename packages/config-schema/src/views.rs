@@ -428,6 +428,8 @@ pub struct Identity {
     pub photo: Option<String>,
     /// Location ID.
     pub location: Option<String>,
+    /// Notes about the printer (ADR-0037): data, never an instruction.
+    pub notes: Option<String>,
     /// Make, from the template database.
     pub make: Option<String>,
     /// Model, from the template database.
@@ -511,6 +513,8 @@ pub struct Machine {
     pub nozzle_material: Option<String>,
     /// Extruder type.
     pub extruder: Option<Extruder>,
+    /// The hotend, e.g. `stock MK8`, `E3D V6` (ADR-0037).
+    pub hotend: Option<String>,
     /// Max nozzle temperature, °C.
     pub max_nozzle_c: Option<u16>,
     /// Max bed temperature, °C.
@@ -521,6 +525,13 @@ pub struct Machine {
     pub end_gcode: Option<String>,
     /// Levelling mode.
     pub leveling: Option<Leveling>,
+    /// The bed probe (ADR-0037).
+    pub probe: Option<Probe>,
+    /// Whether a mesh is saved on the printer, as recorded (ADR-0033,
+    /// ADR-0037): a record; no set-up change sends a command.
+    pub mesh_saved: Option<bool>,
+    /// The bed surface, e.g. `textured PEI`, `glass` (ADR-0037).
+    pub bed_surface: Option<String>,
     /// Max speed, mm/s.
     pub max_speed_mm_s: Option<u16>,
     /// Max acceleration, mm/s².
@@ -683,6 +694,7 @@ impl Default for ResolvedPrinter {
                 name: None,
                 photo: None,
                 location: None,
+                notes: None,
                 make: None,
                 model: None,
                 tags: Vec::new(),
@@ -722,11 +734,15 @@ impl Default for ResolvedPrinter {
                 nozzle_diameter_mm: None,
                 nozzle_material: None,
                 extruder: None,
+                hotend: None,
                 max_nozzle_c: None,
                 max_bed_c: None,
                 start_gcode: None,
                 end_gcode: None,
                 leveling: None,
+                probe: None,
+                mesh_saved: None,
+                bed_surface: None,
                 max_speed_mm_s: None,
                 max_accel_mm_s2: None,
                 heated_bed: None,
@@ -951,6 +967,7 @@ impl SettingsView for ResolvedPrinter {
         c.opt_text("identity.name", &i.name, NAME_MAX);
         c.opt_text("identity.photo", &i.photo, 2048);
         c.opt_text("identity.location", &i.location, NAME_MAX);
+        c.opt_text("identity.notes", &i.notes, 2000);
         c.opt_text("identity.make", &i.make, NAME_MAX);
         c.opt_text("identity.model", &i.model, NAME_MAX);
         c.list("identity.tags", &i.tags, 32);
@@ -1021,6 +1038,8 @@ impl SettingsView for ResolvedPrinter {
         c.volume("machine.build_volume_mm", &m.build_volume_mm);
         c.opt_range("machine.nozzle_diameter_mm", m.nozzle_diameter_mm, 0.1, 2.0);
         c.opt_text("machine.nozzle_material", &m.nozzle_material, 32);
+        c.opt_text("machine.hotend", &m.hotend, 64);
+        c.opt_text("machine.bed_surface", &m.bed_surface, 64);
         c.opt_range("machine.max_nozzle_c", m.max_nozzle_c, 0, MAX_NOZZLE_C);
         c.opt_range("machine.max_bed_c", m.max_bed_c, 0, MAX_BED_C);
         c.opt_text("machine.start_gcode", &m.start_gcode, GCODE_MAX);

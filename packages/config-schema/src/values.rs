@@ -147,6 +147,22 @@ string_enum! {
 }
 
 string_enum! {
+    /// The bed probe a printer has (ADR-0037: a set-up fact).
+    Probe {
+        /// No probe.
+        None,
+        /// A BLTouch or a clone.
+        Bltouch,
+        /// An inductive probe.
+        Inductive,
+        /// A strain gauge in the hotend or bed.
+        StrainGauge,
+        /// Another probe.
+        Other,
+    }
+}
+
+string_enum! {
     /// Bed levelling mode.
     Leveling {
         /// None.

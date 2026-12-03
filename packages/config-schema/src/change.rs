@@ -161,7 +161,10 @@ fn check_write(w: &Write, target: Scope, actor: &Actor) -> Result<&'static Field
 }
 
 fn owner_rule(spec: &FieldSpec, actor: &Actor) -> Result<(), Refusal> {
-    if actor.may_write(spec.owner) {
+    // The class is the ceiling (ADR-0037): no agent writes a safety field,
+    // whatever its owner says.
+    let class_allows = !matches!(actor, Actor::Agent(_)) || spec.class == crate::Class::Setup;
+    if class_allows && actor.may_write(spec.owner) {
         Ok(())
     } else {
         Err(Refusal::new(
