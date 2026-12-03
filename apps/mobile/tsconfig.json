@@ -35,7 +35,6 @@
     "node_modules",
     "android",
     "ios",
-    ".types",
     "src/a2ui/tests",
     "src/a2ui/vendor"
   ]

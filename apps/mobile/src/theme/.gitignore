@@ -1,3 +1,0 @@
-# The renderer's declaration build (scripts/a2ui-types.mjs) also emits these
-# for the theme the Refab cards import; they are build output.
-*.d.ts

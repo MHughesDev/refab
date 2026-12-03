@@ -11,8 +11,8 @@
     "#a2ui/react-native": "./src/a2ui/native/react-native.ts"
   },
   "scripts": {
-    "test": "node scripts/a2ui-types.mjs && tsc --noEmit && tsc --noEmit -p tsconfig.test.json && node --test \"test/**/*.test.{ts,mjs}\" \"src/**/*.test.ts\"",
-    "typecheck": "node scripts/a2ui-types.mjs && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsc -p tsconfig.a2ui.json && tsc --noEmit && tsc --noEmit -p tsconfig.test.json && node --test \"test/**/*.test.{ts,mjs}\" \"src/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.a2ui.json && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "start": "expo start --dev-client",
     "expo:prebuild": "expo prebuild --platform android --no-install",
     "android": "expo run:android",
