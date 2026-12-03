@@ -121,8 +121,35 @@ fn text(id: &str, t: &str) -> Value {
     json!({"type": "user.text", "message_id": id, "text": t})
 }
 
+/// Everything written to the log.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn socket_is_held_in_rust_with_the_tray_credential() {
+    // Every level of every crate, for the whole test: neither the
+    // credential nor a frame's text is ever logged.
+    let captured = Captured::default();
+    let writer = captured.clone();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    )
+    .unwrap();
+
     let (addr, mut accepted) = fake_server().await;
     let link = AssistantLink::with_retry(Duration::from_millis(50));
     let (sink, seen) = sink();
@@ -196,6 +223,12 @@ async fn socket_is_held_in_rust_with_the_tray_credential() {
         .map(|f| f["open"].as_bool().unwrap())
         .collect();
     assert_eq!(links, vec![true, false, true]);
+
+    let log = String::from_utf8_lossy(&captured.0.lock().unwrap()).into_owned();
+    assert!(log.contains("refused"), "the refusal is logged");
+    for secret in [CREDENTIAL, "fedcba9876543210", "Print the benchy", "Hello"] {
+        assert!(!log.contains(secret), "the log holds {secret}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
