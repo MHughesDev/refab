@@ -157,7 +157,7 @@ jobs:
         run: tools/engine-pack/build-alicevision.ps1 -Work C:\ep
       # The network install of only the sub-packages above has no EULA.txt, which
       # the pack's notices need when a CUDA DLL ships (assemble.py). NVIDIA's
-      # redistributable archive of cudart carries the CUDA EULA as LICENSE.txt:
+      # redistributable archive of cudart carries the CUDA EULA as LICENSE:
       # fetched for this CUDA version, its SHA-256 checked against NVIDIA's
       # manifest, and copied in as EULA.txt.
       - name: CUDA EULA for the pack's notices
@@ -174,8 +174,11 @@ jobs:
           if ($hash -ne $cudart.sha256) { throw "cuda_cudart archive: SHA-256 $hash, manifest $($cudart.sha256)" }
           $dir = Join-Path $env:RUNNER_TEMP 'cuda_cudart'
           Expand-Archive $zip -DestinationPath $dir
-          $licence = Get-ChildItem $dir -Recurse -Filter 'LICENSE.txt' | Select-Object -First 1
-          if (-not $licence) { throw 'the cuda_cudart archive has no LICENSE.txt' }
+          $licence = Get-ChildItem $dir -Recurse -File | Where-Object { $_.Name -match '^(?i)licen[cs]e(\.txt)?$' } | Select-Object -First 1
+          if (-not $licence) {
+            Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($dir.Length) }
+            throw 'the cuda_cudart archive has no LICENSE file (its files are listed above)'
+          }
           $text = Get-Content $licence.FullName -Raw
           if ($text -notmatch 'NVIDIA' -or $text -notmatch 'License Agreement') { throw "$($licence.FullName) is not NVIDIA's licence agreement" }
           Copy-Item $licence.FullName $eula
