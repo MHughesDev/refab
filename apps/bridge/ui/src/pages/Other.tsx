@@ -8,6 +8,7 @@ import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
 import { ModelApiKey, TraySettings } from "../components/Settings";
 import { Status as TrayStatusCard } from "../components/Status";
+import { Updates } from "../components/Updates";
 import { useApi } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
@@ -111,6 +112,7 @@ export function SettingsPage() {
       </section>
       <TraySettings />
       {up && <ModelApiKey />}
+      <Updates />
       <TrayStatusCard status={live.status} onChanged={live.refresh} />
     </>
   );

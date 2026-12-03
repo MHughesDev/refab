@@ -830,3 +830,9 @@ legend {
   background: var(--c-surface);
   border: 1px solid var(--c-hairline);
 }
+
+/* Settings → Updates: the release notes keep their lines. */
+.update-notes {
+  white-space: pre-wrap;
+  margin: 0 0 8px;
+}

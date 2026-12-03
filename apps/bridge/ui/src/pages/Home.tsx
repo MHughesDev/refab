@@ -8,7 +8,8 @@ import { useApi, useServer } from "../context";
 import { useLive } from "../live";
 import { StopButton } from "../components/Printers";
 import type { ActivityRecord } from "../server";
-import { bridgeWord, serverWord, updateWord } from "../shell/Sidebar";
+import { bridgeWord, serverWord } from "../shell/Sidebar";
+import { updateLine, useUpdate } from "../components/Updates";
 import { Card, PageHeader, Progress, Status } from "../ui";
 import { activityWhat, whenWord, whoWord } from "../words";
 import { NeedsYourOk } from "./NeedsYou";
@@ -120,6 +121,7 @@ function ThisPc() {
   const s = serverWord(live.status?.server);
   const b = bridgeWord(live.status?.bridge);
   const phones = live.phones ?? [];
+  const update = useUpdate();
   const seen = phones
     .filter((p) => p.last_seen)
     .sort((p, q) => Date.parse(q.last_seen!) - Date.parse(p.last_seen!))[0];
@@ -146,7 +148,7 @@ function ThisPc() {
               : `${phones.length} paired`}
         </dd>
         <dt>Updates</dt>
-        <dd>{updateWord(live.status)}</dd>
+        <dd>{updateLine(update, live.status?.version) || "Not checked"}</dd>
       </dl>
     </Card>
   );

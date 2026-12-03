@@ -66,8 +66,15 @@ zeroize = "1.9.2"
 # that carries the tray credential.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# The updater's own check of every update signature (minisign, as Tauri
+# signs it), built on every platform so it is tested everywhere; the same
+# crate tauri-plugin-updater verifies with. Licence: MIT.
+minisign-verify = "=0.3.0"
+# Tauri writes the updater public key and each signature as base64 of the
+# minisign text. Licence: MIT OR Apache-2.0.
+base64 = "0.22.1"
 
-# The Tauri shell (Windows). Tauri 2 (ADR-0019) and three official plugins,
+# The Tauri shell (Windows). Tauri 2 (ADR-0019) and four official plugins,
 # all MIT OR Apache-2.0, pinned exactly so they move together.
 [target.'cfg(windows)'.dependencies]
 tauri = { version = "=2.12.6", features = ["tray-icon"] }
@@ -78,6 +85,12 @@ tauri-plugin-single-instance = "=2.5.5"
 # used from Rust only: the window is granted none of its commands.
 # Licence: MIT OR Apache-2.0 (and rfd: MIT).
 tauri-plugin-dialog = "=2.8.4"
+# Updates (releases.md, "Updates"): reads latest.json from the latest GitHub
+# release (HTTPS out to github.com only; nothing listens), downloads and
+# checks the signed installer, runs it passively. No default features: no
+# system proxy, no zip or tar (the installer is served as it is); TLS is
+# rustls, with the `ring` provider the link installs.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"] }
 
 # Runs only when the target is Windows (build.rs checks the target, so a
 # Linux build never needs a WebView). Licence: MIT OR Apache-2.0.

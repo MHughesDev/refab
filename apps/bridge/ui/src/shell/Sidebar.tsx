@@ -9,6 +9,7 @@ import { useServer } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
 import { Icon, Mark, Result } from "../ui";
+import { updateLine, useUpdate } from "../components/Updates";
 
 export type PageId = "home" | "printers" | "jobs" | "projects" | "assistant" | "connections" | "activity" | "settings";
 
@@ -124,6 +125,7 @@ export function Sidebar({ current, onGo }: { current: PageId; onGo: (page: PageI
         return {};
     }
   };
+  const update = useUpdate();
   const s = serverWord(live.status?.server);
   const b = bridgeWord(live.status?.bridge);
   return (
@@ -167,7 +169,7 @@ export function Sidebar({ current, onGo }: { current: PageId; onGo: (page: PageI
             <Mark mark={b.mark} />
             <span>Bridge · {b.word}</span>
           </div>
-          <div className="muted small">{updateWord(live.status)}</div>
+          <div className="muted small">{updateLine(update, live.status?.version)}</div>
         </div>
         <StopEverything />
       </div>

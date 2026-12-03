@@ -48,6 +48,11 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "export_project",
     "import_project",
     "show_in_folder",
+    "check_for_updates",
+    "set_update_check_daily",
+    "install_update",
+    "install_update_when_idle",
+    "cancel_update_wait",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

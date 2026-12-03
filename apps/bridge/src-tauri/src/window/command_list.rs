@@ -19,6 +19,7 @@ pub const COMMANDS: &[&str] = &[
     "pairing_qr",
     // A project file's bytes (the 3D view, photos): a read.
     "project_file",
+    "update_status",
     // The server, through the gateway (a route that acts needs a press).
     "api",
     // The Assistant's app socket, held in Rust (W-06): start it (a read).
@@ -43,4 +44,9 @@ pub const COMMANDS: &[&str] = &[
     "export_project",
     "import_project",
     "show_in_folder",
+    "check_for_updates",
+    "set_update_check_daily",
+    "install_update",
+    "install_update_when_idle",
+    "cancel_update_wait",
 ];

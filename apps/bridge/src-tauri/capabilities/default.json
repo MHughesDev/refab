@@ -17,6 +17,7 @@
     "allow-window-settings",
     "allow-pairing-qr",
     "allow-project-file",
+    "allow-update-status",
     "allow-api",
     "allow-assistant-connect",
     "allow-assistant-send",
@@ -36,6 +37,11 @@
     "allow-quit-app",
     "allow-export-project",
     "allow-import-project",
-    "allow-show-in-folder"
+    "allow-show-in-folder",
+    "allow-check-for-updates",
+    "allow-set-update-check-daily",
+    "allow-install-update",
+    "allow-install-update-when-idle",
+    "allow-cancel-update-wait"
   ]
 }

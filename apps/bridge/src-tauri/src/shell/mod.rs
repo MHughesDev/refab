@@ -31,6 +31,9 @@ use crate::commands::{
 };
 use crate::host::{BridgeStatus, Host, HostConfig, Notifier};
 use crate::http::{Grant, Phone};
+use crate::updater::settings::UpdaterSettingsStore;
+use crate::updater::tauri::TauriSource;
+use crate::updater::{HostMachine, UpdateStatus, Updater, UpdaterConfig};
 use crate::window::activation::{Activation, ActivationGuard};
 use crate::window::assistant::{self, AssistantLink};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
@@ -220,6 +223,9 @@ pub fn run() {
         // Rust opens the save and open dialogs; the window is granted none
         // of the plugin's commands (capabilities/default.json).
         .plugin(tauri_plugin_dialog::init())
+        // Updates (releases.md, "Updates"): reached only from Rust
+        // (`crate::updater`); the window has no updater permission.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data = data_dir();
             if let Err(e) = crate::logging::init(&data.join("logs")) {
@@ -246,7 +252,24 @@ pub fn run() {
                     .settings
                     .update(|s| s.autostart_initialized = true);
             }
+            let updater = Updater::new(
+                UpdaterConfig::for_this_build(),
+                Arc::new(TauriSource::new(app.handle().clone())),
+                Arc::new(HostMachine::new(host.clone())),
+                UpdaterSettingsStore::open(data.join("updater.json")),
+            );
+            // The checks run on Tauri's runtime: 10 minutes after start-up,
+            // then daily, while the setting is on.
+            {
+                let updater = updater.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(schedule) = updater.spawn_schedule() {
+                        let _ = schedule.await;
+                    }
+                });
+            }
             app.manage(host);
+            app.manage(updater);
             app.manage(ActivationGuard::new());
             app.manage(AssistantLink::new());
 
@@ -329,6 +352,7 @@ pub fn run() {
             window_settings,
             pairing_qr,
             project_file,
+            update_status,
             api,
             assistant_connect,
             assistant_send,
@@ -349,6 +373,11 @@ pub fn run() {
             export_project,
             import_project,
             show_in_folder,
+            check_for_updates,
+            set_update_check_daily,
+            install_update,
+            install_update_when_idle,
+            cancel_update_wait,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -414,6 +443,11 @@ async fn window_settings(host: State<'_, Host>) -> UiResult<WindowSettings> {
 #[tauri::command]
 async fn pairing_qr(host: State<'_, Host>) -> UiResult<QrView> {
     commands::pairing_qr(&host).await
+}
+
+#[tauri::command]
+async fn update_status(updater: State<'_, Updater>) -> UiResult<UpdateStatus> {
+    Ok(updater.status())
 }
 
 // --- The server, through the gateway -----------------------------------------
@@ -734,4 +768,64 @@ async fn show_in_folder(
             code: "cannot_open".into(),
             message: "Refab could not open the folder.".into(),
         })
+}
+
+// --- Updates (releases.md, "Updates"): each a press in Settings → Updates ---
+
+/// `Check now`: reads `latest.json`; never downloads or installs.
+#[tauri::command]
+async fn check_for_updates(
+    updater: State<'_, Updater>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<UpdateStatus> {
+    pressed(&guard, "check_for_updates", activation.as_ref())?;
+    Ok(updater.check_now().await)
+}
+
+/// `Check for updates daily`.
+#[tauri::command]
+async fn set_update_check_daily(
+    updater: State<'_, Updater>,
+    guard: State<'_, ActivationGuard>,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<UpdateStatus> {
+    pressed(&guard, "set_update_check_daily", activation.as_ref())?;
+    updater.set_check_daily(on)
+}
+
+/// `Install`: refused while a printer is active, with one line naming it.
+/// When it works, the app exits and the installer starts the new version.
+#[tauri::command]
+async fn install_update(
+    updater: State<'_, Updater>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<UpdateStatus> {
+    pressed(&guard, "install_update", activation.as_ref())?;
+    updater.install().await
+}
+
+/// `Install when idle`: waits until no printer is active, then installs
+/// once.
+#[tauri::command]
+async fn install_update_when_idle(
+    updater: State<'_, Updater>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<UpdateStatus> {
+    pressed(&guard, "install_update_when_idle", activation.as_ref())?;
+    updater.install_when_idle().await
+}
+
+/// `Don't wait`: stop waiting to install; the update stays offered.
+#[tauri::command]
+async fn cancel_update_wait(
+    updater: State<'_, Updater>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<UpdateStatus> {
+    pressed(&guard, "cancel_update_wait", activation.as_ref())?;
+    Ok(updater.cancel_wait().await)
 }

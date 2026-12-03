@@ -38,6 +38,11 @@ const acting: [string, () => Promise<unknown>][] = [
   ["export_project", () => tauriApi.exportProject("prj_1", "Knob")],
   ["import_project", () => tauriApi.importProject()],
   ["show_in_folder", () => tauriApi.showInFolder("prj_1", "fil_1")],
+  ["check_for_updates", () => tauriApi.checkForUpdates()],
+  ["set_update_check_daily", () => tauriApi.setUpdateCheckDaily(false)],
+  ["install_update", () => tauriApi.installUpdate()],
+  ["install_update_when_idle", () => tauriApi.installUpdateWhenIdle()],
+  ["cancel_update_wait", () => tauriApi.cancelUpdateWait()],
 ];
 
 describe("press", () => {

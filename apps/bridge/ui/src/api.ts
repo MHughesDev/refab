@@ -108,6 +108,35 @@ export interface QuitQuestion {
   body: string;
 }
 
+/** A release `latest.json` announced (releases.md, "Updates"). */
+export interface UpdateRelease {
+  version: string;
+  notes: string;
+  pub_date: string | null;
+}
+
+/** What the updater is doing (src-tauri/src/updater). */
+export type UpdateState =
+  | { state: "not_set_up" }
+  | { state: "not_checked" }
+  | { state: "checking" }
+  | { state: "up_to_date" }
+  | { state: "available"; release: UpdateRelease }
+  | { state: "waiting_for_idle"; release: UpdateRelease; reason: string | null }
+  | { state: "downloading"; release: UpdateRelease }
+  | { state: "installing"; release: UpdateRelease }
+  | { state: "could_not_check"; message: string }
+  | { state: "not_installed"; message: string };
+
+export type UpdateStatus = UpdateState & {
+  /** This app's version. */
+  version: string;
+  /** `Check for updates daily`. */
+  check_daily: boolean;
+  /** When the last check finished, Unix ms. */
+  last_checked_ms: number | null;
+};
+
 /** One request to the server, through Rust: no address, no header. */
 export interface WindowRequest {
   method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
@@ -163,6 +192,18 @@ export interface TrayApi {
   setKeepRunning(on: boolean): Promise<WindowSettings>;
   /** `Quit anyway`: stops the server and the bridge, then exits. */
   quitApp(): Promise<void>;
+  /** The updater's state. */
+  updateStatus(): Promise<UpdateStatus>;
+  /** `Check now`: reads the latest release; never downloads or installs. */
+  checkForUpdates(): Promise<UpdateStatus>;
+  /** `Check for updates daily`. */
+  setUpdateCheckDaily(on: boolean): Promise<UpdateStatus>;
+  /** `Install`: refused while a printer is in use. */
+  installUpdate(): Promise<UpdateStatus>;
+  /** `Install when idle`: waits until no printer is in use, then installs once. */
+  installUpdateWhenIdle(): Promise<UpdateStatus>;
+  /** `Don't wait`. */
+  cancelUpdateWait(): Promise<UpdateStatus>;
   /** A server route through Rust; a route that acts takes the pending press. */
   api(request: WindowRequest): Promise<WindowAnswer>;
   /** A project file's bytes (the 3D view, photos): a read. */
@@ -218,6 +259,11 @@ export const PRESS_COMMANDS = [
   "export_project",
   "import_project",
   "show_in_folder",
+  "check_for_updates",
+  "set_update_check_daily",
+  "install_update",
+  "install_update_when_idle",
+  "cancel_update_wait",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -265,6 +311,12 @@ export const tauriApi: TrayApi = {
   windowSettings: () => invoke("window_settings"),
   setKeepRunning: (on) => acting("set_keep_running", { on }),
   quitApp: () => acting("quit_app"),
+  updateStatus: () => invoke("update_status"),
+  checkForUpdates: () => acting("check_for_updates"),
+  setUpdateCheckDaily: (on) => acting("set_update_check_daily", { on }),
+  installUpdate: () => acting("install_update"),
+  installUpdateWhenIdle: () => acting("install_update_when_idle"),
+  cancelUpdateWait: () => acting("cancel_update_wait"),
   api: viaApi,
   projectFile: (fileId) => invoke("project_file", { fileId }),
   exportProject: (projectId, name) => acting("export_project", { projectId, name }),
