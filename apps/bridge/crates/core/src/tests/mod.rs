@@ -8,6 +8,7 @@
 //! - `settings`: local settings and `config.sync`;
 //! - `safety`: nothing reaches a driver without the gate; secrets.
 
+mod capabilities;
 mod faults;
 mod jobs;
 mod safety;

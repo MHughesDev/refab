@@ -19,6 +19,13 @@
 //!
 //! An emergency stop never waits behind another driver call: the call in
 //! flight is dropped and `emergency_stop` goes to the driver at once.
+//!
+//! After each connect, while the printer is idle with no job, the task asks
+//! the driver to detect what the printer can tell about itself (ADR-0033).
+//! Every query the driver would send passes the gate's
+//! [`refab_gate::check_query`] first (only `M115`, `M503`, `M420 V`, only
+//! while idle), and an emergency stop cuts detection short like any call.
+//! The result goes to the cloud as `printer.capabilities` when it changed.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -35,8 +42,8 @@ use refab_driver::{
 };
 use refab_gate::{PrinterSettings, SyncedConfig};
 use refab_protocol::events::{
-    Heater, JobFailed, JobFinished, JobProgress, Log, LogLevel, PauseReason, PrinterState,
-    PrinterStateChanged, Telemetry, TempReading,
+    CapabilitiesReport, Heater, JobFailed, JobFinished, JobProgress, Log, LogLevel, PauseReason,
+    PrinterState, PrinterStateChanged, Telemetry, TempReading,
 };
 use refab_protocol::{BridgeBody, CommandResult, JobId, MessageId, Outcome, PrinterId, Sha256Hex};
 use tokio::sync::{mpsc, oneshot};
@@ -132,6 +139,9 @@ pub(crate) struct PrinterView {
     pub(crate) prepared: Option<PreparedInfo>,
     pub(crate) telemetry: Option<Telemetry>,
     pub(crate) capabilities: Option<Capabilities>,
+    /// The last `printer.capabilities` sent (sent again after every
+    /// `state.snapshot`).
+    pub(crate) capabilities_report: Option<CapabilitiesReport>,
 }
 
 impl Default for PrinterView {
@@ -142,6 +152,7 @@ impl Default for PrinterView {
             prepared: None,
             telemetry: None,
             capabilities: None,
+            capabilities_report: None,
         }
     }
 }
@@ -308,6 +319,10 @@ struct St {
     view: Arc<Mutex<PrinterView>>,
     driver_state: DriverState,
     caps: Option<Capabilities>,
+    /// Detection after the last connect is over: `caps` may be reported.
+    caps_ready: bool,
+    /// The last `printer.capabilities` sent.
+    caps_report: Option<CapabilitiesReport>,
     job: Option<RunningJob>,
     /// The job was lost with the printer (or a restart): reported paused for
     /// this fault reason whatever the driver says now.
@@ -376,11 +391,22 @@ impl St {
         view.prepared = self.prepared.clone();
         view.telemetry = self.telemetry.clone();
         view.capabilities = self.caps.clone();
+        view.capabilities_report = self.caps_report.clone();
         state
     }
 
     /// Update the shared view, report a state change, and persist the job.
     fn publish(&mut self) {
+        // What the printer reported about itself, when it changed (ADR-0033).
+        if self.caps_ready
+            && let Some(caps) = &self.caps
+        {
+            let report = crate::capabilities::report(caps);
+            if self.caps_report.as_ref() != Some(&report) {
+                self.send(BridgeBody::PrinterCapabilities(Box::new(report.clone())));
+                self.caps_report = Some(report);
+            }
+        }
         let state = self.update_view();
         let job_id = self.job.as_ref().map(|j| j.job_id.clone());
         let now = (state.clone(), job_id.clone());
@@ -666,6 +692,8 @@ impl Actor {
                 view,
                 driver_state: DriverState::Offline,
                 caps: None,
+                caps_ready: false,
+                caps_report: None,
                 job,
                 held,
                 pause,
@@ -753,6 +781,7 @@ impl Actor {
             Ok(caps) => {
                 tracing::info!(printer = %self.st.id, firmware = %caps.firmware_name, "printer connected");
                 self.st.caps = Some(caps);
+                self.st.caps_ready = false;
                 self.drain_events();
                 self.st
                     .on_state(self.driver.state().await.unwrap_or(DriverState::Offline));
@@ -761,7 +790,14 @@ impl Actor {
                     // The interrupted print cannot continue: heaters off now
                     // (stop direction) rather than when a person cancels.
                     self.st.reactions.push_back(Reaction::AfterPrint);
+                } else if self.st.job.is_none()
+                    && self.st.driver_state == DriverState::Idle
+                    && self.detect().await
+                {
+                    // Stopped by an emergency stop: done.
+                    return;
                 }
+                self.st.caps_ready = true;
             }
             Err(e) => {
                 tracing::debug!(printer = %self.st.id, error = %e, "printer not reachable");
@@ -771,6 +807,77 @@ impl Actor {
             }
         }
         self.st.publish();
+    }
+
+    /// Detect what the printer can tell about itself, through the gate: each
+    /// query the driver would send is checked against the printer's state
+    /// as the gate sees it (idle, no job) and the read-only list. Returns
+    /// `true` if an emergency stop cut it short (and ran).
+    async fn detect(&mut self) -> bool {
+        enum End {
+            Done(refab_driver::Result<Capabilities>),
+            Stopped(MessageId),
+        }
+        // The gate reads the view: make it current.
+        self.st.publish();
+        let view = self.st.view.clone();
+        let id = self.st.id.clone();
+        let allow = move |line: &str| {
+            let view = view.lock().unwrap_or_else(|e| e.into_inner());
+            match refab_gate::check_query(line, Some(&view.state), view.job.is_some()) {
+                Ok(()) => true,
+                Err(refusal) => {
+                    tracing::warn!(printer = %id, line, %refusal, "detection query refused by the gate");
+                    false
+                }
+            }
+        };
+        let Actor {
+            driver,
+            events,
+            events_open,
+            rx,
+            rx_open,
+            st,
+        } = self;
+        let end = {
+            let fut = driver.detect(&allow);
+            tokio::pin!(fut);
+            loop {
+                tokio::select! {
+                    biased;
+                    op = rx.recv(), if *rx_open => match op {
+                        Some(Op::Exec { command_id: stop_id, action: Action::EmergencyStop }) => {
+                            break End::Stopped(stop_id);
+                        }
+                        Some(op) => st.queue.push_back(op),
+                        None => *rx_open = false,
+                    },
+                    event = events.next(), if *events_open => match event {
+                        Some(event) => st.observe(event),
+                        None => *events_open = false,
+                    },
+                    result = &mut fut => break End::Done(result),
+                }
+            }
+        };
+        match end {
+            End::Done(Ok(caps)) => {
+                self.st.caps = Some(caps);
+                false
+            }
+            End::Done(Err(DriverError::Unsupported(_))) => false,
+            End::Done(Err(e)) => {
+                tracing::info!(printer = %self.st.id, error = %e, "printer detection incomplete");
+                self.drain_events();
+                false
+            }
+            End::Stopped(stop_id) => {
+                self.emergency_stop(stop_id).await;
+                self.st.caps_ready = true;
+                true
+            }
+        }
     }
 
     async fn react(&mut self, reaction: Reaction) {
