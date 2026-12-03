@@ -19,6 +19,8 @@ import type {
   JobRecord,
   JobResponse,
   KillSwitchRequest,
+  KillSwitchResponse,
+  KillSwitchState,
   MePendingFields,
 } from './pending.ts';
 import { TransportError } from './transport.ts';
@@ -226,6 +228,16 @@ export class RefabClient {
     return (await this.call<{ jobs: JobRecord[] }>('GET', '/v1/jobs?active_only=true')).jobs;
   }
 
+  /** `GET /v1/jobs?limit=…`: every job, newest first (jobs-api.md; 1–200, the server's default 50). */
+  async listJobs(limit = 100): Promise<JobRecord[]> {
+    return (await this.call<{ jobs: JobRecord[] }>('GET', `/v1/jobs?limit=${limit}`)).jobs;
+  }
+
+  /** `GET /v1/kill-switch`: whether it is engaged. */
+  async getKillSwitch(): Promise<KillSwitchState> {
+    return (await this.call<KillSwitchResponse>('GET', '/v1/kill-switch')).kill_switch;
+  }
+
   // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----
   // Not human-only actions (an agent with `control` has its own tools), but
   // these routes take a person: called only from the person's own buttons.
@@ -293,6 +305,16 @@ export class RefabClient {
   engageKillSwitch(): Promise<unknown> {
     const body: KillSwitchRequest = {};
     return this.call('POST', '/v1/kill-switch', body);
+  }
+
+  /**
+   * Human-only: release the kill switch (held jobs back into the queue, the
+   * suspended grants get their scopes back; auto-approve stays off). Called
+   * only from a person's tap, with a user activation from its own press.
+   */
+  releaseKillSwitch(): Promise<unknown> {
+    const body: KillSwitchRequest = {};
+    return this.call('POST', '/v1/kill-switch/release', body);
   }
 
   /** Human-only: a settings change on a printer's layer. */

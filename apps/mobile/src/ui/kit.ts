@@ -3,7 +3,7 @@
 // string host types under Node in tests), so every screen runs in tests.
 
 import { createContext, createElement, useContext } from 'react';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import type { NativePrimitives } from '#a2ui';
 import type { PinnedTransport } from '../api/transport.ts';
 import type { SecureStorage } from '../pairing/store.ts';
@@ -48,35 +48,44 @@ export function usePlatform(): Platform {
   return p;
 }
 
+// The look (app-ui.md, "Look"): the system font in two sizes, one accent for
+// the single primary action on a screen, red only for Stop and the kill
+// switch, everything else neutral grey; hairline dividers, no card borders,
+// shadows, gradients, icons or images.
 export const colors = {
   text: '#101828',
-  muted: '#475467',
-  border: '#D0D5DD',
-  surface: '#FFFFFF',
-  page: '#F2F4F7',
-  primary: '#1D4ED8',
+  muted: '#667085',
+  divider: '#EAECF0',
+  fill: '#F2F4F7',
+  page: '#FFFFFF',
+  accent: '#1D4ED8',
   danger: '#B42318',
-  warn: '#B54708',
-  warnBg: '#FFFAEB',
-  ok: '#067647',
 };
 
+const BODY = 16;
+const HEADING = 20;
+const HAIRLINE = 0.5;
+
 export const styles = {
-  page: { flex: 1, backgroundColor: colors.page, padding: 16, gap: 12 },
-  card: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 8 },
-  title: { fontSize: 20, fontWeight: '700', color: colors.text },
-  heading: { fontSize: 16, fontWeight: '600', color: colors.text },
-  body: { fontSize: 15, color: colors.text },
-  detail: { fontSize: 13, color: colors.muted },
-  error: { fontSize: 14, color: colors.danger },
-  notice: { padding: 12, borderRadius: 8, backgroundColor: colors.warnBg, borderWidth: 1, borderColor: '#FEC84B' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10, fontSize: 16, backgroundColor: colors.surface },
-  primary: { padding: 12, borderRadius: 8, backgroundColor: colors.primary, alignItems: 'center' },
-  secondary: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border, alignItems: 'center', backgroundColor: colors.surface },
-  danger: { padding: 12, borderRadius: 8, backgroundColor: colors.danger, alignItems: 'center' },
-  buttonText: { color: '#FFFFFF', fontWeight: '600' },
-  secondaryText: { color: colors.text, fontWeight: '600' },
+  page: { flex: 1, backgroundColor: colors.page, paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
+  /** A block of content: separated by a hairline, never boxed. */
+  section: { paddingVertical: 12, gap: 12, borderBottomWidth: HAIRLINE, borderColor: colors.divider },
+  heading: { fontSize: HEADING, fontWeight: '600', color: colors.text },
+  body: { fontSize: BODY, color: colors.text },
+  strong: { fontSize: BODY, fontWeight: '600', color: colors.text },
+  detail: { fontSize: BODY, color: colors.muted },
+  /** Something went wrong: plain text, said in words, not in red. */
+  error: { fontSize: BODY, fontWeight: '600', color: colors.text },
+  notice: { padding: 12, borderRadius: 8, backgroundColor: colors.fill },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  input: { borderBottomWidth: HAIRLINE, borderColor: colors.muted, paddingVertical: 8, fontSize: BODY, color: colors.text },
+  primary: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8, backgroundColor: colors.accent, alignItems: 'center' },
+  secondary: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8, backgroundColor: colors.fill, alignItems: 'center' },
+  danger: { paddingVertical: 12, paddingHorizontal: 16, borderRadius: 8, backgroundColor: colors.danger, alignItems: 'center' },
+  /** A row that opens something: text only, a hairline under it. */
+  link: { paddingVertical: 14, borderBottomWidth: HAIRLINE, borderColor: colors.divider },
+  buttonText: { fontSize: BODY, color: '#FFFFFF', fontWeight: '600' },
+  secondaryText: { fontSize: BODY, color: colors.text, fontWeight: '600' },
 } as const;
 
 /** The press event a React Native `Pressable` passes to `onPress`. */
@@ -139,5 +148,52 @@ export function Notice({ testID, text, tone }: { testID: string; text: string; t
     P.View as never,
     { testID, style: styles.notice, accessibilityLiveRegion: 'polite', role: 'alert' },
     h(P.Text as never, { style: tone === 'error' ? styles.error : styles.body }, text),
+  );
+}
+
+/** A row that opens a screen or a sheet (a menu entry, a printer, a licence link). */
+export function LinkRow({
+  testID,
+  label,
+  detail,
+  onPress,
+}: {
+  testID: string;
+  label: string;
+  detail?: string;
+  onPress: () => void;
+}): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  return h(
+    P.Pressable as never,
+    { testID, role: 'button', accessibilityLabel: detail ? `${label}, ${detail}` : label, style: styles.link, onPress },
+    h(P.Text as never, { style: styles.body }, label),
+    detail ? h(P.Text as never, { style: styles.detail }, detail) : null,
+  );
+}
+
+/** A screen or sheet under the header: a heading and Back. */
+export function Sheet({
+  testID,
+  title,
+  onBack,
+  children,
+}: {
+  testID: string;
+  title: string;
+  onBack: () => void;
+  children?: ReactNode;
+}): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  return h(
+    P.ScrollView as never,
+    { testID, style: { flex: 1 }, contentContainerStyle: { gap: 12, paddingBottom: 24 } },
+    h(
+      P.View as never,
+      { style: styles.row },
+      h(Button, { testID: 'back', label: 'Back', tone: 'secondary', onPress: onBack }),
+      h(P.Text as never, { style: styles.heading, role: 'header' }, title),
+    ),
+    children,
   );
 }

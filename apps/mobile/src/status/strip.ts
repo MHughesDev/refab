@@ -1,7 +1,7 @@
-// The printer status strip: plain UI, never through any agent (ADR-0021).
-// For each printer: its state, progress, when the PC last heard from it,
-// and both auto-approve switches (safety-policy.md "Approval modes": the
-// app shows "mode: on · PC: off").
+// What the frame shows of each printer (app-ui.md): plain UI, never through
+// any agent (ADR-0021). For each printer: its chip status, state, progress,
+// when the PC last heard from it, and both auto-approve switches
+// (safety-policy.md "Approval modes": the app shows "mode: on · PC: off").
 
 import type { PrinterState, Telemetry } from '@refab/protocol';
 import type { RefabClient } from '../api/client.ts';
@@ -26,6 +26,10 @@ export interface StripItem {
   pcAllowsAutoApprove: boolean | null;
   /** "Auto-approve · mode: off · PC: off" */
   switchesLabel: string;
+  /** The header chip's one short status: `Printing 42%`, `Idle 24°/22°`, `Offline`, … */
+  chip: string;
+  /** Printing, paused, preparing, or a heater with a target above 0: what Stop counts. */
+  active: boolean;
 }
 
 const PAUSE_LABELS: Record<string, string> = {
@@ -71,6 +75,60 @@ function tempsOf(t: Telemetry | null): string | undefined {
     .join(' · ');
 }
 
+function actualOf(t: Telemetry | null, heater: 'nozzle' | 'bed'): number | undefined {
+  const r = t?.temps.find(x => x.heater === heater);
+  return r && Number.isFinite(r.actual_c) ? Math.round(r.actual_c) : undefined;
+}
+
+function heating(t: Telemetry | null): boolean {
+  return !!t && t.temps.some(r => typeof r.target_c === 'number' && r.target_c > 0);
+}
+
+/** The chip's status (app-ui.md, "Header"). */
+export function chipLabel(state: PrinterState | null, online: boolean, telemetry: Telemetry | null): string {
+  if (!online || !state) return 'Offline';
+  switch (state.kind) {
+    case 'printing': {
+      const pct = telemetry?.progress_pct;
+      return typeof pct === 'number' ? `Printing ${Math.round(Math.max(0, Math.min(100, pct)))}%` : 'Printing';
+    }
+    case 'paused':
+      return 'Paused';
+    case 'preparing':
+      return 'Heating';
+    case 'idle': {
+      if (heating(telemetry)) return 'Heating';
+      const nozzle = actualOf(telemetry, 'nozzle');
+      const bed = actualOf(telemetry, 'bed');
+      return nozzle !== undefined && bed !== undefined ? `Idle ${nozzle}°/${bed}°` : 'Idle';
+    }
+    case 'finishing':
+    case 'busy':
+      return 'Busy';
+    case 'offline':
+      return 'Offline';
+    case 'error':
+      return 'Error';
+    default:
+      return 'Error';
+  }
+}
+
+/** Whether Stop counts the printer as active (app-ui.md, "Stop and the kill switch"). */
+export function isActive(state: PrinterState | null, telemetry: Telemetry | null): boolean {
+  const kind = state?.kind;
+  return kind === 'printing' || kind === 'paused' || kind === 'preparing' || heating(telemetry);
+}
+
+/** "just now", "5 min ago", "2 h ago", "3 d ago". */
+export function agoLabel(at: number, nowS: number): string {
+  const ago = Math.max(0, nowS - at);
+  if (ago < 60) return 'just now';
+  if (ago < 3600) return `${Math.floor(ago / 60)} min ago`;
+  if (ago < 86400) return `${Math.floor(ago / 3600)} h ago`;
+  return `${Math.floor(ago / 86400)} d ago`;
+}
+
 export function lastSeenLabel(lastSeenAt: number | null, online: boolean, nowS: number): string {
   if (lastSeenAt === null) return 'Last seen: never';
   const ago = Math.max(0, nowS - lastSeenAt);
@@ -113,16 +171,20 @@ export function stripItem(
     approvalMode,
     pcAllowsAutoApprove: pc,
     switchesLabel: switchesLabel(approvalMode, pc),
+    chip: chipLabel(printer.state, online, printer.telemetry),
+    active: isActive(printer.state, printer.telemetry),
   };
 }
 
 export interface Fleet {
+  /** The printers as the API lists them (oldest first). */
+  printers: PrinterRecord[];
   items: StripItem[];
   /** Printers reached over the network (they may need an access code). */
   networkPrinterIds: Set<string>;
 }
 
-/** Loads the strip from the API: printers, their bridge, and each printer's settings. */
+/** Loads the printers from the API: printers, their bridge, and each printer's settings. */
 export async function loadFleet(client: RefabClient, nowS: number): Promise<Fleet> {
   const [printers, devices] = await Promise.all([client.listPrinters(), client.listDevices()]);
   const settings = await Promise.all(
@@ -130,6 +192,7 @@ export async function loadFleet(client: RefabClient, nowS: number): Promise<Flee
   );
   const byId = new Map(devices.map(d => [d.device_id, d]));
   return {
+    printers,
     items: printers.map((p, i) => stripItem(p, byId.get(p.device_id), settings[i], nowS)),
     networkPrinterIds: new Set(printers.filter(p => p.connection.kind === 'network').map(p => p.printer_id)),
   };

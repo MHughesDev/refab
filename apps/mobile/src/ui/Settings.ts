@@ -1,32 +1,19 @@
-// Human-only settings and secrets in plain UI, reachable even when the
+// Human-only settings and secrets in plain UI (the menu's Settings, and a
+// printer sheet's Settings for one printer), reachable even when the
 // Assistant is down: each printer's approval mode and safety limits (the
 // Refab SettingsCard), its access code for a network printer (SecureInput),
-// and the model API key the Assistant uses. Taps go to the PC's API with the
+// and the model API key the Assistant uses. At the bottom, the link to the
+// open-source licences. Taps go to the PC's API with the
 // phone's credential; a typed secret lives only in the input's own state
 // until it is sent, and never in the chat or any A2UI data model.
 
 import { useState } from 'react';
-import { BASIC_CATALOG_ID, REFAB_CATALOG_ID, RefabSurfaceView, userActivationFromPress } from '#a2ui';
+import { userActivationFromPress } from '#a2ui';
 import type { RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { StripItem } from '../status/strip.ts';
-import { AddPrinterScreen } from './AddPrinter.ts';
-import { Button, h, styles, usePlatform } from './kit.ts';
-
-/** Places a human-only card by ID in a local surface (the app's, not the agent's). */
-function localCard(session: RefabA2uiSession, surfaceId: string, component: Record<string, string>): string {
-  if (!session.getSurface(surfaceId)) {
-    session.receive({
-      version: '1.0',
-      createSurface: {
-        surfaceId,
-        catalogId: BASIC_CATALOG_ID,
-        components: [{ id: 'root', '@catalogId': REFAB_CATALOG_ID, ...component }],
-      },
-    });
-  }
-  return surfaceId;
-}
+import { Button, h, LinkRow, styles, usePlatform } from './kit.ts';
+import { LocalCardView } from './local-cards.ts';
 
 /** The model API key: a secure input whose value goes only to `PUT /v1/secrets/model-api-key`. */
 export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnType<typeof h> {
@@ -35,12 +22,12 @@ export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnTyp
   const [state, setState] = useState<{ phase: 'idle' | 'busy' | 'done' | 'failed'; text?: string }>({ phase: 'idle' });
   return h(
     P.View as never,
-    { testID: 'api-key', style: styles.card },
-    h(P.Text as never, { style: styles.heading, role: 'header' }, 'Model API key'),
+    { testID: 'api-key', style: styles.section },
+    h(P.Text as never, { style: styles.strong, role: 'header' }, 'Model API key'),
     h(
       P.Text as never,
       { style: styles.detail },
-      'The Refab Assistant uses your own Anthropic API key. It is stored encrypted on your PC and never shown again, not even to the Assistant.',
+      'Your own Anthropic API key. Stored encrypted on your PC and never shown again, not even to the Assistant.',
     ),
     h(P.TextInput as never, {
       testID: 'api-key:control',
@@ -78,52 +65,54 @@ export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnTyp
   );
 }
 
-export function SettingsScreen({
+/** One printer's human-only settings: approval mode, safety limits, and its access code if it is on the network. */
+export function PrinterSettings({
+  session,
+  printer,
+  network,
+}: {
+  session: RefabA2uiSession;
+  printer: StripItem;
+  network: boolean;
+}): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const id = printer.printerId;
+  return h(
+    P.View as never,
+    { testID: `settings:${id}`, style: styles.section },
+    h(P.Text as never, { style: styles.strong, role: 'header' }, printer.name),
+    h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'approval_mode' } }),
+    h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'safety_limits' } }),
+    network ? h(LocalCardView, { session, card: { component: 'SecureInput', printerId: id, secret: 'access_code' } }) : null,
+  );
+}
+
+/** The menu's Settings: the model API key, every printer's settings, and the licences link. */
+export function SettingsBody({
   client,
   session,
   printers,
   networkPrinters,
+  onLicences,
 }: {
   client: RefabClient;
   session: RefabA2uiSession;
   printers: readonly StripItem[];
   networkPrinters: ReadonlySet<string>;
+  onLicences: () => void;
 }): ReturnType<typeof h> {
-  const platform = usePlatform();
-  const P = platform.primitives;
-  const surface = (surfaceId: string): ReturnType<typeof h> =>
-    h(RefabSurfaceView as never, { key: surfaceId, session, surfaceId, primitives: P, openUrl: platform.openUrl });
-  const [adding, setAdding] = useState(false);
-  if (adding) {
-    return h(AddPrinterScreen, {
-      client,
-      onClose: () => setAdding(false),
-      limitsCard: (printerId: string) =>
-        surface(localCard(session, `local:settings:${printerId}:safety_limits`, { id: 'root', component: 'SettingsCard', printerId, section: 'safety_limits' })),
-    });
-  }
+  const { primitives: P } = usePlatform();
   return h(
-    P.ScrollView as never,
-    { testID: 'settings', contentContainerStyle: { gap: 12 } },
+    P.View as never,
+    { testID: 'settings', style: { gap: 12 } },
     h(ModelApiKeyInput, { client }),
-    printers.map(p =>
-      h(
-        P.View as never,
-        { key: p.printerId, testID: `settings:${p.printerId}`, style: { gap: 8 } },
-        h(P.Text as never, { style: styles.heading, role: 'header' }, p.name),
-        surface(localCard(session, `local:settings:${p.printerId}:approval_mode`, { id: 'root', component: 'SettingsCard', printerId: p.printerId, section: 'approval_mode' })),
-        surface(localCard(session, `local:settings:${p.printerId}:safety_limits`, { id: 'root', component: 'SettingsCard', printerId: p.printerId, section: 'safety_limits' })),
-        networkPrinters.has(p.printerId)
-          ? surface(localCard(session, `local:secret:${p.printerId}`, { id: 'root', component: 'SecureInput', printerId: p.printerId, secret: 'access_code' }))
-          : null,
-      ),
-    ),
-    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.body }, 'No printers yet.') : null,
-    h(Button, { testID: 'settings:add-printer', label: 'Add printer', tone: printers.length === 0 ? 'primary' : 'secondary', onPress: () => setAdding(true) }),
+    printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId) })),
+    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.detail }, 'No printers yet.') : null,
     h(
       P.Text as never,
       { style: styles.detail },
       'Pairing phones, agent grants and the "Allow auto-approve" tick are set only in the Refab tray on your PC.',
     ),
+    h(LinkRow, { testID: 'settings:licences', label: 'Open-source licences', onPress: onLicences }),
   );
 }

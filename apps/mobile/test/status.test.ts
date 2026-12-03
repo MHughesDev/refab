@@ -1,4 +1,5 @@
-// The printer status strip, degraded mode and the unreachable PC.
+// What the status strip showed, now in the header's chips and each
+// printer's sheet (app-ui.md); degraded mode and the unreachable PC.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +7,7 @@ import { lastSeenLabel, stateOf, switchesLabel } from '../src/status/strip.ts';
 import { mountApp, pairedStorage } from '../testkit/app.ts';
 import { FakePc, NOW_S, QR } from '../testkit/fake-pc.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
+import { backToChat, openMenu, openPrinter, openSettings } from './nav.ts';
 
 test('status_strip_shows_last_seen_and_both_auto_approve_switches', async () => {
   const pc = new FakePc();
@@ -14,16 +16,21 @@ test('status_strip_shows_last_seen_and_both_auto_approve_switches', async () => 
   pc.printers[1].local_settings = { allow_auto_approve: false };
   const { view } = await mountApp({ paired: true, pc });
 
-  const ender = textOf(view.find('strip:prn_ender3'));
-  assert.match(ender, /Ender 3/);
-  assert.match(ender, /Printing · 42%/);
-  assert.match(ender, /Nozzle 200\/200 °C · Bed 60\/60 °C/);
-  assert.equal(textOf(view.find('strip:prn_ender3:last-seen')), 'Last seen: 2 min ago');
-  assert.equal(textOf(view.find('strip:prn_ender3:switches')), 'Auto-approve · mode: off · PC: off');
+  // The header's chips: name and one short status.
+  assert.match(textOf(view.find('chip:prn_ender3')), /Ender 3.*Printing 42%/);
+  assert.match(textOf(view.find('chip:prn_mk4')), /Workshop Mk4.*Idle/);
 
-  assert.match(textOf(view.find('strip:prn_mk4')), /Ready/);
-  assert.equal(textOf(view.find('strip:prn_mk4:last-seen')), 'Last seen: 2 min ago');
-  assert.equal(textOf(view.find('strip:prn_mk4:switches')), 'Auto-approve · mode: on · PC: off');
+  // The sheet: everything the strip showed.
+  await openPrinter(view, 'prn_ender3');
+  assert.match(textOf(view.find('printer:prn_ender3:state')), /Printing · 42%/);
+  assert.match(textOf(view.find('printer:prn_ender3:temps')), /Nozzle 200\/200 °C · Bed 60\/60 °C/);
+  assert.equal(textOf(view.find('printer:prn_ender3:last-seen')), 'Last seen: 2 min ago');
+  assert.equal(textOf(view.find('printer:prn_ender3:switches')), 'Auto-approve · mode: off · PC: off');
+
+  await openPrinter(view, 'prn_mk4');
+  assert.match(textOf(view.find('printer:prn_mk4:state')), /Ready/);
+  assert.equal(textOf(view.find('printer:prn_mk4:last-seen')), 'Last seen: 2 min ago');
+  assert.equal(textOf(view.find('printer:prn_mk4:switches')), 'Auto-approve · mode: on · PC: off');
   await view.unmount();
 });
 
@@ -56,9 +63,8 @@ test('degraded_mode_when_assistant_unavailable: the model is down', async () => 
   assert.equal(view.find('chat:input')?.props.editable, false);
   assert.equal(isDisabled(view.find('chat:send')), true);
   assert.equal(isDisabled(view.find('chat:upload')), true);
-  assert.ok(view.find('strip:prn_ender3'));
-  assert.equal(isDisabled(view.find('stop:prn_ender3')), false);
-  assert.equal(isDisabled(view.find('kill-switch')), false);
+  assert.ok(view.find('chip:prn_ender3'));
+  assert.equal(isDisabled(view.find('header:stop')), false);
   pc.push({ type: 'event', event: { event_id: 'e', at: '2030-03-17T17:46:40Z', kind: 'job.awaiting_approval', title: 'Approval needed', approval_request_id: 'apr_mk4' } });
   await flush();
   await press(view.find('event:e:review'));
@@ -66,9 +72,12 @@ test('degraded_mode_when_assistant_unavailable: the model is down', async () => 
   assert.deepEqual(pc.actions.map(r => r.path), ['/v1/jobs/job_clip/approve']);
   assert.equal(pc.framesFromApp.length, 0);
 
-  // The settings and the key input are still reachable.
-  await press(view.find('tab:settings'));
+  // The kill switch, the settings and the key input are still reachable.
+  await openMenu(view);
+  assert.equal(isDisabled(view.find('kill-switch')), false);
+  await openSettings(view);
   assert.ok(view.find('api-key:control'));
+  await backToChat(view);
   await view.unmount();
 });
 
@@ -83,7 +92,7 @@ test('degraded_mode_when_assistant_unavailable: no API key, and no Assistant on 
   pc.socketMode = 'refuse';
   const b = await mountApp({ paired: true, pc });
   assert.match(textOf(b.view.find('degraded')), /not available on this PC/);
-  assert.ok(b.view.find('strip:prn_mk4'));
+  assert.ok(b.view.find('chip:prn_mk4'));
   await b.view.unmount();
 });
 
@@ -97,6 +106,7 @@ test('pc_unreachable_says_same_network_needed: a paired phone on another network
   assert.match(text, /same Wi-Fi/);
   // Still paired: the credential is kept, and the kill switch is there.
   assert.equal(storage.items.size, 1);
+  await openMenu(view);
   assert.equal(isDisabled(view.find('kill-switch')), false);
   await view.unmount();
 });

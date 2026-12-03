@@ -10,6 +10,7 @@ import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '#a2ui';
 import { mountApp } from '../testkit/app.ts';
 import type { TestApp } from '../testkit/app.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
+import { backToChat, openMenu, openPrinter, openSettings } from './nav.ts';
 
 const REFAB = { '@catalogId': REFAB_CATALOG_ID };
 
@@ -80,12 +81,21 @@ test('approve_disabled_until_bed_clear_checked: the bed-clear prompt at start ti
   await app.view.unmount();
 });
 
+/** Stop in the header, each printer's Stop in its sheet, and the kill switch in the menu: shown and enabled. */
 async function checkAlwaysEnabled(app: TestApp): Promise<void> {
-  for (const id of ['stop:prn_ender3', 'stop:prn_mk4', 'kill-switch']) {
+  const check = (id: string): void => {
     const button = app.view.find(id);
     assert.ok(button, `${id} is shown`);
     assert.equal(isDisabled(button), false, `${id} is enabled`);
+  };
+  check('header:stop');
+  for (const printerId of ['prn_ender3', 'prn_mk4']) {
+    await openPrinter(app.view, printerId);
+    check(`stop:${printerId}`);
   }
+  await openMenu(app.view);
+  check('kill-switch');
+  await backToChat(app.view);
 }
 
 test('stop_and_kill_switch_always_enabled: with the Assistant working, and with the model down', async () => {
@@ -98,12 +108,14 @@ test('stop_and_kill_switch_always_enabled: with the Assistant working, and with 
   assert.ok(app.view.find('degraded'));
   await checkAlwaysEnabled(app);
 
-  await press(app.view.find('stop:prn_ender3'));
+  // The Ender is the one active printer: Stop in the header stops it in one tap.
+  await press(app.view.find('header:stop'));
+  await openMenu(app.view);
   await press(app.view.find('kill-switch'));
   assert.deepEqual(app.pc.actions.map(r => `${r.method} ${r.path}`), ['POST /v1/printers/prn_ender3/stop', 'POST /v1/kill-switch']);
   // Still enabled after use: a second Stop is always possible.
   await checkAlwaysEnabled(app);
-  await press(app.view.find('stop:prn_ender3'));
+  await press(app.view.find('header:stop'));
   assert.equal(app.pc.actions.length, 3);
   await app.view.unmount();
 });
@@ -145,9 +157,11 @@ test('human_only_taps_call_api_not_assistant: Approve, Deny, Cancel, Stop, kill 
   await fire(one(app, /^a2ui:secret.*:control$/), 'onChangeText', 'ACCESS-1234');
   await press(one(app, /^a2ui:secret.*:save$/));
   // The app's own controls, outside the chat.
+  await openPrinter(app.view, 'prn_mk4');
   await press(app.view.find('stop:prn_mk4'));
+  await openMenu(app.view);
   await press(app.view.find('kill-switch'));
-  await press(app.view.find('tab:settings'));
+  await openSettings(app.view);
   await fire(app.view.find('api-key:control'), 'onChangeText', 'sk-ant-TEST-KEY');
   await press(app.view.find('api-key:save'));
 
@@ -232,7 +246,7 @@ test('secure_input_value_never_in_chat_or_data_model', async () => {
   assert.equal(one(app, /^a2ui:secret.*:control$/).props.value, '');
 
   // The model API key input works the same way.
-  await press(app.view.find('tab:settings'));
+  await openSettings(app.view);
   await fire(app.view.find('api-key:control'), 'onChangeText', 'sk-ant-VERY-SECRET');
   await press(app.view.find('api-key:save'));
   assert.equal(app.view.find('api-key:control')?.props.value, '');

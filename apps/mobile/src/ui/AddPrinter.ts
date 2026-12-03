@@ -60,7 +60,7 @@ function Toggle({ testID, label, on, onChange }: { testID: string; label: string
   return h(
     P.Pressable as never,
     { testID, role: 'switch', accessibilityLabel: label, accessibilityState: { checked: on }, style: styles.row, onPress: () => onChange(!on) },
-    h(P.Text as never, { accessible: false, style: { ...styles.body, fontWeight: '700', color: on ? colors.primary : colors.muted } }, on ? 'On' : 'Off'),
+    h(P.Text as never, { accessible: false, style: { ...styles.body, fontWeight: '700', color: on ? colors.text : colors.muted } }, on ? 'On' : 'Off'),
     h(P.Text as never, { accessible: false, style: styles.body }, label),
   );
 }
@@ -144,7 +144,7 @@ export function AddPrinterScreen({
     return h(
       P.ScrollView as never,
       { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-      h(P.Text as never, { style: styles.title, role: 'header' }, 'Printer added'),
+      h(P.Text as never, { style: styles.heading, role: 'header' }, 'Printer added'),
       h(
         P.Text as never,
         { testID: 'add-printer:done', style: styles.body },
@@ -163,7 +163,7 @@ export function AddPrinterScreen({
   return h(
     P.ScrollView as never,
     { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-    h(P.Text as never, { style: styles.title, role: 'header' }, 'Add a printer'),
+    h(P.Text as never, { style: styles.heading, role: 'header' }, 'Add a printer'),
     h(
       P.Text as never,
       { style: styles.detail },
@@ -202,10 +202,10 @@ export function AddPrinterScreen({
                 accessibilityLabel: detail ? `${foundLabel(f)}, ${detail}` : foundLabel(f),
                 accessibilityState: { disabled: !ok, selected: chosen },
                 disabled: !ok || busy,
-                style: { ...styles.card, opacity: ok ? 1 : 0.5, borderColor: chosen ? colors.primary : colors.border },
+                style: { ...styles.link, opacity: ok ? 1 : 0.5, backgroundColor: chosen ? colors.fill : colors.page },
                 onPress: () => setPicked(f),
               },
-              h(P.Text as never, { style: styles.heading }, foundLabel(f)),
+              h(P.Text as never, { style: styles.strong }, foundLabel(f)),
               detail ? h(P.Text as never, { style: styles.detail }, detail) : null,
             );
           }),
@@ -214,8 +214,8 @@ export function AddPrinterScreen({
     results && picked
       ? h(
           P.View as never,
-          { testID: 'add-printer:form', style: { ...styles.card } },
-          h(P.Text as never, { style: styles.heading }, 'Name'),
+          { testID: 'add-printer:form', style: styles.section },
+          h(P.Text as never, { style: styles.strong }, 'Name'),
           h(P.TextInput as never, {
             testID: 'add-printer:name',
             accessibilityLabel: 'Printer name',

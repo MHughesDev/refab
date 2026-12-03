@@ -15,6 +15,7 @@ import { mountApp } from '../testkit/app.ts';
 import type { TestApp } from '../testkit/app.ts';
 import { CREDENTIAL, FakePc } from '../testkit/fake-pc.ts';
 import { fire, isDisabled, press, textOf } from '../testkit/render.ts';
+import { openPrinters } from './nav.ts';
 
 const ENDER3 = MACHINE_PROFILES[0].settings;
 
@@ -103,11 +104,11 @@ function newDoc(maxNozzle: number | null): PrinterSettingsDoc {
   };
 }
 
-/** The app on the Settings tab, with the add-printer screen open. */
+/** The app with the add-printer screen open (menu → Printers → Add printer). */
 async function openAdd(pc: AddPc): Promise<TestApp> {
   const app = await mountApp({ paired: true, pc });
-  await press(app.view.find('tab:settings'));
-  await press(app.view.find('settings:add-printer'));
+  await openPrinters(app.view);
+  await press(app.view.find('printers:add'));
   assert.ok(app.view.find('add-printer'));
   return app;
 }
@@ -120,10 +121,10 @@ test('add printer: scan, pick a port, name, add', async () => {
   const pc = new AddPc();
   pc.printers = [];
   const app = await mountApp({ paired: true, pc });
-  await press(app.view.find('tab:settings'));
-  // The empty state has the entry point.
-  assert.match(textOf(app.view.find('settings:no-printers')), /No printers yet/);
-  await press(app.view.find('settings:add-printer'));
+  // With no printers, the header's one chip is the entry point.
+  assert.match(textOf(app.view.find('chip:add-printer')), /Add a printer/);
+  assert.equal(app.view.find('header:stop'), undefined, 'no printer, no Stop');
+  await press(app.view.find('chip:add-printer'));
 
   await press(app.view.find('add-printer:scan'));
   const com3 = app.view.find('add-printer:port:usb:COM3');
@@ -165,19 +166,21 @@ test('add printer: scan, pick a port, name, add', async () => {
   assert.equal(pc.framesFromApp.length, 0);
 
   await press(app.view.find('add-printer:back'));
-  assert.ok(app.view.find('settings'));
+  assert.ok(app.view.find('chat'));
+  // The new printer has its chip.
+  assert.match(textOf(app.view.find('chip:prn_new')), /Workshop Ender/);
   await app.view.unmount();
 });
 
 test('add printer: the entry point sits under the printers too', async () => {
   const app = await mountApp({ paired: true, pc: new AddPc() });
-  await press(app.view.find('tab:settings'));
-  assert.ok(app.view.find('settings:prn_ender3'));
-  assert.equal(app.view.find('settings:no-printers'), undefined);
-  await press(app.view.find('settings:add-printer'));
+  await openPrinters(app.view);
+  assert.ok(app.view.find('printers:prn_ender3'));
+  assert.equal(app.view.find('printers:none'), undefined);
+  await press(app.view.find('printers:add'));
   assert.ok(app.view.find('add-printer:scan'));
   await press(app.view.find('add-printer:back'));
-  assert.ok(app.view.find('settings:prn_ender3'));
+  assert.ok(app.view.find('printers:prn_ender3'));
   await app.view.unmount();
 });
 
