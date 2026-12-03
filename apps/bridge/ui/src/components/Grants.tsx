@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage, type Grant, type InstallInfo } from "../api";
 import { useApi } from "../context";
 import { onPress } from "../press";
+import { AddToClaudeDesktop } from "./AddToClaudeDesktop";
 import { AgentSetup } from "./AgentSetup";
 
 /** The scopes a person can give an agent here. */
@@ -50,6 +51,8 @@ export function Grants() {
   const [scopes, setScopes] = useState<string[]>(["view"]);
   /** The token just made, and for which grant: shown once, then dropped. */
   const [fresh, setFresh] = useState<{ agentId: string; token: string } | null>(null);
+  /** The extension file `Add to Claude Desktop` just saved, shown with its token. */
+  const [savedFile, setSavedFile] = useState<string | null>(null);
   const [setupFor, setSetupFor] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +85,7 @@ export function Grants() {
     void act(async () => {
       const created = await api.createGrant(name.trim(), scopes, null);
       setName("");
+      setSavedFile(null);
       setFresh({ agentId: created.grant.agent_id, token: created.token });
       setSetupFor(created.grant.agent_id);
     });
@@ -89,6 +93,7 @@ export function Grants() {
 
   const newToken = (agentId: string) =>
     void act(async () => {
+      setSavedFile(null);
       setFresh({ agentId, token: await api.rotateGrantToken(agentId) });
       setSetupFor(agentId);
     });
@@ -103,7 +108,29 @@ export function Grants() {
         An agent (an MCP client on this PC) gets a token with the scopes you choose. Approvals, Stop and the kill switch
         stay with you.
       </p>
-      {fresh && <TokenOnce token={fresh.token} onDone={() => setFresh(null)} />}
+      {fresh && savedFile && (
+        <p className="note" role="status">
+          Saved {savedFile}. Open it to add Refab to Claude Desktop, and paste this token when Claude Desktop asks for the Refab agent
+          token.
+        </p>
+      )}
+      {fresh && (
+        <TokenOnce
+          token={fresh.token}
+          onDone={() => {
+            setFresh(null);
+            setSavedFile(null);
+          }}
+        />
+      )}
+      <AddToClaudeDesktop
+        onAdded={(added) => {
+          setError(null);
+          setSavedFile(added.file);
+          setFresh({ agentId: added.grant.agent_id, token: added.token });
+          void load();
+        }}
+      />
       <ul className="list">
         {(grants ?? []).map((g) => (
           <li key={g.agent_id} className="stack">

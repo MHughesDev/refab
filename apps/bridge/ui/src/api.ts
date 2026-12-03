@@ -97,6 +97,11 @@ export interface GrantWithToken {
   token: string;
 }
 
+/** `Add to Claude Desktop` (W-07): the new grant, its token (shown once) and the saved file's name. */
+export interface AddedToClaudeDesktop extends GrantWithToken {
+  file: string;
+}
+
 export interface WindowSettings {
   keep_running_when_closed: boolean;
 }
@@ -277,6 +282,11 @@ export interface TrayApi {
   removeModelApiKey(name: ModelKeyName): Promise<void>;
   /** `Copy` of text holding a token: out of clipboard history, cleared after 60 s. */
   copySecretText(text: string): Promise<void>;
+  /**
+   * `Add to Claude Desktop` (W-07): Rust's save dialog, a `.mcpb` file that
+   * holds no token, then the grant. `null` when the person cancels.
+   */
+  addToClaudeDesktop(name: string, scopes: string[], printers: string[] | null): Promise<AddedToClaudeDesktop | null>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -338,6 +348,7 @@ export const PRESS_COMMANDS = [
   "set_openai_compatible_api_key",
   "remove_model_api_key",
   "copy_secret_text",
+  "add_to_claude_desktop",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -408,6 +419,7 @@ export const tauriApi: TrayApi = {
   setOpenAiCompatibleApiKey: (value) => acting("set_openai_compatible_api_key", { value }),
   removeModelApiKey: (name) => acting("remove_model_api_key", { name }),
   copySecretText: (text) => acting("copy_secret_text", { text }),
+  addToClaudeDesktop: (name, scopes, printers) => acting("add_to_claude_desktop", { name, scopes, printers }),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;
