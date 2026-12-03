@@ -236,11 +236,23 @@ fn slice_card(result: &Value) -> Option<Card> {
     Some(surface(root, Vec::new()))
 }
 
+/// A candidate's jobs ahead, in words, for the picker's `detail`.
+fn jobs_ahead_words(c: &Value) -> Option<String> {
+    Some(match c["jobs_ahead"].as_u64()? {
+        0 => "No jobs ahead".to_owned(),
+        1 => "1 job ahead".to_owned(),
+        n => format!("{n} jobs ahead"),
+    })
+}
+
+/// `pick_best_printer`'s candidates (app-socket spec, "Cards"): each
+/// eligible one, with its jobs ahead in words; none when none is.
 fn picker_card(result: &Value) -> Option<Card> {
     let printers: Vec<Value> = result
         .get("candidates")?
         .as_array()?
         .iter()
+        .filter(|c| c["eligible"] != json!(false))
         .filter_map(|c| {
             let mut p = json!({
                 "printerId": entity(&c["printer_id"])?,
@@ -250,6 +262,11 @@ fn picker_card(result: &Value) -> Option<Card> {
                 if let Some(s) = short(&c[key]) {
                     p[key] = json!(s);
                 }
+            }
+            if p.get("detail").is_none()
+                && let Some(words) = jobs_ahead_words(c)
+            {
+                p["detail"] = json!(words);
             }
             Some(p)
         })
@@ -459,6 +476,37 @@ mod design_cards {
 
     fn root(card: &Card) -> &Value {
         &card.message["createSurface"]["components"][0]
+    }
+
+    /// `pick_best_printer` places a `PrinterPicker` with the eligible
+    /// candidates only, each with its jobs ahead in words; none when no
+    /// candidate is eligible.
+    #[test]
+    fn best_printer_picker_lists_eligible_candidates() {
+        let result = ok(json!({"printer_id": "prn_2", "candidates": [
+            {"printer_id": "prn_2", "name": "MK4", "eligible": true, "reason": null,
+             "jobs_ahead": 0, "can_start_now": true},
+            {"printer_id": "prn_1", "name": "Ender 3", "eligible": true, "reason": null,
+             "jobs_ahead": 2, "can_start_now": true},
+            {"printer_id": "prn_3", "name": "Mini", "eligible": false, "reason": "too_large",
+             "jobs_ahead": 0, "can_start_now": true}
+        ]}));
+        let cards = for_tool("pick_best_printer", &json!({"file_id": "fil_1"}), &result);
+        assert_eq!(cards.len(), 1);
+        let r = root(&cards[0]);
+        assert_eq!(r["component"], "PrinterPicker");
+        assert_eq!(
+            r["printers"],
+            json!([
+                {"printerId": "prn_2", "name": "MK4", "detail": "No jobs ahead"},
+                {"printerId": "prn_1", "name": "Ender 3", "detail": "2 jobs ahead"}
+            ])
+        );
+        let none = ok(json!({"printer_id": null, "candidates": [
+            {"printer_id": "prn_3", "name": "Mini", "eligible": false, "reason": "too_large",
+             "jobs_ahead": 0, "can_start_now": true}
+        ]}));
+        assert!(for_tool("pick_best_printer", &json!({}), &none).is_empty());
     }
 
     /// `create_design` from photos (and `get_design` while capturing)
