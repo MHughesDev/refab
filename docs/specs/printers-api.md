@@ -23,7 +23,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 |---|---|---|
 | `printer_id` | `prn_…` | |
 | `device_id` | `dev_…` | The bridge it is on. |
-| `name` | string | 1–64 characters. |
+| `name` | string | The display name, 1–64 characters: the printer layer's `identity.name` when it sets one, else the name it was added with (see "Renaming a printer"). |
 | `driver` | string | The driver module (`marlin_usb`, …). |
 | `connection` | connection | As in `printer.add`: `{kind: "usb", port, baud?}` or `{kind: "network", host, port?}`. |
 | `discovery_key` | string? | The `printer.discovered` key it was added from. |
@@ -50,12 +50,17 @@ Pairing and removing a bridge happen only in the tray, over the hub's loopback e
 | `GET /v1/printers/{printer_id}/profile` | `view` | | `200 {profile}` (see "Printer profile"); `404 not_found` as above |
 | `POST /v1/printers/scan` | human-only | `{}` or none | `200 {found: [found printer], note?}` (see "Finding printers") |
 | `POST /v1/printers` | human-only | add printer | `201 {printer, access_code_relayed}` |
+| `PATCH /v1/printers/{printer_id}` | human-only | `{name}` | `200 {printer}` (see "Renaming a printer") |
 | `DELETE /v1/printers/{printer_id}` | human-only | | `200 {removed: true, relayed}` |
 | `POST /v1/printers/{printer_id}/stop` | human-only | | `202 {sent: "printer.emergency_stop"}` |
 
 **Adding a printer.** Body: `{device_id, name, driver, connection, access_code?, discovery_key?}`. `name` is trimmed and must be 1–64 characters (`400 bad_request`); `driver` is `[a-z0-9_]{1,32}`; `connection` as in `printer.add`. The bridge must be paired and not revoked (`404 not_found`). The server stores the printer, with an empty printer settings layer, only if `printer.add` reached the bridge's live session; otherwise nothing is stored and the answer is `409 bridge_offline`. Then it sends the bridge a fresh `config.sync`. The access code is relayed once inside `printer.add` and never stored, logged or answered; `access_code_relayed` says whether one was sent. The activity log records `printer.added` (or `printer.add_failed`) with the person, never the code.
 - A new printer starts in `always_ask`: its layer sets nothing, the field's default is `always_ask`, and `approval_mode` never inherits the install's `default_approval_mode` (`configuration.md`).
 - Its machine profile is unset (`machine.*` `null`), so its temperature caps are unknown and the policy and the bridge refuse heating and starts until a person fills the profile or the caps. The app does this right after adding, as an ordinary settings change by the person (see "Printer profile").
+
+**Renaming a printer** (G-01). A printer has one display name, and one place it is changed: the printer layer's `identity.name` (`configuration.md`, a set-up key owned by `assistant`). The `name` stored when the printer was added is kept as it was and is the display name only while the layer sets no `identity.name`; every place that shows a printer's name (this API's `{printer}`, jobs, approval requests and cards, notifications, the activity's words, projects' print jobs, the tools) reads the display name, so a rename shows everywhere at once. Undoing or reverting a rename that unsets `identity.name` brings back the name it was added with.
+- `PATCH /v1/printers/{printer_id}` `{name}` is the person's Rename: `name` is trimmed and must be 1–64 characters (`400 bad_request`). It is one settings change by the person, `{set: {"identity.name": name}}`, through the same service and rules as `PATCH /v1/settings/printer/{printer_id}` (a version, the activity log's `settings.changed`, the `setup_changed` logbook entry `Changed in settings` with its Undo, a fresh `config.sync`), and answers the printer with its new name. An unknown or removed printer is `404 not_found`. A person may give two printers the same name; the app does not stop them.
+- An agent credential gets `403 human_only` on the route. A name is a set-up value, not a safety one (`safety-policy.md`, "Setting classes"): an agent renames a printer with `update_printer_setup` (`{"identity.name": …}`, scope `prepare`, `mcp-tools.md`), which changes the same key, so the new name shows everywhere in the same way and the person can undo it. An agent may not give a printer a name another printer has (`422 invalid_value`, `configuration.md`, "Names on approval cards").
 
 **Removing a printer** marks it removed, sends `printer.remove` when the bridge is connected (`relayed`), and a fresh `config.sync` without it. `404 not_found` if it is unknown or already removed.
 
@@ -118,16 +123,24 @@ A printer's profile is what Refab knows about the machine itself: the facts the 
 | `max_speed_mm_s` | `machine.max_speed_mm_s` | the lower of the X and Y maximum feed rates (`capabilities.max_feedrate_mm_s`), rounded down | yes |
 | `max_accel_mm_s2` | `machine.max_accel_mm_s2` | the lower of the X and Y maximum accelerations (`capabilities.max_accel_mm_s2`), rounded down | yes |
 | `firmware` | | `capabilities.firmware` | |
+| `machine_type` | | `capabilities.machine_type` (the `MACHINE_TYPE` of Marlin's `M115`, e.g. `Ender-3`) | |
 
 **Who writes what.**
 - Only a person writes `machine.*`, through `PATCH /v1/settings/printer/{printer_id}`; an agent gets `403 settings_change_refused` (rule 6). The profile is read-only for agents: they read it with `get_printer_profile` (scope `view`), and no tool writes it.
 - Only the bridge's reports write `capabilities.*` (actor `detection`); a person or an agent writing one gets `403 settings_change_refused`. A report that changes the stored values is one version of the printer's layer (`actor_kind: detection`), logged as `printer.capabilities_detected` with the system as the actor, and the bridge then gets a fresh `config.sync`; a report that changes nothing writes nothing. A value the printer no longer reports is unset, and one outside its field's range is left out.
 
-**The catalog** lives in the app, not the server. When the person picks a catalog profile (right after adding the printer, or later in its settings), the app saves, as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}`): `machine.catalog_profile`, the picked profile's `id`, `name` and values, so the server knows which one was picked and what it said; and the values the person confirmed in the form as `machine.*`. v0 has one:
+**The catalog** lives in the app, not the server. When the person picks a catalog profile (right after adding the printer, or later in its settings), the app saves, as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}`): `machine.catalog_profile`, the picked profile's `id`, `name` and values, so the server knows which one was picked and what it said; and the values the person confirmed in the form as `machine.*`. The catalog (G-01: four Creality models; one table in `packages/client`, `status/catalog.ts`, used by the phone and the Windows app alike):
 
-| Profile (`id`) | Values |
-|---|---|
-| Creality Ender 3 (stock firmware) (`creality_ender_3`) | `build_volume_mm` `{x: 220, y: 220, z: 250}` · `nozzle_diameter_mm` `0.4` · `max_nozzle_c` `260` · `max_bed_c` `110` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3"` |
+| Profile (`id`) | Matched by | Values |
+|---|---|---|
+| Creality Ender 3 (stock firmware) (`creality_ender_3`) | `Ender 3` | `build_volume_mm` `{x: 220, y: 220, z: 250}` · `nozzle_diameter_mm` `0.4` · `max_nozzle_c` `260` · `max_bed_c` `110` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3"` |
+| Creality Ender 3 Pro (stock firmware) (`creality_ender_3_pro`) | `Ender 3 Pro` | `build_volume_mm` `{x: 220, y: 220, z: 250}` · `nozzle_diameter_mm` `0.4` · `extruder` `bowden` · `leveling` `manual` · `max_nozzle_c` `255` · `max_bed_c` `110` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3 Pro"` |
+| Creality Ender 3 V2 (stock firmware) (`creality_ender_3_v2`) | `Ender 3 V2` | `build_volume_mm` `{x: 220, y: 220, z: 250}` · `nozzle_diameter_mm` `0.4` · `extruder` `bowden` · `leveling` `manual` · `max_nozzle_c` `255` · `max_bed_c` `100` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3 V2"` |
+| Creality Ender 3 S1 (stock firmware) (`creality_ender_3_s1`) | `Ender 3 S1` | `build_volume_mm` `{x: 220, y: 220, z: 270}` · `nozzle_diameter_mm` `0.4` · `extruder` `direct` · `leveling` `abl` · `max_nozzle_c` `260` · `max_bed_c` `100` · `heated_bed` `true`; and `identity.make` `"Creality"` · `identity.model` `"Ender 3 S1"` |
+
+The values are the maker's published limits, rounded down where they differ between sources; they are suggestions the person confirms, and a catalog value never sets a cap by itself.
+
+**Matching a printer to the catalog.** The app suggests the catalog profile a printer matches, from what the printer says about itself: its `machine_type` (the profile's value from the printer), its firmware line, its model and its name. Each text and each `Matched by` phrase is split into words (lower case; letters and digits are separate words, so `Ender-3`, `Ender 3` and `ender3` are the same two words `ender 3`, and `Ender-3 V2` is `ender 3 v 2`); a profile matches when its phrase's words appear in a row in one of the texts, and **the longest phrase that matches wins** (most words, then most letters), so `Ender-3 V2` suggests the Ender 3 V2, never the Ender 3. No match suggests nothing (`None of these`). A profile the person picked before is kept; a match is only a suggestion the person confirms in the form.
 
 Saved as the person's values, the caps are 260 °C (nozzle) and 110 °C (bed) until a person lowers them with `safety.max_nozzle_c` / `safety.max_bed_c`. If the change is refused, the printer stays added without a profile and the app shows the server's error.
 

@@ -148,6 +148,32 @@ Photos → CAD (P1; `photos-to-cad.md`, `job-lifecycle.md` "Design states"). P1-
 
 **As built (P1-18).** The design service publishes each event once its change is committed: `design.needs_photos` when a scan goes back from `reconstructing` or `cleaning` to `capturing` with `more_photos_needed` (title "<name>: more photos needed", `detail` the reason with its code); `design.ready_for_intake` when `cleaning` ends in `intake` ("<name>: the scan is ready", or "the model"); `design.version_built` when `modeling` ends in `review` ("<name>: version <n> is ready for review"); `design.approved` ("<name>: version <n> approved for printing"); `design.failed` ("<name> failed", `detail` the reason). A build that fails back to `intake` or `review`, a design created straight into `intake`, and an abandon publish nothing. They are kept like every event (`GET /v1/notifications`) and never shown as Windows notifications (`notifications.windows` has no design kind). Each carries the design's `design_id` and `project_id`, kept with the event (migration `0011_event_designs`); older kept events have neither.
 
+## Slicer
+The slicer the user installed on the PC (G-01; `job-lifecycle.md`, "Finding the slicer"; `desktop-app.md`, Settings › Slicer; `licensing.md`): which one Refab found, and the person's choice of program. Refab never bundles, downloads or changes a slicer; it only runs the program's own `--help` to ask it who it is, and later slices through its command line.
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `GET /v1/slicer` | a person | | `200 {slicer}` |
+| `POST /v1/slicer/find` | tray only | `{}` or none | `200 {slicer}` |
+| `PUT /v1/slicer` | tray only | `{path}` | `200 {slicer}`; `400 bad_request`; `422 not_a_slicer` |
+
+Every route is a person's: an agent credential gets `403 human_only` (logged), because the choice picks a program the PC runs (`configuration.md`, the slicer program's path: `user`, `safety`), and no tool reads or writes it. `POST` and `PUT` are tray only (a paired phone gets `403 tray_only`, logged): they run programs on the PC, and choosing one is done with the PC's own file dialog. The phone reads `GET` for its one read-only line.
+
+**Slicer** (`{slicer}`):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `found` | `{kind, name, version, path}`? | The slicer Refab will use: `kind` `orcaslicer` \| `prusaslicer`, `name` `OrcaSlicer` \| `PrusaSlicer`, `version` as its banner says (`unknown` when it says none), `path` the program. `null` when none answers. |
+| `how` | string? | How it was found: `chosen` (the person's choice), `install_folder` (where its Windows installer puts it), `path` (on the `PATH`), or `override` (`REFAB_SLICER_PATH`, for development). `null` with `found`. |
+| `chosen` | string? | The program the person chose, or `null`. While it is set nothing else is tried, so a chosen program that no longer answers leaves `found` `null`. |
+| `override` | bool | `REFAB_SLICER_PATH` is set: it wins over the choice and the search, and `PUT` and `POST …/find` still store and clear the choice but do not change `found`. |
+
+**Finding it.** In order: `REFAB_SLICER_PATH` when set (development only), else the person's chosen program, else OrcaSlicer, then PrusaSlicer, where their Windows installers put them (`%ProgramFiles%`, `%ProgramW6432%`, `%LOCALAPPDATA%\Programs`), then the `PATH`. A program counts only when its own `--help` banner names OrcaSlicer or PrusaSlicer, within 20 s. What was found is kept for a minute; `GET` answers from it and asks again after that.
+
+**`POST /v1/slicer/find`** (`Find again`) forgets the person's choice and searches again at once (the install folders, then the `PATH`), and answers what it found. Written to the activity log as `slicer.found` (`{kind, version, how}` or `{found: false}`).
+
+**`PUT /v1/slicer`** (`Choose…`) takes `{path}`, the program the person picked in the file dialog: an absolute path (`400 bad_request` otherwise, or for a body with another field). The server runs it with `--help` as above and stores it only if the banner names OrcaSlicer or PrusaSlicer; anything else (no such file, a program that does not answer in 20 s, any other program) is `422 not_a_slicer` and nothing changes. The choice is stored in the data folder (`slicer.json`, `configuration.md`), is used from the next slice, and is written to the activity log as `slicer.chosen` (`{kind, version}`), a refusal as `slicer.choose_refused`. It is never in a back-up: it names a program on this PC.
+
 ## Activity
 The activity log (`safety-policy.md`, "Agent-specific protections"): every agent action and every decision, with the actor, the action, the printer and the result. The Windows app's Activity page and Home's `Today` read it here; agents read it with `get_activity_log` (`view`, `mcp-tools.md`), never through this route.
 
