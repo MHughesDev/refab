@@ -1,0 +1,17 @@
+{
+  "$comment": [
+    "Native dependencies of Refab's OCP wheel (P1-15, ADR-0032): what Open CASCADE and OCP link, from the",
+    "same vcpkg baseline as the engine pack. FreeType without its optional compressors (no bzip2, PNG, zlib",
+    "or Brotli DLLs); RapidJSON (glTF export) and fmt are header-only. No FreeImage: it is never installed."
+  ],
+  "name": "refab-ocp-wheel",
+  "version": "0.1.0",
+  "dependencies": [
+    {
+      "name": "freetype",
+      "default-features": false
+    },
+    "rapidjson",
+    "fmt"
+  ]
+}

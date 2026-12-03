@@ -76,6 +76,7 @@ deps:
 # list, the PE import reader, the overlay patches and the assembly, on fixtures
 engine-pack-selftest:
     python3 -m unittest discover -s tools/engine-pack/tests -t tools/engine-pack/tests
+    python3 -m unittest discover -s tools/ocp-wheel/tests -t tools/ocp-wheel/tests
 
 # Format check, lint, all tests, the crate boundaries and the build-tool tests: what CI runs
 check: fmt-check lint test deps engine-pack-selftest
