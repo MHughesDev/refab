@@ -128,3 +128,18 @@ page-check:
     python3 build.py "$out"
     cmp "$out" RefabArchitecture.html
     echo "page-check ok: RefabArchitecture.html equals the build"
+
+# docs/specs/releases.md. The version files agree, the workflows' actions are
+# pinned and their permissions minimal, and the release tools' tests pass:
+# Release checks: version files, workflow pins and permissions, tools/release tests
+release-check:
+    uv run --no-project python tools/release/release.py check
+    uv run --no-project python tools/release/release.py lint-workflows
+    uv run --no-project python -m unittest discover -s tools/release/tests -t tools/release/tests
+
+# On main with a clean tree: bumps every version file, moves CHANGELOG.md's
+# Unreleased notes under X.Y.Z, commits, and tags vX.Y.Z. You push both
+# (`git push origin main vX.Y.Z`); the tag starts .github/workflows/release.yml.
+# Make release X.Y.Z: bump the version files and CHANGELOG, commit, tag vX.Y.Z
+release version: release-check
+    uv run --no-project python tools/release/release.py bump {{version}}

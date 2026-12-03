@@ -8,6 +8,8 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  # release.yml runs the whole CI on the tagged commit (docs/specs/releases.md).
+  workflow_call:
 
 permissions:
   contents: read
@@ -218,6 +220,26 @@ jobs:
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
       - run: just page-check
+
+  # The release pipeline's own checks (W-01): the version files agree, every
+  # workflow's actions are pinned and its permissions minimal, and the
+  # tools/release tests pass. The full dry run of release.yml runs from that
+  # workflow itself, on every push that changes it or tools/release.
+  release-check:
+    name: Release checks (versions, workflow pins, tools/release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just release-check
 
   android-apk:
     name: Android test APK (apps/mobile)

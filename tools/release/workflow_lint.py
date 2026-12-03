@@ -198,13 +198,22 @@ def run_scripts(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def _secrets_in(line: str) -> list[str]:
+    names = []
+    for expr in re.findall(r"\$\{\{(.*?)\}\}", line):
+        names += re.findall(r"\bsecrets\.([A-Za-z0-9_]+)", expr)
+        if re.search(r"\bsecrets\s*\[", expr) or re.search(r"\btoJSON\(\s*secrets\s*\)", expr):
+            names.append("<any>")
+    return names
+
+
 def check_secrets(name: str, text: str) -> list[str]:
     problems = []
     for no, line in run_scripts(text):
-        if "secrets." in line:
+        if _secrets_in(line):
             problems.append(f"{name}:{no}: a secret inside a run script; pass it through env")
     for no, raw in enumerate(text.splitlines(), 1):
-        for secret in re.findall(r"secrets\.([A-Za-z0-9_]+)", raw):
+        for secret in _secrets_in(raw):
             if secret not in KNOWN_SECRETS and secret != "GITHUB_TOKEN":
                 problems.append(f"{name}:{no}: unknown secret {secret}")
     return problems
