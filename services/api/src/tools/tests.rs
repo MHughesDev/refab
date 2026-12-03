@@ -413,6 +413,62 @@ impl Backend for Fake {
         ))
     }
 
+    async fn slice(
+        &self,
+        who: &Principal,
+        req: crate::slicing::SliceRequest,
+    ) -> Result<JobView, ServiceError> {
+        self.record(
+            "slice",
+            json!({"who": agent_of(who), "printer_id": req.printer_id, "file_id": req.file_id,
+                   "design_id": req.design_id, "version": req.version, "piece": req.piece,
+                   "name": req.name, "material": req.material, "quality": req.quality}),
+        )?;
+        Ok(job_view(
+            &new_job_id(),
+            &req.printer_id,
+            JobState::Slicing,
+            &self.agent,
+        ))
+    }
+
+    async fn get_slice(
+        &self,
+        _who: &Principal,
+        job: &JobId,
+    ) -> Result<crate::slicing::SliceView, ServiceError> {
+        let view = self.job("get_slice", job, JobState::Ready)?;
+        Ok(crate::slicing::SliceView {
+            job: view,
+            slice: Some(crate::slicing::SliceResult {
+                state: "done".into(),
+                source: crate::slicing::SliceSource {
+                    kind: "file".into(),
+                    design_id: None,
+                    version: None,
+                    piece: None,
+                    file_id: new_file_id(),
+                },
+                slicer: Some(crate::slicing::SlicerRef {
+                    name: "prusaslicer".into(),
+                    version: "2.8.1".into(),
+                }),
+                profile: Some("Refab: 220×220×250 mm, 0.4 mm nozzle, PLA standard".into()),
+                material: Some("PLA".into()),
+                quality: Some("standard".into()),
+                print_time_s: Some(723),
+                filament_g: Some(3.71),
+                filament_mm: Some(1234.56),
+                nozzle_c: Some(210.0),
+                bed_c: Some(60.0),
+                layer_height_mm: Some(0.2),
+                gcode_file_id: Some(new_file_id()),
+                warnings: Vec::new(),
+                error: None,
+            }),
+        })
+    }
+
     async fn request_print(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
         self.job("request_print", job, JobState::AwaitingApproval)
     }
@@ -1051,6 +1107,8 @@ fn tool_registry_is_stable() {
         ("render_preview", json!("design")),
         ("abandon_design", json!("design")),
         ("get_compute_status", json!("view")),
+        ("slice", json!("prepare")),
+        ("get_slice", json!("view")),
     ];
     assert_eq!(got, want);
     for d in registry() {
@@ -1163,6 +1221,7 @@ fn registry_has_no_human_only_tool() {
         ("get_printer_log", GrantScope::View),
         ("search_setup_guides", GrantScope::View),
         ("read_setup_guide", GrantScope::View),
+        ("get_slice", GrantScope::View),
     ];
     for d in registry() {
         assert!(
@@ -1315,10 +1374,9 @@ fn spec_blocks(spec: &str, section: &str) -> std::collections::BTreeMap<String, 
     blocks
 }
 
-/// The design tools the spec defines that a later package serves (P1-10
-/// `slice` and `get_slice`); the other design tools (P1-09) and the project
-/// tools (P1-13) are served now.
-const NOT_SERVED_YET: &[&str] = &["slice", "get_slice"];
+/// Every design tool the spec defines is served now: the design tools
+/// (P1-09), the project tools (P1-13) and `slice` and `get_slice` (P1-10).
+const NOT_SERVED_YET: &[&str] = &[];
 
 /// The schemas are the spec's, word for word (mcp-tools spec, "Slice
 /// tools: schemas", "Design tools: schemas" and "Set-up and logbook tools:
@@ -1678,6 +1736,20 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             method: "compute_status",
             args: json!({"who": agent}),
         },
+        Case {
+            tool: "slice",
+            input: json!({"printer_id": p, "file_id": file, "name": "Bracket", "material": "PETG", "quality": "fine"}),
+            required: &["printer_id"],
+            method: "slice",
+            args: json!({"who": agent, "printer_id": p, "file_id": file, "name": "Bracket", "material": "PETG", "quality": "fine", "design_id": null}),
+        },
+        Case {
+            tool: "get_slice",
+            input: json!({"job_id": job}),
+            required: &["job_id"],
+            method: "get_slice",
+            args: json!({"job_id": job}),
+        },
     ]
 }
 
@@ -1840,6 +1912,8 @@ per_tool!(
     render_preview,
     abandon_design,
     get_compute_status,
+    slice,
+    get_slice,
 );
 
 /// Each tool body is one service call (`tools_hold_no_business_logic`):
@@ -1937,6 +2011,7 @@ async fn tool_without_scope_refused() {
         "measure_model",
         "render_preview",
         "abandon_design",
+        "slice",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -1955,7 +2030,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 20);
+    assert_eq!(not_view, 21);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
@@ -2064,6 +2139,8 @@ async fn printer_outside_allow_list_refused() {
         "home",
         "get_settings",
         "decide_settings_request",
+        "slice",
+        "get_slice",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),

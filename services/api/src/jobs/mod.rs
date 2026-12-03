@@ -36,7 +36,7 @@ pub(crate) mod policy;
 mod runtime;
 pub(crate) mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use runtime::{BED_CLEAR_FRESH_S, RETRY_AFTER, Runtime};
 
@@ -391,34 +391,85 @@ pub async fn queue(
             "name must be 1 to 255 characters".into(),
         ));
     }
-    let is_gcode = file.kind == "gcode";
-    let gcode = if is_gcode {
-        let (_, bytes) = crate::files::content(app, who, &req.file_id).await?;
-        gcode::read(&bytes)
-    } else {
-        gcode::GcodeFacts::default()
-    };
+    if file.kind != "gcode" {
+        // A model is sliced (job-lifecycle spec, "Slicing"), with the
+        // printer's loaded material and the install's default quality.
+        let ctx = ctx.ok_or(ServiceError::NotFound("printer"))?;
+        return crate::slicing::start_checked(
+            app,
+            who,
+            &ctx,
+            file,
+            crate::slicing::Source::File,
+            Some(name),
+            None,
+            None,
+        )
+        .await;
+    }
+    let (_, bytes) = crate::files::content(app, who, &req.file_id).await?;
+    let gcode = gcode::read(&bytes);
     let sha = Sha256Hex::parse(&file.sha256).map_err(ServiceError::internal)?;
     let job_id = JobId::parse(&crate::ids::new_id("job")).map_err(ServiceError::internal)?;
     let by = ActorRef::from(who);
     let now = now_s(app);
     let mut tx = app.db.write().await?;
+    insert_draft(
+        &mut tx,
+        &job_id,
+        &req.printer_id,
+        &file.file_id,
+        &name,
+        &sha,
+        &gcode,
+        &by,
+        now,
+    )
+    .await?;
+    store::transition(
+        &mut tx,
+        &job_id,
+        &Change::new(Event::Prepared, by.clone()),
+        now,
+    )
+    .await?;
+    hold_if_engaged(&mut tx, &job_id).await?;
+    tx.commit().await?;
+    view_of(app, &job_id).await
+}
+
+// --- The slicing hand-off (job-lifecycle spec, "Slicing"; P1-10) -------------
+
+/// Insert a new job in `draft` for `file_id`, with its creation transition,
+/// inside the caller's transaction. Ready G-code and models both start here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn insert_draft(
+    tx: &mut Tx,
+    job_id: &JobId,
+    printer: &PrinterId,
+    file_id: &str,
+    name: &str,
+    sha: &Sha256Hex,
+    facts: &gcode::GcodeFacts,
+    by: &ActorRef,
+    now: i64,
+) -> Result<(), ServiceError> {
     sqlx::query(
         "INSERT INTO jobs (job_id, printer_id, file_id, name, state, gcode_sha256, facts,
                            queued_by_kind, queued_by_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)",
     )
     .bind(job_id.as_str())
-    .bind(req.printer_id.as_str())
-    .bind(&file.file_id)
-    .bind(&name)
+    .bind(printer.as_str())
+    .bind(file_id)
+    .bind(name)
     .bind(sha.as_str())
-    .bind(serde_json::to_string(&gcode).map_err(ServiceError::internal)?)
+    .bind(serde_json::to_string(facts).map_err(ServiceError::internal)?)
     .bind(by.kind)
     .bind(by.id.as_deref())
     .bind(now)
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         "INSERT INTO job_transitions (job_id, from_state, to_state, event, actor_kind, actor_id, at)
@@ -428,20 +479,73 @@ pub async fn queue(
     .bind(by.kind)
     .bind(by.id.as_deref())
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    let change = if is_gcode {
-        Change::new(Event::Prepared, by.clone())
-    } else {
-        Change::new(Event::SliceFailed, by.clone()).reason(format!(
-            "a {} file needs slicing, and slicing arrives later",
-            file.kind
-        ))
-    };
-    store::transition(&mut tx, &job_id, &change, now).await?;
-    hold_if_engaged(&mut tx, &job_id).await?;
-    tx.commit().await?;
-    view_of(app, &job_id).await
+    Ok(())
+}
+
+/// `draft` -> `slicing`, inside the caller's transaction.
+pub(crate) async fn start_slicing_in(
+    tx: &mut Tx,
+    job: &JobId,
+    by: ActorRef,
+    now: i64,
+) -> Result<(), ServiceError> {
+    store::transition(tx, job, &Change::new(Event::StartSlicing, by), now).await?;
+    Ok(())
+}
+
+/// Slicing made `file_id` (G-code with hash `sha` and `facts`): the job
+/// prints it from now on and moves to `ready`, by the system. `false`, and
+/// nothing changed, if the job is no longer `slicing` (it was cancelled).
+pub(crate) async fn sliced_in(
+    tx: &mut Tx,
+    job: &JobId,
+    file_id: &str,
+    sha: &Sha256Hex,
+    facts: &gcode::GcodeFacts,
+    now: i64,
+) -> Result<bool, ServiceError> {
+    if store::load(tx, job).await?.state != JobState::Slicing {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE jobs SET file_id = ?, gcode_sha256 = ?, facts = ? WHERE job_id = ?")
+        .bind(file_id)
+        .bind(sha.as_str())
+        .bind(serde_json::to_string(facts).map_err(ServiceError::internal)?)
+        .bind(job.as_str())
+        .execute(&mut **tx)
+        .await?;
+    store::transition(
+        tx,
+        job,
+        &Change::new(Event::Prepared, ActorRef::system()),
+        now,
+    )
+    .await?;
+    hold_if_engaged(tx, job).await?;
+    Ok(true)
+}
+
+/// Slicing failed: the job moves to `failed` with `reason`, by the system.
+/// `false`, and nothing changed, if the job is no longer `slicing`.
+pub(crate) async fn slice_failed_in(
+    tx: &mut Tx,
+    job: &JobId,
+    reason: &str,
+    now: i64,
+) -> Result<bool, ServiceError> {
+    if store::load(tx, job).await?.state != JobState::Slicing {
+        return Ok(false);
+    }
+    store::transition(
+        tx,
+        job,
+        &Change::new(Event::SliceFailed, ActorRef::system()).reason(reason),
+        now,
+    )
+    .await?;
+    Ok(true)
 }
 
 /// Ask to start a job (`print`). Returns the job in `awaiting_approval`
@@ -516,7 +620,11 @@ pub async fn request_print(
 /// One job (`view`).
 pub async fn get(app: &AppState, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
     require(who, GrantScope::View)?;
-    view_of(app, job).await
+    let view = view_of(app, job).await?;
+    if view.state == JobState::Slicing {
+        crate::slicing::ensure_running(app, job);
+    }
+    Ok(view)
 }
 
 /// Jobs, newest first (`view`).
@@ -540,6 +648,11 @@ pub async fn list(
         out.push(store::view(&mut tx, row).await?);
     }
     tx.rollback().await?;
+    for view in &out {
+        if view.state == JobState::Slicing {
+            crate::slicing::ensure_running(app, &view.job_id);
+        }
+    }
     Ok(out)
 }
 
@@ -620,6 +733,9 @@ pub(crate) async fn after_cancel(
     ctx: Option<&facts::PrinterCtx>,
     reason: &str,
 ) {
+    if from == JobState::Slicing {
+        crate::slicing::stop(app, &row.job_id);
+    }
     if machine::on_printer(from)
         && let (Some(ctx), Some(rt)) = (ctx, runtime(app))
     {

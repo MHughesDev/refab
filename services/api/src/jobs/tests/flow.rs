@@ -497,9 +497,19 @@ async fn queue_via_tool_interface_round_trip() {
     assert_eq!(code(&e), "job_not_ready");
 }
 
+/// A model file is sliced first (P1-10; `slicing::tests` covers it); with
+/// no slicer installed it is refused and no job is made.
 #[tokio::test]
-async fn a_model_file_fails_until_slicing_arrives() {
+async fn a_model_file_needs_a_slicer() {
     let t = T::new().await;
+    crate::slicing::register(
+        &t.app.install.install_id.to_string(),
+        crate::slicing::SlicerConfig {
+            path: None,
+            search: false,
+            ..Default::default()
+        },
+    );
     let (_b, printer, _client) = t.setup(ender3()).await;
     let rec = crate::files::store(
         &t.app,
@@ -513,7 +523,7 @@ async fn a_model_file_fails_until_slicing_arrives() {
     )
     .await
     .unwrap();
-    let view = jobs::queue(
+    let e = jobs::queue(
         &t.app,
         &t.tray(),
         QueueJob {
@@ -523,7 +533,6 @@ async fn a_model_file_fails_until_slicing_arrives() {
         },
     )
     .await
-    .unwrap();
-    assert_eq!(view.state, JobState::Failed);
-    assert!(view.reason.unwrap().contains("slicing arrives later"));
+    .unwrap_err();
+    assert_eq!(code(&e), "slicer_missing");
 }
