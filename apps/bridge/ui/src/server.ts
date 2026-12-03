@@ -9,7 +9,7 @@
 // the phone's "same network" wording: the server is on this PC.
 
 import { RefabApi } from "@refab/client";
-import type { AddPrinterRequest, AddPrinterResponse, AppEvent, ApiRequest, ApiResponse, ApiTransport } from "@refab/client";
+import type { AddPrinterRequest, AddPrinterResponse, AppEvent, ApiRequest, ApiResponse, ApiTransport, PrinterProfile, Sourced } from "@refab/client";
 import type { WindowRequest } from "./api";
 import type { TrayApi } from "./api";
 
@@ -43,34 +43,10 @@ export function createWindowTransport(tray: Pick<TrayApi, "api">): ApiTransport 
   };
 }
 
-/** A value of the effective profile and where it came from (printers-api.md, "Printer profile"). */
-export interface ProfileValue<T = unknown> {
-  value: T | null;
-  source: "person" | "detected" | "catalog" | null;
-}
-
-/** `GET /v1/printers/{printer_id}/profile` → `{profile}`. */
-export interface PrinterProfile {
-  printer_id: string;
-  catalog_profile: { id: string; name: string } | null;
-  values: {
-    build_volume_mm?: ProfileValue<{ x: number; y: number; z: number }>;
-    nozzle_diameter_mm?: ProfileValue<number>;
-    nozzle_material?: ProfileValue<string>;
-    extruder?: ProfileValue<string>;
-    leveling?: ProfileValue<string>;
-    mesh_saved?: ProfileValue<boolean>;
-    heated_bed?: ProfileValue<boolean>;
-    probe_offset_mm?: ProfileValue<{ x?: number; y?: number; z: number }>;
-    max_nozzle_c?: ProfileValue<number>;
-    max_bed_c?: ProfileValue<number>;
-    max_speed_mm_s?: ProfileValue<number>;
-    max_accel_mm_s2?: ProfileValue<number>;
-    firmware?: ProfileValue<string>;
-    [field: string]: ProfileValue | undefined;
-  };
-  temperature_caps: { nozzle_c: number | null; bed_c: number | null };
-}
+/** A value of the effective profile and where it came from (printers-api.md, "Printer profile"): the shared client's type. */
+export type ProfileValue<T = unknown> = Sourced<T>;
+/** `GET /v1/printers/{printer_id}/profile` → `{profile}`: the shared client's type and method. */
+export type { PrinterProfile };
 
 /** One entry of the activity log (`GET /v1/activity`). */
 export interface ActivityRecord {
@@ -94,10 +70,6 @@ export interface AddPrinterWithCode extends AddPrinterRequest {
 
 /** The shared client plus the routes only the window reads. */
 export class WindowApi extends RefabApi {
-  async getPrinterProfile(printerId: string): Promise<PrinterProfile> {
-    return (await this.call<{ profile: PrinterProfile }>("GET", `/v1/printers/${encodeURIComponent(printerId)}/profile`)).profile;
-  }
-
   async listActivity(limit = 20): Promise<ActivityRecord[]> {
     return (await this.call<{ activity: ActivityRecord[] }>("GET", `/v1/activity?limit=${limit}`)).activity;
   }
