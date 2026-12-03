@@ -30,6 +30,8 @@ Refab is local only (ADR-0028): one install on the control PC, no cloud, no acco
 
 **Added (2 December 2026, ADR-0029):** the app becomes the chat inside a minimal frame (`docs/specs/app-ui.md`), and the chat gains the printer tools the frame has (`scan_for_printers`, `add_printer`). Work packages M1-20 and M1-21. The hardware test can start on the current build; the guide is updated when the new screens land.
 
+**Added (3 December 2026, ADR-0033):** each printer's profile is detected from the printer (`M115`, `M503`), stored on the server with each value's source, and confirmed or changed by the person in a short form while adding the printer and later in its settings (M1-22, M1-23). The printer sheet lists the printer's running and queued jobs (M1-21).
+
 Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow auto-approve" tick. Until then every printer is `always_ask`.
 
 ## P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)
@@ -40,7 +42,8 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
 - **Reconstruction.** The photogrammetry worker runs AliceVision for the tier (the optional engine pack, after its licence audit); the mesh worker removes the ground, repairs and scales the mesh from the scale card.
 - **Design.** The Assistant's design tools (`create_design`, `get_design`, `answer_intake`, `update_design`, `measure_model`, `render_preview`) work on a design document (a JSON feature tree); the CAD worker builds it with build123d on Open CASCADE. The model never writes code that runs.
 - **Review.** Renders and a 3D preview with key dimensions in the chat; the person approves a design version.
-- **Slicing (moved from M2).** The user's installed slicer (OrcaSlicer or PrusaSlicer), through its command line, so an approved design prints through the existing approval path.
+- **Saved projects (ADR-0033).** Each design lives in a project folder with its photos, scans, CAD versions, STL/3MF, G-code, renders, other files and notes (the project's memories), exported as one `.refab` file; the app's menu lists projects (P1-13, P1-14). A part too big for the target printer is split into pieces that fit, with joints.
+- **Slicing (moved from M2).** The user's installed slicer (OrcaSlicer or PrusaSlicer), through its command line, so an approved design prints through the existing approval path, using the printer's effective profile (ADR-0033).
 - **Exit criteria:**
   - A bracket designed from a description and measurements prints on the Ender 3 from the phone.
   - A scanned object, with the scale card, reconstructs within 1 mm on a 50 mm feature on the CUDA tier; the CPU tier produces a draft and says so.

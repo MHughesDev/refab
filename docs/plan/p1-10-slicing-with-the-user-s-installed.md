@@ -1,9 +1,9 @@
 # P1-10 · Slicing with the user's installed slicer
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md)
+**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
 
 ## Goal
-Find an installed OrcaSlicer or PrusaSlicer, slice an STL/3MF through its command line with the printer's profile, and feed the G-code into the existing print job path (`draft → slicing → ready`), so uploaded models and approved designs print. Refab never bundles or downloads a slicer.
+Find an installed OrcaSlicer or PrusaSlicer, slice an STL/3MF through its command line with the printer's effective profile (ADR-0033: build volume, nozzle, levelling, limits), and feed the G-code into the existing print job path (`draft → slicing → ready`), so uploaded models and approved designs print. Refab never bundles or downloads a slicer.
 
 ## Owns (may create and change)
 - services/api/src/slicing/** (new)

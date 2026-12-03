@@ -47,8 +47,10 @@
      "ids": [
       "accounts",
       "fleet",
+      "printer-profile",
       "jobs",
       "files",
+      "projects",
       "notifications",
       "activity-log"
      ]

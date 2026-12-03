@@ -1,6 +1,6 @@
 # P1-09 · Designs in the server: state machine, API and tools
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md), [P1-04](p1-04-worker-host-and-compute-tiers-in.md)
+**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md), [P1-04](p1-04-worker-host-and-compute-tiers-in.md), [P1-13](p1-13-projects-in-the-server.md)
 
 ## Goal
 The design module of the server: the design state machine in SQLite, design versions and files, the worker runs it starts, the design tools of `mcp-tools.md` in the shared tool layer, and the hand-off of an approved design version to slicing.

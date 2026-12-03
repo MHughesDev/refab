@@ -276,7 +276,8 @@
         "app-approval",
         "app-secure",
         "app-settings",
-        "app-stop"
+        "app-stop",
+        "app-printer-form"
        ]
       }
      ],
@@ -288,7 +289,8 @@
        "ids": [
         "app-strip",
         "app-pairing",
-        "app-signin"
+        "app-signin",
+        "app-projects"
        ]
       }
      ],
@@ -4022,8 +4024,10 @@
        "ids": [
         "accounts",
         "fleet",
+        "printer-profile",
         "jobs",
         "files",
+        "projects",
         "notifications",
         "activity-log"
        ]
@@ -7473,6 +7477,67 @@
     "Never pairs a phone or creates a grant at an agent's request."
    ],
    "package": "M1-16"
+  },
+  "projects": {
+   "name": "Projects",
+   "group": "Application service",
+   "where": "services/api › projects",
+   "state": "t",
+   "text": "Saved projects (ADR-0033): a folder per project in the files folder with a project.json manifest, holding its photos, scans, CAD versions, STL/3MF, G-code, renders and other files, its print jobs, and its notes, the memories the Assistant and the person record. Indexed in SQLite; exported and imported as one .refab file.",
+   "specs": [
+    "decisions/0033-saved-projects-and-detected-printer-profiles.md",
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)"
+   ],
+   "decided": [
+    "A folder with a JSON manifest is the record; SQLite is only the index (0033)."
+   ],
+   "never": [
+    "Never deletes a project or a person's note on an agent's request."
+   ],
+   "package": "P1-13"
+  },
+  "printer-profile": {
+   "name": "Printer Profile",
+   "group": "Application service",
+   "where": "services/api › fleet",
+   "state": "t",
+   "text": "Each printer's effective profile (ADR-0033): build volume, nozzle, levelling, extruder, max temperatures, speeds and firmware, each value from the person, then what the printer reports, then the catalog, with its source shown. Slicing, the policy's fit checks and splitting large parts use it.",
+   "specs": [
+    "decisions/0033-saved-projects-and-detected-printer-profiles.md",
+    "specs/configuration.md#Printer",
+    "specs/printers-api.md#Machine profiles"
+   ],
+   "decided": [
+    "The person's value wins over detected, detected over the catalog (0033)."
+   ],
+   "never": [
+    "Never written by an agent; detection never moves, heats or starts anything."
+   ],
+   "package": "M1-22"
+  },
+  "app-projects": {
+   "name": "Projects Screen",
+   "group": "Plain UI",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "The menu's Projects (ADR-0033): every saved project, and a project's page with its files, photos, renders, versions, notes and print jobs. Ask about this project fills the composer.",
+   "specs": [
+    "decisions/0033-saved-projects-and-detected-printer-profiles.md",
+    "specs/app-ui.md"
+   ],
+   "package": "P1-14"
+  },
+  "app-printer-form": {
+   "name": "Printer Profile Form",
+   "group": "Human-only card",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Shown while adding a printer and in its settings (ADR-0033): build volume, nozzle, levelling and the temperature caps, prefilled from what the printer reported and the catalog, each with its source. Saving is one settings change by the person.",
+   "specs": [
+    "decisions/0033-saved-projects-and-detected-printer-profiles.md",
+    "specs/printers-api.md#Machine profiles"
+   ],
+   "package": "M1-23"
   }
  }
 }

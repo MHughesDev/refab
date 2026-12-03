@@ -3,7 +3,7 @@
 **Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md)
 
 ## Goal
-The worker that builds a part from a design document with build123d on Open CASCADE, refuses anything outside the schema, and exports STEP, STL, 3MF, a GLB for the 3D preview, PNG renders and the key dimensions.
+The worker that builds a part from a design document with build123d on Open CASCADE, refuses anything outside the schema, splits a part larger than the target printer's build volume into pieces that fit with joints (ADR-0033), and exports STEP, STL, 3MF, a GLB for the 3D preview, PNG renders and the key dimensions.
 
 ## Owns (may create and change)
 - services/workers/src/refab_workers/cad/**
@@ -32,6 +32,7 @@ The worker that builds a part from a design document with build123d on Open CASC
 ## Done when (proof)
 Every item is a test or command that must pass, run by the orchestrator on review.
 - [ ] the spec's examples build, with volumes and bounding boxes as expected
+- [ ] `split_parts_each_fit_the_build_volume` with joints and clearance
 - [ ] every feature kind has a test
 - [ ] documents outside the schema, or over the limits, are refused before the kernel runs
 - [ ] nothing in the worker evaluates text as code (a test greps for eval, exec, compile and imports from the document)

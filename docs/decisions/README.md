@@ -36,3 +36,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |
 | 0031 | [Photos → CAD is a core v1 feature, on the PC](0031-photos-to-cad-is-core-on-the-pc.md) | Accepted |
 | 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted |
+| 0033 | [Saved projects, and printer profiles detected from the printer](0033-saved-projects-and-detected-printer-profiles.md) | Accepted |

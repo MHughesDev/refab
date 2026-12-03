@@ -468,6 +468,35 @@
    "parts": []
   },
   {
+   "id": "M1-22",
+   "title": "Printer profile: detect, report and store",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-22-printer-profile-detect-report-and-store.md",
+   "depends": [
+    "M1-03",
+    "M1-07",
+    "M1-19"
+   ],
+   "parts": [
+    "printer-profile"
+   ]
+  },
+  {
+   "id": "M1-23",
+   "title": "App: the printer profile form",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-23-app-the-printer-profile-form.md",
+   "depends": [
+    "M1-21",
+    "M1-22"
+   ],
+   "parts": [
+    "app-printer-form"
+   ]
+  },
+  {
    "id": "P1-01",
    "title": "Photos → CAD specs",
    "milestone": "P1",
@@ -576,7 +605,8 @@
    "depends": [
     "P1-01",
     "P1-03",
-    "P1-04"
+    "P1-04",
+    "P1-13"
    ],
    "parts": [
     "jobs-design"
@@ -589,7 +619,8 @@
    "status": "planned",
    "file": "p1-10-slicing-with-the-user-s-installed.md",
    "depends": [
-    "P1-01"
+    "P1-01",
+    "M1-22"
    ],
    "parts": [
     "slicer"
@@ -625,6 +656,33 @@
     "P1-11"
    ],
    "parts": []
+  },
+  {
+   "id": "P1-13",
+   "title": "Projects in the server",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-13-projects-in-the-server.md",
+   "depends": [
+    "P1-01"
+   ],
+   "parts": [
+    "projects"
+   ]
+  },
+  {
+   "id": "P1-14",
+   "title": "App: the Projects screens",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-14-app-the-projects-screens.md",
+   "depends": [
+    "M1-21",
+    "P1-13"
+   ],
+   "parts": [
+    "app-projects"
+   ]
   }
  ]
 }
