@@ -20,7 +20,8 @@ P1-15 (ADR-0034, docs/licensing.md). The check, in order:
      Open CASCADE's DLLs in the OCP wheel).
   4. No binary contains a marker string of a library we must not ship
      ([markers] in the reviewed list: CHOLMOD, LibRaw, FreeImage, FFmpeg, ...).
-  5. Every port that owns a shipped file has its notice in the pack.
+  5. Every port that owns a shipped file has its notice, <notices>/<port>.txt
+     (--notices, "licenses" by default; "OCP/licenses" in the OCP wheel).
 
 Standard library only (Python 3.11+), so it runs on Linux in `just check` and on
 the Windows CI runner. Licence expressions are SPDX: `A OR B` passes if either
@@ -98,7 +99,7 @@ COPYLEFT = re.compile(r"^(A?GPL|LGPL)-", re.I)
 COPYLEFT_TEXT = re.compile(r"GNU (?:Library |Lesser |Affero )?General Public Licen[cs]e|\b[AL]?GPL(?:v?\d|\b)", re.I)
 
 # Files a pack may carry without a licence rule: the notices and our own lists.
-UNLISTED_OK = ("licenses/*", "licences.md", "licences.json", "manifest.json")
+UNLISTED_OK = ("licences.md", "licences.json", "manifest.json")
 
 
 class BadExpression(ValueError):
@@ -342,11 +343,13 @@ def check_files(
     reviewed: Reviewed,
     kind: str,
     permissive: list[str],
+    notices: str = "licenses",
 ) -> tuple[list[Row], list[str], set[str]]:
     rows, problems, used_ports = [], [], set()
     owners = binary_owners(ports)
+    unlisted = (*UNLISTED_OK, f"{notices}/*")
     for rel in walk(root):
-        if match(rel, UNLISTED_OK):
+        if match(rel, unlisted):
             continue
         base = rel.rsplit("/", 1)[-1].lower()
         row = None
@@ -381,8 +384,8 @@ def check_files(
         rows.append(row)
     for key in sorted(used_ports):
         name = ports[key].name
-        if not (root / "licenses" / f"{name}.txt").is_file():
-            problems.append(f"licenses/{name}.txt: the notice of {name}, which ships, is missing")
+        if not (root / notices / f"{name}.txt").is_file():
+            problems.append(f"{notices}/{name}.txt: the notice of {name}, which ships, is missing")
     return rows, problems, used_ports
 
 
@@ -410,7 +413,7 @@ def run(args) -> int:
         print(f"no ports for triplet {args.triplet} under {args.vcpkg_installed}", file=sys.stderr)
         return 1
     port_rows, port_problems = check_ports(ports, reviewed, args.kind, permissive)
-    file_rows, file_problems, _ = check_files(Path(args.root), ports, reviewed, args.kind, permissive)
+    file_rows, file_problems, _ = check_files(Path(args.root), ports, reviewed, args.kind, permissive, args.notices)
     problems = port_problems + file_problems
     md = render_markdown(args.kind, file_rows, port_rows, problems)
     if args.out:
@@ -444,6 +447,7 @@ def main(argv=None) -> int:
     ap.add_argument("--root", required=True, help="the folder that ships")
     ap.add_argument("--vcpkg-installed", help="vcpkg's installed folder")
     ap.add_argument("--triplet", default="x64-windows-refab")
+    ap.add_argument("--notices", default="licenses", help="the notices folder, relative to --root")
     ap.add_argument("--out", help="write the list as Markdown")
     ap.add_argument("--json", help="write the list as JSON")
     return run(ap.parse_args(argv))

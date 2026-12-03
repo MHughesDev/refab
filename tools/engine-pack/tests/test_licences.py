@@ -110,13 +110,14 @@ class Pack:
             (self.root / "licenses" / f"{notice_for}.txt").write_text("notice")
         return path
 
-    def check(self, kind="engine-pack", reviewed=REVIEWED, installed=True):
+    def check(self, kind="engine-pack", reviewed=REVIEWED, installed=True, extra=()):
         out = io.StringIO()
         md = self.tmp / "licences.md"
         js = self.tmp / "licences.json"
         argv = ["--kind", kind, "--reviewed", str(reviewed), "--root", str(self.root), "--out", str(md), "--json", str(js)]
         if installed:
             argv += ["--vcpkg-installed", str(self.installed), "--triplet", TRIPLET]
+        argv += list(extra)
         with redirect_stdout(out), redirect_stderr(out):
             code = licences.main(argv)
         return code, json.loads(js.read_text()), md.read_text()
@@ -244,6 +245,16 @@ class LicenceList(unittest.TestCase):
         code, problems = self.problems(reviewed=reviewed)
         self.assertEqual(code, 1)
         self.assertTrue(any(p.startswith("port glog") for p in problems), problems)
+
+    def test_notices_folder_can_move(self):
+        self.pack.add("OCP/libs/ceres.dll")
+        (self.pack.root / "OCP" / "licenses").mkdir(parents=True)
+        (self.pack.root / "OCP" / "licenses" / "OCCT.txt").write_text("LGPL-2.1 and the OCCT exception")
+        code, problems = self.problems(kind="ocp-wheel", extra=["--notices", "OCP/licenses"])
+        self.assertEqual(code, 1)
+        self.assertEqual(problems, ["OCP/licenses/ceres.txt: the notice of ceres, which ships, is missing"])
+        (self.pack.root / "OCP" / "licenses" / "ceres.txt").write_text("BSD")
+        self.assertEqual(self.problems(kind="ocp-wheel", extra=["--notices", "OCP/licenses"]), (0, []))
 
     def test_ocp_wheel_occt_dlls_pass_only_in_their_folder(self):
         self.pack.add("OCP/occt/TKernel.dll")
