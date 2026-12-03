@@ -21,15 +21,19 @@
 //! `AppState` does not carry the slicer's settings (its fields belong to
 //! other packages), so they live in a registry by install ID, like the
 //! worker host's. Without a registered [`SlicerConfig`], the defaults
-//! apply: the program the person chose (`REFAB_SLICER_PATH`, set by the
-//! tray from Settings › Slicer), else the standard places.
+//! apply: `REFAB_SLICER_PATH` if set (development), else the program the
+//! person chose in Settings › Slicer (`slicer.json` in the data folder;
+//! jobs-api spec, "Slicer"), else the standard places.
 
+pub mod http;
 pub mod locate;
 pub mod model;
 pub mod plan;
 mod report;
 pub mod run;
 
+#[cfg(test)]
+mod http_tests;
 #[cfg(test)]
 mod tests;
 
@@ -51,19 +55,19 @@ use crate::error::ServiceError;
 use crate::files::FileRecord;
 use crate::jobs::{self, JobState, JobView, facts::PrinterCtx};
 use crate::notifications::{self, EventKind, NewEvent};
-use crate::principal::Principal;
+use crate::principal::{Person, Principal};
 use crate::state::AppState;
 
-pub use locate::{Found, SlicerKind};
+pub use locate::{Found, How, SlicerKind};
 pub use run::{ProcessRunner, RunOutcome, RunSpec, Runner};
 
 /// The slicer's settings for one install.
 #[derive(Clone)]
 pub struct SlicerConfig {
-    /// The program the person chose (Settings › Slicer), if any; then
-    /// nothing else is tried.
+    /// The override (`REFAB_SLICER_PATH`, or a test's program), if any;
+    /// then nothing else is tried, not even the person's choice.
     pub path: Option<PathBuf>,
-    /// Look in the standard places when no program is chosen.
+    /// Look in the standard places when no program is given or chosen.
     pub search: bool,
     /// The time limit of one attempt.
     pub timeout: Duration,
@@ -101,8 +105,10 @@ fn limit_text(d: Duration) -> String {
 pub const TIMEOUT: Duration = Duration::from_secs(600);
 /// The waits before the second and third attempts.
 pub const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
-/// The environment variable the tray sets to the person's chosen program.
+/// The environment variable that overrides the slicer, for development.
 pub const PATH_VAR: &str = "REFAB_SLICER_PATH";
+/// The file in the data folder that keeps the person's choice.
+pub const CHOICE_FILE: &str = "slicer.json";
 /// How long a found slicer is trusted before it is asked again.
 const FOUND_FOR: Duration = Duration::from_secs(60);
 
@@ -127,8 +133,11 @@ struct Slicing {
     config: SlicerConfig,
     gate: Semaphore,
     running: Mutex<HashMap<String, watch::Sender<bool>>>,
-    found: tokio::sync::Mutex<Option<(Instant, Option<Found>)>>,
+    found: tokio::sync::Mutex<Cached>,
 }
+
+/// What a search last found, and when.
+type Cached = Option<(Instant, Option<(Found, How)>)>;
 
 fn registry() -> &'static Mutex<HashMap<String, Arc<Slicing>>> {
     static REG: OnceLock<Mutex<HashMap<String, Arc<Slicing>>>> = OnceLock::new();
@@ -173,7 +182,72 @@ fn work_dir(app: &AppState, s: &Slicing) -> PathBuf {
     })
 }
 
-async fn find(app: &AppState, s: &Slicing, refresh: bool) -> Option<Found> {
+/// The data folder: the files folder's parent.
+fn data_dir(app: &AppState) -> PathBuf {
+    let files = app.files.dir();
+    files.parent().unwrap_or(files).to_path_buf()
+}
+
+/// The person's choice as `slicer.json` keeps it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    path: PathBuf,
+}
+
+/// The program the person chose, if any (an unreadable or relative entry
+/// counts as none).
+async fn read_choice(app: &AppState) -> Option<PathBuf> {
+    let text = tokio::fs::read(data_dir(app).join(CHOICE_FILE))
+        .await
+        .ok()?;
+    let choice: Choice = serde_json::from_slice(&text).ok()?;
+    choice.path.is_absolute().then_some(choice.path)
+}
+
+/// Keep `path` as the person's choice, or forget it (`None`).
+async fn write_choice(app: &AppState, path: Option<&Path>) -> Result<(), ServiceError> {
+    let file = data_dir(app).join(CHOICE_FILE);
+    let Some(path) = path else {
+        return match tokio::fs::remove_file(&file).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(ServiceError::internal(e)),
+            _ => Ok(()),
+        };
+    };
+    let text = serde_json::to_vec(&Choice {
+        path: path.to_owned(),
+    })
+    .map_err(ServiceError::internal)?;
+    let tmp = file.with_extension("json.tmp");
+    tokio::fs::write(&tmp, text)
+        .await
+        .map_err(ServiceError::internal)?;
+    tokio::fs::rename(&tmp, &file)
+        .await
+        .map_err(ServiceError::internal)
+}
+
+/// Ask again: the override, else the person's choice, else the standard
+/// places.
+async fn search(app: &AppState, s: &Slicing) -> Option<(Found, How)> {
+    let chosen = read_choice(app).await;
+    let given = match (&s.config.path, &chosen) {
+        (Some(p), _) => Some((p.as_path(), How::Override)),
+        (None, Some(p)) => Some((p.as_path(), How::Chosen)),
+        (None, None) => None,
+    };
+    let candidates = if s.config.search && given.is_none() {
+        locate::candidates(&|k: &str| std::env::var(k).ok())
+    } else {
+        Vec::new()
+    };
+    let scratch = work_dir(app, s).join("probe");
+    let found = locate::find(s.config.runner.as_ref(), given, &candidates, &scratch).await;
+    let _ = tokio::fs::remove_dir_all(&scratch).await;
+    found
+}
+
+async fn find(app: &AppState, s: &Slicing, refresh: bool) -> Option<(Found, How)> {
     let mut cached = s.found.lock().await;
     if !refresh
         && let Some((at, found)) = cached.as_ref()
@@ -181,40 +255,146 @@ async fn find(app: &AppState, s: &Slicing, refresh: bool) -> Option<Found> {
     {
         return found.clone();
     }
-    let scratch = work_dir(app, s).join("probe");
-    let candidates = if s.config.search {
-        locate::candidates(&|k: &str| std::env::var(k).ok())
-    } else {
-        Vec::new()
-    };
-    let found = locate::find(
-        s.config.runner.as_ref(),
-        s.config.path.as_deref(),
-        &candidates,
-        &scratch,
-    )
-    .await;
-    let _ = tokio::fs::remove_dir_all(&scratch).await;
+    let found = search(app, s).await;
     *cached = Some((Instant::now(), found.clone()));
     found
 }
 
-/// What the PC's slicer is, for the window's Settings › Slicer and Home.
+/// The slicer found, as the API gives it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SlicerFound {
+    /// Which one.
+    pub kind: SlicerKind,
+    /// Its name for people.
+    pub name: &'static str,
+    /// Its version, as its banner says.
+    pub version: String,
+    /// The program.
+    pub path: PathBuf,
+}
+
+/// What the PC's slicer is (jobs-api spec, "Slicer"): the window's
+/// Settings › Slicer and the phone's line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SlicerStatus {
     /// The slicer found, if any.
-    pub found: Option<Found>,
+    pub found: Option<SlicerFound>,
+    /// How it was found; `None` with `found`.
+    pub how: Option<How>,
     /// The program the person chose, if any.
     pub chosen: Option<PathBuf>,
+    /// `REFAB_SLICER_PATH` (or a test's program) wins over everything.
+    #[serde(rename = "override")]
+    pub overridden: bool,
 }
 
-/// The slicer found now (`refresh`: ask again, the window's `Find again`).
+async fn view(app: &AppState, s: &Slicing, found: Option<(Found, How)>) -> SlicerStatus {
+    let (found, how) = match found {
+        Some((f, how)) => (
+            Some(SlicerFound {
+                kind: f.kind,
+                name: f.kind.display(),
+                version: f.version,
+                path: f.path,
+            }),
+            Some(how),
+        ),
+        None => (None, None),
+    };
+    SlicerStatus {
+        found,
+        how,
+        chosen: read_choice(app).await,
+        overridden: s.config.path.is_some(),
+    }
+}
+
+/// The slicer found now (`refresh`: ask again at once).
 pub async fn status(app: &AppState, refresh: bool) -> SlicerStatus {
     let s = of(app);
-    SlicerStatus {
-        found: find(app, &s, refresh).await,
-        chosen: s.config.path.clone(),
+    let found = find(app, &s, refresh).await;
+    view(app, &s, found).await
+}
+
+/// `POST /v1/slicer/find` (`Find again`, a person at the PC): forget the
+/// person's choice and search again at once.
+pub async fn find_again(app: &AppState, person: &Person) -> Result<SlicerStatus, ServiceError> {
+    let s = of(app);
+    let found = {
+        let mut cached = s.found.lock().await;
+        write_choice(app, None).await?;
+        let found = search(app, &s).await;
+        *cached = Some((Instant::now(), found.clone()));
+        found
+    };
+    let detail = match &found {
+        Some((f, how)) => json!({"kind": f.kind.as_str(), "version": f.version, "how": how}),
+        None => json!({"found": false}),
+    };
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(person), "slicer.found", Outcome::Ok).detail(detail),
+    )
+    .await?;
+    Ok(view(app, &s, found).await)
+}
+
+/// The words for a program that is not a slicer (`desktop-app.md`).
+pub const NOT_A_SLICER: &str = "That program is not OrcaSlicer or PrusaSlicer.";
+
+/// `PUT /v1/slicer` (`Choose…`, a person at the PC): keep `path` as the
+/// person's choice if its own `--help` names OrcaSlicer or PrusaSlicer;
+/// anything else is `not_a_slicer` and nothing changes.
+pub async fn choose(
+    app: &AppState,
+    person: &Person,
+    path: PathBuf,
+) -> Result<SlicerStatus, ServiceError> {
+    if !path.is_absolute() {
+        return Err(ServiceError::BadRequest(
+            "path must be the program's full path".into(),
+        ));
     }
+    let s = of(app);
+    let probed = {
+        let mut cached = s.found.lock().await;
+        let scratch = work_dir(app, &s).join("probe");
+        let probed = locate::probe(s.config.runner.as_ref(), &path, &scratch).await;
+        let _ = tokio::fs::remove_dir_all(&scratch).await;
+        if let Some(found) = &probed {
+            write_choice(app, Some(&path)).await?;
+            *cached = if s.config.path.is_some() {
+                None
+            } else {
+                Some((Instant::now(), Some((found.clone(), How::Chosen))))
+            };
+        }
+        probed
+    };
+    let Some(found) = probed else {
+        activity::record_alone(
+            &app.db,
+            Entry::new(
+                ActorRef::from(person),
+                "slicer.choose_refused",
+                Outcome::Refused,
+            )
+            .detail(json!({"code": "not_a_slicer"})),
+        )
+        .await?;
+        return Err(ServiceError::Conflict {
+            code: "not_a_slicer",
+            message: NOT_A_SLICER.into(),
+        });
+    };
+    activity::record_alone(
+        &app.db,
+        Entry::new(ActorRef::from(person), "slicer.chosen", Outcome::Ok)
+            .detail(json!({"kind": found.kind.as_str(), "version": found.version})),
+    )
+    .await?;
+    let now = find(app, &s, false).await;
+    Ok(view(app, &s, now).await)
 }
 
 // --- Requests -----------------------------------------------------------------
@@ -544,8 +724,12 @@ pub(crate) async fn start_checked(
     let preset = plan::quality(quality_tier);
 
     let s = of(app);
-    let Some(found) = find(app, &s, false).await else {
-        return Err(missing(s.config.path.as_deref()));
+    let Some((found, _)) = find(app, &s, false).await else {
+        let given = match &s.config.path {
+            Some(p) => Some(p.clone()),
+            None => read_choice(app).await,
+        };
+        return Err(missing(given.as_deref()));
     };
     let (settings, mut warnings) = plan::settings(&ctx.settings, material, preset)
         .map_err(|plan::Incomplete(why)| conflict("profile_incomplete", why))?;

@@ -150,6 +150,9 @@ pub fn router(state: AppState) -> Router {
         // Back-up and restore (W-04, jobs-api spec "Back-up and restore"):
         // tray only; the restore is staged, and the tray applies it.
         .merge(crate::backup::http::routes())
+        // The slicer (G-01, jobs-api spec "Slicer"): a person reads it;
+        // searching and choosing are tray only.
+        .merge(crate::slicing::http::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

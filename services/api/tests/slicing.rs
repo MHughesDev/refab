@@ -259,20 +259,31 @@ async fn fake_slicer_orcaslicer_found_and_command_line() {
     let lookup = move |k: &str| (k == "PATH").then(|| path.clone());
     let candidates = locate::candidates(&lookup);
     let scratch = TempDir::new("slicer-probe");
-    let found = locate::find(&ProcessRunner, None, &candidates, &scratch.0)
+    let (found, how) = locate::find(&ProcessRunner, None, &candidates, &scratch.0)
         .await
         .expect("found on the PATH");
+    assert_eq!(how, locate::How::Path);
     assert_eq!(found.kind, SlicerKind::OrcaSlicer);
     assert_eq!(found.version, "02.01.01-fake");
-    let found = locate::find(&ProcessRunner, Some(&prusa), &candidates, &scratch.0)
+    let given = Some((prusa.as_path(), locate::How::Chosen));
+    let (found, how) = locate::find(&ProcessRunner, given, &candidates, &scratch.0)
         .await
         .expect("the chosen program");
-    assert_eq!(found.kind, SlicerKind::PrusaSlicer);
+    assert_eq!(
+        (found.kind, how),
+        (SlicerKind::PrusaSlicer, locate::How::Chosen)
+    );
     // A program that is not a slicer is not used.
     let not = bin.0.join("not-a-slicer");
     std::fs::write(&not, "x").unwrap();
     assert_eq!(
-        locate::find(&ProcessRunner, Some(&not), &candidates, &scratch.0).await,
+        locate::find(
+            &ProcessRunner,
+            Some((not.as_path(), locate::How::Chosen)),
+            &candidates,
+            &scratch.0
+        )
+        .await,
         None
     );
 
