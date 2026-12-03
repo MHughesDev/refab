@@ -568,6 +568,29 @@ fn entry(who: &Principal, action: &'static str, project: &str) -> Entry {
     Entry::new(ActorRef::from(who), action, Outcome::Ok).subject(project)
 }
 
+// --- For the design service (P1-09) ------------------------------------------
+
+/// The design service's one way to change a project (`crate::designs`):
+/// under the projects lock, load the manifest, apply `f`, check the whole
+/// manifest, and save it (manifest first, then the index) with `entries`.
+/// `f` places any new file's bytes in the folder before it lists the file.
+/// A refused change saves nothing.
+pub(crate) async fn change_for_design<R>(
+    app: &AppState,
+    project_id: &str,
+    f: impl FnOnce(&mut Manifest, &Path) -> Result<(R, Vec<Entry>), ServiceError>,
+) -> Result<R, ServiceError> {
+    let id = parse_project(project_id)?;
+    let dir = project_dir(app, id.as_str());
+    let (out, _) = modify(app, &id, |m| {
+        let out = f(m, &dir)?;
+        manifest::validate(m).map_err(ServiceError::Internal)?;
+        Ok(out)
+    })
+    .await?;
+    Ok(out)
+}
+
 // --- Reading -------------------------------------------------------------------
 
 /// The projects, most recently updated first (`view`).

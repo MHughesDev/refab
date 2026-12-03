@@ -36,4 +36,7 @@ pub struct AppState {
     /// Until then, and in builds without one, the compute routes answer
     /// `unavailable` and no worker run starts.
     pub workers: Arc<std::sync::OnceLock<Arc<crate::workers::WorkerHost>>>,
+    /// The design service's runtime (P1-09): the runs it follows and the
+    /// progress it passes on. Set once the worker host has started.
+    pub designs: Arc<std::sync::OnceLock<Arc<crate::designs::Runtime>>>,
 }

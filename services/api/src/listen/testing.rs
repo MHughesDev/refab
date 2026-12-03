@@ -72,6 +72,7 @@ pub async fn state(
         notifier: Default::default(),
         jobs: Default::default(),
         workers: Default::default(),
+        designs: Default::default(),
         secrets,
         clock,
     }
