@@ -160,6 +160,14 @@
           ],
           "description": "Bed levelling."
         },
+        "machine_type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced3"
+            }
+          ],
+          "description": "The machine the firmware names (Marlin's `M115` `MACHINE_TYPE`,\n`Ender-3`; the printer only). The app matches the catalog on it."
+        },
         "max_accel_mm_s2": {
           "allOf": [
             {
@@ -238,7 +246,8 @@
         "max_bed_c",
         "max_speed_mm_s",
         "max_accel_mm_s2",
-        "firmware"
+        "firmware",
+        "machine_type"
       ],
       "type": "object"
     },

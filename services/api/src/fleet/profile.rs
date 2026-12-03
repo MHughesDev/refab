@@ -430,6 +430,11 @@ mod tests {
             json!({"value": 500, "source": "detected"})
         );
         assert_eq!(v["firmware"]["source"], "detected");
+        // The machine M115 names (G-01), which the app matches the catalog on.
+        assert_eq!(
+            v["machine_type"],
+            json!({"value": "Ender-3", "source": "detected"})
+        );
         assert_eq!(v["mesh_saved"]["source"], "detected");
         assert_eq!(v["extruder"], json!({"value": null, "source": null}));
         // The caps: the person's bed cap; no nozzle cap (the catalog's
