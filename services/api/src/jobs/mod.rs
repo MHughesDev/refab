@@ -340,11 +340,14 @@ pub(crate) async fn ask_approval(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    let printer_name: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM printers WHERE printer_id = ?")
-            .bind(job.printer_id.as_str())
-            .fetch_optional(&mut *tx)
-            .await?;
+    let printer_name: Option<(String,)> = sqlx::query_as(concat!(
+        "SELECT ",
+        crate::fleet::display_name_sql!(),
+        " FROM printers p WHERE p.printer_id = ?"
+    ))
+    .bind(job.printer_id.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
     let on = printer_name.map_or_else(String::new, |(n,)| format!(" on {n}"));
     notifications::notify(
@@ -860,11 +863,14 @@ pub struct JobRecord {
 /// The app's record of a job view.
 pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceError> {
     let mut tx = app.db.read().await?;
-    let printer: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM printers WHERE printer_id = ?")
-            .bind(job.printer_id.as_str())
-            .fetch_optional(&mut *tx)
-            .await?;
+    let printer: Option<(String,)> = sqlx::query_as(concat!(
+        "SELECT ",
+        crate::fleet::display_name_sql!(),
+        " FROM printers p WHERE p.printer_id = ?"
+    ))
+    .bind(job.printer_id.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
     let apr: Option<(String,)> = sqlx::query_as(
         "SELECT approval_request_id FROM approval_requests WHERE job_id = ? AND status = 'pending'",
     )

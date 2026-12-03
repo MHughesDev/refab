@@ -351,12 +351,11 @@ async fn name_taken(tx: &mut Tx, printer: &PrinterId, name: &str) -> Result<bool
             .flat_map(char::to_lowercase)
             .collect::<String>()
     };
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT p.printer_id, coalesce(json_extract(l.settings, '$.\"identity.name\"'), p.name)
-         FROM printers p LEFT JOIN settings_layers l
-           ON l.scope = 'printer' AND l.scope_id = p.printer_id
-         WHERE p.removed_at IS NULL AND p.printer_id != ?",
-    )
+    let rows: Vec<(String, String)> = sqlx::query_as(concat!(
+        "SELECT p.printer_id, ",
+        super::display_name_sql!(),
+        " FROM printers p WHERE p.removed_at IS NULL AND p.printer_id != ?",
+    ))
     .bind(printer.as_str())
     .fetch_all(&mut **tx)
     .await?;

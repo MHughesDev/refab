@@ -11,6 +11,8 @@ pub mod discovery;
 pub mod logbook;
 pub mod profile;
 pub mod relay;
+#[cfg(test)]
+mod rename_tests;
 pub mod setup;
 #[cfg(test)]
 mod setup_tests;
@@ -162,10 +164,27 @@ type PrinterRow = (
     Option<String>,
 );
 
+/// SQL for a printer's display name (printers-api spec, "Renaming a
+/// printer"), for a row `p` of `printers`: the printer layer's
+/// `identity.name` when it sets one, else the name it was added with. Every
+/// query that shows a printer's name selects this, never `p.name` alone, so
+/// a rename (a person's, or an agent's `update_printer_setup`), its Undo
+/// and a revert show everywhere at once.
+macro_rules! display_name_sql {
+    () => {
+        "coalesce((SELECT json_extract(dn.settings, '$.\"identity.name\"')
+                   FROM settings_layers dn
+                   WHERE dn.scope = 'printer' AND dn.scope_id = p.printer_id), p.name)"
+    };
+}
+pub(crate) use display_name_sql;
+
 macro_rules! printer_select {
     ($rest:literal) => {
         concat!(
-            "SELECT p.printer_id, p.device_id, p.name, p.driver, p.connection, p.discovery_key,
+            "SELECT p.printer_id, p.device_id, ",
+            display_name_sql!(),
+            ", p.driver, p.connection, p.discovery_key,
                     s.state, s.local_settings, s.telemetry
              FROM printers p LEFT JOIN printer_shadow s ON s.printer_id = p.printer_id
              WHERE p.removed_at IS NULL ",
@@ -248,7 +267,7 @@ pub struct Added {
 }
 
 /// A printer's name as stored: trimmed, 1 to 64 characters.
-fn printer_name(raw: &str) -> Result<String, ServiceError> {
+pub(crate) fn printer_name(raw: &str) -> Result<String, ServiceError> {
     let name = raw.trim().to_owned();
     if !(1..=64).contains(&name.chars().count()) {
         return Err(ServiceError::BadRequest(
@@ -363,7 +382,42 @@ async fn add_as(app: &AppState, actor: ActorRef, req: AddPrinter) -> Result<Adde
     })
 }
 
-/// Remove a printer (human-only). The bridge is told with `printer.remove`
+/// A person's Rename (`PATCH /v1/printers/{printer_id}`).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rename {
+    /// The new name: trimmed, 1 to 64 characters.
+    pub name: String,
+}
+
+/// Rename a printer, as a person (printers-api spec, "Renaming a
+/// printer"): one settings change of `identity.name`, the printer's one
+/// display name, through the same service and rules as the person's
+/// settings route (a version, the activity log, the `setup_changed`
+/// logbook entry with its Undo, a fresh `config.sync`). Answers the
+/// printer with its new name. An agent renames with
+/// `update_printer_setup`, never through this.
+pub async fn rename_printer(
+    app: &AppState,
+    person: &Person,
+    printer: &PrinterId,
+    req: Rename,
+) -> Result<PrinterRecord, ServiceError> {
+    let name = printer_name(&req.name)?;
+    let target = Target::Printer(printer.clone());
+    let mut change = config::ChangeRequest::default();
+    change
+        .set
+        .insert("identity.name".into(), Value::String(name));
+    let changed = config::change_as_person(app, person, &target, &change).await?;
+    setup::log_person_change(app, person, printer, &changed).await?;
+    let mut tx = app.db.read().await?;
+    let record = get_printer(&mut tx, printer).await?;
+    tx.rollback().await?;
+    Ok(record)
+}
+
+/// Remove a printer (human-only).The bridge is told with `printer.remove`
 /// when it is connected; it also stops receiving the printer in
 /// `config.sync`.
 pub async fn remove_printer(

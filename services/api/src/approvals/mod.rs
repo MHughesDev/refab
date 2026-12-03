@@ -159,11 +159,14 @@ pub async fn get(
         Some(c) => c.name.clone(),
         None => {
             let mut tx = app.db.read().await?;
-            let n: Option<(String,)> =
-                sqlx::query_as("SELECT name FROM printers WHERE printer_id = ?")
-                    .bind(job.printer_id.as_str())
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            let n: Option<(String,)> = sqlx::query_as(concat!(
+                "SELECT ",
+                crate::fleet::display_name_sql!(),
+                " FROM printers p WHERE p.printer_id = ?"
+            ))
+            .bind(job.printer_id.as_str())
+            .fetch_optional(&mut *tx)
+            .await?;
             tx.rollback().await?;
             n.map_or_else(String::new, |(n,)| n)
         }
