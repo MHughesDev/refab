@@ -92,6 +92,7 @@ pub async fn store_capabilities(
     if writes.is_empty() {
         return Ok(None);
     }
+    let before = Value::Object(current.to_map());
     let stack = LayerStack::new(vec![
         layer(Scope::Install, None, install)?,
         layer(Scope::Bridge, None, bridge)?,
@@ -104,7 +105,8 @@ pub async fn store_capabilities(
         .map_err(|r| ServiceError::Internal(format!("detected settings refused: {r}")))?;
 
     let version = version + 1;
-    let settings = Value::Object(applied.layer.to_map()).to_string();
+    let after = Value::Object(applied.layer.to_map());
+    let settings = after.to_string();
     let writes = writes_json(&applied.writes);
     sqlx::query(
         "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
@@ -143,6 +145,12 @@ pub async fn store_capabilities(
         .detail(json!({"version": version, "keys": keys})),
     )
     .await?;
+    // What changed on the printer since the last report goes in its
+    // logbook (printer-logbook spec, "Detected events"); the first report
+    // is the baseline.
+    for (event, detail) in super::logbook::capability_events(&before, &after) {
+        super::logbook::detected(tx, printer, event, detail, ts(now)).await?;
+    }
     let syncs = config::bump_and_build_syncs(tx, &Target::Printer(printer.clone())).await?;
     Ok(Some(syncs))
 }
