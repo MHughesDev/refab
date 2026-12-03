@@ -264,6 +264,108 @@ pub async fn get_printer(tx: &mut Tx, printer: &PrinterId) -> Result<PrinterReco
         .ok_or(ServiceError::NotFound("printer"))
 }
 
+/// The printers `who` may see: every printer for a person, only those in
+/// its grant's allow-list for an agent (`null` = every printer).
+pub async fn list_printers_for(
+    app: &AppState,
+    who: &Principal,
+) -> Result<Vec<PrinterRecord>, ServiceError> {
+    let mut tx = app.db.read().await?;
+    let mut printers = list_printers(&mut tx).await?;
+    tx.rollback().await?;
+    printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| who.reaches(&id)));
+    Ok(printers)
+}
+
+/// One printer, if `who` may see it. A printer outside an agent's
+/// allow-list is `not_found`, as one not on this install is.
+pub async fn get_printer_for(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<PrinterRecord, ServiceError> {
+    if !who.reaches(printer) {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let mut tx = app.db.read().await?;
+    let record = get_printer(&mut tx, printer).await;
+    tx.rollback().await?;
+    record
+}
+
+/// The job on a printer now, as `get_printer_status` shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CurrentJob {
+    /// The job.
+    pub job_id: refab_protocol::JobId,
+    /// Its name.
+    pub name: String,
+    /// `delivering`, `awaiting_bed_clear`, `starting`, `printing` or
+    /// `paused`.
+    pub state: jobs::JobState,
+    /// 0 to 100, as the bridge last reported it for this job; `None` until
+    /// it reports.
+    pub progress_pct: Option<f64>,
+}
+
+/// A printer's status (mcp-tools spec, `get_printer_status`): the record,
+/// the job on it now, and whether a camera is set up. No camera address,
+/// stream or snapshot in v1.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PrinterStatus {
+    /// The printer and the state its bridge last reported.
+    pub printer: PrinterRecord,
+    /// The job on it now, if any.
+    pub current_job: Option<CurrentJob>,
+    /// A camera is set up (`camera.source` is not `none`).
+    pub camera: bool,
+}
+
+/// The progress the bridge last reported for `job`, from the printer's
+/// telemetry; `None` when it reported none, or for another job.
+fn progress_of(record: &PrinterRecord, job: &refab_protocol::JobId) -> Option<f64> {
+    let t = record.telemetry.as_ref()?;
+    if t.get("job_id").and_then(Value::as_str) != Some(job.as_str()) {
+        return None;
+    }
+    t.get("progress_pct")
+        .and_then(Value::as_f64)
+        .filter(|p| p.is_finite())
+        .map(|p| p.clamp(0.0, 100.0))
+}
+
+/// A printer's status, if `who` may see it (see [`get_printer_for`]).
+pub async fn printer_status(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<PrinterStatus, ServiceError> {
+    if !who.reaches(printer) {
+        return Err(ServiceError::NotFound("printer"));
+    }
+    let mut tx = app.db.read().await?;
+    let record = get_printer(&mut tx, printer).await?;
+    let job = jobs::store::on_printer(&mut tx, printer).await?;
+    // Settings that do not resolve show no camera; the status still shows.
+    let camera = jobs::facts::printer_ctx(&mut tx, printer)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|c| c.settings.camera.source != refab_config::CameraSource::None);
+    tx.rollback().await?;
+    let current_job = job.map(|j| CurrentJob {
+        progress_pct: progress_of(&record, &j.job_id),
+        job_id: j.job_id,
+        name: j.name,
+        state: j.state,
+    });
+    Ok(PrinterStatus {
+        printer: record,
+        current_job,
+        camera,
+    })
+}
+
 /// A person's request to add a printer. `Debug` never shows the access code.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -499,6 +601,8 @@ pub async fn remove_printer(
 ) -> Result<bool, ServiceError> {
     // Removing a printer ends auto-approve on it (ADR-0047).
     crate::jobs::auto_approve::end(app, printer, crate::jobs::EndReason::PrinterRemoved).await?;
+    // Read while the printer still has its settings.
+    let lifetime = command_lifetime(app, printer).await;
     // No write transaction is open while the command is sent (see
     // `add_printer`).
     let mut tx = app.db.write().await?;
@@ -511,7 +615,12 @@ pub async fn remove_printer(
     network::forget_printer(printer);
     let relayed = app
         .relay
-        .send(&device, Some(printer), CommandBody::PrinterRemove(Empty {}))
+        .send_with_lifetime(
+            &device,
+            Some(printer),
+            CommandBody::PrinterRemove(Empty {}),
+            lifetime,
+        )
         .await
         .is_ok();
     let mut tx = app.db.write().await?;
@@ -528,6 +637,18 @@ pub async fn remove_printer(
     Ok(relayed)
 }
 
+/// The printer's command lifetime, or `None` (the hub's default) when its
+/// settings cannot be read: a stop or a removal is never held up by that.
+async fn command_lifetime(app: &AppState, printer: &PrinterId) -> Option<std::time::Duration> {
+    match jobs::ctx_of(app, printer).await {
+        Ok(ctx) => ctx.map(|c| c.settings.command_lifetime()),
+        Err(e) => {
+            tracing::warn!(printer_id = %printer, error = %e, "no command lifetime for the printer; the hub's default applies");
+            None
+        }
+    }
+}
+
 /// Stop Printer (human-only; Control class, always allowed): send
 /// `printer.emergency_stop` to the printer's bridge at once.
 pub async fn stop_printer(
@@ -540,12 +661,14 @@ pub async fn stop_printer(
     let mut tx = app.db.read().await?;
     let device = config::printer_device(&mut tx, printer).await?;
     tx.rollback().await?;
+    let lifetime = command_lifetime(app, printer).await;
     let sent = app
         .relay
-        .send(
+        .send_with_lifetime(
             &device,
             Some(printer),
             CommandBody::PrinterEmergencyStop(Empty {}),
+            lifetime,
         )
         .await;
     let outcome = if sent.is_ok() {
@@ -636,8 +759,10 @@ pub enum SentCommand {
 /// the printer enabled and idle or paused, `heat` in its allowed remote
 /// actions, the target within the heater's cap (an unknown cap refuses any
 /// target above 0), and for an agent `control`, its allow-list and the kill
-/// switch. Refused: nothing is sent. Allowed: `printer.set_temperature`
-/// goes to the bridge once, whose gate checks it again.
+/// switch. A target of 0 turns the heater off: stop-direction, allowed in
+/// any printer state (jobs-api spec, "Printer controls"). Refused: nothing
+/// is sent. Allowed: `printer.set_temperature` goes to the bridge once,
+/// with the printer's command lifetime, and its gate checks it again.
 pub async fn set_temperature(
     app: &AppState,
     who: &Principal,
@@ -723,11 +848,12 @@ async fn manual_control(
 ) -> Result<SentCommand, ServiceError> {
     let actor = jobs::facts::actor(app, who).await?;
     // A network printer held for an identity check gets no heat or move
-    // (printers-api spec, "A changed address").
+    // (printers-api spec, "A changed address"); turning a heater off is
+    // stop-direction and goes ahead (safety policy, layer 1, check 4).
     let mut tx = app.db.read().await?;
     let held = network::identity_check(&mut tx, printer).await?;
     tx.rollback().await?;
-    if held {
+    if held && !action.is_stop_direction() {
         let err = network::identity_refusal();
         activity::record_alone(
             &app.db,
@@ -744,7 +870,17 @@ async fn manual_control(
         return Err(jobs::refusal(&decision));
     }
     let ctx = ctx.ok_or(ServiceError::NotFound("printer"))?;
-    let result = app.relay.send(&ctx.device_id, Some(printer), body).await;
+    // One command lifetime: the printer's, as for the job runtime's
+    // commands (jobs-api spec, "One command lifetime").
+    let result = app
+        .relay
+        .send_with_lifetime(
+            &ctx.device_id,
+            Some(printer),
+            body,
+            Some(ctx.settings.command_lifetime()),
+        )
+        .await;
     let (outcome, detail) = match &result {
         Ok(()) => (Outcome::Ok, json!({ "sent": sent })),
         Err(e) => (

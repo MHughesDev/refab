@@ -31,7 +31,8 @@ use crate::fleet::profile::PrinterProfile;
 use crate::fleet::relay::{CommandRelay, RelayError};
 use crate::fleet::setup::{SetupChange, SetupResult};
 use crate::fleet::{
-    AddPrinter, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest,
+    AddPrinter, Added, HomeRequest, PrinterRecord, PrinterStatus, SentCommand,
+    SetTemperatureRequest,
 };
 use crate::grants::NewGrant;
 use crate::ids;
@@ -334,16 +335,20 @@ impl Backend for Fake {
         Ok(vec![printer_record(&self.printer)])
     }
 
-    async fn get_printer(
+    async fn printer_status(
         &self,
         who: &Principal,
         printer: &PrinterId,
-    ) -> Result<PrinterRecord, ServiceError> {
+    ) -> Result<PrinterStatus, ServiceError> {
         self.record(
-            "get_printer",
+            "printer_status",
             json!({"who": agent_of(who), "printer_id": printer}),
         )?;
-        Ok(printer_record(printer))
+        Ok(PrinterStatus {
+            printer: printer_record(printer),
+            current_job: None,
+            camera: false,
+        })
     }
 
     async fn printer_profile(
@@ -1538,7 +1543,7 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             tool: "get_printer_status",
             input: json!({"printer_id": p}),
             required: &["printer_id"],
-            method: "get_printer",
+            method: "printer_status",
             args: json!({"who": agent, "printer_id": p}),
         },
         Case {
@@ -2194,7 +2199,7 @@ async fn printer_outside_allow_list_refused() {
     }
     let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
     for m in [
-        "get_printer",
+        "printer_status",
         "queue_job",
         "request_print",
         "cancel_job",

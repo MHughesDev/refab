@@ -39,7 +39,7 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | Tool | Scope | Purpose |
 |---|---|---|
 | `list_printers` | view | Printers with status, capabilities, loaded material, location |
-| `get_printer_status` | view | Detailed state, temperatures, current job, camera snapshot URL |
+| `get_printer_status` | view | Detailed state, temperatures, the current job (ID, name, state, progress), and `camera: true \| false` (whether one is set up; no URL in v1) |
 | `get_printer_profile` | view | The printer's effective profile (build volume, nozzle, levelling, limits, firmware), each value with its source: the person, the printer, or the catalog (`printers-api.md`, "Printer profile"). Read-only: no tool writes it |
 | `get_fleet_status` | view | Summary across all printers |
 | `list_jobs` / `get_job` | view | Print jobs and their states |
@@ -651,7 +651,7 @@ Only the printers in the grant's allow-list.
 ```
 
 #### `get_printer_status`
-The camera snapshot URL and the current job's detail come with later tools; `state` and `telemetry` are what the bridge last reported.
+The printer's last reported `state` and `telemetry` (temperatures, progress), the job on it now with its progress, and whether a camera is set up. In v1 `camera` is only `true` or `false`: no camera address, stream or snapshot is given to an agent.
 
 ```json
 {
@@ -673,10 +673,54 @@ The camera snapshot URL and the current job's detail come with later tools; `sta
     "properties": {
       "printer": {
         "$ref": "#/$defs/Printer"
+      },
+      "current_job": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "The job on the printer now (delivered, starting, printing or paused); null when there is none.",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "delivering",
+              "awaiting_bed_clear",
+              "starting",
+              "printing",
+              "paused"
+            ]
+          },
+          "progress_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "0 to 100, as the bridge last reported it for this job; null until it reports."
+          }
+        },
+        "required": [
+          "job_id",
+          "name",
+          "state",
+          "progress_pct"
+        ],
+        "additionalProperties": false
+      },
+      "camera": {
+        "type": "boolean",
+        "description": "A camera is set up for this printer (camera.source is not none). No address or snapshot in v1."
       }
     },
     "required": [
-      "printer"
+      "printer",
+      "current_job",
+      "camera"
     ],
     "additionalProperties": false
   }

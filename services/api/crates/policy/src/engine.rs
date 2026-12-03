@@ -168,13 +168,15 @@ fn check_allow_list<'a>(req: &Request<'a>) -> Result<Option<PrinterFacts<'a>>, R
 
 /// Check 4: A physical action needs the printer enabled; heat, move and raw G-code
 /// need it idle or paused; a resume needs it paused; a start needs the
-/// schedule and quiet hours to allow it now.
+/// schedule and quiet hours to allow it now. Turning a heater off is
+/// stop-direction (not physical): allowed in any state.
 fn check_schedule(req: &Request<'_>, p: PrinterFacts<'_>) -> Result<(), Reason> {
     let s = p.settings;
     if req.action.is_physical() && !s.identity.enabled {
         return Err(Reason::PrinterDisabled);
     }
     match req.action {
+        Action::SetTemperature { .. } if req.action.is_heater_off() => {}
         Action::SetTemperature { .. } | Action::Home | Action::Move | Action::RawGcode => {
             if !matches!(p.state, PrinterState::Idle | PrinterState::Paused { .. }) {
                 return Err(Reason::PrinterNotIdleOrPaused {

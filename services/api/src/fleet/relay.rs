@@ -3,6 +3,14 @@
 //! sends it once over the bridge's live loopback session and never re-sends
 //! it (ADR-0003, ADR-0016, ADR-0028). Until a hub is wired in, [`NoHub`]
 //! refuses every send as not connected.
+//!
+//! A command for a printer's work (a manual control, Stop Printer,
+//! `printer.remove`) is sent with [`CommandRelay::send_with_lifetime`] and
+//! the printer's command lifetime (`command_expiry_s`), like the job
+//! runtime's commands; configuration and discovery use [`CommandRelay::send`]
+//! and the hub's default of 60 s (jobs-api spec, "One command lifetime").
+
+use std::time::Duration;
 
 use async_trait::async_trait;
 use refab_protocol::{CommandBody, DeviceId, PrinterId};
@@ -40,6 +48,21 @@ pub trait CommandRelay: Send + Sync + 'static {
         printer: Option<&PrinterId>,
         body: CommandBody,
     ) -> Result<(), RelayError>;
+
+    /// [`CommandRelay::send`] with the command's lifetime: `expires_at` is
+    /// `ts` + `lifetime` (clamped to 1–600 s by the hub; `None` is the
+    /// hub's default). A relay that does not stamp commands itself (a test
+    /// double) has nothing to apply it to and sends as `send` does.
+    async fn send_with_lifetime(
+        &self,
+        device: &DeviceId,
+        printer: Option<&PrinterId>,
+        body: CommandBody,
+        lifetime: Option<Duration>,
+    ) -> Result<(), RelayError> {
+        let _ = lifetime;
+        self.send(device, printer, body).await
+    }
 }
 
 /// No Device Hub: every bridge is offline.

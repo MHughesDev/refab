@@ -258,3 +258,126 @@ async fn deny_cancels_the_job() {
     assert_eq!(card.status, "denied");
     assert!(client.quiet(200).await);
 }
+
+/// The job is back with a person, `approver_removed`, with a new pending
+/// request; one `job.approval_withdrawn` per withdrawal is logged.
+async fn withdrawn(t: &T, job: &JobId, times: usize) -> String {
+    t.wait(job, JobState::AwaitingApproval).await;
+    let view = t.view(job).await;
+    let need = view.approval.as_ref().expect("an approval need");
+    assert_eq!(need.code, "approver_removed");
+    assert!(need.message.contains("removed"), "{}", need.message);
+    let log = t.activity("job.approval_withdrawn").await;
+    assert_eq!(log.len(), times, "{log:?}");
+    let (kind, _, subject, _) = log.last().unwrap();
+    assert_eq!(kind, "system");
+    assert_eq!(subject.as_deref(), Some(job.as_str()));
+    jobs::record(&t.app, view)
+        .await
+        .unwrap()
+        .approval_request_id
+        .expect("a new pending request")
+}
+
+#[tokio::test]
+async fn approval_from_a_removed_phone_is_refused_at_start() {
+    let t = T::new().await;
+
+    // 1. Approved while the bridge is offline, the phone removed before the
+    //    job reaches the printer: nothing is delivered.
+    let bridge = t.pair().await;
+    let printer = t.add_printer(&bridge.device_id, ender3()).await;
+    let (phone, phone_id, _) = t.phone().await;
+    let (job, apr) = awaiting(&t, &printer).await;
+    approvals::approve(
+        &t.app,
+        &phone,
+        &job,
+        Approve {
+            approval_request_id: apr.clone(),
+            bed_clear_confirmed: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(t.state(&job).await, JobState::Queued);
+    t.remove_phone(&phone_id).await;
+    let mut client = t.online(&bridge, std::slice::from_ref(&printer)).await;
+    let apr2 = withdrawn(&t, &job, 1).await;
+    assert_ne!(apr2, apr);
+    assert!(client.quiet(300).await, "no job.prepare, no job.start");
+
+    // A person approves again (the tray): the token names the tray.
+    approvals::approve(
+        &t.app,
+        &t.tray(),
+        &job,
+        Approve {
+            approval_request_id: apr2,
+            bed_clear_confirmed: false,
+        },
+    )
+    .await
+    .unwrap();
+    let start = t.to_printing(&mut client, &job).await;
+    assert!(matches!(
+        &token_of(&start).unwrap().unverified_claims().approval,
+        refab_protocol::token::Approval::Human { by_user, .. } if *by_user == t.app.install.person_id
+    ));
+
+    // 2. At mint: delivered and waiting for bed-clear, then the phone that
+    //    approved it is removed. The bed-clear confirmation mints nothing.
+    let t = T::new().await;
+    let (_b, printer, mut client) = t
+        .setup(ender3_with("safety.require_bed_clear", json!(true)))
+        .await;
+    let (phone, phone_id, _) = t.phone().await;
+    let (job, apr) = awaiting(&t, &printer).await;
+    approvals::approve(
+        &t.app,
+        &phone,
+        &job,
+        Approve {
+            approval_request_id: apr,
+            bed_clear_confirmed: false,
+        },
+    )
+    .await
+    .unwrap();
+    let prepare = client.command_of("job.prepare").await;
+    client.ack(&prepare, AckStatus::Accepted).await;
+    client.result(&prepare, Outcome::Ok).await;
+    t.wait(&job, JobState::AwaitingBedClear).await;
+    t.remove_phone(&phone_id).await;
+    approvals::confirm_bed_clear(&t.app, &t.tray(), &job)
+        .await
+        .unwrap();
+    let apr2 = withdrawn(&t, &job, 1).await;
+    assert!(client.quiet(300).await, "no token minted, no job.start");
+    let log = t.transitions(&job).await;
+    assert!(
+        log.iter().any(|r| r.to_state == "queued"
+            && r.reason.as_deref() == Some("the phone that approved it was removed")),
+        "{log:?}"
+    );
+
+    // A still-paired phone's approval goes ahead.
+    let (phone2, _, user2) = t.phone().await;
+    approvals::approve(
+        &t.app,
+        &phone2,
+        &job,
+        Approve {
+            approval_request_id: apr2,
+            bed_clear_confirmed: true,
+        },
+    )
+    .await
+    .unwrap();
+    let prepare = client.command_of("job.prepare").await;
+    let start = t.to_printing_from(&mut client, &job, prepare).await;
+    assert!(matches!(
+        &token_of(&start).unwrap().unverified_claims().approval,
+        refab_protocol::token::Approval::Human { by_user, .. } if by_user.as_str() == user2
+    ));
+}

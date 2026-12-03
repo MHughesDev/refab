@@ -6,7 +6,8 @@ use refab_protocol::events::{Heater, PauseReason, PrinterState};
 
 use super::fixtures::*;
 use crate::{
-    Action, Actor, ActorRef, Check, Grounds, HumanOnlyAction, PrinterRef, Reason, UnknownFact, Via,
+    Action, ActionClass, Actor, ActorRef, Check, Grounds, HumanOnlyAction, PrinterRef, Reason,
+    UnknownFact, Via,
 };
 
 // ---------------------------------------------------------------- 1. actor
@@ -393,6 +394,161 @@ fn check_4_heat_and_move_need_idle_or_paused() {
     }
 }
 
+fn heater_off(heater: Heater) -> Action {
+    Action::SetTemperature {
+        heater,
+        target_c: 0.0,
+    }
+}
+
+/// Every printer state the bridge reports.
+fn every_state() -> Vec<PrinterState> {
+    let mut states = vec![
+        PrinterState::Idle,
+        PrinterState::Preparing,
+        PrinterState::Printing,
+        PrinterState::Finishing,
+        PrinterState::Busy,
+        PrinterState::Offline,
+        PrinterState::Error {
+            code: "E1".into(),
+            message: "thermal runaway".into(),
+        },
+    ];
+    for reason in [
+        PauseReason::Command,
+        PauseReason::Runout,
+        PauseReason::Thermal,
+        PauseReason::Panel,
+    ] {
+        states.push(PrinterState::Paused { reason });
+    }
+    states
+}
+
+#[test]
+fn heater_off_allowed_while_printing() {
+    // A target of 0 is stop-direction (layer 1, check 4; gate rule 8): any
+    // printer state, for a person and for an agent with `control`.
+    let mut w = World::always_ask();
+    for state in every_state() {
+        w.state = state.clone();
+        for heater in [Heater::Nozzle, Heater::Bed, Heater::Chamber] {
+            for actor in [
+                user(),
+                phone(),
+                agent(claude_grant()),
+                agent(assistant_grant()),
+            ] {
+                let d = w.decide(&actor, &heater_off(heater));
+                assert_eq!(
+                    d.grounds(),
+                    Some(&Grounds::Permitted),
+                    "{state:?} {heater:?} {actor:?}"
+                );
+            }
+        }
+    }
+    assert!(heater_off(Heater::Bed).is_stop_direction());
+    assert!(!heater_off(Heater::Bed).is_physical());
+    assert_eq!(heater_off(Heater::Bed).remote_action(), None);
+
+    // Also on a printer that is not enabled, and without `heat` in its
+    // allowed remote actions (gate rule 5).
+    w.state = PrinterState::Printing;
+    w.settings.identity.enabled = false;
+    w.settings.safety.allowed_remote_actions = vec![];
+    assert!(
+        w.decide(&agent(claude_grant()), &heater_off(Heater::Nozzle))
+            .is_allow()
+    );
+    assert!(w.decide(&user(), &heater_off(Heater::Bed)).is_allow());
+
+    // Still a person's, or a granted agent's, action.
+    let mut g = claude_grant();
+    g.scopes.retain(|s| *s != GrantScope::Control);
+    let d = w.decide(&agent(g), &heater_off(Heater::Nozzle));
+    assert_eq!((d.check, code(&d)), (Check::Scopes, "missing_scope"));
+    let mut g = claude_grant();
+    g.printers = Some(vec![other_printer_id()]);
+    let d = w.decide(&agent(g), &heater_off(Heater::Nozzle));
+    assert_eq!(
+        (d.check, code(&d)),
+        (Check::AllowList, "printer_not_allowed")
+    );
+    let mut g = claude_grant();
+    g.revoked = true;
+    assert_eq!(
+        code(&w.decide(&agent(g), &heater_off(Heater::Nozzle))),
+        "grant_revoked"
+    );
+    assert_eq!(
+        code(&w.decide(&removed_phone(), &heater_off(Heater::Nozzle))),
+        "phone_removed"
+    );
+    assert_eq!(
+        code(&w.decide(&Actor::Unauthenticated, &heater_off(Heater::Nozzle))),
+        "unauthenticated"
+    );
+    w.install.kill_switch = true;
+    let d = w.decide(&agent(claude_grant()), &heater_off(Heater::Nozzle));
+    assert_eq!(code(&d), "suspended_by_kill_switch");
+    // A person stops whatever the kill switch says.
+    assert!(w.decide(&user(), &heater_off(Heater::Nozzle)).is_allow());
+}
+
+#[test]
+fn heating_while_printing_still_refused() {
+    let mut w = World::always_ask();
+    let heat = |heater, target_c| Action::SetTemperature { heater, target_c };
+    for state in every_state() {
+        let ok = matches!(state, PrinterState::Idle | PrinterState::Paused { .. });
+        w.state = state.clone();
+        // Any target above 0, however small, is heating.
+        for action in [
+            heat(Heater::Nozzle, 0.5),
+            heat(Heater::Bed, 1.0),
+            heat(Heater::Nozzle, 200.0),
+            Action::Home,
+        ] {
+            assert_eq!(action.class(), ActionClass::HeatMove);
+            for actor in [user(), agent(claude_grant())] {
+                let d = w.decide(&actor, &action);
+                if ok {
+                    assert!(d.is_allow(), "{state:?} {action:?}");
+                } else {
+                    assert_eq!(
+                        (d.check, code(&d)),
+                        (Check::Schedule, "printer_not_idle"),
+                        "{state:?} {action:?}"
+                    );
+                }
+            }
+        }
+    }
+    // Heating a printer that is not enabled is refused, and so is heating
+    // without `heat` in its allowed remote actions.
+    w.state = PrinterState::Idle;
+    w.settings.identity.enabled = false;
+    assert_eq!(
+        code(&w.decide(&user(), &heat(Heater::Bed, 60.0))),
+        "printer_disabled"
+    );
+    w.settings.identity.enabled = true;
+    w.settings.safety.allowed_remote_actions = vec![RemoteAction::Move];
+    assert_eq!(
+        code(&w.decide(&user(), &heat(Heater::Bed, 60.0))),
+        "action_not_allowed"
+    );
+    // Not a number is not "off".
+    w.settings.safety.allowed_remote_actions = vec![RemoteAction::Heat];
+    w.state = PrinterState::Printing;
+    assert_eq!(
+        code(&w.decide(&user(), &heat(Heater::Bed, f64::NAN))),
+        "printer_not_idle"
+    );
+}
+
 #[test]
 fn check_4_resume_needs_paused() {
     let mut w = World::always_ask();
@@ -426,7 +582,7 @@ fn check_5_fit_action_not_allowed_refused() {
         (
             Action::SetTemperature {
                 heater: Heater::Nozzle,
-                target_c: 0.0,
+                target_c: 200.0,
             },
             RemoteAction::Heat,
         ),
@@ -441,9 +597,13 @@ fn check_5_fit_action_not_allowed_refused() {
     w.settings.safety.allowed_remote_actions.clear();
     let d = w.decide(&user(), &Action::Camera);
     assert_eq!((d.check, code(&d)), (Check::Fit, "action_not_allowed"));
-    // Stop-direction actions are always allowed.
+    // Stop-direction actions are always allowed, turning a heater off too.
     assert!(w.decide(&agent(claude_grant()), &Action::Pause).is_allow());
     assert!(w.decide(&agent(claude_grant()), &Action::Cancel).is_allow());
+    assert!(
+        w.decide(&agent(claude_grant()), &heater_off(Heater::Nozzle))
+            .is_allow()
+    );
 }
 
 #[test]

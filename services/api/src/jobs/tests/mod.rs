@@ -9,7 +9,9 @@ mod controls;
 mod flow;
 mod kill;
 mod people;
+mod removed;
 mod routing;
+mod status;
 mod tokens;
 
 use std::net::SocketAddr;

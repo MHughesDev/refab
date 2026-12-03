@@ -68,6 +68,8 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 
 `queue_job` and `request_print` (agent tools) and these routes call the same services. Who approves and when is recorded with the person's activity ID (`tray` or `phone:<id>`) and, in the token, the person's `usr_…` ID (the tray's fixed one, or the phone's own).
 
+**A removed phone's approval** (`safety-policy.md`, "A removed phone's approval"). An Approve tap from a phone counts only while that phone is still paired. (A job a phone requested itself is refused once the phone is removed, `phone_removed`, and fails, as before.) If the phone is removed before the job's token is minted, the runtime refuses it at the next check (before `job.prepare`, and again at mint): nothing is sent, the job moves to `awaiting_approval` with `approval.code` `approver_removed` and a new approval request (`job.awaiting_approval`), and `job.approval_withdrawn` is written to the activity log. A person approves it again from the tray or a paired phone.
+
 **Bed-clear at start time (ADR-0015, ADR-0023).** If the printer requires bed-clear, a person's confirmation is needed for each start, except a start under auto-approve, where the person's standing acknowledgment stands in for it ("Auto-approve (M2)"). A tick on the approval card (`bed_clear_confirmed: true`) counts only if the job's token is minted within **120 s** of it; otherwise, and for every retry, the job waits in `awaiting_bed_clear`, the app and the PC are told (`job.awaiting_bed_clear`), and a person confirms with `bed-clear`. A confirmation is used by one start only. No rule, setting or agent ever supplies a per-print confirmation; the standing acknowledgment is a person's too, given in human-only UI.
 
 **Auto-approve (M2).** ADR-0023, ADR-0047; the rules are `safety-policy.md`, "Approval modes"; M2-06 builds them.
@@ -129,13 +131,17 @@ The manual controls the hardware checklist needs (M1-18). Heat / move class (`sa
 `target_c` is °C, a number from 0; `0` turns the heater off. `index` (0–7, default 0) picks the nozzle on a printer with several. A body that does not fit (another heater, a negative or missing target, no axes, an axis named twice, an unknown field) is `400 bad_request`.
 
 The policy decides (`safety-policy.md`, "Server policy (layer 1)"), and its refusal is `403` with its code and message; nothing is sent:
-- the printer must exist on this install (`printer_not_on_install`) and be enabled (`printer_disabled`);
-- it must be `idle` or `paused` (`printer_not_idle`), for a target of 0 too;
+- the printer must exist on this install (`printer_not_on_install`) and be enabled (`printer_disabled`), and from M2 not be held for an identity check (`identity_check`);
+- it must be `idle` or `paused` (`printer_not_idle`);
 - `heat` (temperature) or `move` (home) must be in `safety.allowed_remote_actions` (`action_not_allowed`);
-- a target above 0 must be within the heater's effective cap (`over_cap`); an unknown cap refuses it (`cap_unknown`). A target of 0 is always within the cap;
+- a target above 0 must be within the heater's effective cap (`over_cap`); an unknown cap refuses it (`cap_unknown`);
 - for an agent: the `control` scope, the printer in its allow-list, and not suspended by the kill switch (`suspended_by_kill_switch`).
 
-Once allowed, the command goes to the printer's bridge once, as a new command with its own ID and expiry from the Device Hub, never re-sent (ADR-0003, ADR-0016); `409 bridge_offline` when the bridge is not connected. The bridge's gate checks it again (gate rules 1–5, 8 and 9: expiry, dedupe, clock, synced settings, allowed command set, printer state, caps). Each send, or failure to send, is in the activity log as `printer.set_temperature` or `printer.home`, with the actor, the printer and the command's fields.
+**A target of 0 (heater off)** is stop-direction (`safety-policy.md`, "Server policy (layer 1)", check 4): of the rules above only the printer on this install and, for an agent, `control`, its allow-list and the kill switch apply. It is sent in any printer state (while printing too), on a printer that is not enabled or is held for an identity check, and without `heat` in `safety.allowed_remote_actions`, as the bridge's gate allows it.
+
+Once allowed, the command goes to the printer's bridge once, as a new command with its own ID and an expiry of the printer's command lifetime (`command_expiry_s`, 1–600 s; ADR-0016), never re-sent (ADR-0003); `409 bridge_offline` when the bridge is not connected. The bridge's gate checks it again (gate rules 1–5, 8 and 9: expiry, dedupe, clock, synced settings, allowed command set, printer state, caps). Each send, or failure to send, is in the activity log as `printer.set_temperature` or `printer.home`, with the actor, the printer and the command's fields.
+
+**One command lifetime.** Every command the server sends for a printer's work carries that printer's command lifetime, the same as `job.pause` and the job runtime's commands (`job.prepare`, `job.start`, `job.resume`, `job.cancel`): the manual controls, Stop Printer (`printer.emergency_stop`) and `printer.remove`. Only commands that configure or look for printers (`config.sync`, `discovery.*`, `printer.add`, `printer.update`) keep the Device Hub's default of 60 s.
 
 ## Notifications
 | Route | Who | Answer |
