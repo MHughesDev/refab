@@ -178,6 +178,7 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
   - grants (name, scopes, printers, last used) with `Create`, `Edit` and `Revoke`;
   - a new grant's token, shown once with `Copy`;
   - for each grant, the set-up text for Claude Code, Claude Desktop and other MCP clients, ready to paste (W-04; see "Set-up for agents on the PC" below).
+  - `Add to Claude Desktop`: a new grant and a Claude Desktop extension file that holds no token (W-07; see "Add to Claude Desktop" below).
 - Everything on this page is tray-only (`safety-policy.md`).
 
 ### Set-up for agents on the PC (ADR-0038)
@@ -221,7 +222,49 @@ The stdio command (`{exe} mcp`, with the token in the environment variable `REFA
 - Refab never writes the token to a file, a log or the clipboard history: `Copy` puts the text on the clipboard marked as excluded from Windows clipboard history and cloud clipboard, and clears it after 60 s if it still holds the text.
 - One muted line under each tab: `The client keeps this token in its own settings. Anyone who can read them can use this grant. Revoke it here if you stop using the client.`
 - The Assistant, and every other agent, never sees the text or the token: no tool and no card shows it, and the page is tray-only.
-- Later (W-07), `Add to Claude Desktop` saves a Claude Desktop extension (`.mcpb`) that holds no token; Claude Desktop asks for it in its own secure field.
+- `Add to Claude Desktop` (below) saves a Claude Desktop extension (`.mcpb`) that holds no token; Claude Desktop asks for it in its own secure field.
+
+**Add to Claude Desktop** (W-07, as built; ADR-0038). An optional one-click way to connect Claude Desktop, next to the pasted JSON. Tray-only, like the whole page.
+- **The format** (confirmed for W-07 against Anthropic's MCPB repository, github.com/anthropics/mcpb, `MANIFEST.md`, manifest version `0.3`): a `.mcpb` file is a zip archive with `manifest.json` at its root. Claude Desktop opens it (a double-click on the file) and installs the extension. A `user_config` option with `"type": "string"` and `"sensitive": true` is a masked field that Claude Desktop asks for and stores securely itself; `${user_config.<key>}` in `server.mcp_config.env` is replaced with the value when Claude Desktop starts the server. A `required` option that is empty means Claude Desktop does not start the server. So the token goes from the person, through Claude Desktop's own field, into the stdio launcher's environment, and never into the file.
+- **Where.** The Agents card has `Add to Claude Desktop`, which opens a panel: one line `Refab saves a Claude Desktop extension and makes an agent token for it. Claude Desktop asks for the token when you add the extension.`, `Name` (filled in with `Claude Desktop`), the scopes as for `Create` (`view` ticked), the primary `Create and save extension…` and `Not now`.
+- **`add_to_claude_desktop`** (a press: the panel's submit) takes `{name, scopes, printers}` and no token. In order: Rust opens Windows' save dialog (`Refab.mcpb`, filter `Claude Desktop extension` `*.mcpb`); cancelling creates and writes nothing. It writes the extension through a `.partial` file renamed once complete. Then it makes the grant exactly as `create_grant` does (`POST /v1/grants`); if the server refuses, the file is deleted and the server's refusal shows in its words, so no extension is left without its grant and no grant without its file. It answers `{grant, token, file}` (`file` is the file's name only), and the window shows the token once in the same token box as `Create` (`Copy this token now.`, `Copy` through `copy_secret_text`, `I have copied it`), with the line `Saved <file>. Open it to add Refab to Claude Desktop, and paste this token when Claude Desktop asks for the Refab agent token.` Refab never opens the file, installs the extension or writes Claude Desktop's settings itself.
+- **The file** holds `manifest.json` and `icon.png` (the app's 128 × 128 icon), nothing else. The manifest is exactly, with `{exe}`, `{port}` and `{version}` from `install_info` (the same values as the set-up text; `REFAB_LISTEN_ADDR` only when `{port}` is not `47100`):
+
+  ```json
+  {
+    "manifest_version": "0.3",
+    "name": "refab",
+    "display_name": "Refab",
+    "version": "{version}",
+    "description": "Your 3D printers through Refab on this PC. Approvals, Stop and the kill switch stay with you in the Refab app.",
+    "author": {"name": "Refab"},
+    "license": "MIT",
+    "icon": "icon.png",
+    "server": {
+      "type": "binary",
+      "entry_point": "{exe}",
+      "mcp_config": {
+        "command": "{exe}",
+        "args": ["mcp"],
+        "env": {"REFAB_AGENT_TOKEN": "${user_config.agent_token}", "REFAB_LISTEN_ADDR": "127.0.0.1:{port}"}
+      }
+    },
+    "tools_generated": true,
+    "compatibility": {"platforms": ["win32"]},
+    "user_config": {
+      "agent_token": {
+        "type": "string",
+        "title": "Refab agent token",
+        "description": "The token Refab showed once on Phones & agents when it saved this extension. Make a new token there if you lost it.",
+        "sensitive": true,
+        "required": true
+      }
+    }
+  }
+  ```
+  The server is the installed `refab-api.exe` (`{exe}`, an absolute path), not a copy in the extension: the stdio launcher is a client of the running server (`mcp-tools.md`, "Transports"), so an update of Refab updates what the extension runs, and nothing in the file goes stale but the path. If Refab is moved or reinstalled elsewhere, the person saves the extension again.
+- **Never in the file:** the token, the tray credential or any other secret. The command takes no token, and the file is built only from `install_info`'s values and fixed text. The token reaches the web view once, as after `Create`, and is never logged.
+- **Not verified on Windows yet:** that Claude Desktop accepts a `binary` extension whose `entry_point` and `command` are an absolute path outside the extension's own folder (the format does not forbid it; its examples use `${__dirname}`). If it does not, the fall-back is the pasted JSON above, and a later package may put a small launcher in the extension instead.
 
 **Activity.**
 - The activity log, newest first: time, who (you at the PC, a phone by name, the Assistant, an agent by grant name), what, and the printer or job.
@@ -262,7 +305,7 @@ The stdio command (`{exe} mcp`, with the token in the environment variable `REFA
   - **About:** the version, `Open source (MIT)`, the GitHub address and where `THIRD-PARTY-NOTICES.txt` is. The window cannot open a browser yet, so the address is text, not a link.
 - **Every command the window may call** (`src/window/command_list.rs`; a press is the control's own, checked by Rust before anything else):
   - reads: `status`, `printers`, `phones`, `grants`, `logs`, `autostart_enabled`, `window_settings`, `pairing_qr`, `project_file`, `update_status`, `install_info`, `assistant_connect`, and `api` for a read route;
-  - with a press: `api` for a route that acts, `assistant_send`, `stop_printer`, `set_access_code`, `set_allow_auto_approve`, `enable_phone_access`, `remove_phone`, `rename_phone`, `create_grant`, `rotate_grant_token`, `revoke_grant`, `set_model_api_key`, `pair_bridge`, `set_autostart`, `set_keep_running`, `quit_app`, `export_project`, `import_project`, `show_in_folder`, `check_for_updates`, `set_update_check_daily`, `install_update`, `install_update_when_idle`, `cancel_update_wait`, `print_file`, `print_again`, `export_activity`, `back_up`, `restore_backup`, `open_data_folder`, `restart_server`, `save_support_bundle`, `set_openai_compatible_api_key`, `remove_model_api_key`, `copy_secret_text`.
+  - with a press: `api` for a route that acts, `assistant_send`, `stop_printer`, `set_access_code`, `set_allow_auto_approve`, `enable_phone_access`, `remove_phone`, `rename_phone`, `create_grant`, `rotate_grant_token`, `revoke_grant`, `set_model_api_key`, `pair_bridge`, `set_autostart`, `set_keep_running`, `quit_app`, `export_project`, `import_project`, `show_in_folder`, `check_for_updates`, `set_update_check_daily`, `install_update`, `install_update_when_idle`, `cancel_update_wait`, `print_file`, `print_again`, `export_activity`, `back_up`, `restore_backup`, `open_data_folder`, `restart_server`, `save_support_bundle`, `set_openai_compatible_api_key`, `remove_model_api_key`, `copy_secret_text`, `add_to_claude_desktop` (W-07, "Add to Claude Desktop").
   - W-04 added these routes to `api`: `GET /v1/assistant/models` (a read), `PATCH /v1/assistant/settings` and `POST /v1/assistant/check` (each a press; `app-socket.md`). `POST /v1/jobs`, `request-print`, the secrets, phones, pairing and grants routes stay out of `api`.
 
 ## Design
@@ -334,3 +377,4 @@ A test lists the window's commands and fails on any that has no route in `jobs-a
 - W-06, the Assistant page: `every_catalog_card_has_a_web_view` (reads the Refab catalog; fails on a component without a web view, or a view without a component); `human_only_cards_need_a_click` (each human-only card acts on nothing by itself or on a script's click, and on a person's click sends exactly its own command or route, with the press, never on the socket); `no_key_shows_secret_field` (with `no_api_key` and the Anthropic provider, the key's own field and no composer; the key reaches only `set_model_api_key`); and in Rust (`tests/assistant.rs`) the socket held with the tray credential, frames never queued or replayed, the window's frames checked, and nothing of it logged.
 - W-04: `print_a_file_creates_job_and_waits_for_approval` and `print_again_uses_same_file_and_printer` (in Rust against a stand-in server that records every request, and in the window), `phones_and_grants_tray_only` (`tests/window.rs`: every phones, pairing, grants and key command takes its own press; no `api` route reaches those routes or the secrets; `install_info` holds no secret), `support_bundle_has_no_secrets` (credentials, tokens, pairing payloads and API keys in the logs are not in the bundle), `agent_setup_text_shows_token_only_once`, `assistant_provider_change_needs_a_click`; on the server, `activity_route_is_person_only_and_has_no_secrets`, `backup_refused_while_delivering` and `restore_refused_unless_every_printer_idle` (`jobs-api.md`).
 - `agent_setup_text_matches_spec`: for a new grant, each tab's text is exactly the template above with `{exe}`, `{port}` and `{token}` filled in, and the JSON block parses; once the token was shown, the text shows `<your token>`; no file Refab writes, no log and no activity entry holds the token.
+- W-07, `Add to Claude Desktop`: `extension_file_holds_no_secret` (the saved file, its every entry and the captured TRACE log hold neither the token the server made nor the tray credential; the manifest's token is exactly `${user_config.agent_token}`, `sensitive` and `required`), `extension_starts_stdio_server_with_entered_token` (the manifest's `mcp_config`, with Claude Desktop's substitution of an entered token, starts the stdio launcher, whose request reaches the server's `/v1/mcp` on 127.0.0.1 with that token as the bearer), `add_to_claude_desktop_is_tray_only` (in Rust: a window command with its own press, no `api` route; a cancelled dialog or a refused grant leaves no file; in the window: only a person's submit sends it).
