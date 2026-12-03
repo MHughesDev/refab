@@ -156,3 +156,100 @@ version = "3.5.5"
 version = "0.7.0"
 licence = "Apache-2.0"
 file = "ocpsvg-0.7.0.dist-info/licenses/LICENSE"
+
+# --- The CAD worker's native files (P1-18) ----------------------------------------
+# build123d and what it needs ship only with Refab's OCP wheel (package.py
+# --ocp-wheel). Read from each win_amd64 wheel's dist-info licence files.
+# Not reviewed yet, so they fail the check until someone decides
+# (docs/licensing.md, "The CAD worker's packages"): SciPy's own modules, which
+# bundle Qhull (scipy/spatial, licence "Qhull") and xsf (BSD-3-Clause-LBNL and
+# Apache-2.0 WITH LLVM-exception), and Pillow's _avif, whose wheel names libavif
+# but not the AV1 codecs built into it.
+
+[[file]]
+pattern = "**/PIL/_[iw]*.pyd"
+licence = "MIT-CMU AND MIT AND FTL AND IJG AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND libtiff AND libpng-2.0 AND 0BSD"
+source = "Pillow (PyPI wheel, win_amd64) with the libraries its LICENSE lists"
+package = "pillow"
+version = "13.0.0"
+note = "Pillow MIT-CMU; brotli, harfbuzz, lcms2 MIT; FreeType 2.14.3 FTL (chosen from FTL OR GPL-2.0-or-later); libjpeg-turbo IJG AND BSD-3-Clause AND Zlib; libpng libpng-2.0; libwebp BSD-3-Clause; openjpeg BSD-2-Clause; libtiff; zlib-ng Zlib; liblzma (xz 5.8.4) 0BSD, without xz's LGPL getopt, which is only in its command-line tools"
+
+[[file]]
+pattern = "**/charset_normalizer/*.pyd"
+licence = "MIT"
+source = "charset-normalizer (PyPI wheel, win_amd64)"
+package = "charset-normalizer"
+version = "3.5.3"
+
+[[file]]
+pattern = "**/ezdxf/acc/*.pyd"
+licence = "MIT"
+source = "ezdxf (PyPI wheel, win_amd64), Cython accelerators"
+package = "ezdxf"
+version = "1.4.5"
+note = "mapbox_earcut is ezdxf's port of mapbox/earcut (ISC), under ezdxf's MIT licence"
+
+[[file]]
+pattern = "**/fontTools/**/*.pyd"
+licence = "MIT"
+source = "fonttools (PyPI wheel, win_amd64), Cython modules"
+package = "fonttools"
+version = "4.69.1"
+note = "LICENSE.external covers fonts in its tests and data (OFL), none of them compiled in"
+
+[[file]]
+pattern = "**/lib3mf/lib3mf.dll"
+licence = "BSD-3-Clause"
+source = "lib3mf (PyPI wheel, win_amd64)"
+package = "lib3mf"
+version = "2.5.0"
+
+[[file]]
+pattern = "**/psutil/*.pyd"
+licence = "BSD-3-Clause"
+source = "psutil (PyPI wheel, win_amd64)"
+package = "psutil"
+version = "7.2.2"
+
+[[file]]
+pattern = "**/wcwidth/*.pyd"
+licence = "MIT"
+source = "wcwidth (PyPI wheel, win_amd64)"
+package = "wcwidth"
+version = "0.9.5"
+
+[[file]]
+pattern = "**/wrapt/*.pyd"
+licence = "BSD-2-Clause"
+source = "wrapt (PyPI wheel, win_amd64)"
+package = "wrapt"
+version = "2.5.2"
+
+[[file]]
+pattern = "**/scipy.libs/libscipy_openblas*.dll"
+licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1"
+source = "OpenBLAS with netlib LAPACK and the GCC (libgfortran) runtime, bundled by SciPy's wheel"
+package = "scipy"
+version = "1.18.1"
+note = "SciPy's LICENSE.txt: OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, GCC runtime under the GCC Runtime Library Exception"
+
+[[file]]
+pattern = "**/sklearn/.libs/msvcp140.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, bundled by scikit-learn's wheel (its COPYING)"
+package = "scikit-learn"
+version = "1.9.1"
+
+[[file]]
+pattern = "**/sklearn/.libs/vcomp140.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft OpenMP runtime, bundled by scikit-learn's wheel (its COPYING)"
+package = "scikit-learn"
+version = "1.9.1"
+
+[[file]]
+pattern = "**/sklearn/**/*.pyd"
+licence = "BSD-3-Clause"
+source = "scikit-learn (PyPI wheel, win_amd64)"
+package = "scikit-learn"
+version = "1.9.1"
