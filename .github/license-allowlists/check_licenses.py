@@ -742,9 +742,10 @@ def maven_notices(found: dict[str, str]) -> str:
     """The phone's Maven notices (apps/mobile/src/notices/maven.json): one
     entry per module, sorted, as JSON."""
     rows = []
-    for module in sorted(found):
+    for module in found:
         group, name, version = module.split(":", 2)
         rows.append({"module": f"{group}:{name}", "version": version, "licence": found[module]})
+    rows.sort(key=lambda r: (r["module"], r["version"]))
     return json.dumps(rows, indent=2) + "\n"
 
 
@@ -1175,7 +1176,7 @@ class Gradle(unittest.TestCase):
 
     def test_the_committed_notices_file_reads(self):
         rows = json.loads((HERE.parent.parent / "apps/mobile/src/notices/maven.json").read_text(encoding="utf-8"))
-        self.assertEqual(rows, sorted(rows, key=lambda r: r["module"]))
+        self.assertEqual(rows, sorted(rows, key=lambda r: (r["module"], r["version"])))
         allowed = permissive_predicate(read_list(PERMISSIVE_FILE))
         for r in rows:
             self.assertEqual(set(r), {"module", "version", "licence"})
