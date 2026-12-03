@@ -4,9 +4,10 @@ import { useApi } from "../context";
 import { onPress } from "../press";
 
 /**
- * The Refab Assistant's model API key. A password field, cleared once
- * sent; the key goes to the server's encrypted store and is never shown
- * again.
+ * The Anthropic model API key, as the Assistant page asks for it when it is
+ * missing (W-06). A password field, cleared once sent; the key goes to the
+ * server's encrypted store and is never shown again. Settings › Assistant
+ * has the full form.
  */
 export function ModelApiKey() {
   const api = useApi();
@@ -87,23 +88,14 @@ export function KillSwitch() {
   );
 }
 
-/** Start with Windows, and the log file's last lines (already redacted). */
-export function TraySettings() {
+/** Start with Windows. */
+export function Autostart() {
   const api = useApi();
   const [autostart, setAutostart] = useState<boolean | null>(null);
-  const [lines, setLines] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.autostartEnabled().then(setAutostart, (e: unknown) => setError(errorMessage(e)));
-  }, [api]);
-
-  const loadLogs = useCallback(async () => {
-    try {
-      setLines(await api.logs(200));
-    } catch (e) {
-      setError(errorMessage(e));
-    }
   }, [api]);
 
   const change = async (on: boolean) => {
@@ -116,23 +108,39 @@ export function TraySettings() {
   };
 
   return (
-    <section className="card" aria-label="Settings">
-      <h2>This PC</h2>
-      <div className="row">
-        <input
-          id="autostart"
-          type="checkbox"
-          checked={autostart ?? false}
-          disabled={autostart === null}
-          onChange={onPress((e) => void change(e.target.checked))}
-        />
-        <label htmlFor="autostart">Start Refab with Windows</label>
-      </div>
-      <button type="button" onClick={() => void loadLogs()}>
+    <div className="row">
+      <input
+        id="autostart"
+        type="checkbox"
+        checked={autostart ?? false}
+        disabled={autostart === null}
+        onChange={onPress((e) => void change(e.target.checked))}
+      />
+      <label htmlFor="autostart">Start Refab with Windows</label>
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
+/** The log file's last lines, with secrets already removed by Rust. */
+export function LogView() {
+  const api = useApi();
+  const [lines, setLines] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const loadLogs = useCallback(async () => {
+    try {
+      setLines(await api.logs(200));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [api]);
+  return (
+    <div className="stack">
+      <button type="button" className="outlined" onClick={() => void loadLogs()}>
         {lines ? "Refresh the log" : "Show the log"}
       </button>
       {lines && <pre className="log">{lines.join("\n")}</pre>}
       {error && <p className="error">{error}</p>}
-    </section>
+    </div>
   );
 }
