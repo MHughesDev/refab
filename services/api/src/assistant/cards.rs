@@ -396,6 +396,27 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
         // The 3D preview: IDs only. The app pins the human-only approve
         // button to it itself, from the API.
         ("render_preview", Ok(out)) => design_preview(&out.result).into_iter().collect(),
+        // The PC's compute tier: one card, no ID (one PC); the pin is the
+        // person's, in it.
+        ("get_compute_status", Ok(_)) => human_only("ComputeTierCard", &[]).into_iter().collect(),
+        // A project the Assistant read: its card, where the person's own
+        // controls are (the session places it once per project).
+        ("get_project", Ok(out)) => entity(&out.result["project"]["project_id"])
+            .and_then(|p| human_only("ProjectCard", &[("projectId", &p)]))
+            .into_iter()
+            .collect(),
+        // A project change is the person's: the card where they make it.
+        ("request_project_change", Err(e)) if e.code == "human_only" => {
+            if input["action"] == "import" {
+                entity(&input["file_id"])
+                    .and_then(|f| human_only("ProjectImportCard", &[("fileId", &f)]))
+            } else {
+                entity(&input["project_id"])
+                    .and_then(|p| human_only("ProjectCard", &[("projectId", &p)]))
+            }
+            .into_iter()
+            .collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -491,5 +512,51 @@ mod design_cards {
                 assert_ne!(root(&card)["component"], "ApproveDesignButton");
             }
         }
+    }
+
+    /// The P1 project and compute cards (app-socket.md, "Cards"): ID-only
+    /// and human-only, placed for their tools.
+    #[test]
+    fn project_and_compute_cards_are_placed() {
+        let cards = for_tool(
+            "get_compute_status",
+            &json!({}),
+            &ok(json!({"compute": {}})),
+        );
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "ComputeTierCard"})
+        );
+
+        let project = ok(json!({"project": {"project_id": "prj_1", "name": "Knob"}}));
+        let cards = for_tool("get_project", &json!({"project_id": "prj_1"}), &project);
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "ProjectCard", "projectId": "prj_1"})
+        );
+        let bad = ok(json!({"project": {"project_id": "bad id"}}));
+        assert!(for_tool("get_project", &json!({}), &bad).is_empty());
+
+        let refused = |code: &str| -> Result<ToolOutput, ToolError> {
+            Err(ToolError {
+                code: code.into(),
+                message: "Only a person can do this.".into(),
+                detail: None,
+            })
+        };
+        let rename = json!({"action": "rename", "project_id": "prj_1", "name": "Dial"});
+        let cards = for_tool("request_project_change", &rename, &refused("human_only"));
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "ProjectCard", "projectId": "prj_1"})
+        );
+        let import = json!({"action": "import", "file_id": "fil_9"});
+        let cards = for_tool("request_project_change", &import, &refused("human_only"));
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "ProjectImportCard", "fileId": "fil_9"})
+        );
+        assert!(for_tool("request_project_change", &rename, &refused("not_found")).is_empty());
     }
 }

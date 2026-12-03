@@ -219,6 +219,11 @@ pub struct Assistant {
     /// `request_print` left awaiting approval, and the approval requests the
     /// server's events named. A card is placed once both are known.
     approvals: Mutex<PendingApprovals>,
+    /// The projects whose card `get_project` placed since the person last
+    /// wrote: once each, so a turn that reads a project many times shows it
+    /// once, and the person asking again shows it again (app-socket.md,
+    /// "Cards").
+    projects_shown: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -443,6 +448,7 @@ impl Assistant {
             checks: Mutex::default(),
             surfaces: Mutex::new(VecDeque::new()),
             approvals: Mutex::default(),
+            projects_shown: Mutex::default(),
             openai: Mutex::new(None),
             app,
             providers,
@@ -761,6 +767,7 @@ impl Assistant {
             message_id: message_id.to_owned(),
             text: text.to_owned(),
         });
+        lock(&self.projects_shown).clear();
         self.run_turn().await;
     }
 
@@ -1036,8 +1043,15 @@ impl Assistant {
                     .tools
                     .call(&self.app, &ready_agent, &call.name, call.input.clone())
                     .await;
-                for card in cards::for_tool(&call.name, &call.input, &result) {
-                    self.place(card);
+                let repeat = call.name == "get_project"
+                    && result.is_ok()
+                    && call.input["project_id"]
+                        .as_str()
+                        .is_some_and(|p| !lock(&self.projects_shown).insert(p.to_owned()));
+                if !repeat {
+                    for card in cards::for_tool(&call.name, &call.input, &result) {
+                        self.place(card);
+                    }
                 }
                 if let Some(job) = cards::awaiting_approval(&call.name, &result) {
                     let ready = lock(&self.approvals).asked(job);
