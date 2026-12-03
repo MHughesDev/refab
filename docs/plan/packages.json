@@ -604,7 +604,7 @@
    "id": "P1-05",
    "title": "Python worker runtime, packaging and licence check",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-05-python-worker-runtime-packaging-and-licence.md",
    "depends": [
     "P1-01",

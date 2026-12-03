@@ -1,6 +1,6 @@
 # P1-05 · Python worker runtime, packaging and licence check
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md)
 
 ## Goal
 Make `services/workers` a real worker: the protocol loop, job folder handling and a command per worker kind; package the Windows embeddable CPython with pinned wheels into the install; tighten the Python licence check so `workers-copyleft.txt` may name only Open CASCADE's packages and GPL is always refused; add the native-file licence check of ADR-0034 (every DLL and `.pyd` in the workers' environment mapped to a reviewed licence) and the licences ADR-0034 allows in native code.
