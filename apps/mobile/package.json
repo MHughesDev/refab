@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@a2ui/web_core": "0.17.0",
+    "@refab/client": "workspace:*",
     "@refab/protocol": "workspace:*",
     "expo": "58.1.0",
     "expo-camera": "58.0.14",
