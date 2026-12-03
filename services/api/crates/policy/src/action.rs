@@ -14,7 +14,8 @@ pub enum ActionClass {
     Prepare,
     /// Start a queued print: a person, unless auto-approved within limits.
     Start,
-    /// Pause, cancel: allowed (stopping is the safe direction).
+    /// Pause, cancel, turning a heater off: allowed (stopping is the safe
+    /// direction).
     Control,
     /// Resume: allowed after a plain pause, a person after a fault.
     Resume,
@@ -174,6 +175,9 @@ impl Action {
             Action::Design | Action::Prepare => ActionClass::Prepare,
             Action::Start(_) => ActionClass::Start,
             Action::Pause | Action::Cancel => ActionClass::Control,
+            // A target of 0 turns the heater off: stop-direction, as the
+            // bridge's gate classes it (safety policy, layer 1, check 4).
+            Action::SetTemperature { .. } if self.is_heater_off() => ActionClass::Control,
             Action::Resume { .. } => ActionClass::Resume,
             Action::SetTemperature { .. } | Action::Home | Action::Move => ActionClass::HeatMove,
             Action::RawGcode => ActionClass::RawGcode,
@@ -212,10 +216,24 @@ impl Action {
             Action::Camera => Some(RemoteAction::Camera),
             Action::Start(_) => Some(RemoteAction::Start),
             Action::Resume { .. } => Some(RemoteAction::Resume),
+            Action::SetTemperature { .. } if self.is_heater_off() => None,
             Action::SetTemperature { .. } => Some(RemoteAction::Heat),
             Action::Home | Action::Move => Some(RemoteAction::Move),
             _ => None,
         }
+    }
+
+    /// Is it a heater target of 0, which turns the heater off? Stop-direction:
+    /// allowed in any printer state, needing no `heat` entry (safety policy,
+    /// "Server policy (layer 1)", checks 4 and 5; gate rules 5 and 8).
+    pub fn is_heater_off(&self) -> bool {
+        matches!(self, Action::SetTemperature { target_c, .. } if *target_c == 0.0)
+    }
+
+    /// Is it stop-direction (pause, cancel, a heater off)? Never refused for
+    /// the printer's state, its enabled switch or its allowed remote actions.
+    pub fn is_stop_direction(&self) -> bool {
+        self.class() == ActionClass::Control
     }
 
     /// Does the action need a printer?
