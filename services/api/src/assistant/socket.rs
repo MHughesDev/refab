@@ -66,8 +66,8 @@ pub async fn upgrade(State(app): State<AppState>, person: Person, mut req: Reque
         match on_upgrade.await {
             Ok(upgraded) => {
                 let config = WebSocketConfig::default()
-                    .max_message_size(Some(MAX_IN_BYTES))
-                    .max_frame_size(Some(MAX_IN_BYTES));
+                    .max_message_size(Some(READ_CAP))
+                    .max_frame_size(Some(READ_CAP));
                 let ws = WebSocketStream::from_raw_socket(
                     TokioIo::new(upgraded),
                     Role::Server,
@@ -190,6 +190,15 @@ pub async fn run<S>(
     loop {
         let out: Option<ServerFrame> = tokio::select! {
             msg = stream.next() => match msg {
+                // Over the limit but read in full: refuse it and close, with
+                // nothing left unread (see `close_after_too_large`).
+                Some(Ok(msg)) if msg.len() > MAX_IN_BYTES => {
+                    if let Some(m) = encode(&ServerFrame::Error(Refused::too_large())) {
+                        let _ = sink.send(m).await;
+                    }
+                    close_after_too_large(&mut sink, &mut stream).await;
+                    return;
+                }
                 Some(Ok(msg)) => match inbound(&assistant, &msg) {
                     Some(Inbound::Refuse(r)) => Some(ServerFrame::Error(r)),
                     Some(Inbound::Work(frame)) => {
@@ -277,6 +286,14 @@ where
     })
     .await;
 }
+
+/// The most the socket reads of one message. Larger than [`MAX_IN_BYTES`]
+/// so that a frame a little over the limit is read in full and refused
+/// cleanly: a frame cut off at the limit leaves input unread, and closing
+/// with unread input resets the connection, which on Windows can discard
+/// the `too_large` error before the app reads it. Only a frame over this
+/// cap takes that path.
+const READ_CAP: usize = 4 * MAX_IN_BYTES;
 
 /// How long [`close_after_too_large`] waits for the app to finish closing.
 const DRAIN_FOR: std::time::Duration = std::time::Duration::from_secs(1);
