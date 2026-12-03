@@ -137,6 +137,11 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     return { id: j.job_id, name: j.name, printerName: j.printer_name ?? '', state: j.state };
   }
 
+  /** The BedClearCard's confirm (G-09): `POST /v1/jobs/{job_id}/bed-clear`, from the person's press only. */
+  async confirmBedClear(jobId: string): Promise<void> {
+    await this.client.confirmBedClear(jobId as never);
+  }
+
   async cancelJob(jobId: string): Promise<void> {
     await this.client.cancelJob(jobId);
   }
