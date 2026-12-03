@@ -78,7 +78,7 @@ impl H {
     pub async fn new() -> H {
         let dir = TempDir::new();
         let db = Db::open(&dir.0.join("refab.db")).await.unwrap();
-        let install = Arc::new(install::bootstrap(&db).await.unwrap());
+        let install = Arc::new(install::bootstrap_with_time_zone(&db, None).await.unwrap());
         let clock = FixedClock::new(t0());
         let secrets = Arc::new(MemorySecretStore::default());
         let hub = Hub::with_timing(

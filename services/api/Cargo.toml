@@ -93,8 +93,10 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 getrandom = "0.4.3"
 hmac = "0.13.0"
 # Unlicense OR MIT. The time-zone database is bundled (jiff-tzdb, the IANA
-# tz data, public domain), so the PC and CI read the same rules.
-jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# tz data, public domain), so the PC and CI read the same rules. `tz-system`
+# reads the PC's zone once, at first start (Windows names mapped to IANA
+# names with Unicode CLDR data, Unicode-3.0; windows-link, MIT OR Apache-2.0).
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 hyper = { version = "1.13.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 log = { version = "0.4.35", features = ["max_level_debug"] }

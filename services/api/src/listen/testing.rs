@@ -61,7 +61,9 @@ pub async fn state(
     secrets: Arc<MemorySecretStore>,
 ) -> AppState {
     let db = Db::open(&dir.0.join("refab.db")).await.expect("db opens");
-    let install = crate::install::bootstrap(&db).await.expect("install");
+    let install = crate::install::bootstrap_with_time_zone(&db, None)
+        .await
+        .expect("install");
     let files = FileStore::new(&dir.0.join("files"), "http://127.0.0.1:47100").unwrap();
     AppState {
         install: Arc::new(install),
