@@ -14,7 +14,23 @@ export type RefabProtocol =
   | ChallengeResponse
   | SessionRequest
   | SessionResponse
-  | AuthErrorBody;
+  | AuthErrorBody
+  | WorkerMessage
+  | WorkerHostMessage
+  | WorkerEchoParams
+  | WorkerReconstructParams
+  | WorkerReconstructData
+  | WorkerMarkers
+  | WorkerCleanScaleParams
+  | WorkerCleanScaleData
+  | WorkerRenderParams
+  | WorkerInspectData
+  | WorkerMeasureParams
+  | WorkerMeasureData
+  | WorkerBuildParams
+  | WorkerBuildData
+  | RefabDesignDocumentSchemaVersion1
+  | DesignInvalid;
 /**
  * A message from the bridge to the cloud (B → C).
  */
@@ -521,6 +537,616 @@ export type DeviceSignature = string;
  */
 export type AuthErrorCode =
   "malformed" | "invalid_code" | "rate_limited" | "revoked" | "challenge_invalid" | "bad_signature";
+/**
+ * A message from the worker (standard output).
+ */
+export type WorkerMessage =
+  | (WorkerHello & {
+      type: "hello";
+    })
+  | (WorkerProgress & {
+      type: "progress";
+    })
+  | (WorkerResult & {
+      type: "result";
+    })
+  | (WorkerError & {
+      type: "error";
+    });
+/**
+ * A task a worker runs (`worker-protocol.md`, "Tasks").
+ */
+export type WorkerTask =
+  | "noop.echo"
+  | "photogrammetry.reconstruct"
+  | "mesh.clean_scale"
+  | "mesh.prepare"
+  | "mesh.measure"
+  | "cad.inspect"
+  | "cad.build";
+/**
+ * ID of a worker run: "wrk_" followed by a ULID.
+ */
+export type WorkerRunId = string;
+/**
+ * A task's stage, e.g. depth_maps.
+ */
+export type WorkerStageName = string;
+/**
+ * An output's name, one the task lists: stl, 3mf, render_iso, piece_1.
+ */
+export type WorkerOutputName = string;
+/**
+ * A path inside the run folder: relative, /-separated, 1 to 16 segments of A-Z a-z 0-9 . _ -, none starting or ending with a dot.
+ */
+export type WorkerRunPath = string;
+/**
+ * A warning's code, e.g. multiple_solids.
+ */
+export type WorkerWarningCode = string;
+/**
+ * How a run or attempt ended badly: codes a worker sends in `error`, and
+ * outcomes the host records itself (`worker-protocol.md`, "Errors").
+ */
+export type WorkerErrorCode =
+  | "bad_request"
+  | "unsupported_task"
+  | "input_missing"
+  | "input_invalid"
+  | "engine_missing"
+  | "engine_failed"
+  | "gpu_failed"
+  | "too_few_photos_registered"
+  | "scale_card_not_found"
+  | "scale_inconsistent"
+  | "mesh_empty"
+  | "ground_not_found"
+  | "repair_failed"
+  | "design_invalid"
+  | "geometry_failed"
+  | "selection_empty"
+  | "selection_too_large"
+  | "reference_invalid"
+  | "result_not_solid"
+  | "result_too_large"
+  | "cancelled"
+  | "internal"
+  | "start_timeout"
+  | "stalled"
+  | "crashed"
+  | "interrupted"
+  | "timed_out"
+  | "memory_exceeded"
+  | "disk_full"
+  | "disk_exceeded"
+  | "protocol_error"
+  | "busy";
+/**
+ * A message from the server to the worker (standard input).
+ */
+export type WorkerHostMessage =
+  | (WorkerRun & {
+      type: "run";
+    })
+  | (WorkerCancel & {
+      type: "cancel";
+    });
+/**
+ * A GPU's maker.
+ */
+export type WorkerGpuVendor = "nvidia" | "amd" | "intel" | "other";
+/**
+ * One input: a path under in/, a list of them, or an object of them by ID.
+ */
+export type WorkerInput =
+  | WorkerRunPath
+  | WorkerRunPath[]
+  | {
+      [k: string]: WorkerRunPath;
+    };
+/**
+ * The compute tier of an attempt (`photos-to-cad.md`, "Compute tiers").
+ */
+export type WorkerTier = "cuda" | "other_gpu" | "cpu";
+/**
+ * Why a run is cancelled.
+ */
+export type WorkerCancelReason = "person" | "superseded" | "shutdown";
+/**
+ * A reconstruction pipeline.
+ */
+export type WorkerPipeline = "full" | "draft";
+/**
+ * The scale card's version.
+ */
+export type WorkerScaleCard = "v1";
+/**
+ * A view a render is drawn from.
+ */
+export type WorkerView = "iso" | "front" | "top" | "right";
+/**
+ * How sure the scale check is.
+ */
+export type WorkerConfidence = "high" | "medium" | "low";
+/**
+ * One measurement `mesh.measure` takes.
+ */
+export type WorkerMeasurement =
+  | {
+      kind: "bounding_box";
+    }
+  | {
+      kind: "volume";
+    }
+  | {
+      /**
+       * The axis the cut is across.
+       */
+      axis: DesignAxis;
+      kind: "section";
+      /**
+       * Where, mm.
+       */
+      offset: number;
+    }
+  | {
+      /**
+       * Its direction.
+       */
+      direction: DesignDirection;
+      kind: "thickness";
+      /**
+       * Where the line starts, outside the model.
+       *
+       * @minItems 3
+       * @maxItems 3
+       */
+      point: [number, number, number];
+    };
+/**
+ * An axis.
+ */
+export type DesignAxis = "X" | "Y" | "Z";
+/**
+ * A direction along an axis.
+ */
+export type DesignDirection = "+X" | "-X" | "+Y" | "-Y" | "+Z" | "-Z";
+/**
+ * One measurement's result, in the order asked.
+ */
+export type WorkerMeasurementResult =
+  | {
+      kind: "bounding_box";
+      /**
+       * Its highest corner, mm.
+       *
+       * @minItems 3
+       * @maxItems 3
+       */
+      max: [number, number, number];
+      /**
+       * Its lowest corner, mm.
+       *
+       * @minItems 3
+       * @maxItems 3
+       */
+      min: [number, number, number];
+      /**
+       * Its size, mm.
+       *
+       * @minItems 3
+       * @maxItems 3
+       */
+      size: [number, number, number];
+    }
+  | {
+      /**
+       * Surface area, mm².
+       */
+      area_mm2: number;
+      kind: "volume";
+      /**
+       * Volume, mm³.
+       */
+      volume_mm3: number;
+    }
+  | {
+      /**
+       * The cut's area, mm².
+       */
+      area_mm2: number;
+      /**
+       * The axis the cut is across.
+       */
+      axis: DesignAxis;
+      kind: "section";
+      /**
+       * Each closed loop, at most 50.
+       */
+      loops: WorkerSectionLoop[];
+      /**
+       * Where, mm.
+       */
+      offset: number;
+    }
+  | {
+      /**
+       * Its direction.
+       */
+      direction: DesignDirection;
+      kind: "thickness";
+      /**
+       * Where the line starts.
+       *
+       * @minItems 3
+       * @maxItems 3
+       */
+      point: [number, number, number];
+      /**
+       * The wall, mm; `null` if the line misses the model.
+       */
+      thickness_mm?: number | null;
+    };
+/**
+ * A loop's shape in a section.
+ */
+export type WorkerLoopShape = "circle" | "outline";
+/**
+ * An export format of `cad.build`.
+ */
+export type WorkerExport = "step" | "stl" | "3mf" | "glb";
+/**
+ * How the target printer was chosen.
+ */
+export type WorkerTargetChosen = "intake" | "largest";
+/**
+ * A name in a design document: a lower-case letter, then up to 31 lower-case letters, digits or underscores.
+ */
+export type DesignName = string;
+/**
+ * What a parameter measures.
+ */
+export type DesignUnit = "mm" | "deg" | "count" | "ratio";
+/**
+ * What a piece of a split is.
+ */
+export type WorkerPieceKind = "part" | "dowels";
+/**
+ * A feature of the feature tree, by its `type`.
+ */
+export type DesignFeature =
+  | DesignBoxFeature
+  | DesignCylinderFeature
+  | DesignConeFeature
+  | DesignSphereFeature
+  | DesignExtrudeFeature
+  | DesignRevolveFeature
+  | DesignImportFeature
+  | DesignHoleFeature
+  | DesignFilletFeature
+  | DesignChamferFeature
+  | DesignShellFeature
+  | DesignLinearPatternFeature
+  | DesignCircularPatternFeature
+  | DesignMirrorFeature
+  | DesignBooleanFeature;
+/**
+ * Where a box's `at` point is.
+ */
+export type DesignAnchor = "min" | "center" | "bottom_center";
+/**
+ * A 3D point [x, y, z], in millimetres.
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type DesignPoint3 = [DesignValue, DesignValue, DesignValue];
+/**
+ * A value: a number, a parameter reference or an expression.
+ */
+export type DesignValue = DesignNumber | DesignParamRef | DesignExpr;
+/**
+ * A plain number from -10000 to 10000.
+ */
+export type DesignNumber = number;
+/**
+ * One of the four arithmetic operations of an expression.
+ */
+export type DesignOp = "add" | "sub" | "mul" | "div";
+/**
+ * How a solid feature combines with the part.
+ */
+export type DesignMode = "add" | "cut" | "intersect" | "body";
+/**
+ * Which way an extrusion goes.
+ */
+export type DesignExtrudeDirection = "normal" | "reverse" | "both";
+/**
+ * A sketch's own axis, through its origin.
+ */
+export type DesignSketchAxis = "u" | "v";
+/**
+ * The lowest or highest side.
+ */
+export type DesignSide = "min" | "max";
+/**
+ * The kind of edge a selector picks.
+ */
+export type DesignEdgeKind = "line" | "circle" | "any";
+/**
+ * The kind of face a selector picks.
+ */
+export type DesignFaceKind = "plane" | "cylinder" | "any";
+/**
+ * A count from 2 to 100, or a reference to a count parameter.
+ */
+export type DesignCount = number | DesignParamRef;
+/**
+ * 1 to 20 names.
+ *
+ * @minItems 1
+ * @maxItems 20
+ */
+export type DesignNames =
+  | [DesignName]
+  | [DesignName, DesignName]
+  | [DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName]
+  | [DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName, DesignName]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ]
+  | [
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName,
+      DesignName
+    ];
+/**
+ * A base plane.
+ */
+export type DesignPlaneBase = "XY" | "XZ" | "YZ";
+/**
+ * How a boolean applies its bodies.
+ */
+export type DesignBooleanOperation = "add" | "cut" | "intersect";
+/**
+ * What a reference imports.
+ */
+export type DesignReferenceKind = "mesh" | "step";
+/**
+ * The design's scan, the model it started from, or a file on this install by its ID.
+ */
+export type DesignReferenceSource = ("design_scan" | "design_model") | string;
+/**
+ * A shape in a sketch, by its `shape`.
+ */
+export type DesignShape = DesignRectangle | DesignCircle | DesignSlot | DesignRegularPolygon | DesignPolygon;
+/**
+ * A 2D point [u, v] in a sketch plane.
+ *
+ * @minItems 2
+ * @maxItems 2
+ */
+export type DesignPoint2 = [DesignValue, DesignValue];
+/**
+ * Whether a shape is added to the profile or cut from it.
+ */
+export type DesignShapeOp = "add" | "subtract";
+/**
+ * How pieces join across a cut.
+ */
+export type DesignJointKind = "pin" | "dowel" | "dovetail" | "none";
+/**
+ * How the worker chooses the cuts.
+ */
+export type DesignSplitMode = "auto" | "planes";
+/**
+ * Why a design document was refused (`design-document.md`, "Checking and
+ * refusal"; `worker-protocol.md`, `design_invalid`).
+ */
+export type DesignErrorCode =
+  | "schema_invalid"
+  | "unsupported_version"
+  | "duplicate_id"
+  | "unknown_reference"
+  | "wrong_reference_kind"
+  | "expression_invalid"
+  | "value_out_of_range"
+  | "limit_exceeded"
+  | "empty_part"
+  | "conflicting_options"
+  | "patch_failed"
+  | "geometry_failed"
+  | "selection_empty"
+  | "selection_too_large"
+  | "reference_invalid"
+  | "result_not_solid"
+  | "result_too_large"
+  | "split_impossible"
+  | "split_no_target";
 
 /**
  * `hello`: sent first on every connection.
@@ -1199,4 +1825,1817 @@ export interface AuthErrorBody {
    * Human-readable detail. Never holds a secret.
    */
   message?: string | null;
+}
+/**
+ * `hello` (worker → server, first, within 30 s of the start).
+ */
+export interface WorkerHello {
+  /**
+   * The tasks this build can run.
+   */
+  tasks: WorkerTask[];
+  /**
+   * The protocol version, 1.
+   */
+  v: 1;
+  /**
+   * The `refab_workers` package version, recorded with the run.
+   */
+  worker_version: string;
+}
+/**
+ * `progress` (worker → server), also the heartbeat: at least every 30 s,
+ * at most 4 a second.
+ */
+export interface WorkerProgress {
+  /**
+   * Done so far, for the whole run; never goes down.
+   */
+  fraction: number;
+  /**
+   * One short sentence for people.
+   */
+  message?: string | null;
+  /**
+   * The run.
+   */
+  run_id: WorkerRunId;
+  /**
+   * The task's current stage.
+   */
+  stage: WorkerStageName;
+  /**
+   * How many stages there are.
+   */
+  stage_count: number;
+  /**
+   * The stage's position, from 1.
+   */
+  stage_index: number;
+}
+/**
+ * `result` (worker → server, last).
+ */
+export interface WorkerResult {
+  /**
+   * The task's result data (each task lists its fields).
+   */
+  data: {
+    [k: string]: unknown;
+  };
+  /**
+   * The files it wrote.
+   */
+  outputs: WorkerOutput[];
+  /**
+   * The run.
+   */
+  run_id: WorkerRunId;
+  /**
+   * Things people should know.
+   */
+  warnings: WorkerWarning[];
+}
+/**
+ * A file the worker wrote under `out/`.
+ */
+export interface WorkerOutput {
+  /**
+   * Its size.
+   */
+  bytes: number;
+  /**
+   * Its media type (`model/stl`).
+   */
+  media_type: string;
+  /**
+   * One of the names the task lists.
+   */
+  name: WorkerOutputName;
+  /**
+   * Its path, under `out/`.
+   */
+  path: WorkerRunPath;
+  /**
+   * Its SHA-256.
+   */
+  sha256: Sha256Hex;
+}
+/**
+ * Something people should know that did not stop the run.
+ */
+export interface WorkerWarning {
+  /**
+   * What (`multiple_solids`, `low_scale_confidence`).
+   */
+  code: WorkerWarningCode;
+  /**
+   * One plain sentence for people.
+   */
+  message: string;
+}
+/**
+ * `error` (worker → server, last).
+ */
+export interface WorkerError {
+  /**
+   * What went wrong.
+   */
+  code: WorkerErrorCode;
+  /**
+   * Code-specific detail: `{"errors": [...]}` for `design_invalid`
+   * (a design document refusal), `{"stage", "exit_code"}` for
+   * `engine_failed`.
+   */
+  detail?: {
+    [k: string]: unknown;
+  } | null;
+  /**
+   * One plain sentence for people: never a path outside the run folder,
+   * a stack trace or a secret.
+   */
+  message: string;
+  /**
+   * A GPU stage failed and the CPU tier may succeed.
+   */
+  retry_on_cpu: boolean;
+  /**
+   * Whether the same run may succeed if tried again.
+   */
+  retryable: boolean;
+  /**
+   * The run.
+   */
+  run_id: WorkerRunId;
+}
+/**
+ * `run` (server → worker, once, answering `hello`).
+ */
+export interface WorkerRun {
+  /**
+   * Which attempt this is, from 1.
+   */
+  attempt: number;
+  /**
+   * When the time limit ends.
+   */
+  deadline: Timestamp;
+  /**
+   * The engine pack, for a photogrammetry run; `null` otherwise.
+   */
+  engine?: WorkerEngine | null;
+  /**
+   * The GPU, for a `cuda` or `other_gpu` attempt; `null` otherwise.
+   */
+  gpu?: WorkerGpu | null;
+  /**
+   * Each input by name.
+   */
+  inputs: {
+    [k: string]: WorkerInput;
+  };
+  /**
+   * The run's limits.
+   */
+  limits: WorkerLimits;
+  /**
+   * The task's parameters (each task lists its own).
+   */
+  params: {
+    [k: string]: unknown;
+  };
+  /**
+   * The run.
+   */
+  run_id: WorkerRunId;
+  /**
+   * The task, one the worker listed in `hello`.
+   */
+  task: WorkerTask;
+  /**
+   * The compute tier of this attempt.
+   */
+  tier: WorkerTier;
+  /**
+   * The protocol version, 1.
+   */
+  v: 1;
+}
+/**
+ * The engine pack of a photogrammetry run, from its manifest.
+ */
+export interface WorkerEngine {
+  /**
+   * The engine's name, `alicevision`.
+   */
+  name: string;
+  /**
+   * Its programs' folder, relative to `root`.
+   */
+  programs_dir: string;
+  /**
+   * The absolute path of the pack: the one absolute path a message holds.
+   */
+  root: string;
+  /**
+   * Its version.
+   */
+  version: string;
+}
+/**
+ * The GPU of a `cuda` or `other_gpu` attempt.
+ */
+export interface WorkerGpu {
+  /**
+   * CUDA compute capability (`8.6`), for a CUDA GPU.
+   */
+  cuda_compute_capability?: string | null;
+  /**
+   * The CUDA version the driver supports (`12.4`), for a CUDA GPU.
+   */
+  driver_cuda_version?: string | null;
+  /**
+   * Its name, as the driver reports it.
+   */
+  name: string;
+  /**
+   * Its PCI bus ID, as `CUDA_VISIBLE_DEVICES` names it.
+   */
+  pci_bus_id: string;
+  /**
+   * Its maker.
+   */
+  vendor: WorkerGpuVendor;
+  /**
+   * Its dedicated memory, MiB.
+   */
+  vram_mb: number;
+}
+/**
+ * A run's limits, for the worker's own planning (the host enforces them).
+ */
+export interface WorkerLimits {
+  /**
+   * The run folder, MiB.
+   */
+  disk_mb: number;
+  /**
+   * Memory of the whole process tree, MiB.
+   */
+  memory_mb: number;
+  /**
+   * All outputs together, MiB.
+   */
+  output_mb: number;
+  /**
+   * Time, seconds.
+   */
+  time_s: number;
+}
+/**
+ * `cancel` (server → worker). The worker answers `error` with code
+ * `cancelled` and exits within 10 s.
+ */
+export interface WorkerCancel {
+  /**
+   * Why.
+   */
+  reason: WorkerCancelReason;
+  /**
+   * The run.
+   */
+  run_id: WorkerRunId;
+}
+/**
+ * `noop.echo` params (tests only): each option proves one part of the
+ * protocol. `data` echoes them.
+ */
+export interface WorkerEchoParams {
+  /**
+   * Allocate this much memory.
+   */
+  allocate_mb?: number | null;
+  /**
+   * Try to connect to `host:port` (the network block's test).
+   */
+  connect?: string | null;
+  /**
+   * End with `error` and this code.
+   */
+  fail?: WorkerErrorCode | null;
+  /**
+   * Ignore `cancel`.
+   */
+  ignore_cancel?: boolean | null;
+  /**
+   * Send this many progress messages.
+   */
+  progress_steps?: number | null;
+  /**
+   * Sleep this long before answering.
+   */
+  sleep_s?: number | null;
+  /**
+   * Write this many bytes under `out/`.
+   */
+  write_bytes?: number | null;
+}
+/**
+ * `photogrammetry.reconstruct` params.
+ */
+export interface WorkerReconstructParams {
+  /**
+   * Photos are scaled down to this many pixels on their longer side.
+   */
+  max_image_px: number;
+  /**
+   * The pipeline.
+   */
+  pipeline: WorkerPipeline;
+  /**
+   * The printed card's measured scale bar, mm (100 when true to size).
+   */
+  scale_bar_mm: number;
+  /**
+   * The scale card's version.
+   */
+  scale_card: WorkerScaleCard;
+}
+/**
+ * `photogrammetry.reconstruct` data.
+ */
+export interface WorkerReconstructData {
+  /**
+   * The mesh's faces.
+   */
+  faces: number;
+  /**
+   * Millimetres per unit of the engine's scene, after `scale`.
+   */
+  mm_per_unit: number;
+  /**
+   * Photos the reconstruction placed.
+   */
+  photos_registered: number;
+  /**
+   * Photos given.
+   */
+  photos_total: number;
+  /**
+   * Photos in which the card was seen.
+   */
+  photos_with_card: number;
+  /**
+   * The pipeline that ran.
+   */
+  pipeline: WorkerPipeline;
+  /**
+   * Seconds per stage.
+   */
+  stage_seconds: {
+    [k: string]: number;
+  };
+  /**
+   * The mesh's vertices.
+   */
+  vertices: number;
+}
+/**
+ * The `markers` output (JSON) of `photogrammetry.reconstruct`, read by
+ * `mesh.clean_scale`.
+ */
+export interface WorkerMarkers {
+  /**
+   * The scale card's version.
+   */
+  card: WorkerScaleCard;
+  /**
+   * Each marker placed.
+   */
+  markers: WorkerMarker[];
+  /**
+   * Millimetres per scene unit.
+   */
+  mm_per_unit: number;
+  /**
+   * The printed card's scale bar, mm.
+   */
+  scale_bar_mm: number;
+}
+/**
+ * One card marker the reconstruction placed.
+ */
+export interface WorkerMarker {
+  /**
+   * Its position on the card, mm (already multiplied).
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  card: [number, number];
+  /**
+   * The marker's ID on the card.
+   */
+  marker_id: number;
+  /**
+   * Its reconstructed centre, mm, in the card's frame.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  point: [number, number, number];
+  /**
+   * How many photos it was seen in.
+   */
+  views: number;
+}
+/**
+ * `mesh.clean_scale` params.
+ */
+export interface WorkerCleanScaleParams {
+  /**
+   * Faces of the `cad_mesh` (default 20 000).
+   */
+  cad_faces: number;
+  /**
+   * The renders' size.
+   */
+  render_px: number;
+  /**
+   * The views to render.
+   */
+  renders: WorkerView[];
+  /**
+   * The scale card's version.
+   */
+  scale_card: WorkerScaleCard;
+  /**
+   * Faces of the `clean` mesh (default 500 000).
+   */
+  target_faces: number;
+}
+/**
+ * `mesh.clean_scale` data.
+ */
+export interface WorkerCleanScaleData {
+  /**
+   * The clean mesh's bounding box.
+   */
+  bounding_box_mm: WorkerSize;
+  /**
+   * Its faces.
+   */
+  faces: number;
+  /**
+   * What was repaired.
+   */
+  repaired: WorkerRepairs;
+  /**
+   * The scale check.
+   */
+  scale: WorkerScaleCheck;
+  /**
+   * Its volume.
+   */
+  volume_mm3: number;
+  /**
+   * Whether it is watertight.
+   */
+  watertight: boolean;
+}
+/**
+ * A size or extent along X, Y and Z, millimetres.
+ */
+export interface WorkerSize {
+  /**
+   * Along X.
+   */
+  x: number;
+  /**
+   * Along Y.
+   */
+  y: number;
+  /**
+   * Along Z.
+   */
+  z: number;
+}
+/**
+ * What cleanup repaired.
+ */
+export interface WorkerRepairs {
+  /**
+   * Loose pieces removed.
+   */
+  components_removed: number;
+  /**
+   * Holes filled.
+   */
+  holes_filled: number;
+}
+/**
+ * The scale check of `mesh.clean_scale`.
+ */
+export interface WorkerScaleCheck {
+  /**
+   * How sure.
+   */
+  confidence: WorkerConfidence;
+  /**
+   * Markers used.
+   */
+  markers_used: number;
+  /**
+   * Millimetres per scene unit.
+   */
+  mm_per_unit: number;
+  /**
+   * The spread of the marker pair distances, percent.
+   */
+  pair_spread_pct: number;
+  /**
+   * How far the markers lie from one plane, RMS, mm.
+   */
+  plane_rms_mm: number;
+}
+/**
+ * `mesh.prepare` and `cad.inspect` params: the renders to draw.
+ */
+export interface WorkerRenderParams {
+  /**
+   * The renders' size.
+   */
+  render_px: number;
+  /**
+   * The views to render.
+   */
+  renders: WorkerView[];
+}
+/**
+ * `mesh.prepare` and `cad.inspect` data.
+ */
+export interface WorkerInspectData {
+  /**
+   * The model's bounding box.
+   */
+  bounding_box_mm: WorkerSize;
+  /**
+   * Its faces (a mesh).
+   */
+  faces?: number | null;
+  /**
+   * Its solids (a STEP model).
+   */
+  solids?: number | null;
+  /**
+   * Under 2 mm or over 1000 mm on every axis: likely inches or metres.
+   */
+  units_suspect: boolean;
+  /**
+   * Its volume.
+   */
+  volume_mm3: number;
+  /**
+   * Whether it is watertight.
+   */
+  watertight: boolean;
+}
+/**
+ * `mesh.measure` params.
+ */
+export interface WorkerMeasureParams {
+  /**
+   * 1 to 20 measurements.
+   *
+   * @minItems 1
+   * @maxItems 20
+   */
+  measurements:
+    | [WorkerMeasurement]
+    | [WorkerMeasurement, WorkerMeasurement]
+    | [WorkerMeasurement, WorkerMeasurement, WorkerMeasurement]
+    | [WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement]
+    | [WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement]
+    | [WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement, WorkerMeasurement]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ]
+    | [
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement,
+        WorkerMeasurement
+      ];
+}
+/**
+ * `mesh.measure` data.
+ */
+export interface WorkerMeasureData {
+  /**
+   * One result per measurement, in order.
+   */
+  results: WorkerMeasurementResult[];
+}
+/**
+ * One closed loop of a section.
+ */
+export interface WorkerSectionLoop {
+  /**
+   * Its centre, mm.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center: [number, number, number];
+  /**
+   * A circle's diameter, mm.
+   */
+  diameter?: number | null;
+  /**
+   * Its perimeter, mm.
+   */
+  perimeter_mm: number;
+  /**
+   * A circle or another outline.
+   */
+  shape: WorkerLoopShape;
+  /**
+   * Its bounding box's size, mm.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  size: [number, number, number];
+}
+/**
+ * `cad.build` params.
+ */
+export interface WorkerBuildParams {
+  /**
+   * The formats to export.
+   */
+  exports: WorkerExport[];
+  /**
+   * The renders' size.
+   */
+  render_px: number;
+  /**
+   * The views to render.
+   */
+  renders: WorkerView[];
+  /**
+   * The target printer; `null` when no build volume is known.
+   */
+  target?: WorkerTarget | null;
+}
+/**
+ * The printer a design is for, from its effective profile.
+ */
+export interface WorkerTarget {
+  /**
+   * Its build volume, mm.
+   */
+  build_volume_mm: WorkerSize;
+  /**
+   * How it was chosen.
+   */
+  chosen: WorkerTargetChosen;
+  /**
+   * Its saved hole clearance, mm (0.2 by default).
+   */
+  hole_clearance_mm: number;
+  /**
+   * Its nozzle, mm; `null` if its profile does not say.
+   */
+  nozzle_diameter_mm?: number | null;
+  /**
+   * The printer.
+   */
+  printer_id: PrinterId;
+}
+/**
+ * `cad.build` data.
+ */
+export interface WorkerBuildData {
+  /**
+   * The built part's bounding box.
+   */
+  bounding_box_mm: WorkerSize;
+  /**
+   * Whether the whole part fits the target turned by multiples of 90°;
+   * `null` without a target.
+   */
+  fits_target?: boolean | null;
+  /**
+   * The key parameters in document order, then `size_x`, `size_y`,
+   * `size_z`.
+   */
+  key_dimensions: WorkerKeyDimension[];
+  /**
+   * Built on the mesh path (no STEP).
+   */
+  mesh_only: boolean;
+  /**
+   * The pieces of a split; empty without one.
+   */
+  pieces: WorkerPiece[];
+  /**
+   * Its solids.
+   */
+  solids: number;
+  /**
+   * Its volume.
+   */
+  volume_mm3: number;
+}
+/**
+ * A key dimension, shown with the preview and the renders.
+ */
+export interface WorkerKeyDimension {
+  /**
+   * A key parameter's name, or `size_x`, `size_y`, `size_z`.
+   */
+  name: DesignName;
+  /**
+   * Its unit.
+   */
+  unit: DesignUnit;
+  /**
+   * Its value.
+   */
+  value: number;
+}
+/**
+ * One piece of a split, as turned to print.
+ */
+export interface WorkerPiece {
+  /**
+   * Its bounding box, as turned to print.
+   */
+  bounding_box_mm: WorkerSize;
+  /**
+   * Whether it fits the target; `null` without a target.
+   */
+  fits_target?: boolean | null;
+  /**
+   * From 1, as in `piece_<n>`.
+   */
+  index: number;
+  /**
+   * A piece of the part, or the dowels.
+   */
+  kind: WorkerPieceKind;
+}
+/**
+ * A design document, schema version 1: the part the Assistant designs, as
+ * data (ADR-0031). Check one with the design document parser (`parse` in
+ * Rust, `parse_design_document` in Python), not with this type alone: the
+ * parser also refuses duplicate keys and oversized documents.
+ */
+export interface RefabDesignDocumentSchemaVersion1 {
+  /**
+   * What it is for, for people.
+   */
+  description?: string;
+  /**
+   * The feature tree, run in order.
+   *
+   * @minItems 1
+   * @maxItems 200
+   */
+  features: [DesignFeature, ...DesignFeature[]];
+  /**
+   * The part's name, for people.
+   */
+  name: string;
+  /**
+   * Named numbers the rest of the document refers to.
+   */
+  parameters?: {
+    [k: string]: DesignParameter;
+  };
+  /**
+   * Meshes or STEP models the document imports.
+   *
+   * @maxItems 4
+   */
+  references?:
+    | []
+    | [DesignReference]
+    | [DesignReference, DesignReference]
+    | [DesignReference, DesignReference, DesignReference]
+    | [DesignReference, DesignReference, DesignReference, DesignReference];
+  /**
+   * The schema version, `1`.
+   */
+  schema_version: 1;
+  /**
+   * Named 2D profiles on a plane.
+   *
+   * @maxItems 50
+   */
+  sketches?: DesignSketch[];
+  /**
+   * Cut the finished part into pieces that fit the target printer.
+   */
+  split?: DesignSplit;
+  /**
+   * The units, `"mm"`.
+   */
+  units: "mm";
+}
+/**
+ * `box`.
+ */
+export interface DesignBoxFeature {
+  /**
+   * Which point `at` is.
+   */
+  anchor?: DesignAnchor;
+  /**
+   * Where it is, by `anchor`.
+   */
+  at: DesignPoint3;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  /**
+   * Its size along X, Y and Z.
+   */
+  size: DesignPoint3;
+  type: "box";
+}
+/**
+ * A reference to a parameter: `{"param": "thickness"}`.
+ */
+export interface DesignParamRef {
+  /**
+   * The parameter's name.
+   */
+  param: DesignName;
+}
+/**
+ * An expression: one arithmetic operation on two values. A JSON tree,
+ * never text: nothing is parsed or evaluated as code.
+ */
+export interface DesignExpr {
+  /**
+   * Its two operands, in order.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  args: [DesignValue, DesignValue];
+  /**
+   * The operation.
+   */
+  op: DesignOp;
+}
+/**
+ * `cylinder`.
+ */
+export interface DesignCylinderFeature {
+  /**
+   * The centre of its base.
+   */
+  at: DesignPoint3;
+  /**
+   * The axis it grows along, positive (default Z).
+   */
+  axis?: DesignAxis;
+  /**
+   * Its diameter.
+   */
+  diameter: DesignValue;
+  /**
+   * Its height.
+   */
+  height: DesignValue;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  type: "cylinder";
+}
+/**
+ * `cone`.
+ */
+export interface DesignConeFeature {
+  /**
+   * The centre of its base.
+   */
+  at: DesignPoint3;
+  /**
+   * The axis it grows along, positive (default Z).
+   */
+  axis?: DesignAxis;
+  /**
+   * The diameter at its base.
+   */
+  bottom_diameter: DesignValue;
+  /**
+   * Its height.
+   */
+  height: DesignValue;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  /**
+   * The diameter at its top.
+   */
+  top_diameter: DesignValue;
+  type: "cone";
+}
+/**
+ * `sphere`.
+ */
+export interface DesignSphereFeature {
+  /**
+   * Its centre.
+   */
+  at: DesignPoint3;
+  /**
+   * Its diameter.
+   */
+  diameter: DesignValue;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  type: "sphere";
+}
+/**
+ * `extrude`.
+ */
+export interface DesignExtrudeFeature {
+  /**
+   * Which way (default along the normal).
+   */
+  direction?: DesignExtrudeDirection;
+  /**
+   * How far.
+   */
+  distance: DesignValue;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  /**
+   * The sketch to extrude.
+   */
+  sketch: DesignName;
+  type: "extrude";
+}
+/**
+ * `revolve`.
+ */
+export interface DesignRevolveFeature {
+  /**
+   * Degrees, 0 < angle ≤ 360 (default 360).
+   */
+  angle?: DesignValue;
+  /**
+   * The sketch axis to turn about.
+   */
+  axis: DesignSketchAxis;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  /**
+   * The sketch to turn.
+   */
+  sketch: DesignName;
+  type: "revolve";
+}
+/**
+ * `import`.
+ */
+export interface DesignImportFeature {
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How it combines with the part.
+   */
+  mode?: DesignMode;
+  /**
+   * The reference to import.
+   */
+  reference: DesignName;
+  type: "import";
+}
+/**
+ * `hole`.
+ */
+export interface DesignHoleFeature {
+  /**
+   * The drilling direction.
+   */
+  axis: DesignDirection;
+  /**
+   * A counterbore.
+   */
+  counterbore?: DesignCounterbore;
+  /**
+   * A countersink.
+   */
+  countersink?: DesignCountersink;
+  /**
+   * Its depth.
+   */
+  depth: DesignValue | "through";
+  /**
+   * Its diameter.
+   */
+  diameter: DesignValue;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * Where each hole starts, on or above the surface (1 to 100).
+   *
+   * @minItems 1
+   * @maxItems 100
+   */
+  positions: [DesignPoint3, ...DesignPoint3[]];
+  type: "hole";
+}
+/**
+ * A counterbore at a hole's start.
+ */
+export interface DesignCounterbore {
+  /**
+   * Its depth.
+   */
+  depth: DesignValue;
+  /**
+   * Its diameter.
+   */
+  diameter: DesignValue;
+}
+/**
+ * A countersink at a hole's start.
+ */
+export interface DesignCountersink {
+  /**
+   * Its included angle, 60 to 120 degrees.
+   */
+  angle: DesignValue;
+  /**
+   * Its diameter at the surface.
+   */
+  diameter: DesignValue;
+}
+/**
+ * `fillet`.
+ */
+export interface DesignFilletFeature {
+  /**
+   * The edges to round.
+   */
+  edges: DesignEdgeSelector;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The radius.
+   */
+  radius: DesignValue;
+  type: "fillet";
+}
+/**
+ * Picks edges of the part by geometry: at least one filter, and an edge is
+ * picked only if it passes every filter given.
+ */
+export interface DesignEdgeSelector {
+  /**
+   * Only edges the named earlier feature added.
+   */
+  created_by?: DesignName;
+  /**
+   * At the part's lowest or highest extent.
+   */
+  extreme?: DesignExtreme;
+  /**
+   * The kind of edge.
+   */
+  kind?: DesignEdgeKind;
+  /**
+   * A straight edge parallel to this axis.
+   */
+  parallel_to?: DesignAxis;
+  /**
+   * Inside this box.
+   */
+  within?: DesignBox;
+}
+/**
+ * Lying entirely at the part's lowest or highest extent along an axis.
+ */
+export interface DesignExtreme {
+  /**
+   * The axis.
+   */
+  axis: DesignAxis;
+  /**
+   * Which side.
+   */
+  side: DesignSide;
+}
+/**
+ * An axis-aligned box.
+ */
+export interface DesignBox {
+  /**
+   * Its highest corner.
+   */
+  max: DesignPoint3;
+  /**
+   * Its lowest corner.
+   */
+  min: DesignPoint3;
+}
+/**
+ * `chamfer`.
+ */
+export interface DesignChamferFeature {
+  /**
+   * The distance on both faces.
+   */
+  distance: DesignValue;
+  /**
+   * The edges to bevel.
+   */
+  edges: DesignEdgeSelector;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  type: "chamfer";
+}
+/**
+ * `shell`.
+ */
+export interface DesignShellFeature {
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The faces to remove.
+   */
+  open_faces: DesignFaceSelector;
+  /**
+   * The wall thickness.
+   */
+  thickness: DesignValue;
+  type: "shell";
+}
+/**
+ * Picks faces of the part by geometry: at least one filter, and a face is
+ * picked only if it passes every filter given.
+ */
+export interface DesignFaceSelector {
+  /**
+   * Only faces the named earlier feature added.
+   */
+  created_by?: DesignName;
+  /**
+   * At the part's lowest or highest extent.
+   */
+  extreme?: DesignExtreme;
+  /**
+   * The kind of face.
+   */
+  kind?: DesignFaceKind;
+  /**
+   * A planar face with this outward normal.
+   */
+  normal?: DesignDirection;
+  /**
+   * Inside this box.
+   */
+  within?: DesignBox;
+}
+/**
+ * `linear_pattern`.
+ */
+export interface DesignLinearPatternFeature {
+  /**
+   * How many, the original included.
+   */
+  count: DesignCount;
+  /**
+   * The direction, a point used as a vector.
+   */
+  direction: DesignPoint3;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The features to repeat.
+   */
+  source: DesignNames;
+  /**
+   * The distance between copies.
+   */
+  spacing: DesignValue;
+  type: "linear_pattern";
+}
+/**
+ * `circular_pattern`.
+ */
+export interface DesignCircularPatternFeature {
+  /**
+   * The angle they spread over (default 360).
+   */
+  angle?: DesignValue;
+  /**
+   * The axis to turn about.
+   */
+  axis: DesignPatternAxis;
+  /**
+   * How many, the original included.
+   */
+  count: DesignCount;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The features to repeat.
+   */
+  source: DesignNames;
+  type: "circular_pattern";
+}
+/**
+ * The axis of a circular pattern.
+ */
+export interface DesignPatternAxis {
+  /**
+   * Its direction.
+   */
+  direction: DesignAxis;
+  /**
+   * A point on the axis.
+   */
+  origin: DesignPoint3;
+}
+/**
+ * `mirror`.
+ */
+export interface DesignMirrorFeature {
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The mirror plane.
+   */
+  plane: DesignPlane;
+  /**
+   * The features to mirror.
+   */
+  source: DesignNames;
+  type: "mirror";
+}
+/**
+ * A plane: a base plane moved along its normal.
+ */
+export interface DesignPlane {
+  /**
+   * The base plane.
+   */
+  base: DesignPlaneBase;
+  /**
+   * Distance along the normal (default 0).
+   */
+  offset?: DesignValue;
+}
+/**
+ * `boolean`.
+ */
+export interface DesignBooleanFeature {
+  /**
+   * The bodies, joined first.
+   */
+  bodies: DesignNames;
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * How the bodies combine with the part.
+   */
+  operation: DesignBooleanOperation;
+  type: "boolean";
+}
+/**
+ * A named number.
+ */
+export interface DesignParameter {
+  /**
+   * For people.
+   */
+  description?: string;
+  /**
+   * A key dimension, shown with the preview and renders.
+   */
+  key?: boolean;
+  /**
+   * Upper bound for `value`.
+   */
+  max?: DesignNumber;
+  /**
+   * Lower bound for `value`.
+   */
+  min?: DesignNumber;
+  /**
+   * What it measures.
+   */
+  unit: DesignUnit;
+  /**
+   * The value: a plain number, never an expression.
+   */
+  value: DesignNumber;
+}
+/**
+ * A mesh or STEP model the document imports.
+ */
+export interface DesignReference {
+  /**
+   * How `import` features refer to it.
+   */
+  id: DesignName;
+  /**
+   * A mesh or a STEP solid.
+   */
+  kind: DesignReferenceKind;
+  /**
+   * Where it comes from.
+   */
+  source: DesignReferenceSource;
+}
+/**
+ * A closed 2D profile on a plane.
+ */
+export interface DesignSketch {
+  /**
+   * Its ID.
+   */
+  id: DesignName;
+  /**
+   * The plane it lies on.
+   */
+  plane: DesignPlane;
+  /**
+   * 1 to 100 shapes, combined in order.
+   *
+   * @minItems 1
+   * @maxItems 100
+   */
+  shapes: [DesignShape, ...DesignShape[]];
+}
+/**
+ * `rectangle`.
+ */
+export interface DesignRectangle {
+  /**
+   * Turned counter-clockwise about its centre, degrees.
+   */
+  angle?: DesignValue;
+  /**
+   * Its centre.
+   */
+  center: DesignPoint2;
+  /**
+   * Rounded corners.
+   */
+  corner_radius?: DesignValue;
+  /**
+   * Along V.
+   */
+  height: DesignValue;
+  /**
+   * Added or subtracted.
+   */
+  op?: DesignShapeOp;
+  shape: "rectangle";
+  /**
+   * Along U.
+   */
+  width: DesignValue;
+}
+/**
+ * `circle`.
+ */
+export interface DesignCircle {
+  /**
+   * Its centre.
+   */
+  center: DesignPoint2;
+  /**
+   * Its diameter.
+   */
+  diameter: DesignValue;
+  /**
+   * Added or subtracted.
+   */
+  op?: DesignShapeOp;
+  shape: "circle";
+}
+/**
+ * `slot`: a stadium.
+ */
+export interface DesignSlot {
+  /**
+   * Turned counter-clockwise about its centre, degrees.
+   */
+  angle?: DesignValue;
+  /**
+   * Its centre.
+   */
+  center: DesignPoint2;
+  /**
+   * Between the end centres.
+   */
+  length: DesignValue;
+  /**
+   * Added or subtracted.
+   */
+  op?: DesignShapeOp;
+  shape: "slot";
+  /**
+   * Across.
+   */
+  width: DesignValue;
+}
+/**
+ * `regular_polygon`.
+ */
+export interface DesignRegularPolygon {
+  /**
+   * Turned counter-clockwise about its centre, degrees.
+   */
+  angle?: DesignValue;
+  /**
+   * Its centre.
+   */
+  center: DesignPoint2;
+  /**
+   * Across corners.
+   */
+  diameter: DesignValue;
+  /**
+   * Added or subtracted.
+   */
+  op?: DesignShapeOp;
+  shape: "regular_polygon";
+  /**
+   * 3 to 64 sides.
+   */
+  sides: number;
+}
+/**
+ * `polygon`: closed, straight edges, not self-intersecting.
+ */
+export interface DesignPolygon {
+  /**
+   * Added or subtracted.
+   */
+  op?: DesignShapeOp;
+  /**
+   * 3 to 500 corners, in order.
+   *
+   * @minItems 3
+   * @maxItems 500
+   */
+  points: [DesignPoint2, DesignPoint2, DesignPoint2, ...DesignPoint2[]];
+  shape: "polygon";
+}
+/**
+ * Cut the finished part into pieces that fit the target printer. `planes`
+ * is given exactly when `mode` is `planes`.
+ */
+export interface DesignSplit {
+  /**
+   * The joint across each cut.
+   */
+  joint: DesignJoint;
+  /**
+   * How the cuts are chosen.
+   */
+  mode: DesignSplitMode;
+  /**
+   * The cut planes (1 to 8), for `planes` only.
+   *
+   * @minItems 1
+   * @maxItems 8
+   */
+  planes?:
+    | [DesignPlane]
+    | [DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane]
+    | [DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane, DesignPlane];
+}
+/**
+ * The joint across each cut.
+ */
+export interface DesignJoint {
+  /**
+   * The gap between the joining parts, 0 to 1 mm.
+   */
+  clearance?: DesignValue;
+  /**
+   * Pins or dowels per cut, 1 to 8 (default 2).
+   */
+  count?: number;
+  /**
+   * Pin or dowel diameter (default 5).
+   */
+  diameter?: DesignValue;
+  /**
+   * The kind of joint.
+   */
+  kind: DesignJointKind;
+  /**
+   * Pin or dowel length (default 8).
+   */
+  length?: DesignValue;
+}
+/**
+ * `detail` of a worker's `design_invalid` error, and the body of a refused
+ * revision: the errors of the stage that failed.
+ */
+export interface DesignInvalid {
+  /**
+   * 1 to 20 errors.
+   */
+  errors: DesignError[];
+}
+/**
+ * One refusal: what failed and where.
+ */
+export interface DesignError {
+  /**
+   * What failed.
+   */
+  code: DesignErrorCode;
+  /**
+   * The feature it concerns, when there is one.
+   */
+  feature_id?: DesignName | null;
+  /**
+   * One plain sentence the Assistant can act on. Never echoes text from
+   * the document.
+   */
+  message: string;
+  /**
+   * A JSON Pointer into the document (`/features/3/radius`), `""` for the
+   * whole document.
+   */
+  path: string;
 }

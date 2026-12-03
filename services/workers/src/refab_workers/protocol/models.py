@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
-from enum import StrEnum
-from typing import Annotated, Literal
+from enum import Enum, StrEnum
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, SecretStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    SecretStr,
+    StringConstraints,
+)
 
 
 class AccountId(RootModel[str]):
@@ -154,6 +161,491 @@ class Connection(RootModel[ConnectionUsb | ConnectionNetwork]):
     root: ConnectionUsb | ConnectionNetwork
     """
     How the bridge reaches a printer.
+    """
+
+
+class DesignAnchor(StrEnum):
+    """
+    Where a box's `at` point is.
+    """
+
+    min = 'min'
+    """
+    The lowest corner (the default).
+    """
+    center = 'center'
+    """
+    The centre.
+    """
+    bottom_center = 'bottom_center'
+    """
+    The centre of the lowest face.
+    """
+
+
+class DesignAxis(StrEnum):
+    """
+    An axis.
+    """
+
+    X = 'X'
+    """
+    X.
+    """
+    Y = 'Y'
+    """
+    Y.
+    """
+    Z = 'Z'
+    """
+    Z.
+    """
+
+
+class DesignBooleanOperation(StrEnum):
+    """
+    How a boolean applies its bodies.
+    """
+
+    add = 'add'
+    """
+    Union with the part.
+    """
+    cut = 'cut'
+    """
+    Subtract from the part.
+    """
+    intersect = 'intersect'
+    """
+    Keep only the common volume.
+    """
+
+
+class DesignCount1(RootModel[int]):
+    root: Annotated[int, Field(ge=2, le=100)]
+    """
+    A count from 2 to 100, or a reference to a count parameter.
+    """
+
+
+class DesignDirection(StrEnum):
+    """
+    A direction along an axis.
+    """
+
+    field_X = '+X'
+    """
+    +X.
+    """
+    field_X_1 = '-X'
+    """
+    −X.
+    """
+    field_Y = '+Y'
+    """
+    +Y.
+    """
+    field_Y_1 = '-Y'
+    """
+    −Y.
+    """
+    field_Z = '+Z'
+    """
+    +Z.
+    """
+    field_Z_1 = '-Z'
+    """
+    −Z.
+    """
+
+
+class DesignEdgeKind(StrEnum):
+    """
+    The kind of edge a selector picks.
+    """
+
+    line = 'line'
+    """
+    A straight edge.
+    """
+    circle = 'circle'
+    """
+    A circle or an arc.
+    """
+    any = 'any'
+    """
+    Any edge.
+    """
+
+
+class DesignErrorCode(StrEnum):
+    """
+    Why a design document was refused (`design-document.md`, "Checking and
+    refusal"; `worker-protocol.md`, `design_invalid`).
+    """
+
+    schema_invalid = 'schema_invalid'
+    """
+    Parse or schema: not JSON, not an object, a duplicate key, or outside
+    the JSON Schema.
+    """
+    unsupported_version = 'unsupported_version'
+    """
+    A `schema_version` this reader does not know.
+    """
+    duplicate_id = 'duplicate_id'
+    """
+    Two sketches, references or features share an `id`.
+    """
+    unknown_reference = 'unknown_reference'
+    """
+    A name that refers to nothing, or to a later feature.
+    """
+    wrong_reference_kind = 'wrong_reference_kind'
+    """
+    A name that refers to the wrong kind of thing.
+    """
+    expression_invalid = 'expression_invalid'
+    """
+    An expression that divides by zero or is not finite.
+    """
+    value_out_of_range = 'value_out_of_range'
+    """
+    A value outside its bounds.
+    """
+    limit_exceeded = 'limit_exceeded'
+    """
+    A limit of "Limits" exceeded (the document's size included).
+    """
+    empty_part = 'empty_part'
+    """
+    The first feature that changes the part does not add to it.
+    """
+    conflicting_options = 'conflicting_options'
+    """
+    Options that cannot be used together.
+    """
+    patch_failed = 'patch_failed'
+    """
+    A JSON Patch revision that does not apply.
+    """
+    geometry_failed = 'geometry_failed'
+    """
+    The kernel could not build a feature.
+    """
+    selection_empty = 'selection_empty'
+    """
+    A selector matched nothing.
+    """
+    selection_too_large = 'selection_too_large'
+    """
+    A selector matched more than 500 edges or faces.
+    """
+    reference_invalid = 'reference_invalid'
+    """
+    A referenced model is not usable.
+    """
+    result_not_solid = 'result_not_solid'
+    """
+    The result is not 1 to 16 closed, valid solids.
+    """
+    result_too_large = 'result_too_large'
+    """
+    The result is larger than 1000 mm on an axis.
+    """
+    split_impossible = 'split_impossible'
+    """
+    A split needs more pieces than allowed.
+    """
+    split_no_target = 'split_no_target'
+    """
+    An `auto` split without a known build volume.
+    """
+
+
+class DesignExtrudeDirection(StrEnum):
+    """
+    Which way an extrusion goes.
+    """
+
+    normal = 'normal'
+    """
+    Along the sketch plane's normal (the default).
+    """
+    reverse = 'reverse'
+    """
+    Against it.
+    """
+    both = 'both'
+    """
+    Half the distance each side.
+    """
+
+
+class DesignFaceKind(StrEnum):
+    """
+    The kind of face a selector picks.
+    """
+
+    plane = 'plane'
+    """
+    A planar face.
+    """
+    cylinder = 'cylinder'
+    """
+    A cylindrical face.
+    """
+    any = 'any'
+    """
+    Any face.
+    """
+
+
+class DesignJointKind(StrEnum):
+    """
+    How pieces join across a cut.
+    """
+
+    pin = 'pin'
+    """
+    Pins on one face, holes on the other.
+    """
+    dowel = 'dowel'
+    """
+    Holes on both faces and separate dowels.
+    """
+    dovetail = 'dovetail'
+    """
+    A dovetail key across each cut.
+    """
+    none = 'none'
+    """
+    Flat faces, to glue.
+    """
+
+
+class DesignMode(StrEnum):
+    """
+    How a solid feature combines with the part.
+    """
+
+    add = 'add'
+    """
+    Union with the part (the default).
+    """
+    cut = 'cut'
+    """
+    Subtract from the part.
+    """
+    intersect = 'intersect'
+    """
+    Keep only the common volume.
+    """
+    body = 'body'
+    """
+    Keep aside as a named body.
+    """
+
+
+class DesignName(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[a-z][a-z0-9_]{0,31}$')]
+    """
+    A name in a design document: a lower-case letter, then up to 31 lower-case letters, digits or underscores.
+    """
+
+
+class DesignNames(RootModel[list[DesignName]]):
+    """
+    1 to 20 names.
+    """
+
+    root: Annotated[list[DesignName], Field(max_length=20, min_length=1)]
+    """
+    1 to 20 names.
+    """
+
+
+class DesignNumber(RootModel[float]):
+    root: Annotated[float, Field(ge=-10000.0, le=10000.0)]
+    """
+    A plain number from -10000 to 10000.
+    """
+
+
+class DesignOp(StrEnum):
+    """
+    One of the four arithmetic operations of an expression.
+    """
+
+    add = 'add'
+    """
+    a + b
+    """
+    sub = 'sub'
+    """
+    a − b
+    """
+    mul = 'mul'
+    """
+    a × b
+    """
+    div = 'div'
+    """
+    a ÷ b (a zero divisor is refused when evaluated).
+    """
+
+
+class DesignParamRef(BaseModel):
+    """
+    A reference to a parameter: `{"param": "thickness"}`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    param: DesignName
+    """
+    The parameter's name.
+    """
+
+
+class DesignPlaneBase(StrEnum):
+    """
+    A base plane.
+    """
+
+    XY = 'XY'
+    """
+    U = +X, V = +Y, normal +Z.
+    """
+    XZ = 'XZ'
+    """
+    U = +X, V = +Z, normal −Y.
+    """
+    YZ = 'YZ'
+    """
+    U = +Y, V = +Z, normal +X.
+    """
+
+
+class DesignReferenceKind(StrEnum):
+    """
+    What a reference imports.
+    """
+
+    mesh = 'mesh'
+    """
+    A triangle mesh (STL, 3MF, PLY).
+    """
+    step = 'step'
+    """
+    A STEP solid.
+    """
+
+
+class DesignReferenceSource1(Enum):
+    """
+    The design's scan, the model it started from, or a file on this install by its ID.
+    """
+
+    design_scan = 'design_scan'
+    design_model = 'design_model'
+
+
+class DesignReferenceSource2(RootModel[str]):
+    root: Annotated[str, Field(pattern='^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$')]
+    """
+    The design's scan, the model it started from, or a file on this install by its ID.
+    """
+
+
+class DesignReferenceSource(RootModel[DesignReferenceSource1 | DesignReferenceSource2]):
+    root: DesignReferenceSource1 | DesignReferenceSource2
+    """
+    The design's scan, the model it started from, or a file on this install by its ID.
+    """
+
+
+class DesignShapeOp(StrEnum):
+    """
+    Whether a shape is added to the profile or cut from it.
+    """
+
+    add = 'add'
+    """
+    Added (the default).
+    """
+    subtract = 'subtract'
+    """
+    Cut from the profile.
+    """
+
+
+class DesignSide(StrEnum):
+    """
+    The lowest or highest side.
+    """
+
+    min = 'min'
+    """
+    The part's lowest extent.
+    """
+    max = 'max'
+    """
+    The part's highest extent.
+    """
+
+
+class DesignSketchAxis(StrEnum):
+    """
+    A sketch's own axis, through its origin.
+    """
+
+    u = 'u'
+    """
+    The U axis.
+    """
+    v = 'v'
+    """
+    The V axis.
+    """
+
+
+class DesignSplitMode(StrEnum):
+    """
+    How the worker chooses the cuts.
+    """
+
+    auto = 'auto'
+    """
+    The worker chooses the cuts.
+    """
+    planes = 'planes'
+    """
+    Cut at the planes given.
+    """
+
+
+class DesignUnit(StrEnum):
+    """
+    What a parameter measures.
+    """
+
+    mm = 'mm'
+    """
+    Millimetres.
+    """
+    deg = 'deg'
+    """
+    Degrees.
+    """
+    count = 'count'
+    """
+    A whole number of things.
+    """
+    ratio = 'ratio'
+    """
+    A ratio.
     """
 
 
@@ -810,6 +1302,754 @@ class UserId(RootModel[str]):
     root: Annotated[str, Field(pattern='^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$')]
     """
     ID of a user: "usr_" followed by a ULID.
+    """
+
+
+class WorkerCancelReason(StrEnum):
+    """
+    Why a run is cancelled.
+    """
+
+    person = 'person'
+    """
+    A person cancelled, or abandoned the design.
+    """
+    superseded = 'superseded'
+    """
+    A newer request replaced it.
+    """
+    shutdown = 'shutdown'
+    """
+    The server is stopping.
+    """
+
+
+class WorkerConfidence(StrEnum):
+    """
+    How sure the scale check is.
+    """
+
+    high = 'high'
+    """
+    High.
+    """
+    medium = 'medium'
+    """
+    Medium.
+    """
+    low = 'low'
+    """
+    Low: people are told.
+    """
+
+
+class WorkerEngine(BaseModel):
+    """
+    The engine pack of a photogrammetry run, from its manifest.
+    """
+
+    name: str
+    """
+    The engine's name, `alicevision`.
+    """
+    programs_dir: str
+    """
+    Its programs' folder, relative to `root`.
+    """
+    root: str
+    """
+    The absolute path of the pack: the one absolute path a message holds.
+    """
+    version: str
+    """
+    Its version.
+    """
+
+
+class WorkerErrorCode(StrEnum):
+    """
+    How a run or attempt ended badly: codes a worker sends in `error`, and
+    outcomes the host records itself (`worker-protocol.md`, "Errors").
+    """
+
+    bad_request = 'bad_request'
+    """
+    Worker: the `run` message is malformed or names a path outside the
+    run folder.
+    """
+    unsupported_task = 'unsupported_task'
+    """
+    Host: the worker did not list the task.
+    """
+    input_missing = 'input_missing'
+    """
+    Worker: an input is missing.
+    """
+    input_invalid = 'input_invalid'
+    """
+    Worker: an input is not the format the task needs.
+    """
+    engine_missing = 'engine_missing'
+    """
+    Host or worker: no engine pack, or a program it lists is missing.
+    """
+    engine_failed = 'engine_failed'
+    """
+    Worker: an engine program exited with an error.
+    """
+    gpu_failed = 'gpu_failed'
+    """
+    Worker: a GPU stage failed; the CPU tier may succeed.
+    """
+    too_few_photos_registered = 'too_few_photos_registered'
+    """
+    Worker: too few photos could be placed.
+    """
+    scale_card_not_found = 'scale_card_not_found'
+    """
+    Worker: the scale card was not seen well enough.
+    """
+    scale_inconsistent = 'scale_inconsistent'
+    """
+    Worker: the marker distances disagree.
+    """
+    mesh_empty = 'mesh_empty'
+    """
+    Worker: cleanup found nothing.
+    """
+    ground_not_found = 'ground_not_found'
+    """
+    Worker: the card's plane was not found.
+    """
+    repair_failed = 'repair_failed'
+    """
+    Worker: the mesh could not be made watertight.
+    """
+    design_invalid = 'design_invalid'
+    """
+    Worker: the design document failed its checks.
+    """
+    geometry_failed = 'geometry_failed'
+    """
+    Worker: the CAD kernel could not build a feature.
+    """
+    selection_empty = 'selection_empty'
+    """
+    Worker: a selector matched nothing.
+    """
+    selection_too_large = 'selection_too_large'
+    """
+    Worker: a selector matched too much.
+    """
+    reference_invalid = 'reference_invalid'
+    """
+    Worker: a referenced model is not usable.
+    """
+    result_not_solid = 'result_not_solid'
+    """
+    Worker: the result is not 1 to 16 valid solids.
+    """
+    result_too_large = 'result_too_large'
+    """
+    Worker: the result is too large.
+    """
+    cancelled = 'cancelled'
+    """
+    Worker or host: cancelled.
+    """
+    internal = 'internal'
+    """
+    Worker: anything else.
+    """
+    start_timeout = 'start_timeout'
+    """
+    Host: no `hello` in 30 s.
+    """
+    stalled = 'stalled'
+    """
+    Host: no message in 120 s.
+    """
+    crashed = 'crashed'
+    """
+    Host: the process ended without a last message.
+    """
+    interrupted = 'interrupted'
+    """
+    Host: the server stopped during the run.
+    """
+    timed_out = 'timed_out'
+    """
+    Host: the time limit.
+    """
+    memory_exceeded = 'memory_exceeded'
+    """
+    Host: the memory limit.
+    """
+    disk_full = 'disk_full'
+    """
+    Host: not enough free disk to start.
+    """
+    disk_exceeded = 'disk_exceeded'
+    """
+    Host: the run folder's limit.
+    """
+    protocol_error = 'protocol_error'
+    """
+    Host: a message or output that breaks the protocol.
+    """
+    busy = 'busy'
+    """
+    Host: too many runs waiting.
+    """
+
+
+class WorkerExport(StrEnum):
+    """
+    An export format of `cad.build`.
+    """
+
+    step = 'step'
+    """
+    STEP (not for a mesh-only document).
+    """
+    stl = 'stl'
+    """
+    STL.
+    """
+    field_3mf = '3mf'
+    """
+    3MF.
+    """
+    glb = 'glb'
+    """
+    glTF binary, for the 3D preview.
+    """
+
+
+class WorkerGpuVendor(StrEnum):
+    """
+    A GPU's maker.
+    """
+
+    nvidia = 'nvidia'
+    """
+    NVIDIA.
+    """
+    amd = 'amd'
+    """
+    AMD.
+    """
+    intel = 'intel'
+    """
+    Intel.
+    """
+    other = 'other'
+    """
+    Any other.
+    """
+
+
+class WorkerKeyDimension(BaseModel):
+    """
+    A key dimension, shown with the preview and the renders.
+    """
+
+    name: DesignName
+    """
+    A key parameter's name, or `size_x`, `size_y`, `size_z`.
+    """
+    unit: DesignUnit
+    """
+    Its unit.
+    """
+    value: float
+    """
+    Its value.
+    """
+
+
+class WorkerLimits(BaseModel):
+    """
+    A run's limits, for the worker's own planning (the host enforces them).
+    """
+
+    disk_mb: Annotated[int, Field(ge=0)]
+    """
+    The run folder, MiB.
+    """
+    memory_mb: Annotated[int, Field(ge=0)]
+    """
+    Memory of the whole process tree, MiB.
+    """
+    output_mb: Annotated[int, Field(ge=0)]
+    """
+    All outputs together, MiB.
+    """
+    time_s: Annotated[int, Field(ge=0)]
+    """
+    Time, seconds.
+    """
+
+
+class WorkerLoopShape(StrEnum):
+    """
+    A loop's shape in a section.
+    """
+
+    circle = 'circle'
+    """
+    Fits a circle within 2 % (a hole or a shaft).
+    """
+    outline = 'outline'
+    """
+    Any other outline.
+    """
+
+
+class WorkerMarker(BaseModel):
+    """
+    One card marker the reconstruction placed.
+    """
+
+    card: Annotated[list[float], Field(max_length=2, min_length=2)]
+    """
+    Its position on the card, mm (already multiplied).
+    """
+    marker_id: Annotated[int, Field(ge=0)]
+    """
+    The marker's ID on the card.
+    """
+    point: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its reconstructed centre, mm, in the card's frame.
+    """
+    views: Annotated[int, Field(ge=0)]
+    """
+    How many photos it was seen in.
+    """
+
+
+class WorkerMeasurementBoundingBox(BaseModel):
+    """
+    The bounding box.
+    """
+
+    kind: Literal['bounding_box']
+
+
+class WorkerMeasurementVolume(BaseModel):
+    """
+    Volume and surface area.
+    """
+
+    kind: Literal['volume']
+
+
+class WorkerMeasurementSection(BaseModel):
+    """
+    The cut through the model at `offset` along `axis`.
+    """
+
+    axis: DesignAxis
+    """
+    The axis the cut is across.
+    """
+    kind: Literal['section']
+    offset: float
+    """
+    Where, mm.
+    """
+
+
+class WorkerMeasurementThickness(BaseModel):
+    """
+    The wall along a line.
+    """
+
+    direction: DesignDirection
+    """
+    Its direction.
+    """
+    kind: Literal['thickness']
+    point: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Where the line starts, outside the model.
+    """
+
+
+class WorkerMeasurement(
+    RootModel[
+        WorkerMeasurementBoundingBox
+        | WorkerMeasurementVolume
+        | WorkerMeasurementSection
+        | WorkerMeasurementThickness
+    ]
+):
+    root: (
+        WorkerMeasurementBoundingBox
+        | WorkerMeasurementVolume
+        | WorkerMeasurementSection
+        | WorkerMeasurementThickness
+    )
+    """
+    One measurement `mesh.measure` takes.
+    """
+
+
+class WorkerMeasurementResultBoundingBox(BaseModel):
+    """
+    The bounding box.
+    """
+
+    kind: Literal['bounding_box']
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its highest corner, mm.
+    """
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its lowest corner, mm.
+    """
+    size: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its size, mm.
+    """
+
+
+class WorkerMeasurementResultVolume(BaseModel):
+    """
+    Volume and area.
+    """
+
+    area_mm2: float
+    """
+    Surface area, mm².
+    """
+    kind: Literal['volume']
+    volume_mm3: float
+    """
+    Volume, mm³.
+    """
+
+
+class WorkerMeasurementResultThickness(BaseModel):
+    """
+    A wall thickness.
+    """
+
+    direction: DesignDirection
+    """
+    Its direction.
+    """
+    kind: Literal['thickness']
+    point: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Where the line starts.
+    """
+    thickness_mm: float | None = None
+    """
+    The wall, mm; `null` if the line misses the model.
+    """
+
+
+class WorkerOutputName(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[a-z0-9][a-z0-9_]{0,63}$')]
+    """
+    An output's name, one the task lists: stl, 3mf, render_iso, piece_1.
+    """
+
+
+class WorkerPieceKind(StrEnum):
+    """
+    What a piece of a split is.
+    """
+
+    part = 'part'
+    """
+    A piece of the part.
+    """
+    dowels = 'dowels'
+    """
+    The dowels, as one piece.
+    """
+
+
+class WorkerPipeline(StrEnum):
+    """
+    A reconstruction pipeline.
+    """
+
+    full = 'full'
+    """
+    Depth maps and a dense mesh (`cuda`).
+    """
+    draft = 'draft'
+    """
+    A mesh from the sparse reconstruction (`cpu`).
+    """
+
+
+class WorkerReconstructData(BaseModel):
+    """
+    `photogrammetry.reconstruct` data.
+    """
+
+    faces: Annotated[int, Field(ge=0)]
+    """
+    The mesh's faces.
+    """
+    mm_per_unit: float
+    """
+    Millimetres per unit of the engine's scene, after `scale`.
+    """
+    photos_registered: Annotated[int, Field(ge=0)]
+    """
+    Photos the reconstruction placed.
+    """
+    photos_total: Annotated[int, Field(ge=0)]
+    """
+    Photos given.
+    """
+    photos_with_card: Annotated[int, Field(ge=0)]
+    """
+    Photos in which the card was seen.
+    """
+    pipeline: WorkerPipeline
+    """
+    The pipeline that ran.
+    """
+    stage_seconds: dict[str, float]
+    """
+    Seconds per stage.
+    """
+    vertices: Annotated[int, Field(ge=0)]
+    """
+    The mesh's vertices.
+    """
+
+
+class WorkerRepairs(BaseModel):
+    """
+    What cleanup repaired.
+    """
+
+    components_removed: Annotated[int, Field(ge=0)]
+    """
+    Loose pieces removed.
+    """
+    holes_filled: Annotated[int, Field(ge=0)]
+    """
+    Holes filled.
+    """
+
+
+class WorkerRunId(RootModel[str]):
+    root: Annotated[str, Field(pattern='^wrk_[0-7][0-9A-HJKMNP-TV-Z]{25}$')]
+    """
+    ID of a worker run: "wrk_" followed by a ULID.
+    """
+
+
+class WorkerRunPath(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            pattern='^[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?(/[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?){0,15}$'
+        ),
+    ]
+    """
+    A path inside the run folder: relative, /-separated, 1 to 16 segments of A-Z a-z 0-9 . _ -, none starting or ending with a dot.
+    """
+
+
+class WorkerScaleCard(StrEnum):
+    """
+    The scale card's version.
+    """
+
+    v1 = 'v1'
+    """
+    Version 1.
+    """
+
+
+class WorkerScaleCheck(BaseModel):
+    """
+    The scale check of `mesh.clean_scale`.
+    """
+
+    confidence: WorkerConfidence
+    """
+    How sure.
+    """
+    markers_used: Annotated[int, Field(ge=0)]
+    """
+    Markers used.
+    """
+    mm_per_unit: float
+    """
+    Millimetres per scene unit.
+    """
+    pair_spread_pct: float
+    """
+    The spread of the marker pair distances, percent.
+    """
+    plane_rms_mm: float
+    """
+    How far the markers lie from one plane, RMS, mm.
+    """
+
+
+class WorkerSectionLoop(BaseModel):
+    """
+    One closed loop of a section.
+    """
+
+    center: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its centre, mm.
+    """
+    diameter: float | None = None
+    """
+    A circle's diameter, mm.
+    """
+    perimeter_mm: float
+    """
+    Its perimeter, mm.
+    """
+    shape: WorkerLoopShape
+    """
+    A circle or another outline.
+    """
+    size: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    Its bounding box's size, mm.
+    """
+
+
+class WorkerSize(BaseModel):
+    """
+    A size or extent along X, Y and Z, millimetres.
+    """
+
+    x: float
+    """
+    Along X.
+    """
+    y: float
+    """
+    Along Y.
+    """
+    z: float
+    """
+    Along Z.
+    """
+
+
+class WorkerStageName(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[a-z][a-z0-9_]{0,63}$')]
+    """
+    A task's stage, e.g. depth_maps.
+    """
+
+
+class WorkerTargetChosen(StrEnum):
+    """
+    How the target printer was chosen.
+    """
+
+    intake = 'intake'
+    """
+    The printer the person chose.
+    """
+    largest = 'largest'
+    """
+    None was chosen: the largest build volume on the install.
+    """
+
+
+class WorkerTask(StrEnum):
+    """
+    A task a worker runs (`worker-protocol.md`, "Tasks").
+    """
+
+    noop_echo = 'noop.echo'
+    """
+    Tests only: echoes its params and can fail, sleep, allocate, write
+    or try the network on request.
+    """
+    photogrammetry_reconstruct = 'photogrammetry.reconstruct'
+    """
+    Photos to a scaled mesh, with the engine pack.
+    """
+    mesh_clean_scale = 'mesh.clean_scale'
+    """
+    Clean, check the scale of and render a reconstructed mesh.
+    """
+    mesh_prepare = 'mesh.prepare'
+    """
+    Repair and measure an uploaded mesh.
+    """
+    mesh_measure = 'mesh.measure'
+    """
+    Measurements on a mesh.
+    """
+    cad_inspect = 'cad.inspect'
+    """
+    Repair and measure an uploaded STEP model.
+    """
+    cad_build = 'cad.build'
+    """
+    Build a design document.
+    """
+
+
+class WorkerTier(StrEnum):
+    """
+    The compute tier of an attempt (`photos-to-cad.md`, "Compute tiers").
+    """
+
+    cuda = 'cuda'
+    """
+    An NVIDIA GPU with CUDA.
+    """
+    other_gpu = 'other_gpu'
+    """
+    Another GPU (AMD, Intel).
+    """
+    cpu = 'cpu'
+    """
+    The CPU.
+    """
+
+
+class WorkerView(StrEnum):
+    """
+    A view a render is drawn from.
+    """
+
+    iso = 'iso'
+    """
+    From +X −Y +Z.
+    """
+    front = 'front'
+    """
+    From −Y.
+    """
+    top = 'top'
+    """
+    From +Z.
+    """
+    right = 'right'
+    """
+    From +X.
+    """
+
+
+class WorkerWarningCode(RootModel[str]):
+    root: Annotated[str, Field(pattern='^[a-z][a-z0-9_]{0,63}$')]
+    """
+    A warning's code, e.g. multiple_solids.
     """
 
 
@@ -1582,6 +2822,170 @@ class CommandResult(RootModel[CommandResultOk | CommandResultError]):
     """
 
 
+class DesignBooleanFeature(BaseModel):
+    """
+    `boolean`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    bodies: DesignNames
+    """
+    The bodies, joined first.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    operation: DesignBooleanOperation
+    """
+    How the bodies combine with the part.
+    """
+    type: Literal['boolean']
+
+
+class DesignCount(RootModel[DesignCount1 | DesignParamRef]):
+    root: DesignCount1 | DesignParamRef
+    """
+    A count from 2 to 100, or a reference to a count parameter.
+    """
+
+
+class DesignError(BaseModel):
+    """
+    One refusal: what failed and where.
+    """
+
+    code: DesignErrorCode
+    """
+    What failed.
+    """
+    feature_id: DesignName | None = None
+    """
+    The feature it concerns, when there is one.
+    """
+    message: str
+    """
+    One plain sentence the Assistant can act on. Never echoes text from
+    the document.
+    """
+    path: str
+    """
+    A JSON Pointer into the document (`/features/3/radius`), `""` for the
+    whole document.
+    """
+
+
+class DesignExtreme(BaseModel):
+    """
+    Lying entirely at the part's lowest or highest extent along an axis.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    axis: DesignAxis
+    """
+    The axis.
+    """
+    side: DesignSide
+    """
+    Which side.
+    """
+
+
+class DesignImportFeature(BaseModel):
+    """
+    `import`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    reference: DesignName
+    """
+    The reference to import.
+    """
+    type: Literal['import']
+
+
+class DesignInvalid(BaseModel):
+    """
+    `detail` of a worker's `design_invalid` error, and the body of a refused
+    revision: the errors of the stage that failed.
+    """
+
+    errors: list[DesignError]
+    """
+    1 to 20 errors.
+    """
+
+
+class DesignParameter(BaseModel):
+    """
+    A named number.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    description: Annotated[str | None, Field(max_length=200)] = None
+    """
+    For people.
+    """
+    key: bool | None = None
+    """
+    A key dimension, shown with the preview and renders.
+    """
+    max: DesignNumber | None = None
+    """
+    Upper bound for `value`.
+    """
+    min: DesignNumber | None = None
+    """
+    Lower bound for `value`.
+    """
+    unit: DesignUnit
+    """
+    What it measures.
+    """
+    value: DesignNumber
+    """
+    The value: a plain number, never an expression.
+    """
+
+
+class DesignReference(BaseModel):
+    """
+    A mesh or STEP model the document imports.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: DesignName
+    """
+    How `import` features refer to it.
+    """
+    kind: DesignReferenceKind
+    """
+    A mesh or a STEP solid.
+    """
+    source: DesignReferenceSource
+    """
+    Where it comes from.
+    """
+
+
 class JobFailed(BaseModel):
     """
     `job.failed`.
@@ -1848,6 +3252,555 @@ class UpdateAvailable(BaseModel):
     version: str
     """
     The new version.
+    """
+
+
+class WorkerCancel(BaseModel):
+    """
+    `cancel` (server → worker). The worker answers `error` with code
+    `cancelled` and exits within 10 s.
+    """
+
+    reason: WorkerCancelReason
+    """
+    Why.
+    """
+    run_id: WorkerRunId
+    """
+    The run.
+    """
+
+
+class WorkerCleanScaleData(BaseModel):
+    """
+    `mesh.clean_scale` data.
+    """
+
+    bounding_box_mm: WorkerSize
+    """
+    The clean mesh's bounding box.
+    """
+    faces: Annotated[int, Field(ge=0)]
+    """
+    Its faces.
+    """
+    repaired: WorkerRepairs
+    """
+    What was repaired.
+    """
+    scale: WorkerScaleCheck
+    """
+    The scale check.
+    """
+    volume_mm3: float
+    """
+    Its volume.
+    """
+    watertight: bool
+    """
+    Whether it is watertight.
+    """
+
+
+class WorkerCleanScaleParams(BaseModel):
+    """
+    `mesh.clean_scale` params.
+    """
+
+    cad_faces: Annotated[int, Field(ge=0)]
+    """
+    Faces of the `cad_mesh` (default 20 000).
+    """
+    render_px: Annotated[int, Field(ge=512, le=2048)]
+    """
+    The renders' size.
+    """
+    renders: list[WorkerView]
+    """
+    The views to render.
+    """
+    scale_card: WorkerScaleCard
+    """
+    The scale card's version.
+    """
+    target_faces: Annotated[int, Field(ge=0)]
+    """
+    Faces of the `clean` mesh (default 500 000).
+    """
+
+
+class WorkerEchoParams(BaseModel):
+    """
+    `noop.echo` params (tests only): each option proves one part of the
+    protocol. `data` echoes them.
+    """
+
+    allocate_mb: Annotated[int | None, Field(ge=0)] = None
+    """
+    Allocate this much memory.
+    """
+    connect: str | None = None
+    """
+    Try to connect to `host:port` (the network block's test).
+    """
+    fail: WorkerErrorCode | None = None
+    """
+    End with `error` and this code.
+    """
+    ignore_cancel: bool | None = None
+    """
+    Ignore `cancel`.
+    """
+    progress_steps: Annotated[int | None, Field(ge=0)] = None
+    """
+    Send this many progress messages.
+    """
+    sleep_s: float | None = None
+    """
+    Sleep this long before answering.
+    """
+    write_bytes: Annotated[int | None, Field(ge=0)] = None
+    """
+    Write this many bytes under `out/`.
+    """
+
+
+class WorkerError(BaseModel):
+    """
+    `error` (worker → server, last).
+    """
+
+    code: WorkerErrorCode
+    """
+    What went wrong.
+    """
+    detail: dict[str, Any] | None = None
+    """
+    Code-specific detail: `{"errors": [...]}` for `design_invalid`
+    (a design document refusal), `{"stage", "exit_code"}` for
+    `engine_failed`.
+    """
+    message: str
+    """
+    One plain sentence for people: never a path outside the run folder,
+    a stack trace or a secret.
+    """
+    retry_on_cpu: bool
+    """
+    A GPU stage failed and the CPU tier may succeed.
+    """
+    retryable: bool
+    """
+    Whether the same run may succeed if tried again.
+    """
+    run_id: WorkerRunId
+    """
+    The run.
+    """
+
+
+class WorkerGpu(BaseModel):
+    """
+    The GPU of a `cuda` or `other_gpu` attempt.
+    """
+
+    cuda_compute_capability: str | None = None
+    """
+    CUDA compute capability (`8.6`), for a CUDA GPU.
+    """
+    driver_cuda_version: str | None = None
+    """
+    The CUDA version the driver supports (`12.4`), for a CUDA GPU.
+    """
+    name: str
+    """
+    Its name, as the driver reports it.
+    """
+    pci_bus_id: str
+    """
+    Its PCI bus ID, as `CUDA_VISIBLE_DEVICES` names it.
+    """
+    vendor: WorkerGpuVendor
+    """
+    Its maker.
+    """
+    vram_mb: Annotated[int, Field(ge=0)]
+    """
+    Its dedicated memory, MiB.
+    """
+
+
+class WorkerHello(BaseModel):
+    """
+    `hello` (worker → server, first, within 30 s of the start).
+    """
+
+    tasks: list[WorkerTask]
+    """
+    The tasks this build can run.
+    """
+    v: Literal[1]
+    """
+    The protocol version, 1.
+    """
+    worker_version: str
+    """
+    The `refab_workers` package version, recorded with the run.
+    """
+
+
+class WorkerHostMessageCancel(WorkerCancel):
+    """
+    Stop.
+    """
+
+    type: Literal['cancel']
+
+
+class WorkerInput(
+    RootModel[WorkerRunPath | list[WorkerRunPath] | dict[str, WorkerRunPath]]
+):
+    root: WorkerRunPath | list[WorkerRunPath] | dict[str, WorkerRunPath]
+    """
+    One input: a path under in/, a list of them, or an object of them by ID.
+    """
+
+
+class WorkerInspectData(BaseModel):
+    """
+    `mesh.prepare` and `cad.inspect` data.
+    """
+
+    bounding_box_mm: WorkerSize
+    """
+    The model's bounding box.
+    """
+    faces: Annotated[int | None, Field(ge=0)] = None
+    """
+    Its faces (a mesh).
+    """
+    solids: Annotated[int | None, Field(ge=0)] = None
+    """
+    Its solids (a STEP model).
+    """
+    units_suspect: bool
+    """
+    Under 2 mm or over 1000 mm on every axis: likely inches or metres.
+    """
+    volume_mm3: float
+    """
+    Its volume.
+    """
+    watertight: bool
+    """
+    Whether it is watertight.
+    """
+
+
+class WorkerMarkers(BaseModel):
+    """
+    The `markers` output (JSON) of `photogrammetry.reconstruct`, read by
+    `mesh.clean_scale`.
+    """
+
+    card: WorkerScaleCard
+    """
+    The scale card's version.
+    """
+    markers: list[WorkerMarker]
+    """
+    Each marker placed.
+    """
+    mm_per_unit: float
+    """
+    Millimetres per scene unit.
+    """
+    scale_bar_mm: float
+    """
+    The printed card's scale bar, mm.
+    """
+
+
+class WorkerMeasureParams(BaseModel):
+    """
+    `mesh.measure` params.
+    """
+
+    measurements: Annotated[list[WorkerMeasurement], Field(max_length=20, min_length=1)]
+    """
+    1 to 20 measurements.
+    """
+
+
+class WorkerMeasurementResultSection(BaseModel):
+    """
+    A section.
+    """
+
+    area_mm2: float
+    """
+    The cut's area, mm².
+    """
+    axis: DesignAxis
+    """
+    The axis the cut is across.
+    """
+    kind: Literal['section']
+    loops: list[WorkerSectionLoop]
+    """
+    Each closed loop, at most 50.
+    """
+    offset: float
+    """
+    Where, mm.
+    """
+
+
+class WorkerMeasurementResult(
+    RootModel[
+        WorkerMeasurementResultBoundingBox
+        | WorkerMeasurementResultVolume
+        | WorkerMeasurementResultSection
+        | WorkerMeasurementResultThickness
+    ]
+):
+    root: (
+        WorkerMeasurementResultBoundingBox
+        | WorkerMeasurementResultVolume
+        | WorkerMeasurementResultSection
+        | WorkerMeasurementResultThickness
+    )
+    """
+    One measurement's result, in the order asked.
+    """
+
+
+class WorkerMessageHello(WorkerHello):
+    """
+    First.
+    """
+
+    type: Literal['hello']
+
+
+class WorkerMessageError(WorkerError):
+    """
+    Last, on failure.
+    """
+
+    type: Literal['error']
+
+
+class WorkerOutput(BaseModel):
+    """
+    A file the worker wrote under `out/`.
+    """
+
+    bytes: Annotated[int, Field(ge=0)]
+    """
+    Its size.
+    """
+    media_type: str
+    """
+    Its media type (`model/stl`).
+    """
+    name: WorkerOutputName
+    """
+    One of the names the task lists.
+    """
+    path: WorkerRunPath
+    """
+    Its path, under `out/`.
+    """
+    sha256: Sha256Hex
+    """
+    Its SHA-256.
+    """
+
+
+class WorkerPiece(BaseModel):
+    """
+    One piece of a split, as turned to print.
+    """
+
+    bounding_box_mm: WorkerSize
+    """
+    Its bounding box, as turned to print.
+    """
+    fits_target: bool | None = None
+    """
+    Whether it fits the target; `null` without a target.
+    """
+    index: Annotated[int, Field(ge=0)]
+    """
+    From 1, as in `piece_<n>`.
+    """
+    kind: WorkerPieceKind
+    """
+    A piece of the part, or the dowels.
+    """
+
+
+class WorkerProgress(BaseModel):
+    """
+    `progress` (worker → server), also the heartbeat: at least every 30 s,
+    at most 4 a second.
+    """
+
+    fraction: Annotated[float, Field(ge=0.0, le=1.0)]
+    """
+    Done so far, for the whole run; never goes down.
+    """
+    message: str | None = None
+    """
+    One short sentence for people.
+    """
+    run_id: WorkerRunId
+    """
+    The run.
+    """
+    stage: WorkerStageName
+    """
+    The task's current stage.
+    """
+    stage_count: Annotated[int, Field(ge=1)]
+    """
+    How many stages there are.
+    """
+    stage_index: Annotated[int, Field(ge=1)]
+    """
+    The stage's position, from 1.
+    """
+
+
+class WorkerReconstructParams(BaseModel):
+    """
+    `photogrammetry.reconstruct` params.
+    """
+
+    max_image_px: Annotated[int, Field(ge=0)]
+    """
+    Photos are scaled down to this many pixels on their longer side.
+    """
+    pipeline: WorkerPipeline
+    """
+    The pipeline.
+    """
+    scale_bar_mm: float
+    """
+    The printed card's measured scale bar, mm (100 when true to size).
+    """
+    scale_card: WorkerScaleCard
+    """
+    The scale card's version.
+    """
+
+
+class WorkerRenderParams(BaseModel):
+    """
+    `mesh.prepare` and `cad.inspect` params: the renders to draw.
+    """
+
+    render_px: Annotated[int, Field(ge=512, le=2048)]
+    """
+    The renders' size.
+    """
+    renders: list[WorkerView]
+    """
+    The views to render.
+    """
+
+
+class WorkerRun(BaseModel):
+    """
+    `run` (server → worker, once, answering `hello`).
+    """
+
+    attempt: Annotated[int, Field(ge=1)]
+    """
+    Which attempt this is, from 1.
+    """
+    deadline: Timestamp
+    """
+    When the time limit ends.
+    """
+    engine: WorkerEngine | None = None
+    """
+    The engine pack, for a photogrammetry run; `null` otherwise.
+    """
+    gpu: WorkerGpu | None = None
+    """
+    The GPU, for a `cuda` or `other_gpu` attempt; `null` otherwise.
+    """
+    inputs: dict[str, WorkerInput]
+    """
+    Each input by name.
+    """
+    limits: WorkerLimits
+    """
+    The run's limits.
+    """
+    params: dict[str, Any]
+    """
+    The task's parameters (each task lists its own).
+    """
+    run_id: WorkerRunId
+    """
+    The run.
+    """
+    task: WorkerTask
+    """
+    The task, one the worker listed in `hello`.
+    """
+    tier: WorkerTier
+    """
+    The compute tier of this attempt.
+    """
+    v: Literal[1]
+    """
+    The protocol version, 1.
+    """
+
+
+class WorkerTarget(BaseModel):
+    """
+    The printer a design is for, from its effective profile.
+    """
+
+    build_volume_mm: WorkerSize
+    """
+    Its build volume, mm.
+    """
+    chosen: WorkerTargetChosen
+    """
+    How it was chosen.
+    """
+    hole_clearance_mm: float
+    """
+    Its saved hole clearance, mm (0.2 by default).
+    """
+    nozzle_diameter_mm: float | None = None
+    """
+    Its nozzle, mm; `null` if its profile does not say.
+    """
+    printer_id: PrinterId
+    """
+    The printer.
+    """
+
+
+class WorkerWarning(BaseModel):
+    """
+    Something people should know that did not stop the run.
+    """
+
+    code: WorkerWarningCode
+    """
+    What (`multiple_solids`, `low_scale_confidence`).
+    """
+    message: str
+    """
+    One plain sentence for people.
     """
 
 
@@ -2261,6 +4214,123 @@ class StateSnapshot(BaseModel):
     """
 
 
+class WorkerBuildData(BaseModel):
+    """
+    `cad.build` data.
+    """
+
+    bounding_box_mm: WorkerSize
+    """
+    The built part's bounding box.
+    """
+    fits_target: bool | None = None
+    """
+    Whether the whole part fits the target turned by multiples of 90°;
+    `null` without a target.
+    """
+    key_dimensions: list[WorkerKeyDimension]
+    """
+    The key parameters in document order, then `size_x`, `size_y`,
+    `size_z`.
+    """
+    mesh_only: bool
+    """
+    Built on the mesh path (no STEP).
+    """
+    pieces: list[WorkerPiece]
+    """
+    The pieces of a split; empty without one.
+    """
+    solids: Annotated[int, Field(ge=0)]
+    """
+    Its solids.
+    """
+    volume_mm3: float
+    """
+    Its volume.
+    """
+
+
+class WorkerBuildParams(BaseModel):
+    """
+    `cad.build` params.
+    """
+
+    exports: list[WorkerExport]
+    """
+    The formats to export.
+    """
+    render_px: Annotated[int, Field(ge=512, le=2048)]
+    """
+    The renders' size.
+    """
+    renders: list[WorkerView]
+    """
+    The views to render.
+    """
+    target: WorkerTarget | None = None
+    """
+    The target printer; `null` when no build volume is known.
+    """
+
+
+class WorkerHostMessageRun(WorkerRun):
+    """
+    The run, once, answering `hello`.
+    """
+
+    type: Literal['run']
+
+
+class WorkerHostMessage(RootModel[WorkerHostMessageRun | WorkerHostMessageCancel]):
+    root: WorkerHostMessageRun | WorkerHostMessageCancel
+    """
+    A message from the server to the worker (standard input).
+    """
+
+
+class WorkerMeasureData(BaseModel):
+    """
+    `mesh.measure` data.
+    """
+
+    results: list[WorkerMeasurementResult]
+    """
+    One result per measurement, in order.
+    """
+
+
+class WorkerMessageProgress(WorkerProgress):
+    """
+    Progress and heartbeat.
+    """
+
+    type: Literal['progress']
+
+
+class WorkerResult(BaseModel):
+    """
+    `result` (worker → server, last).
+    """
+
+    data: dict[str, Any]
+    """
+    The task's result data (each task lists its fields).
+    """
+    outputs: list[WorkerOutput]
+    """
+    The files it wrote.
+    """
+    run_id: WorkerRunId
+    """
+    The run.
+    """
+    warnings: list[WorkerWarning]
+    """
+    Things people should know.
+    """
+
+
 class BridgeMessageStateSnapshot(BaseModel):
     """
     Full state of all printers.
@@ -2466,6 +4536,863 @@ class HubMessage(RootModel[PongMessage | Command]):
     """
 
 
+class WorkerMessageResult(WorkerResult):
+    """
+    Last, on success.
+    """
+
+    type: Literal['result']
+
+
+class WorkerMessage(
+    RootModel[
+        WorkerMessageHello
+        | WorkerMessageProgress
+        | WorkerMessageResult
+        | WorkerMessageError
+    ]
+):
+    root: (
+        WorkerMessageHello
+        | WorkerMessageProgress
+        | WorkerMessageResult
+        | WorkerMessageError
+    )
+    """
+    A message from the worker (standard output).
+    """
+
+
+class DesignBox(BaseModel):
+    """
+    An axis-aligned box.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    max: DesignPoint3
+    """
+    Its highest corner.
+    """
+    min: DesignPoint3
+    """
+    Its lowest corner.
+    """
+
+
+class DesignBoxFeature(BaseModel):
+    """
+    `box`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    anchor: DesignAnchor | None = None
+    """
+    Which point `at` is.
+    """
+    at: DesignPoint3
+    """
+    Where it is, by `anchor`.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    size: DesignPoint3
+    """
+    Its size along X, Y and Z.
+    """
+    type: Literal['box']
+
+
+class DesignChamferFeature(BaseModel):
+    """
+    `chamfer`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    distance: DesignValue
+    """
+    The distance on both faces.
+    """
+    edges: DesignEdgeSelector
+    """
+    The edges to bevel.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    type: Literal['chamfer']
+
+
+class DesignCircle(BaseModel):
+    """
+    `circle`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    center: DesignPoint2
+    """
+    Its centre.
+    """
+    diameter: DesignValue
+    """
+    Its diameter.
+    """
+    op: DesignShapeOp | None = None
+    """
+    Added or subtracted.
+    """
+    shape: Literal['circle']
+
+
+class DesignCircularPatternFeature(BaseModel):
+    """
+    `circular_pattern`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue | None = None
+    """
+    The angle they spread over (default 360).
+    """
+    axis: DesignPatternAxis
+    """
+    The axis to turn about.
+    """
+    count: DesignCount
+    """
+    How many, the original included.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    source: DesignNames
+    """
+    The features to repeat.
+    """
+    type: Literal['circular_pattern']
+
+
+class DesignConeFeature(BaseModel):
+    """
+    `cone`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    at: DesignPoint3
+    """
+    The centre of its base.
+    """
+    axis: DesignAxis | None = None
+    """
+    The axis it grows along, positive (default Z).
+    """
+    bottom_diameter: DesignValue
+    """
+    The diameter at its base.
+    """
+    height: DesignValue
+    """
+    Its height.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    top_diameter: DesignValue
+    """
+    The diameter at its top.
+    """
+    type: Literal['cone']
+
+
+class DesignCounterbore(BaseModel):
+    """
+    A counterbore at a hole's start.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    depth: DesignValue
+    """
+    Its depth.
+    """
+    diameter: DesignValue
+    """
+    Its diameter.
+    """
+
+
+class DesignCountersink(BaseModel):
+    """
+    A countersink at a hole's start.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue
+    """
+    Its included angle, 60 to 120 degrees.
+    """
+    diameter: DesignValue
+    """
+    Its diameter at the surface.
+    """
+
+
+class DesignCylinderFeature(BaseModel):
+    """
+    `cylinder`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    at: DesignPoint3
+    """
+    The centre of its base.
+    """
+    axis: DesignAxis | None = None
+    """
+    The axis it grows along, positive (default Z).
+    """
+    diameter: DesignValue
+    """
+    Its diameter.
+    """
+    height: DesignValue
+    """
+    Its height.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    type: Literal['cylinder']
+
+
+class DesignDocument(BaseModel):
+    """
+    A design document, schema version 1: the part the Assistant designs, as
+    data (ADR-0031). Check one with the design document parser (`parse` in
+    Rust, `parse_design_document` in Python), not with this type alone: the
+    parser also refuses duplicate keys and oversized documents.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    """
+    What it is for, for people.
+    """
+    features: Annotated[list[DesignFeature], Field(max_length=200, min_length=1)]
+    """
+    The feature tree, run in order.
+    """
+    name: Annotated[str, Field(max_length=64, min_length=1)]
+    """
+    The part's name, for people.
+    """
+    parameters: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r'^[a-z][a-z0-9_]{0,31}$')],
+            DesignParameter,
+        ]
+        | None,
+        Field(max_length=64),
+    ] = None
+    """
+    Named numbers the rest of the document refers to.
+    """
+    references: Annotated[list[DesignReference] | None, Field(max_length=4)] = None
+    """
+    Meshes or STEP models the document imports.
+    """
+    schema_version: Literal[1]
+    """
+    The schema version, `1`.
+    """
+    sketches: Annotated[list[DesignSketch] | None, Field(max_length=50)] = None
+    """
+    Named 2D profiles on a plane.
+    """
+    split: DesignSplit | None = None
+    """
+    Cut the finished part into pieces that fit the target printer.
+    """
+    units: Literal['mm']
+    """
+    The units, `"mm"`.
+    """
+
+
+class DesignEdgeSelector(BaseModel):
+    """
+    Picks edges of the part by geometry: at least one filter, and an edge is
+    picked only if it passes every filter given.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_by: DesignName | None = None
+    """
+    Only edges the named earlier feature added.
+    """
+    extreme: DesignExtreme | None = None
+    """
+    At the part's lowest or highest extent.
+    """
+    kind: DesignEdgeKind | None = None
+    """
+    The kind of edge.
+    """
+    parallel_to: DesignAxis | None = None
+    """
+    A straight edge parallel to this axis.
+    """
+    within: DesignBox | None = None
+    """
+    Inside this box.
+    """
+
+
+class DesignExpr(BaseModel):
+    """
+    An expression: one arithmetic operation on two values. A JSON tree,
+    never text: nothing is parsed or evaluated as code.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    args: Annotated[list[DesignValue], Field(max_length=2, min_length=2)]
+    """
+    Its two operands, in order.
+    """
+    op: DesignOp
+    """
+    The operation.
+    """
+
+
+class DesignExtrudeFeature(BaseModel):
+    """
+    `extrude`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    direction: DesignExtrudeDirection | None = None
+    """
+    Which way (default along the normal).
+    """
+    distance: DesignValue
+    """
+    How far.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    sketch: DesignName
+    """
+    The sketch to extrude.
+    """
+    type: Literal['extrude']
+
+
+class DesignFaceSelector(BaseModel):
+    """
+    Picks faces of the part by geometry: at least one filter, and a face is
+    picked only if it passes every filter given.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    created_by: DesignName | None = None
+    """
+    Only faces the named earlier feature added.
+    """
+    extreme: DesignExtreme | None = None
+    """
+    At the part's lowest or highest extent.
+    """
+    kind: DesignFaceKind | None = None
+    """
+    The kind of face.
+    """
+    normal: DesignDirection | None = None
+    """
+    A planar face with this outward normal.
+    """
+    within: DesignBox | None = None
+    """
+    Inside this box.
+    """
+
+
+class DesignFilletFeature(BaseModel):
+    """
+    `fillet`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    edges: DesignEdgeSelector
+    """
+    The edges to round.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    radius: DesignValue
+    """
+    The radius.
+    """
+    type: Literal['fillet']
+
+
+class DesignHoleFeature(BaseModel):
+    """
+    `hole`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    axis: DesignDirection
+    """
+    The drilling direction.
+    """
+    counterbore: DesignCounterbore | None = None
+    """
+    A counterbore.
+    """
+    countersink: DesignCountersink | None = None
+    """
+    A countersink.
+    """
+    depth: DesignValue | Literal['through']
+    """
+    Its depth.
+    """
+    diameter: DesignValue
+    """
+    Its diameter.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    positions: Annotated[list[DesignPoint3], Field(max_length=100, min_length=1)]
+    """
+    Where each hole starts, on or above the surface (1 to 100).
+    """
+    type: Literal['hole']
+
+
+class DesignJoint(BaseModel):
+    """
+    The joint across each cut.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    clearance: DesignValue | None = None
+    """
+    The gap between the joining parts, 0 to 1 mm.
+    """
+    count: Annotated[int | None, Field(ge=1, le=8)] = None
+    """
+    Pins or dowels per cut, 1 to 8 (default 2).
+    """
+    diameter: DesignValue | None = None
+    """
+    Pin or dowel diameter (default 5).
+    """
+    kind: DesignJointKind
+    """
+    The kind of joint.
+    """
+    length: DesignValue | None = None
+    """
+    Pin or dowel length (default 8).
+    """
+
+
+class DesignLinearPatternFeature(BaseModel):
+    """
+    `linear_pattern`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    count: DesignCount
+    """
+    How many, the original included.
+    """
+    direction: DesignPoint3
+    """
+    The direction, a point used as a vector.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    source: DesignNames
+    """
+    The features to repeat.
+    """
+    spacing: DesignValue
+    """
+    The distance between copies.
+    """
+    type: Literal['linear_pattern']
+
+
+class DesignMirrorFeature(BaseModel):
+    """
+    `mirror`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: DesignName
+    """
+    Its ID.
+    """
+    plane: DesignPlane
+    """
+    The mirror plane.
+    """
+    source: DesignNames
+    """
+    The features to mirror.
+    """
+    type: Literal['mirror']
+
+
+class DesignPatternAxis(BaseModel):
+    """
+    The axis of a circular pattern.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    direction: DesignAxis
+    """
+    Its direction.
+    """
+    origin: DesignPoint3
+    """
+    A point on the axis.
+    """
+
+
+class DesignPlane(BaseModel):
+    """
+    A plane: a base plane moved along its normal.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    base: DesignPlaneBase
+    """
+    The base plane.
+    """
+    offset: DesignValue | None = None
+    """
+    Distance along the normal (default 0).
+    """
+
+
+class DesignPolygon(BaseModel):
+    """
+    `polygon`: closed, straight edges, not self-intersecting.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    op: DesignShapeOp | None = None
+    """
+    Added or subtracted.
+    """
+    points: Annotated[list[DesignPoint2], Field(max_length=500, min_length=3)]
+    """
+    3 to 500 corners, in order.
+    """
+    shape: Literal['polygon']
+
+
+class DesignRectangle(BaseModel):
+    """
+    `rectangle`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue | None = None
+    """
+    Turned counter-clockwise about its centre, degrees.
+    """
+    center: DesignPoint2
+    """
+    Its centre.
+    """
+    corner_radius: DesignValue | None = None
+    """
+    Rounded corners.
+    """
+    height: DesignValue
+    """
+    Along V.
+    """
+    op: DesignShapeOp | None = None
+    """
+    Added or subtracted.
+    """
+    shape: Literal['rectangle']
+    width: DesignValue
+    """
+    Along U.
+    """
+
+
+class DesignRegularPolygon(BaseModel):
+    """
+    `regular_polygon`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue | None = None
+    """
+    Turned counter-clockwise about its centre, degrees.
+    """
+    center: DesignPoint2
+    """
+    Its centre.
+    """
+    diameter: DesignValue
+    """
+    Across corners.
+    """
+    op: DesignShapeOp | None = None
+    """
+    Added or subtracted.
+    """
+    shape: Literal['regular_polygon']
+    sides: Annotated[int, Field(ge=3, le=64)]
+    """
+    3 to 64 sides.
+    """
+
+
+class DesignRevolveFeature(BaseModel):
+    """
+    `revolve`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue | None = None
+    """
+    Degrees, 0 < angle ≤ 360 (default 360).
+    """
+    axis: DesignSketchAxis
+    """
+    The sketch axis to turn about.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    sketch: DesignName
+    """
+    The sketch to turn.
+    """
+    type: Literal['revolve']
+
+
+class DesignShellFeature(BaseModel):
+    """
+    `shell`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: DesignName
+    """
+    Its ID.
+    """
+    open_faces: DesignFaceSelector
+    """
+    The faces to remove.
+    """
+    thickness: DesignValue
+    """
+    The wall thickness.
+    """
+    type: Literal['shell']
+
+
+class DesignSketch(BaseModel):
+    """
+    A closed 2D profile on a plane.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: DesignName
+    """
+    Its ID.
+    """
+    plane: DesignPlane
+    """
+    The plane it lies on.
+    """
+    shapes: Annotated[list[DesignShape], Field(max_length=100, min_length=1)]
+    """
+    1 to 100 shapes, combined in order.
+    """
+
+
+class DesignSlot(BaseModel):
+    """
+    `slot`: a stadium.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    angle: DesignValue | None = None
+    """
+    Turned counter-clockwise about its centre, degrees.
+    """
+    center: DesignPoint2
+    """
+    Its centre.
+    """
+    length: DesignValue
+    """
+    Between the end centres.
+    """
+    op: DesignShapeOp | None = None
+    """
+    Added or subtracted.
+    """
+    shape: Literal['slot']
+    width: DesignValue
+    """
+    Across.
+    """
+
+
+class DesignSphereFeature(BaseModel):
+    """
+    `sphere`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    at: DesignPoint3
+    """
+    Its centre.
+    """
+    diameter: DesignValue
+    """
+    Its diameter.
+    """
+    id: DesignName
+    """
+    Its ID.
+    """
+    mode: DesignMode | None = None
+    """
+    How it combines with the part.
+    """
+    type: Literal['sphere']
+
+
+class DesignSplit(BaseModel):
+    """
+    Cut the finished part into pieces that fit the target printer. `planes`
+    is given exactly when `mode` is `planes`.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    joint: DesignJoint
+    """
+    The joint across each cut.
+    """
+    mode: DesignSplitMode
+    """
+    How the cuts are chosen.
+    """
+    planes: Annotated[list[DesignPlane] | None, Field(max_length=8, min_length=1)] = (
+        None
+    )
+    """
+    The cut planes (1 to 8), for `planes` only.
+    """
+
+
 class RefabProtocol(
     RootModel[
         BridgeMessage
@@ -2479,6 +5406,22 @@ class RefabProtocol(
         | SessionRequest
         | SessionResponse
         | AuthErrorBody
+        | WorkerMessage
+        | WorkerHostMessage
+        | WorkerEchoParams
+        | WorkerReconstructParams
+        | WorkerReconstructData
+        | WorkerMarkers
+        | WorkerCleanScaleParams
+        | WorkerCleanScaleData
+        | WorkerRenderParams
+        | WorkerInspectData
+        | WorkerMeasureParams
+        | WorkerMeasureData
+        | WorkerBuildParams
+        | WorkerBuildData
+        | DesignDocument
+        | DesignInvalid
     ]
 ):
     root: Annotated[
@@ -2492,9 +5435,145 @@ class RefabProtocol(
         | ChallengeResponse
         | SessionRequest
         | SessionResponse
-        | AuthErrorBody,
+        | AuthErrorBody
+        | WorkerMessage
+        | WorkerHostMessage
+        | WorkerEchoParams
+        | WorkerReconstructParams
+        | WorkerReconstructData
+        | WorkerMarkers
+        | WorkerCleanScaleParams
+        | WorkerCleanScaleData
+        | WorkerRenderParams
+        | WorkerInspectData
+        | WorkerMeasureParams
+        | WorkerMeasureData
+        | WorkerBuildParams
+        | WorkerBuildData
+        | DesignDocument
+        | DesignInvalid,
         Field(title='RefabProtocol'),
     ]
     """
     Refab bridge <-> hub protocol v0. Generated from packages/protocol (Rust); do not edit.
     """
+
+
+class DesignValue(RootModel[DesignNumber | DesignParamRef | DesignExpr]):
+    root: DesignNumber | DesignParamRef | DesignExpr
+    """
+    A value: a number, a parameter reference or an expression.
+    """
+
+
+class DesignShape(
+    RootModel[
+        DesignRectangle
+        | DesignCircle
+        | DesignSlot
+        | DesignRegularPolygon
+        | DesignPolygon
+    ]
+):
+    root: (
+        DesignRectangle
+        | DesignCircle
+        | DesignSlot
+        | DesignRegularPolygon
+        | DesignPolygon
+    )
+    """
+    A shape in a sketch, by its `shape`.
+    """
+
+
+class DesignFeature(
+    RootModel[
+        DesignBoxFeature
+        | DesignCylinderFeature
+        | DesignConeFeature
+        | DesignSphereFeature
+        | DesignExtrudeFeature
+        | DesignRevolveFeature
+        | DesignImportFeature
+        | DesignHoleFeature
+        | DesignFilletFeature
+        | DesignChamferFeature
+        | DesignShellFeature
+        | DesignLinearPatternFeature
+        | DesignCircularPatternFeature
+        | DesignMirrorFeature
+        | DesignBooleanFeature
+    ]
+):
+    root: (
+        DesignBoxFeature
+        | DesignCylinderFeature
+        | DesignConeFeature
+        | DesignSphereFeature
+        | DesignExtrudeFeature
+        | DesignRevolveFeature
+        | DesignImportFeature
+        | DesignHoleFeature
+        | DesignFilletFeature
+        | DesignChamferFeature
+        | DesignShellFeature
+        | DesignLinearPatternFeature
+        | DesignCircularPatternFeature
+        | DesignMirrorFeature
+        | DesignBooleanFeature
+    )
+    """
+    A feature of the feature tree, by its `type`.
+    """
+
+
+class DesignPoint2(RootModel[list[DesignValue]]):
+    """
+    A 2D point [u, v] in a sketch plane.
+    """
+
+    root: Annotated[list[DesignValue], Field(max_length=2, min_length=2)]
+    """
+    A 2D point [u, v] in a sketch plane.
+    """
+
+
+class DesignPoint3(RootModel[list[DesignValue]]):
+    """
+    A 3D point [x, y, z], in millimetres.
+    """
+
+    root: Annotated[list[DesignValue], Field(max_length=3, min_length=3)]
+    """
+    A 3D point [x, y, z], in millimetres.
+    """
+
+
+DesignBox.model_rebuild()
+DesignBoxFeature.model_rebuild()
+DesignChamferFeature.model_rebuild()
+DesignCircle.model_rebuild()
+DesignCircularPatternFeature.model_rebuild()
+DesignConeFeature.model_rebuild()
+DesignCounterbore.model_rebuild()
+DesignCountersink.model_rebuild()
+DesignCylinderFeature.model_rebuild()
+DesignDocument.model_rebuild()
+DesignExpr.model_rebuild()
+DesignExtrudeFeature.model_rebuild()
+DesignFilletFeature.model_rebuild()
+DesignHoleFeature.model_rebuild()
+DesignJoint.model_rebuild()
+DesignLinearPatternFeature.model_rebuild()
+DesignMirrorFeature.model_rebuild()
+DesignPatternAxis.model_rebuild()
+DesignPlane.model_rebuild()
+DesignPolygon.model_rebuild()
+DesignRectangle.model_rebuild()
+DesignRegularPolygon.model_rebuild()
+DesignRevolveFeature.model_rebuild()
+DesignShellFeature.model_rebuild()
+DesignSketch.model_rebuild()
+DesignSlot.model_rebuild()
+DesignSphereFeature.model_rebuild()

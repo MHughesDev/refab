@@ -33,6 +33,54 @@
     },
     {
       "$ref": "#/definitions/AuthErrorBody"
+    },
+    {
+      "$ref": "#/definitions/WorkerMessage"
+    },
+    {
+      "$ref": "#/definitions/WorkerHostMessage"
+    },
+    {
+      "$ref": "#/definitions/WorkerEchoParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerReconstructParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerReconstructData"
+    },
+    {
+      "$ref": "#/definitions/WorkerMarkers"
+    },
+    {
+      "$ref": "#/definitions/WorkerCleanScaleParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerCleanScaleData"
+    },
+    {
+      "$ref": "#/definitions/WorkerRenderParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerInspectData"
+    },
+    {
+      "$ref": "#/definitions/WorkerMeasureParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerMeasureData"
+    },
+    {
+      "$ref": "#/definitions/WorkerBuildParams"
+    },
+    {
+      "$ref": "#/definitions/WorkerBuildData"
+    },
+    {
+      "$ref": "#/definitions/DesignDocument"
+    },
+    {
+      "$ref": "#/definitions/DesignInvalid"
     }
   ],
   "definitions": {
@@ -1432,6 +1480,2319 @@
             "host"
           ],
           "type": "object"
+        }
+      ]
+    },
+    "DesignAnchor": {
+      "description": "Where a box's `at` point is.",
+      "oneOf": [
+        {
+          "const": "min",
+          "description": "The lowest corner (the default).",
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "description": "The centre.",
+          "type": "string"
+        },
+        {
+          "const": "bottom_center",
+          "description": "The centre of the lowest face.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignAxis": {
+      "description": "An axis.",
+      "oneOf": [
+        {
+          "const": "X",
+          "description": "X.",
+          "type": "string"
+        },
+        {
+          "const": "Y",
+          "description": "Y.",
+          "type": "string"
+        },
+        {
+          "const": "Z",
+          "description": "Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignBooleanFeature": {
+      "additionalProperties": false,
+      "description": "`boolean`.",
+      "properties": {
+        "bodies": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNames"
+            }
+          ],
+          "description": "The bodies, joined first."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "operation": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignBooleanOperation"
+            }
+          ],
+          "description": "How the bodies combine with the part."
+        },
+        "type": {
+          "const": "boolean",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "operation",
+        "bodies"
+      ],
+      "type": "object"
+    },
+    "DesignBooleanOperation": {
+      "description": "How a boolean applies its bodies.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Union with the part.",
+          "type": "string"
+        },
+        {
+          "const": "cut",
+          "description": "Subtract from the part.",
+          "type": "string"
+        },
+        {
+          "const": "intersect",
+          "description": "Keep only the common volume.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignBox": {
+      "additionalProperties": false,
+      "description": "An axis-aligned box.",
+      "properties": {
+        "max": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "Its highest corner."
+        },
+        "min": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "Its lowest corner."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "type": "object"
+    },
+    "DesignBoxFeature": {
+      "additionalProperties": false,
+      "description": "`box`.",
+      "properties": {
+        "anchor": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAnchor"
+            }
+          ],
+          "description": "Which point `at` is."
+        },
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "Where it is, by `anchor`."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "size": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "Its size along X, Y and Z."
+        },
+        "type": {
+          "const": "box",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "size",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignChamferFeature": {
+      "additionalProperties": false,
+      "description": "`chamfer`.",
+      "properties": {
+        "distance": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The distance on both faces."
+        },
+        "edges": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignEdgeSelector"
+            }
+          ],
+          "description": "The edges to bevel."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "type": {
+          "const": "chamfer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "edges",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "DesignCircle": {
+      "additionalProperties": false,
+      "description": "`circle`.",
+      "properties": {
+        "center": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint2"
+            }
+          ],
+          "description": "Its centre."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter."
+        },
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignShapeOp"
+            }
+          ],
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "circle",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "diameter"
+      ],
+      "type": "object"
+    },
+    "DesignCircularPatternFeature": {
+      "additionalProperties": false,
+      "description": "`circular_pattern`.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The angle they spread over (default 360)."
+        },
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPatternAxis"
+            }
+          ],
+          "description": "The axis to turn about."
+        },
+        "count": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignCount"
+            }
+          ],
+          "description": "How many, the original included."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNames"
+            }
+          ],
+          "description": "The features to repeat."
+        },
+        "type": {
+          "const": "circular_pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "axis",
+        "count"
+      ],
+      "type": "object"
+    },
+    "DesignConeFeature": {
+      "additionalProperties": false,
+      "description": "`cone`.",
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "The centre of its base."
+        },
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAxis"
+            }
+          ],
+          "description": "The axis it grows along, positive (default Z)."
+        },
+        "bottom_diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The diameter at its base."
+        },
+        "height": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its height."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "top_diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The diameter at its top."
+        },
+        "type": {
+          "const": "cone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "bottom_diameter",
+        "top_diameter",
+        "height",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignCount": {
+      "description": "A count from 2 to 100, or a reference to a count parameter.",
+      "oneOf": [
+        {
+          "maximum": 100,
+          "minimum": 2,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/definitions/DesignParamRef"
+        }
+      ]
+    },
+    "DesignCounterbore": {
+      "additionalProperties": false,
+      "description": "A counterbore at a hole's start.",
+      "properties": {
+        "depth": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its depth."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter."
+        }
+      },
+      "required": [
+        "diameter",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "DesignCountersink": {
+      "additionalProperties": false,
+      "description": "A countersink at a hole's start.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its included angle, 60 to 120 degrees."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter at the surface."
+        }
+      },
+      "required": [
+        "diameter",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "DesignCylinderFeature": {
+      "additionalProperties": false,
+      "description": "`cylinder`.",
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "The centre of its base."
+        },
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAxis"
+            }
+          ],
+          "description": "The axis it grows along, positive (default Z)."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter."
+        },
+        "height": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its height."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "type": {
+          "const": "cylinder",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "diameter",
+        "height",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignDirection": {
+      "description": "A direction along an axis.",
+      "oneOf": [
+        {
+          "const": "+X",
+          "description": "+X.",
+          "type": "string"
+        },
+        {
+          "const": "-X",
+          "description": "−X.",
+          "type": "string"
+        },
+        {
+          "const": "+Y",
+          "description": "+Y.",
+          "type": "string"
+        },
+        {
+          "const": "-Y",
+          "description": "−Y.",
+          "type": "string"
+        },
+        {
+          "const": "+Z",
+          "description": "+Z.",
+          "type": "string"
+        },
+        {
+          "const": "-Z",
+          "description": "−Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignDocument": {
+      "additionalProperties": false,
+      "description": "A design document, schema version 1: the part the Assistant designs, as\ndata (ADR-0031). Check one with the design document parser (`parse` in\nRust, `parse_design_document` in Python), not with this type alone: the\nparser also refuses duplicate keys and oversized documents.",
+      "properties": {
+        "description": {
+          "description": "What it is for, for people.",
+          "maxLength": 2000,
+          "type": "string"
+        },
+        "features": {
+          "description": "The feature tree, run in order.",
+          "items": {
+            "$ref": "#/definitions/DesignFeature"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array"
+        },
+        "name": {
+          "description": "The part's name, for people.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/definitions/DesignParameter"
+          },
+          "description": "Named numbers the rest of the document refers to.",
+          "maxProperties": 64,
+          "propertyNames": {
+            "$ref": "#/definitions/DesignName"
+          },
+          "type": "object"
+        },
+        "references": {
+          "description": "Meshes or STEP models the document imports.",
+          "items": {
+            "$ref": "#/definitions/DesignReference"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "schema_version": {
+          "const": 1,
+          "description": "The schema version, `1`."
+        },
+        "sketches": {
+          "description": "Named 2D profiles on a plane.",
+          "items": {
+            "$ref": "#/definitions/DesignSketch"
+          },
+          "maxItems": 50,
+          "type": "array"
+        },
+        "split": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignSplit"
+            }
+          ],
+          "description": "Cut the finished part into pieces that fit the target printer."
+        },
+        "units": {
+          "const": "mm",
+          "description": "The units, `\"mm\"`."
+        }
+      },
+      "required": [
+        "schema_version",
+        "units",
+        "name",
+        "features"
+      ],
+      "title": "Refab design document, schema version 1",
+      "type": "object"
+    },
+    "DesignEdgeKind": {
+      "description": "The kind of edge a selector picks.",
+      "oneOf": [
+        {
+          "const": "line",
+          "description": "A straight edge.",
+          "type": "string"
+        },
+        {
+          "const": "circle",
+          "description": "A circle or an arc.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Any edge.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignEdgeSelector": {
+      "additionalProperties": false,
+      "description": "Picks edges of the part by geometry: at least one filter, and an edge is\npicked only if it passes every filter given.",
+      "minProperties": 1,
+      "properties": {
+        "created_by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Only edges the named earlier feature added."
+        },
+        "extreme": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignExtreme"
+            }
+          ],
+          "description": "At the part's lowest or highest extent."
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignEdgeKind"
+            }
+          ],
+          "description": "The kind of edge."
+        },
+        "parallel_to": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAxis"
+            }
+          ],
+          "description": "A straight edge parallel to this axis."
+        },
+        "within": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignBox"
+            }
+          ],
+          "description": "Inside this box."
+        }
+      },
+      "type": "object"
+    },
+    "DesignError": {
+      "description": "One refusal: what failed and where.",
+      "properties": {
+        "code": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignErrorCode"
+            }
+          ],
+          "description": "What failed."
+        },
+        "feature_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The feature it concerns, when there is one."
+        },
+        "message": {
+          "description": "One plain sentence the Assistant can act on. Never echoes text from\nthe document.",
+          "type": "string"
+        },
+        "path": {
+          "description": "A JSON Pointer into the document (`/features/3/radius`), `\"\"` for the\nwhole document.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "path",
+        "message"
+      ],
+      "type": "object"
+    },
+    "DesignErrorCode": {
+      "description": "Why a design document was refused (`design-document.md`, \"Checking and\nrefusal\"; `worker-protocol.md`, `design_invalid`).",
+      "oneOf": [
+        {
+          "const": "schema_invalid",
+          "description": "Parse or schema: not JSON, not an object, a duplicate key, or outside\nthe JSON Schema.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_version",
+          "description": "A `schema_version` this reader does not know.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate_id",
+          "description": "Two sketches, references or features share an `id`.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_reference",
+          "description": "A name that refers to nothing, or to a later feature.",
+          "type": "string"
+        },
+        {
+          "const": "wrong_reference_kind",
+          "description": "A name that refers to the wrong kind of thing.",
+          "type": "string"
+        },
+        {
+          "const": "expression_invalid",
+          "description": "An expression that divides by zero or is not finite.",
+          "type": "string"
+        },
+        {
+          "const": "value_out_of_range",
+          "description": "A value outside its bounds.",
+          "type": "string"
+        },
+        {
+          "const": "limit_exceeded",
+          "description": "A limit of \"Limits\" exceeded (the document's size included).",
+          "type": "string"
+        },
+        {
+          "const": "empty_part",
+          "description": "The first feature that changes the part does not add to it.",
+          "type": "string"
+        },
+        {
+          "const": "conflicting_options",
+          "description": "Options that cannot be used together.",
+          "type": "string"
+        },
+        {
+          "const": "patch_failed",
+          "description": "A JSON Patch revision that does not apply.",
+          "type": "string"
+        },
+        {
+          "const": "geometry_failed",
+          "description": "The kernel could not build a feature.",
+          "type": "string"
+        },
+        {
+          "const": "selection_empty",
+          "description": "A selector matched nothing.",
+          "type": "string"
+        },
+        {
+          "const": "selection_too_large",
+          "description": "A selector matched more than 500 edges or faces.",
+          "type": "string"
+        },
+        {
+          "const": "reference_invalid",
+          "description": "A referenced model is not usable.",
+          "type": "string"
+        },
+        {
+          "const": "result_not_solid",
+          "description": "The result is not 1 to 16 closed, valid solids.",
+          "type": "string"
+        },
+        {
+          "const": "result_too_large",
+          "description": "The result is larger than 1000 mm on an axis.",
+          "type": "string"
+        },
+        {
+          "const": "split_impossible",
+          "description": "A split needs more pieces than allowed.",
+          "type": "string"
+        },
+        {
+          "const": "split_no_target",
+          "description": "An `auto` split without a known build volume.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignExpr": {
+      "additionalProperties": false,
+      "description": "An expression: one arithmetic operation on two values. A JSON tree,\nnever text: nothing is parsed or evaluated as code.",
+      "properties": {
+        "args": {
+          "description": "Its two operands, in order.",
+          "items": {
+            "$ref": "#/definitions/DesignValue"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignOp"
+            }
+          ],
+          "description": "The operation."
+        }
+      },
+      "required": [
+        "op",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DesignExtreme": {
+      "additionalProperties": false,
+      "description": "Lying entirely at the part's lowest or highest extent along an axis.",
+      "properties": {
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAxis"
+            }
+          ],
+          "description": "The axis."
+        },
+        "side": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignSide"
+            }
+          ],
+          "description": "Which side."
+        }
+      },
+      "required": [
+        "axis",
+        "side"
+      ],
+      "type": "object"
+    },
+    "DesignExtrudeDirection": {
+      "description": "Which way an extrusion goes.",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "Along the sketch plane's normal (the default).",
+          "type": "string"
+        },
+        {
+          "const": "reverse",
+          "description": "Against it.",
+          "type": "string"
+        },
+        {
+          "const": "both",
+          "description": "Half the distance each side.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignExtrudeFeature": {
+      "additionalProperties": false,
+      "description": "`extrude`.",
+      "properties": {
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignExtrudeDirection"
+            }
+          ],
+          "description": "Which way (default along the normal)."
+        },
+        "distance": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "How far."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "sketch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "The sketch to extrude."
+        },
+        "type": {
+          "const": "extrude",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "sketch",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "DesignFaceKind": {
+      "description": "The kind of face a selector picks.",
+      "oneOf": [
+        {
+          "const": "plane",
+          "description": "A planar face.",
+          "type": "string"
+        },
+        {
+          "const": "cylinder",
+          "description": "A cylindrical face.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Any face.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignFaceSelector": {
+      "additionalProperties": false,
+      "description": "Picks faces of the part by geometry: at least one filter, and a face is\npicked only if it passes every filter given.",
+      "minProperties": 1,
+      "properties": {
+        "created_by": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Only faces the named earlier feature added."
+        },
+        "extreme": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignExtreme"
+            }
+          ],
+          "description": "At the part's lowest or highest extent."
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignFaceKind"
+            }
+          ],
+          "description": "The kind of face."
+        },
+        "normal": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignDirection"
+            }
+          ],
+          "description": "A planar face with this outward normal."
+        },
+        "within": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignBox"
+            }
+          ],
+          "description": "Inside this box."
+        }
+      },
+      "type": "object"
+    },
+    "DesignFeature": {
+      "description": "A feature of the feature tree, by its `type`.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/DesignBoxFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignCylinderFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignConeFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignSphereFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignExtrudeFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignRevolveFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignImportFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignHoleFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignFilletFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignChamferFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignShellFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignLinearPatternFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignCircularPatternFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignMirrorFeature"
+        },
+        {
+          "$ref": "#/definitions/DesignBooleanFeature"
+        }
+      ]
+    },
+    "DesignFilletFeature": {
+      "additionalProperties": false,
+      "description": "`fillet`.",
+      "properties": {
+        "edges": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignEdgeSelector"
+            }
+          ],
+          "description": "The edges to round."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "radius": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The radius."
+        },
+        "type": {
+          "const": "fillet",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "edges",
+        "radius"
+      ],
+      "type": "object"
+    },
+    "DesignHoleFeature": {
+      "additionalProperties": false,
+      "description": "`hole`.",
+      "properties": {
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignDirection"
+            }
+          ],
+          "description": "The drilling direction."
+        },
+        "counterbore": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignCounterbore"
+            }
+          ],
+          "description": "A counterbore."
+        },
+        "countersink": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignCountersink"
+            }
+          ],
+          "description": "A countersink."
+        },
+        "depth": {
+          "description": "Its depth.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            },
+            {
+              "const": "through"
+            }
+          ]
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "positions": {
+          "description": "Where each hole starts, on or above the surface (1 to 100).",
+          "items": {
+            "$ref": "#/definitions/DesignPoint3"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        },
+        "type": {
+          "const": "hole",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "positions",
+        "axis",
+        "diameter",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "DesignImportFeature": {
+      "additionalProperties": false,
+      "description": "`import`.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "reference": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "The reference to import."
+        },
+        "type": {
+          "const": "import",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "DesignInvalid": {
+      "description": "`detail` of a worker's `design_invalid` error, and the body of a refused\nrevision: the errors of the stage that failed.",
+      "properties": {
+        "errors": {
+          "description": "1 to 20 errors.",
+          "items": {
+            "$ref": "#/definitions/DesignError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors"
+      ],
+      "type": "object"
+    },
+    "DesignJoint": {
+      "additionalProperties": false,
+      "description": "The joint across each cut.",
+      "properties": {
+        "clearance": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The gap between the joining parts, 0 to 1 mm."
+        },
+        "count": {
+          "description": "Pins or dowels per cut, 1 to 8 (default 2).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Pin or dowel diameter (default 5)."
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignJointKind"
+            }
+          ],
+          "description": "The kind of joint."
+        },
+        "length": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Pin or dowel length (default 8)."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "DesignJointKind": {
+      "description": "How pieces join across a cut.",
+      "oneOf": [
+        {
+          "const": "pin",
+          "description": "Pins on one face, holes on the other.",
+          "type": "string"
+        },
+        {
+          "const": "dowel",
+          "description": "Holes on both faces and separate dowels.",
+          "type": "string"
+        },
+        {
+          "const": "dovetail",
+          "description": "A dovetail key across each cut.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Flat faces, to glue.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignLinearPatternFeature": {
+      "additionalProperties": false,
+      "description": "`linear_pattern`.",
+      "properties": {
+        "count": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignCount"
+            }
+          ],
+          "description": "How many, the original included."
+        },
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "The direction, a point used as a vector."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNames"
+            }
+          ],
+          "description": "The features to repeat."
+        },
+        "spacing": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The distance between copies."
+        },
+        "type": {
+          "const": "linear_pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "direction",
+        "spacing",
+        "count"
+      ],
+      "type": "object"
+    },
+    "DesignMirrorFeature": {
+      "additionalProperties": false,
+      "description": "`mirror`.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "plane": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPlane"
+            }
+          ],
+          "description": "The mirror plane."
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNames"
+            }
+          ],
+          "description": "The features to mirror."
+        },
+        "type": {
+          "const": "mirror",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "plane"
+      ],
+      "type": "object"
+    },
+    "DesignMode": {
+      "description": "How a solid feature combines with the part.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Union with the part (the default).",
+          "type": "string"
+        },
+        {
+          "const": "cut",
+          "description": "Subtract from the part.",
+          "type": "string"
+        },
+        {
+          "const": "intersect",
+          "description": "Keep only the common volume.",
+          "type": "string"
+        },
+        {
+          "const": "body",
+          "description": "Keep aside as a named body.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignName": {
+      "description": "A name in a design document: a lower-case letter, then up to 31 lower-case letters, digits or underscores.",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "type": "string"
+    },
+    "DesignNames": {
+      "description": "1 to 20 names.",
+      "items": {
+        "$ref": "#/definitions/DesignName"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "type": "array"
+    },
+    "DesignNumber": {
+      "description": "A plain number from -10000 to 10000.",
+      "maximum": 10000,
+      "minimum": -10000,
+      "type": "number"
+    },
+    "DesignOp": {
+      "description": "One of the four arithmetic operations of an expression.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "a + b",
+          "type": "string"
+        },
+        {
+          "const": "sub",
+          "description": "a − b",
+          "type": "string"
+        },
+        {
+          "const": "mul",
+          "description": "a × b",
+          "type": "string"
+        },
+        {
+          "const": "div",
+          "description": "a ÷ b (a zero divisor is refused when evaluated).",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignParamRef": {
+      "additionalProperties": false,
+      "description": "A reference to a parameter: `{\"param\": \"thickness\"}`.",
+      "properties": {
+        "param": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "The parameter's name."
+        }
+      },
+      "required": [
+        "param"
+      ],
+      "type": "object"
+    },
+    "DesignParameter": {
+      "additionalProperties": false,
+      "description": "A named number.",
+      "properties": {
+        "description": {
+          "description": "For people.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "key": {
+          "description": "A key dimension, shown with the preview and renders.",
+          "type": "boolean"
+        },
+        "max": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNumber"
+            }
+          ],
+          "description": "Upper bound for `value`."
+        },
+        "min": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNumber"
+            }
+          ],
+          "description": "Lower bound for `value`."
+        },
+        "unit": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignUnit"
+            }
+          ],
+          "description": "What it measures."
+        },
+        "value": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignNumber"
+            }
+          ],
+          "description": "The value: a plain number, never an expression."
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "DesignPatternAxis": {
+      "additionalProperties": false,
+      "description": "The axis of a circular pattern.",
+      "properties": {
+        "direction": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignAxis"
+            }
+          ],
+          "description": "Its direction."
+        },
+        "origin": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "A point on the axis."
+        }
+      },
+      "required": [
+        "origin",
+        "direction"
+      ],
+      "type": "object"
+    },
+    "DesignPlane": {
+      "additionalProperties": false,
+      "description": "A plane: a base plane moved along its normal.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPlaneBase"
+            }
+          ],
+          "description": "The base plane."
+        },
+        "offset": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Distance along the normal (default 0)."
+        }
+      },
+      "required": [
+        "base"
+      ],
+      "type": "object"
+    },
+    "DesignPlaneBase": {
+      "description": "A base plane.",
+      "oneOf": [
+        {
+          "const": "XY",
+          "description": "U = +X, V = +Y, normal +Z.",
+          "type": "string"
+        },
+        {
+          "const": "XZ",
+          "description": "U = +X, V = +Z, normal −Y.",
+          "type": "string"
+        },
+        {
+          "const": "YZ",
+          "description": "U = +Y, V = +Z, normal +X.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignPoint2": {
+      "description": "A 2D point [u, v] in a sketch plane.",
+      "items": {
+        "$ref": "#/definitions/DesignValue"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "DesignPoint3": {
+      "description": "A 3D point [x, y, z], in millimetres.",
+      "items": {
+        "$ref": "#/definitions/DesignValue"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "DesignPolygon": {
+      "additionalProperties": false,
+      "description": "`polygon`: closed, straight edges, not self-intersecting.",
+      "properties": {
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignShapeOp"
+            }
+          ],
+          "description": "Added or subtracted."
+        },
+        "points": {
+          "description": "3 to 500 corners, in order.",
+          "items": {
+            "$ref": "#/definitions/DesignPoint2"
+          },
+          "maxItems": 500,
+          "minItems": 3,
+          "type": "array"
+        },
+        "shape": {
+          "const": "polygon",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "points"
+      ],
+      "type": "object"
+    },
+    "DesignRectangle": {
+      "additionalProperties": false,
+      "description": "`rectangle`.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint2"
+            }
+          ],
+          "description": "Its centre."
+        },
+        "corner_radius": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Rounded corners."
+        },
+        "height": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Along V."
+        },
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignShapeOp"
+            }
+          ],
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "rectangle",
+          "type": "string"
+        },
+        "width": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Along U."
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "DesignReference": {
+      "additionalProperties": false,
+      "description": "A mesh or STEP model the document imports.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "How `import` features refer to it."
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignReferenceKind"
+            }
+          ],
+          "description": "A mesh or a STEP solid."
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignReferenceSource"
+            }
+          ],
+          "description": "Where it comes from."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "DesignReferenceKind": {
+      "description": "What a reference imports.",
+      "oneOf": [
+        {
+          "const": "mesh",
+          "description": "A triangle mesh (STL, 3MF, PLY).",
+          "type": "string"
+        },
+        {
+          "const": "step",
+          "description": "A STEP solid.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignReferenceSource": {
+      "description": "The design's scan, the model it started from, or a file on this install by its ID.",
+      "oneOf": [
+        {
+          "enum": [
+            "design_scan",
+            "design_model"
+          ]
+        },
+        {
+          "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignRegularPolygon": {
+      "additionalProperties": false,
+      "description": "`regular_polygon`.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint2"
+            }
+          ],
+          "description": "Its centre."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Across corners."
+        },
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignShapeOp"
+            }
+          ],
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "regular_polygon",
+          "type": "string"
+        },
+        "sides": {
+          "description": "3 to 64 sides.",
+          "maximum": 64,
+          "minimum": 3,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "sides",
+        "diameter"
+      ],
+      "type": "object"
+    },
+    "DesignRevolveFeature": {
+      "additionalProperties": false,
+      "description": "`revolve`.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Degrees, 0 < angle ≤ 360 (default 360)."
+        },
+        "axis": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignSketchAxis"
+            }
+          ],
+          "description": "The sketch axis to turn about."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "sketch": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "The sketch to turn."
+        },
+        "type": {
+          "const": "revolve",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "sketch",
+        "axis"
+      ],
+      "type": "object"
+    },
+    "DesignShape": {
+      "description": "A shape in a sketch, by its `shape`.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/DesignRectangle"
+        },
+        {
+          "$ref": "#/definitions/DesignCircle"
+        },
+        {
+          "$ref": "#/definitions/DesignSlot"
+        },
+        {
+          "$ref": "#/definitions/DesignRegularPolygon"
+        },
+        {
+          "$ref": "#/definitions/DesignPolygon"
+        }
+      ]
+    },
+    "DesignShapeOp": {
+      "description": "Whether a shape is added to the profile or cut from it.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Added (the default).",
+          "type": "string"
+        },
+        {
+          "const": "subtract",
+          "description": "Cut from the profile.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignShellFeature": {
+      "additionalProperties": false,
+      "description": "`shell`.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "open_faces": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignFaceSelector"
+            }
+          ],
+          "description": "The faces to remove."
+        },
+        "thickness": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "The wall thickness."
+        },
+        "type": {
+          "const": "shell",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "open_faces",
+        "thickness"
+      ],
+      "type": "object"
+    },
+    "DesignSide": {
+      "description": "The lowest or highest side.",
+      "oneOf": [
+        {
+          "const": "min",
+          "description": "The part's lowest extent.",
+          "type": "string"
+        },
+        {
+          "const": "max",
+          "description": "The part's highest extent.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignSketch": {
+      "additionalProperties": false,
+      "description": "A closed 2D profile on a plane.",
+      "properties": {
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "plane": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPlane"
+            }
+          ],
+          "description": "The plane it lies on."
+        },
+        "shapes": {
+          "description": "1 to 100 shapes, combined in order.",
+          "items": {
+            "$ref": "#/definitions/DesignShape"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "plane",
+        "shapes"
+      ],
+      "type": "object"
+    },
+    "DesignSketchAxis": {
+      "description": "A sketch's own axis, through its origin.",
+      "oneOf": [
+        {
+          "const": "u",
+          "description": "The U axis.",
+          "type": "string"
+        },
+        {
+          "const": "v",
+          "description": "The V axis.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignSlot": {
+      "additionalProperties": false,
+      "description": "`slot`: a stadium.",
+      "properties": {
+        "angle": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint2"
+            }
+          ],
+          "description": "Its centre."
+        },
+        "length": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Between the end centres."
+        },
+        "op": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignShapeOp"
+            }
+          ],
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "slot",
+          "type": "string"
+        },
+        "width": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Across."
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "length",
+        "width"
+      ],
+      "type": "object"
+    },
+    "DesignSphereFeature": {
+      "additionalProperties": false,
+      "description": "`sphere`.",
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignPoint3"
+            }
+          ],
+          "description": "Its centre."
+        },
+        "diameter": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignValue"
+            }
+          ],
+          "description": "Its diameter."
+        },
+        "id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "Its ID."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignMode"
+            }
+          ],
+          "description": "How it combines with the part."
+        },
+        "type": {
+          "const": "sphere",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "diameter",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignSplit": {
+      "additionalProperties": false,
+      "description": "Cut the finished part into pieces that fit the target printer. `planes`\nis given exactly when `mode` is `planes`.",
+      "else": {
+        "not": {
+          "required": [
+            "planes"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "planes"
+          }
+        }
+      },
+      "properties": {
+        "joint": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignJoint"
+            }
+          ],
+          "description": "The joint across each cut."
+        },
+        "mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignSplitMode"
+            }
+          ],
+          "description": "How the cuts are chosen."
+        },
+        "planes": {
+          "description": "The cut planes (1 to 8), for `planes` only.",
+          "items": {
+            "$ref": "#/definitions/DesignPlane"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "joint"
+      ],
+      "then": {
+        "required": [
+          "planes"
+        ]
+      },
+      "type": "object"
+    },
+    "DesignSplitMode": {
+      "description": "How the worker chooses the cuts.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "The worker chooses the cuts.",
+          "type": "string"
+        },
+        {
+          "const": "planes",
+          "description": "Cut at the planes given.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignUnit": {
+      "description": "What a parameter measures.",
+      "oneOf": [
+        {
+          "const": "mm",
+          "description": "Millimetres.",
+          "type": "string"
+        },
+        {
+          "const": "deg",
+          "description": "Degrees.",
+          "type": "string"
+        },
+        {
+          "const": "count",
+          "description": "A whole number of things.",
+          "type": "string"
+        },
+        {
+          "const": "ratio",
+          "description": "A ratio.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignValue": {
+      "description": "A value: a number, a parameter reference or an expression.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/DesignNumber"
+        },
+        {
+          "$ref": "#/definitions/DesignParamRef"
+        },
+        {
+          "$ref": "#/definitions/DesignExpr"
         }
       ]
     },
@@ -2846,6 +5207,2132 @@
     "UserId": {
       "description": "ID of a user: \"usr_\" followed by a ULID.",
       "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "WorkerBuildData": {
+      "description": "`cad.build` data.",
+      "properties": {
+        "bounding_box_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerSize"
+            }
+          ],
+          "description": "The built part's bounding box."
+        },
+        "fits_target": {
+          "description": "Whether the whole part fits the target turned by multiples of 90°;\n`null` without a target.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "key_dimensions": {
+          "description": "The key parameters in document order, then `size_x`, `size_y`,\n`size_z`.",
+          "items": {
+            "$ref": "#/definitions/WorkerKeyDimension"
+          },
+          "type": "array"
+        },
+        "mesh_only": {
+          "description": "Built on the mesh path (no STEP).",
+          "type": "boolean"
+        },
+        "pieces": {
+          "description": "The pieces of a split; empty without one.",
+          "items": {
+            "$ref": "#/definitions/WorkerPiece"
+          },
+          "type": "array"
+        },
+        "solids": {
+          "description": "Its solids.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "volume_mm3": {
+          "description": "Its volume.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bounding_box_mm",
+        "volume_mm3",
+        "solids",
+        "mesh_only",
+        "key_dimensions",
+        "pieces"
+      ],
+      "type": "object"
+    },
+    "WorkerBuildParams": {
+      "description": "`cad.build` params.",
+      "properties": {
+        "exports": {
+          "description": "The formats to export.",
+          "items": {
+            "$ref": "#/definitions/WorkerExport"
+          },
+          "type": "array"
+        },
+        "render_px": {
+          "description": "The renders' size.",
+          "maximum": 2048,
+          "minimum": 512,
+          "type": "integer"
+        },
+        "renders": {
+          "description": "The views to render.",
+          "items": {
+            "$ref": "#/definitions/WorkerView"
+          },
+          "type": "array"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkerTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The target printer; `null` when no build volume is known."
+        }
+      },
+      "required": [
+        "exports",
+        "renders",
+        "render_px"
+      ],
+      "type": "object"
+    },
+    "WorkerCancel": {
+      "description": "`cancel` (server → worker). The worker answers `error` with code\n`cancelled` and exits within 10 s.",
+      "properties": {
+        "reason": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerCancelReason"
+            }
+          ],
+          "description": "Why."
+        },
+        "run_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunId"
+            }
+          ],
+          "description": "The run."
+        }
+      },
+      "required": [
+        "run_id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "WorkerCancelReason": {
+      "description": "Why a run is cancelled.",
+      "oneOf": [
+        {
+          "const": "person",
+          "description": "A person cancelled, or abandoned the design.",
+          "type": "string"
+        },
+        {
+          "const": "superseded",
+          "description": "A newer request replaced it.",
+          "type": "string"
+        },
+        {
+          "const": "shutdown",
+          "description": "The server is stopping.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerCleanScaleData": {
+      "description": "`mesh.clean_scale` data.",
+      "properties": {
+        "bounding_box_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerSize"
+            }
+          ],
+          "description": "The clean mesh's bounding box."
+        },
+        "faces": {
+          "description": "Its faces.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repaired": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRepairs"
+            }
+          ],
+          "description": "What was repaired."
+        },
+        "scale": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerScaleCheck"
+            }
+          ],
+          "description": "The scale check."
+        },
+        "volume_mm3": {
+          "description": "Its volume.",
+          "format": "double",
+          "type": "number"
+        },
+        "watertight": {
+          "description": "Whether it is watertight.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scale",
+        "bounding_box_mm",
+        "volume_mm3",
+        "faces",
+        "watertight",
+        "repaired"
+      ],
+      "type": "object"
+    },
+    "WorkerCleanScaleParams": {
+      "description": "`mesh.clean_scale` params.",
+      "properties": {
+        "cad_faces": {
+          "description": "Faces of the `cad_mesh` (default 20 000).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "render_px": {
+          "description": "The renders' size.",
+          "maximum": 2048,
+          "minimum": 512,
+          "type": "integer"
+        },
+        "renders": {
+          "description": "The views to render.",
+          "items": {
+            "$ref": "#/definitions/WorkerView"
+          },
+          "type": "array"
+        },
+        "scale_card": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerScaleCard"
+            }
+          ],
+          "description": "The scale card's version."
+        },
+        "target_faces": {
+          "description": "Faces of the `clean` mesh (default 500 000).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scale_card",
+        "target_faces",
+        "cad_faces",
+        "renders",
+        "render_px"
+      ],
+      "type": "object"
+    },
+    "WorkerConfidence": {
+      "description": "How sure the scale check is.",
+      "oneOf": [
+        {
+          "const": "high",
+          "description": "High.",
+          "type": "string"
+        },
+        {
+          "const": "medium",
+          "description": "Medium.",
+          "type": "string"
+        },
+        {
+          "const": "low",
+          "description": "Low: people are told.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerEchoParams": {
+      "description": "`noop.echo` params (tests only): each option proves one part of the\nprotocol. `data` echoes them.",
+      "properties": {
+        "allocate_mb": {
+          "description": "Allocate this much memory.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "connect": {
+          "description": "Try to connect to `host:port` (the network block's test).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fail": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkerErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "End with `error` and this code."
+        },
+        "ignore_cancel": {
+          "description": "Ignore `cancel`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "progress_steps": {
+          "description": "Send this many progress messages.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sleep_s": {
+          "description": "Sleep this long before answering.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "write_bytes": {
+          "description": "Write this many bytes under `out/`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WorkerEngine": {
+      "description": "The engine pack of a photogrammetry run, from its manifest.",
+      "properties": {
+        "name": {
+          "description": "The engine's name, `alicevision`.",
+          "type": "string"
+        },
+        "programs_dir": {
+          "description": "Its programs' folder, relative to `root`.",
+          "type": "string"
+        },
+        "root": {
+          "description": "The absolute path of the pack: the one absolute path a message holds.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Its version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "root",
+        "programs_dir"
+      ],
+      "type": "object"
+    },
+    "WorkerError": {
+      "description": "`error` (worker → server, last).",
+      "properties": {
+        "code": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerErrorCode"
+            }
+          ],
+          "description": "What went wrong."
+        },
+        "detail": {
+          "additionalProperties": true,
+          "description": "Code-specific detail: `{\"errors\": [...]}` for `design_invalid`\n(a design document refusal), `{\"stage\", \"exit_code\"}` for\n`engine_failed`.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "One plain sentence for people: never a path outside the run folder,\na stack trace or a secret.",
+          "type": "string"
+        },
+        "retry_on_cpu": {
+          "description": "A GPU stage failed and the CPU tier may succeed.",
+          "type": "boolean"
+        },
+        "retryable": {
+          "description": "Whether the same run may succeed if tried again.",
+          "type": "boolean"
+        },
+        "run_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunId"
+            }
+          ],
+          "description": "The run."
+        }
+      },
+      "required": [
+        "run_id",
+        "code",
+        "message",
+        "retryable",
+        "retry_on_cpu"
+      ],
+      "type": "object"
+    },
+    "WorkerErrorCode": {
+      "description": "How a run or attempt ended badly: codes a worker sends in `error`, and\noutcomes the host records itself (`worker-protocol.md`, \"Errors\").",
+      "oneOf": [
+        {
+          "const": "bad_request",
+          "description": "Worker: the `run` message is malformed or names a path outside the\nrun folder.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_task",
+          "description": "Host: the worker did not list the task.",
+          "type": "string"
+        },
+        {
+          "const": "input_missing",
+          "description": "Worker: an input is missing.",
+          "type": "string"
+        },
+        {
+          "const": "input_invalid",
+          "description": "Worker: an input is not the format the task needs.",
+          "type": "string"
+        },
+        {
+          "const": "engine_missing",
+          "description": "Host or worker: no engine pack, or a program it lists is missing.",
+          "type": "string"
+        },
+        {
+          "const": "engine_failed",
+          "description": "Worker: an engine program exited with an error.",
+          "type": "string"
+        },
+        {
+          "const": "gpu_failed",
+          "description": "Worker: a GPU stage failed; the CPU tier may succeed.",
+          "type": "string"
+        },
+        {
+          "const": "too_few_photos_registered",
+          "description": "Worker: too few photos could be placed.",
+          "type": "string"
+        },
+        {
+          "const": "scale_card_not_found",
+          "description": "Worker: the scale card was not seen well enough.",
+          "type": "string"
+        },
+        {
+          "const": "scale_inconsistent",
+          "description": "Worker: the marker distances disagree.",
+          "type": "string"
+        },
+        {
+          "const": "mesh_empty",
+          "description": "Worker: cleanup found nothing.",
+          "type": "string"
+        },
+        {
+          "const": "ground_not_found",
+          "description": "Worker: the card's plane was not found.",
+          "type": "string"
+        },
+        {
+          "const": "repair_failed",
+          "description": "Worker: the mesh could not be made watertight.",
+          "type": "string"
+        },
+        {
+          "const": "design_invalid",
+          "description": "Worker: the design document failed its checks.",
+          "type": "string"
+        },
+        {
+          "const": "geometry_failed",
+          "description": "Worker: the CAD kernel could not build a feature.",
+          "type": "string"
+        },
+        {
+          "const": "selection_empty",
+          "description": "Worker: a selector matched nothing.",
+          "type": "string"
+        },
+        {
+          "const": "selection_too_large",
+          "description": "Worker: a selector matched too much.",
+          "type": "string"
+        },
+        {
+          "const": "reference_invalid",
+          "description": "Worker: a referenced model is not usable.",
+          "type": "string"
+        },
+        {
+          "const": "result_not_solid",
+          "description": "Worker: the result is not 1 to 16 valid solids.",
+          "type": "string"
+        },
+        {
+          "const": "result_too_large",
+          "description": "Worker: the result is too large.",
+          "type": "string"
+        },
+        {
+          "const": "cancelled",
+          "description": "Worker or host: cancelled.",
+          "type": "string"
+        },
+        {
+          "const": "internal",
+          "description": "Worker: anything else.",
+          "type": "string"
+        },
+        {
+          "const": "start_timeout",
+          "description": "Host: no `hello` in 30 s.",
+          "type": "string"
+        },
+        {
+          "const": "stalled",
+          "description": "Host: no message in 120 s.",
+          "type": "string"
+        },
+        {
+          "const": "crashed",
+          "description": "Host: the process ended without a last message.",
+          "type": "string"
+        },
+        {
+          "const": "interrupted",
+          "description": "Host: the server stopped during the run.",
+          "type": "string"
+        },
+        {
+          "const": "timed_out",
+          "description": "Host: the time limit.",
+          "type": "string"
+        },
+        {
+          "const": "memory_exceeded",
+          "description": "Host: the memory limit.",
+          "type": "string"
+        },
+        {
+          "const": "disk_full",
+          "description": "Host: not enough free disk to start.",
+          "type": "string"
+        },
+        {
+          "const": "disk_exceeded",
+          "description": "Host: the run folder's limit.",
+          "type": "string"
+        },
+        {
+          "const": "protocol_error",
+          "description": "Host: a message or output that breaks the protocol.",
+          "type": "string"
+        },
+        {
+          "const": "busy",
+          "description": "Host: too many runs waiting.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerExport": {
+      "description": "An export format of `cad.build`.",
+      "oneOf": [
+        {
+          "const": "step",
+          "description": "STEP (not for a mesh-only document).",
+          "type": "string"
+        },
+        {
+          "const": "stl",
+          "description": "STL.",
+          "type": "string"
+        },
+        {
+          "const": "3mf",
+          "description": "3MF.",
+          "type": "string"
+        },
+        {
+          "const": "glb",
+          "description": "glTF binary, for the 3D preview.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerGpu": {
+      "description": "The GPU of a `cuda` or `other_gpu` attempt.",
+      "properties": {
+        "cuda_compute_capability": {
+          "description": "CUDA compute capability (`8.6`), for a CUDA GPU.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "driver_cuda_version": {
+          "description": "The CUDA version the driver supports (`12.4`), for a CUDA GPU.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name, as the driver reports it.",
+          "type": "string"
+        },
+        "pci_bus_id": {
+          "description": "Its PCI bus ID, as `CUDA_VISIBLE_DEVICES` names it.",
+          "type": "string"
+        },
+        "vendor": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerGpuVendor"
+            }
+          ],
+          "description": "Its maker."
+        },
+        "vram_mb": {
+          "description": "Its dedicated memory, MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vendor",
+        "name",
+        "pci_bus_id",
+        "vram_mb"
+      ],
+      "type": "object"
+    },
+    "WorkerGpuVendor": {
+      "description": "A GPU's maker.",
+      "oneOf": [
+        {
+          "const": "nvidia",
+          "description": "NVIDIA.",
+          "type": "string"
+        },
+        {
+          "const": "amd",
+          "description": "AMD.",
+          "type": "string"
+        },
+        {
+          "const": "intel",
+          "description": "Intel.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Any other.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerHello": {
+      "description": "`hello` (worker → server, first, within 30 s of the start).",
+      "properties": {
+        "tasks": {
+          "description": "The tasks this build can run.",
+          "items": {
+            "$ref": "#/definitions/WorkerTask"
+          },
+          "type": "array"
+        },
+        "v": {
+          "const": 1,
+          "description": "The protocol version, 1.",
+          "type": "integer"
+        },
+        "worker_version": {
+          "description": "The `refab_workers` package version, recorded with the run.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "v",
+        "worker_version",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "WorkerHostMessage": {
+      "description": "A message from the server to the worker (standard input).",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRun"
+            }
+          ],
+          "description": "The run, once, answering `hello`.",
+          "properties": {
+            "type": {
+              "const": "run",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerCancel"
+            }
+          ],
+          "description": "Stop.",
+          "properties": {
+            "type": {
+              "const": "cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkerInput": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WorkerRunPath"
+        },
+        {
+          "items": {
+            "$ref": "#/definitions/WorkerRunPath"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/definitions/WorkerRunPath"
+          },
+          "type": "object"
+        }
+      ],
+      "description": "One input: a path under in/, a list of them, or an object of them by ID."
+    },
+    "WorkerInspectData": {
+      "description": "`mesh.prepare` and `cad.inspect` data.",
+      "properties": {
+        "bounding_box_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerSize"
+            }
+          ],
+          "description": "The model's bounding box."
+        },
+        "faces": {
+          "description": "Its faces (a mesh).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "solids": {
+          "description": "Its solids (a STEP model).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "units_suspect": {
+          "description": "Under 2 mm or over 1000 mm on every axis: likely inches or metres.",
+          "type": "boolean"
+        },
+        "volume_mm3": {
+          "description": "Its volume.",
+          "format": "double",
+          "type": "number"
+        },
+        "watertight": {
+          "description": "Whether it is watertight.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bounding_box_mm",
+        "volume_mm3",
+        "watertight",
+        "units_suspect"
+      ],
+      "type": "object"
+    },
+    "WorkerKeyDimension": {
+      "description": "A key dimension, shown with the preview and the renders.",
+      "properties": {
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignName"
+            }
+          ],
+          "description": "A key parameter's name, or `size_x`, `size_y`, `size_z`."
+        },
+        "unit": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignUnit"
+            }
+          ],
+          "description": "Its unit."
+        },
+        "value": {
+          "description": "Its value.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "WorkerLimits": {
+      "description": "A run's limits, for the worker's own planning (the host enforces them).",
+      "properties": {
+        "disk_mb": {
+          "description": "The run folder, MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "memory_mb": {
+          "description": "Memory of the whole process tree, MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_mb": {
+          "description": "All outputs together, MiB.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "time_s": {
+          "description": "Time, seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "time_s",
+        "memory_mb",
+        "output_mb",
+        "disk_mb"
+      ],
+      "type": "object"
+    },
+    "WorkerLoopShape": {
+      "description": "A loop's shape in a section.",
+      "oneOf": [
+        {
+          "const": "circle",
+          "description": "Fits a circle within 2 % (a hole or a shaft).",
+          "type": "string"
+        },
+        {
+          "const": "outline",
+          "description": "Any other outline.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerMarker": {
+      "description": "One card marker the reconstruction placed.",
+      "properties": {
+        "card": {
+          "description": "Its position on the card, mm (already multiplied).",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "marker_id": {
+          "description": "The marker's ID on the card.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "point": {
+          "description": "Its reconstructed centre, mm, in the card's frame.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "views": {
+          "description": "How many photos it was seen in.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "marker_id",
+        "card",
+        "point",
+        "views"
+      ],
+      "type": "object"
+    },
+    "WorkerMarkers": {
+      "description": "The `markers` output (JSON) of `photogrammetry.reconstruct`, read by\n`mesh.clean_scale`.",
+      "properties": {
+        "card": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerScaleCard"
+            }
+          ],
+          "description": "The scale card's version."
+        },
+        "markers": {
+          "description": "Each marker placed.",
+          "items": {
+            "$ref": "#/definitions/WorkerMarker"
+          },
+          "type": "array"
+        },
+        "mm_per_unit": {
+          "description": "Millimetres per scene unit.",
+          "format": "double",
+          "type": "number"
+        },
+        "scale_bar_mm": {
+          "description": "The printed card's scale bar, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "card",
+        "scale_bar_mm",
+        "mm_per_unit",
+        "markers"
+      ],
+      "type": "object"
+    },
+    "WorkerMeasureData": {
+      "description": "`mesh.measure` data.",
+      "properties": {
+        "results": {
+          "description": "One result per measurement, in order.",
+          "items": {
+            "$ref": "#/definitions/WorkerMeasurementResult"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "results"
+      ],
+      "type": "object"
+    },
+    "WorkerMeasureParams": {
+      "description": "`mesh.measure` params.",
+      "properties": {
+        "measurements": {
+          "description": "1 to 20 measurements.",
+          "items": {
+            "$ref": "#/definitions/WorkerMeasurement"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "measurements"
+      ],
+      "type": "object"
+    },
+    "WorkerMeasurement": {
+      "description": "One measurement `mesh.measure` takes.",
+      "oneOf": [
+        {
+          "description": "The bounding box.",
+          "properties": {
+            "kind": {
+              "const": "bounding_box",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Volume and surface area.",
+          "properties": {
+            "kind": {
+              "const": "volume",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cut through the model at `offset` along `axis`.",
+          "properties": {
+            "axis": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DesignAxis"
+                }
+              ],
+              "description": "The axis the cut is across."
+            },
+            "kind": {
+              "const": "section",
+              "type": "string"
+            },
+            "offset": {
+              "description": "Where, mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "axis",
+            "offset"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The wall along a line.",
+          "properties": {
+            "direction": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DesignDirection"
+                }
+              ],
+              "description": "Its direction."
+            },
+            "kind": {
+              "const": "thickness",
+              "type": "string"
+            },
+            "point": {
+              "description": "Where the line starts, outside the model.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "point",
+            "direction"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkerMeasurementResult": {
+      "description": "One measurement's result, in the order asked.",
+      "oneOf": [
+        {
+          "description": "The bounding box.",
+          "properties": {
+            "kind": {
+              "const": "bounding_box",
+              "type": "string"
+            },
+            "max": {
+              "description": "Its highest corner, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "min": {
+              "description": "Its lowest corner, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "size": {
+              "description": "Its size, mm.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "min",
+            "max",
+            "size"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Volume and area.",
+          "properties": {
+            "area_mm2": {
+              "description": "Surface area, mm².",
+              "format": "double",
+              "type": "number"
+            },
+            "kind": {
+              "const": "volume",
+              "type": "string"
+            },
+            "volume_mm3": {
+              "description": "Volume, mm³.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "volume_mm3",
+            "area_mm2"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A section.",
+          "properties": {
+            "area_mm2": {
+              "description": "The cut's area, mm².",
+              "format": "double",
+              "type": "number"
+            },
+            "axis": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DesignAxis"
+                }
+              ],
+              "description": "The axis the cut is across."
+            },
+            "kind": {
+              "const": "section",
+              "type": "string"
+            },
+            "loops": {
+              "description": "Each closed loop, at most 50.",
+              "items": {
+                "$ref": "#/definitions/WorkerSectionLoop"
+              },
+              "type": "array"
+            },
+            "offset": {
+              "description": "Where, mm.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "axis",
+            "offset",
+            "area_mm2",
+            "loops"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A wall thickness.",
+          "properties": {
+            "direction": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/DesignDirection"
+                }
+              ],
+              "description": "Its direction."
+            },
+            "kind": {
+              "const": "thickness",
+              "type": "string"
+            },
+            "point": {
+              "description": "Where the line starts.",
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "thickness_mm": {
+              "description": "The wall, mm; `null` if the line misses the model.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "point",
+            "direction"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkerMessage": {
+      "description": "A message from the worker (standard output).",
+      "oneOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerHello"
+            }
+          ],
+          "description": "First.",
+          "properties": {
+            "type": {
+              "const": "hello",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerProgress"
+            }
+          ],
+          "description": "Progress and heartbeat.",
+          "properties": {
+            "type": {
+              "const": "progress",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerResult"
+            }
+          ],
+          "description": "Last, on success.",
+          "properties": {
+            "type": {
+              "const": "result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerError"
+            }
+          ],
+          "description": "Last, on failure.",
+          "properties": {
+            "type": {
+              "const": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkerOutput": {
+      "description": "A file the worker wrote under `out/`.",
+      "properties": {
+        "bytes": {
+          "description": "Its size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "media_type": {
+          "description": "Its media type (`model/stl`).",
+          "type": "string"
+        },
+        "name": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerOutputName"
+            }
+          ],
+          "description": "One of the names the task lists."
+        },
+        "path": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunPath"
+            }
+          ],
+          "description": "Its path, under `out/`."
+        },
+        "sha256": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sha256Hex"
+            }
+          ],
+          "description": "Its SHA-256."
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "media_type",
+        "sha256",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "WorkerOutputName": {
+      "description": "An output's name, one the task lists: stl, 3mf, render_iso, piece_1.",
+      "pattern": "^[a-z0-9][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "WorkerPiece": {
+      "description": "One piece of a split, as turned to print.",
+      "properties": {
+        "bounding_box_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerSize"
+            }
+          ],
+          "description": "Its bounding box, as turned to print."
+        },
+        "fits_target": {
+          "description": "Whether it fits the target; `null` without a target.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "index": {
+          "description": "From 1, as in `piece_<n>`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerPieceKind"
+            }
+          ],
+          "description": "A piece of the part, or the dowels."
+        }
+      },
+      "required": [
+        "index",
+        "kind",
+        "bounding_box_mm"
+      ],
+      "type": "object"
+    },
+    "WorkerPieceKind": {
+      "description": "What a piece of a split is.",
+      "oneOf": [
+        {
+          "const": "part",
+          "description": "A piece of the part.",
+          "type": "string"
+        },
+        {
+          "const": "dowels",
+          "description": "The dowels, as one piece.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerPipeline": {
+      "description": "A reconstruction pipeline.",
+      "oneOf": [
+        {
+          "const": "full",
+          "description": "Depth maps and a dense mesh (`cuda`).",
+          "type": "string"
+        },
+        {
+          "const": "draft",
+          "description": "A mesh from the sparse reconstruction (`cpu`).",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerProgress": {
+      "description": "`progress` (worker → server), also the heartbeat: at least every 30 s,\nat most 4 a second.",
+      "properties": {
+        "fraction": {
+          "description": "Done so far, for the whole run; never goes down.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "message": {
+          "description": "One short sentence for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunId"
+            }
+          ],
+          "description": "The run."
+        },
+        "stage": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerStageName"
+            }
+          ],
+          "description": "The task's current stage."
+        },
+        "stage_count": {
+          "description": "How many stages there are.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "stage_index": {
+          "description": "The stage's position, from 1.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run_id",
+        "stage",
+        "stage_index",
+        "stage_count",
+        "fraction"
+      ],
+      "type": "object"
+    },
+    "WorkerReconstructData": {
+      "description": "`photogrammetry.reconstruct` data.",
+      "properties": {
+        "faces": {
+          "description": "The mesh's faces.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mm_per_unit": {
+          "description": "Millimetres per unit of the engine's scene, after `scale`.",
+          "format": "double",
+          "type": "number"
+        },
+        "photos_registered": {
+          "description": "Photos the reconstruction placed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photos_total": {
+          "description": "Photos given.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "photos_with_card": {
+          "description": "Photos in which the card was seen.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipeline": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerPipeline"
+            }
+          ],
+          "description": "The pipeline that ran."
+        },
+        "stage_seconds": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "description": "Seconds per stage.",
+          "type": "object"
+        },
+        "vertices": {
+          "description": "The mesh's vertices.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "photos_total",
+        "photos_registered",
+        "photos_with_card",
+        "pipeline",
+        "mm_per_unit",
+        "vertices",
+        "faces",
+        "stage_seconds"
+      ],
+      "type": "object"
+    },
+    "WorkerReconstructParams": {
+      "description": "`photogrammetry.reconstruct` params.",
+      "properties": {
+        "max_image_px": {
+          "description": "Photos are scaled down to this many pixels on their longer side.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pipeline": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerPipeline"
+            }
+          ],
+          "description": "The pipeline."
+        },
+        "scale_bar_mm": {
+          "description": "The printed card's measured scale bar, mm (100 when true to size).",
+          "format": "double",
+          "type": "number"
+        },
+        "scale_card": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerScaleCard"
+            }
+          ],
+          "description": "The scale card's version."
+        }
+      },
+      "required": [
+        "pipeline",
+        "max_image_px",
+        "scale_card",
+        "scale_bar_mm"
+      ],
+      "type": "object"
+    },
+    "WorkerRenderParams": {
+      "description": "`mesh.prepare` and `cad.inspect` params: the renders to draw.",
+      "properties": {
+        "render_px": {
+          "description": "The renders' size.",
+          "maximum": 2048,
+          "minimum": 512,
+          "type": "integer"
+        },
+        "renders": {
+          "description": "The views to render.",
+          "items": {
+            "$ref": "#/definitions/WorkerView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "renders",
+        "render_px"
+      ],
+      "type": "object"
+    },
+    "WorkerRepairs": {
+      "description": "What cleanup repaired.",
+      "properties": {
+        "components_removed": {
+          "description": "Loose pieces removed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holes_filled": {
+          "description": "Holes filled.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "holes_filled",
+        "components_removed"
+      ],
+      "type": "object"
+    },
+    "WorkerResult": {
+      "description": "`result` (worker → server, last).",
+      "properties": {
+        "data": {
+          "additionalProperties": true,
+          "description": "The task's result data (each task lists its fields).",
+          "type": "object"
+        },
+        "outputs": {
+          "description": "The files it wrote.",
+          "items": {
+            "$ref": "#/definitions/WorkerOutput"
+          },
+          "type": "array"
+        },
+        "run_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunId"
+            }
+          ],
+          "description": "The run."
+        },
+        "warnings": {
+          "description": "Things people should know.",
+          "items": {
+            "$ref": "#/definitions/WorkerWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "run_id",
+        "outputs",
+        "data",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "WorkerRun": {
+      "description": "`run` (server → worker, once, answering `hello`).",
+      "properties": {
+        "attempt": {
+          "description": "Which attempt this is, from 1.",
+          "format": "uint32",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "deadline": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When the time limit ends."
+        },
+        "engine": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkerEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The engine pack, for a photogrammetry run; `null` otherwise."
+        },
+        "gpu": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/WorkerGpu"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The GPU, for a `cuda` or `other_gpu` attempt; `null` otherwise."
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/definitions/WorkerInput"
+          },
+          "description": "Each input by name.",
+          "type": "object"
+        },
+        "limits": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerLimits"
+            }
+          ],
+          "description": "The run's limits."
+        },
+        "params": {
+          "additionalProperties": true,
+          "description": "The task's parameters (each task lists its own).",
+          "type": "object"
+        },
+        "run_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerRunId"
+            }
+          ],
+          "description": "The run."
+        },
+        "task": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerTask"
+            }
+          ],
+          "description": "The task, one the worker listed in `hello`."
+        },
+        "tier": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerTier"
+            }
+          ],
+          "description": "The compute tier of this attempt."
+        },
+        "v": {
+          "const": 1,
+          "description": "The protocol version, 1.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "run_id",
+        "attempt",
+        "task",
+        "tier",
+        "limits",
+        "deadline",
+        "inputs",
+        "params"
+      ],
+      "type": "object"
+    },
+    "WorkerRunId": {
+      "description": "ID of a worker run: \"wrk_\" followed by a ULID.",
+      "pattern": "^wrk_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "WorkerRunPath": {
+      "description": "A path inside the run folder: relative, /-separated, 1 to 16 segments of A-Z a-z 0-9 . _ -, none starting or ending with a dot.",
+      "pattern": "^[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?(/[A-Za-z0-9_-]([A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?){0,15}$",
+      "type": "string"
+    },
+    "WorkerScaleCard": {
+      "description": "The scale card's version.",
+      "oneOf": [
+        {
+          "const": "v1",
+          "description": "Version 1.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerScaleCheck": {
+      "description": "The scale check of `mesh.clean_scale`.",
+      "properties": {
+        "confidence": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerConfidence"
+            }
+          ],
+          "description": "How sure."
+        },
+        "markers_used": {
+          "description": "Markers used.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mm_per_unit": {
+          "description": "Millimetres per scene unit.",
+          "format": "double",
+          "type": "number"
+        },
+        "pair_spread_pct": {
+          "description": "The spread of the marker pair distances, percent.",
+          "format": "double",
+          "type": "number"
+        },
+        "plane_rms_mm": {
+          "description": "How far the markers lie from one plane, RMS, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mm_per_unit",
+        "markers_used",
+        "pair_spread_pct",
+        "plane_rms_mm",
+        "confidence"
+      ],
+      "type": "object"
+    },
+    "WorkerSectionLoop": {
+      "description": "One closed loop of a section.",
+      "properties": {
+        "center": {
+          "description": "Its centre, mm.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "diameter": {
+          "description": "A circle's diameter, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "perimeter_mm": {
+          "description": "Its perimeter, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "shape": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerLoopShape"
+            }
+          ],
+          "description": "A circle or another outline."
+        },
+        "size": {
+          "description": "Its bounding box's size, mm.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "size",
+        "perimeter_mm"
+      ],
+      "type": "object"
+    },
+    "WorkerSize": {
+      "description": "A size or extent along X, Y and Z, millimetres.",
+      "properties": {
+        "x": {
+          "description": "Along X.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Along Y.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Along Z.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "WorkerStageName": {
+      "description": "A task's stage, e.g. depth_maps.",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "type": "string"
+    },
+    "WorkerTarget": {
+      "description": "The printer a design is for, from its effective profile.",
+      "properties": {
+        "build_volume_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerSize"
+            }
+          ],
+          "description": "Its build volume, mm."
+        },
+        "chosen": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerTargetChosen"
+            }
+          ],
+          "description": "How it was chosen."
+        },
+        "hole_clearance_mm": {
+          "description": "Its saved hole clearance, mm (0.2 by default).",
+          "format": "double",
+          "type": "number"
+        },
+        "nozzle_diameter_mm": {
+          "description": "Its nozzle, mm; `null` if its profile does not say.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "printer_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer."
+        }
+      },
+      "required": [
+        "printer_id",
+        "build_volume_mm",
+        "hole_clearance_mm",
+        "chosen"
+      ],
+      "type": "object"
+    },
+    "WorkerTargetChosen": {
+      "description": "How the target printer was chosen.",
+      "oneOf": [
+        {
+          "const": "intake",
+          "description": "The printer the person chose.",
+          "type": "string"
+        },
+        {
+          "const": "largest",
+          "description": "None was chosen: the largest build volume on the install.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerTask": {
+      "description": "A task a worker runs (`worker-protocol.md`, \"Tasks\").",
+      "oneOf": [
+        {
+          "const": "noop.echo",
+          "description": "Tests only: echoes its params and can fail, sleep, allocate, write\nor try the network on request.",
+          "type": "string"
+        },
+        {
+          "const": "photogrammetry.reconstruct",
+          "description": "Photos to a scaled mesh, with the engine pack.",
+          "type": "string"
+        },
+        {
+          "const": "mesh.clean_scale",
+          "description": "Clean, check the scale of and render a reconstructed mesh.",
+          "type": "string"
+        },
+        {
+          "const": "mesh.prepare",
+          "description": "Repair and measure an uploaded mesh.",
+          "type": "string"
+        },
+        {
+          "const": "mesh.measure",
+          "description": "Measurements on a mesh.",
+          "type": "string"
+        },
+        {
+          "const": "cad.inspect",
+          "description": "Repair and measure an uploaded STEP model.",
+          "type": "string"
+        },
+        {
+          "const": "cad.build",
+          "description": "Build a design document.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerTier": {
+      "description": "The compute tier of an attempt (`photos-to-cad.md`, \"Compute tiers\").",
+      "oneOf": [
+        {
+          "const": "cuda",
+          "description": "An NVIDIA GPU with CUDA.",
+          "type": "string"
+        },
+        {
+          "const": "other_gpu",
+          "description": "Another GPU (AMD, Intel).",
+          "type": "string"
+        },
+        {
+          "const": "cpu",
+          "description": "The CPU.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerView": {
+      "description": "A view a render is drawn from.",
+      "oneOf": [
+        {
+          "const": "iso",
+          "description": "From +X −Y +Z.",
+          "type": "string"
+        },
+        {
+          "const": "front",
+          "description": "From −Y.",
+          "type": "string"
+        },
+        {
+          "const": "top",
+          "description": "From +Z.",
+          "type": "string"
+        },
+        {
+          "const": "right",
+          "description": "From +X.",
+          "type": "string"
+        }
+      ]
+    },
+    "WorkerWarning": {
+      "description": "Something people should know that did not stop the run.",
+      "properties": {
+        "code": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/WorkerWarningCode"
+            }
+          ],
+          "description": "What (`multiple_solids`, `low_scale_confidence`)."
+        },
+        "message": {
+          "description": "One plain sentence for people.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "WorkerWarningCode": {
+      "description": "A warning's code, e.g. multiple_solids.",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
       "type": "string"
     }
   },
