@@ -3,7 +3,7 @@
 // header (menu, printer chips, Stop) on every screen, the Assistant chat
 // with the oldest waiting approval card pinned above its composer, and the
 // screens the header opens (a printer's page, the menu, Printers, Jobs,
-// Settings) and the Stop sheet. Colours come from the theme for the phone's
+// Projects and a project's page, Settings) and the Stop sheet. Colours come from the theme for the phone's
 // light or dark setting; Android's Back goes back one screen.
 // The frame reads everything from the API, never from the app socket or the
 // model, and none of its taps go to the Assistant.
@@ -28,6 +28,8 @@ import { JobsBody } from './Jobs.ts';
 import { AddPrinterButton, MenuBody, PrintersBody } from './Menu.ts';
 import { NoticesScreen } from './Notices.ts';
 import { PairingScreen } from './PairingScreen.ts';
+import { askAboutProject } from './project-words.ts';
+import { ProjectBody, ProjectsBody } from './Projects.ts';
 import { askAbout, PrinterPage } from './PrinterPage.ts';
 import { StopSheetBody } from './Safety.ts';
 import { PrinterSettings, SettingsBody } from './Settings.ts';
@@ -39,6 +41,8 @@ type View =
   | { kind: 'menu' }
   | { kind: 'printers' }
   | { kind: 'jobs' }
+  | { kind: 'projects' }
+  | { kind: 'project'; projectId: string; name: string }
   | { kind: 'settings' }
   | { kind: 'notices' }
   | { kind: 'add-printer' }
@@ -186,6 +190,32 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     );
   } else if (top.kind === 'jobs') {
     content = h(Screen, { testID: 'screen:jobs', title: 'Jobs', onBack: back }, h(JobsBody, { client, session: link.session, tick, nowS }));
+  } else if (top.kind === 'projects') {
+    content = h(
+      Screen,
+      { testID: 'screen:projects', title: 'Projects', onBack: back },
+      h(ProjectsBody, { client, tick, nowS, onProject: p => push({ kind: 'project', projectId: p.project_id, name: p.name }) }),
+    );
+  } else if (top.kind === 'project') {
+    const { projectId, name } = top;
+    content = h(
+      Screen,
+      { testID: 'screen:project', title: name, onBack: back },
+      h(ProjectBody, {
+        client,
+        projectId,
+        tick,
+        nowS,
+        // A rename elsewhere shows in the title on the next read.
+        onLoaded: p => {
+          if (p.name !== name) setStack(st => st.map(v => (v.kind === 'project' && v.projectId === projectId ? { ...v, name: p.name } : v)));
+        },
+        onAsk: p => {
+          setDraft(askAboutProject(p.name));
+          home();
+        },
+      }),
+    );
   } else if (top.kind === 'settings') {
     content = h(
       Screen,

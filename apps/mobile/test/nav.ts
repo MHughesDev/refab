@@ -29,6 +29,19 @@ export async function openJobs(view: Mounted): Promise<void> {
   assert.ok(view.find('jobs'), 'Jobs is open');
 }
 
+export async function openProjects(view: Mounted): Promise<void> {
+  await openMenu(view);
+  await press(view.find('menu:projects'));
+  assert.ok(view.find('projects'), 'Projects is open');
+}
+
+/** Opens a project's page from Projects. */
+export async function openProject(view: Mounted, projectId: string): Promise<void> {
+  await openProjects(view);
+  await press(view.find(`projects:${projectId}`));
+  assert.ok(view.find(`project:${projectId}`), `the page of ${projectId} is open`);
+}
+
 /** Opens a printer's page from its chip. */
 export async function openPrinter(view: Mounted, printerId: string): Promise<void> {
   await press(view.find(`chip:${printerId}`));

@@ -23,6 +23,19 @@ import type {
   KillSwitchState,
   MePendingFields,
 } from './pending.ts';
+import type {
+  NoteRequest,
+  NoteResponse,
+  Project,
+  ProjectFile,
+  ProjectFileRole,
+  ProjectFilesResponse,
+  ProjectListStatus,
+  ProjectNote,
+  ProjectResponse,
+  ProjectsResponse,
+  ProjectSummary,
+} from './projects.ts';
 import { TransportError } from './transport.ts';
 import type { ApiTransport, HttpMethod } from './transport.ts';
 import type {
@@ -205,6 +218,39 @@ export class RefabApi {
   /** `GET /v1/kill-switch`: whether it is engaged. */
   async getKillSwitch(): Promise<KillSwitchState> {
     return (await this.call<KillSwitchResponse>('GET', '/v1/kill-switch')).kill_switch;
+  }
+
+  // --- Saved projects (projects.md "HTTP API"; ADR-0033) ------------------------
+
+  /**
+   * `GET /v1/projects?status=&limit=`: most recently updated first.
+   * `status` `active` (the server's default), `archived` or `all`; `limit`
+   * 1–200, here 200 so a person sees every project they kept.
+   */
+  async listProjects(filter: { status?: ProjectListStatus; limit?: number } = {}): Promise<ProjectSummary[]> {
+    const query = [filter.status ? `status=${encodeURIComponent(filter.status)}` : undefined, `limit=${filter.limit ?? 200}`].filter(Boolean);
+    return (await this.call<ProjectsResponse>('GET', `/v1/projects?${query.join('&')}`)).projects;
+  }
+
+  /** `GET /v1/projects/{project_id}`: the project with its designs, files, print jobs and notes. */
+  async getProject(projectId: string): Promise<Project> {
+    return (await this.call<ProjectResponse>('GET', `/v1/projects/${seg(projectId)}`)).project;
+  }
+
+  /** `GET /v1/projects/{project_id}/files?role=`: its files, optionally of one role. */
+  async listProjectFiles(projectId: string, role?: ProjectFileRole): Promise<ProjectFile[]> {
+    const query = role ? `?role=${encodeURIComponent(role)}` : '';
+    return (await this.call<ProjectFilesResponse>('GET', `/v1/projects/${seg(projectId)}/files${query}`)).files;
+  }
+
+  /**
+   * A person's note on an active project (`POST /v1/projects/{project_id}/notes`,
+   * a person's route): called only from the person's own tap. The server
+   * logs that a note was added, never its text.
+   */
+  async addProjectNote(projectId: string, text: string): Promise<ProjectNote> {
+    const body: NoteRequest = { text };
+    return (await this.call<NoteResponse>('POST', `/v1/projects/${seg(projectId)}/notes`, body)).note;
   }
 
   // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----
