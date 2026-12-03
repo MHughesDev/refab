@@ -268,6 +268,21 @@ impl T {
             )
             .await;
         until(async || self.hub.is_online(&bridge.device_id)).await;
+        // The session is registered before its snapshot is ingested: wait
+        // until every printer's shadow says idle, or a test that acts at
+        // once can see the printer as offline under load.
+        for printer in printers {
+            until(async || {
+                let state: Option<(Option<String>,)> =
+                    sqlx::query_as("SELECT state FROM printer_shadow WHERE printer_id = ?")
+                        .bind(printer.as_str())
+                        .fetch_optional(self.app.db.pool())
+                        .await
+                        .unwrap();
+                matches!(state, Some((Some(s),)) if s.contains("idle"))
+            })
+            .await;
+        }
         client
     }
 
