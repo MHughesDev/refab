@@ -77,6 +77,7 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "remove_scan_engine",
     "fix_firewall",
     "choose_slicer",
+    "save_diagnostics",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

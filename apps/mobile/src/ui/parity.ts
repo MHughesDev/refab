@@ -95,6 +95,8 @@ export const NAVIGATION: readonly RegExp[] = [
   /^degraded:(enter-key|settings)$/,
   /^assistant-off:settings$/,
   /^settings:assistant$/,
+  // The privacy policy opens in the browser (M4-01).
+  /^settings:privacy$/,
   /^assistant:reload$/,
   // The logbook: `Log a change` and `See all` open a sheet or a screen; its filters and `Show more` only change what it lists.
   /^printer:[^:]+:log:(add|see-all)$/,

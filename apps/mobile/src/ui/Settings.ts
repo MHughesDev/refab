@@ -6,7 +6,8 @@
 // limits (the Refab SettingsCard), its access code for a network printer
 // (SecureInput); from P1 the scan tier (ComputeTierCard, P1-17); the slicer
 // the PC uses, one read-only line (G-01). At the
-// bottom, the link to the open-source licences. Taps go to the PC's API
+// bottom, the link to the open-source licences and the privacy policy
+// (docs/privacy.md on GitHub, opened in the browser; M4-01). Taps go to the PC's API
 // with the phone's credential; a typed secret lives only in the input's
 // own state until it is sent, and never in the chat or any A2UI data model.
 
@@ -19,6 +20,9 @@ import type { StripItem } from '../status/strip.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
+
+/** The privacy policy: docs/privacy.md on GitHub (the Play listing's privacy-policy URL). */
+export const PRIVACY_POLICY_URL = 'https://github.com/MHughesDev/refab/blob/main/docs/privacy.md';
 
 /** One printer's human-only settings: its profile form, approval mode, safety limits, and its access code if it is on the network. */
 export function PrinterSettings({
@@ -90,7 +94,7 @@ export function SettingsBody({
   onAssistant: () => void;
   onLicences: () => void;
 }): ReturnType<typeof h> {
-  const { primitives: P } = usePlatform();
+  const { primitives: P, openUrl } = usePlatform();
   const { styles } = useTheme();
   return h(
     P.View as never,
@@ -106,6 +110,11 @@ export function SettingsBody({
       { style: styles.secondary },
       'Pairing phones, agent grants and the "Allow auto-approve" tick are set only in the Refab tray on your PC.',
     ),
-    h(LinkRow, { testID: 'settings:licences', icon: 'file', label: 'Open-source licences', last: true, onPress: onLicences }),
+    h(
+      P.View as never,
+      null,
+      h(LinkRow, { testID: 'settings:licences', icon: 'file', label: 'Open-source licences', onPress: onLicences }),
+      h(LinkRow, { testID: 'settings:privacy', icon: 'file', label: 'Privacy policy', detail: 'Opens on GitHub', last: true, onPress: () => openUrl(PRIVACY_POLICY_URL) }),
+    ),
   );
 }

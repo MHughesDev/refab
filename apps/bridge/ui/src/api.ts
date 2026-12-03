@@ -318,6 +318,12 @@ export interface TrayApi {
   restartServer(): Promise<void>;
   /** `Save support bundle…`: `null` when cancelled. */
   saveSupportBundle(): Promise<null | void>;
+  /**
+   * Settings › About's `Save diagnostics…` (M4-01): Rust's save dialog, then
+   * the server's redacted diagnostics written there; `null` when cancelled.
+   * Nothing is sent anywhere but the server on this PC.
+   */
+  saveDiagnostics(): Promise<null | void>;
   /** The OpenAI-compatible key, saved by Rust for the saved address's origin. */
   setOpenAiCompatibleApiKey(value: string): Promise<void>;
   /** `Remove` a model key. */
@@ -412,6 +418,7 @@ export const PRESS_COMMANDS = [
   "remove_scan_engine",
   "fix_firewall",
   "choose_slicer",
+  "save_diagnostics",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -490,6 +497,7 @@ export const tauriApi: TrayApi = {
   removeScanEngine: () => acting("remove_scan_engine"),
   fixFirewall: () => acting("fix_firewall"),
   chooseSlicer: () => acting("choose_slicer"),
+  saveDiagnostics: () => acting("save_diagnostics"),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

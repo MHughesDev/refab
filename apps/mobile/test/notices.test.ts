@@ -36,6 +36,16 @@ test('notices: every runtime dependency is listed with its installed version and
   if (forge) assert.equal(forge.usedUnder, 'BSD-3-Clause');
 });
 
+test('privacy: Settings links to the privacy policy on GitHub', async () => {
+  const opened: string[] = [];
+  const { view } = await mountApp({ paired: true, openUrl: url => opened.push(url) });
+  await openSettings(view);
+  assert.equal(opened.length, 0);
+  await press(view.find('settings:privacy'));
+  assert.deepEqual(opened, ['https://github.com/MHughesDev/refab/blob/main/docs/privacy.md']);
+  await view.unmount();
+});
+
 test('notices: the screen shows A2UI’s NOTICE and licence', async () => {
   const { view } = await mountApp({ paired: true });
   // One link at the bottom of Settings.

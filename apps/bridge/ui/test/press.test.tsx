@@ -60,6 +60,7 @@ const acting: [string, () => Promise<unknown>][] = [
   ["remove_scan_engine", () => tauriApi.removeScanEngine()],
   ["fix_firewall", () => tauriApi.fixFirewall()],
   ["choose_slicer", () => tauriApi.chooseSlicer()],
+  ["save_diagnostics", () => tauriApi.saveDiagnostics()],
 ];
 
 describe("press", () => {
