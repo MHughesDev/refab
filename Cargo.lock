@@ -3896,6 +3896,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "refab-driver-moonraker"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "refab-driver",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "refab-e2e"
 version = "0.1.0"
 dependencies = [

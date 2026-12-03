@@ -1,0 +1,23 @@
+{
+  "result": {
+    "objects": [
+      "webhooks",
+      "configfile",
+      "mcu",
+      "gcode_move",
+      "print_stats",
+      "virtual_sdcard",
+      "pause_resume",
+      "display_status",
+      "heaters",
+      "heater_bed",
+      "extruder",
+      "fan",
+      "toolhead",
+      "idle_timeout",
+      "system_stats",
+      "motion_report",
+      "query_endstops"
+    ]
+  }
+}

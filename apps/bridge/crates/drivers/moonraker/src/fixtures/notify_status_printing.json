@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "method": "notify_status_update",
+  "params": [
+    {
+      "print_stats": {"state": "printing", "filename": "refab-job-1.gcode", "print_duration": 120.0, "info": {"total_layer": 120, "current_layer": 12}},
+      "virtual_sdcard": {"progress": 0.25, "is_active": true, "file_position": 2500},
+      "idle_timeout": {"state": "Printing"},
+      "extruder": {"temperature": 239.8, "target": 240.0},
+      "heater_bed": {"temperature": 99.5, "target": 100.0}
+    },
+    31650.2
+  ]
+}
