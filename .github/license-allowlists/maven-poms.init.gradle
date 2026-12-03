@@ -1,0 +1,63 @@
+// Lists the Maven modules one project's configuration resolves to, and the POM
+// of each with its parent POMs, for `check_licenses.py gradle` (docs/licensing.md
+// item 6). The licence is in the POM, which Gradle does not download when a
+// module also publishes Gradle module metadata, so this asks for it. It only
+// reads: nothing is built, and no build file changes. Ours (MIT); no plugin.
+//
+//   gradlew -p apps/mobile/android -q -I <this file> \
+//     -Prefab.pomProject=:app -Prefab.pomConfiguration=releaseRuntimeClasspath refabMavenPoms
+//
+// One line per fact, tab-separated:
+//   module <group:name:version>          a module in the configuration
+//   pom    <group:name:version> <path>   its POM, or a parent POM
+//   nopom  <group:name:version>          no POM found (the check fails it)
+//   failed <requested>                   a dependency that did not resolve
+
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+
+allprojects { p ->
+  def wanted = p.rootProject.findProperty('refab.pomProject') ?: ':app'
+  if (p.path != wanted) return
+  p.tasks.register('refabMavenPoms') {
+    // It reads the project at execution time, which a configuration cache
+    // cannot store; Gradle then runs this build without one.
+    notCompatibleWithConfigurationCache('reads the resolved configuration and its POMs')
+    doLast {
+      def name = p.findProperty('refab.pomConfiguration') ?: 'releaseRuntimeClasspath'
+      def result = p.configurations.getByName(name).incoming.resolutionResult
+      result.allDependencies.findAll { it instanceof UnresolvedDependencyResult }.each {
+        println "failed\t${it.requested.displayName}"
+      }
+      def queue = []
+      result.allComponents.collect { it.id }.findAll { it instanceof ModuleComponentIdentifier }.each {
+        println "module\t${it.group}:${it.module}:${it.version}"
+        queue << [it.group, it.module, it.version]
+      }
+      def seen = [] as Set
+      while (!queue.isEmpty()) {
+        def batch = queue.findAll { seen.add(it.join(':')) }
+        queue = []
+        if (batch.isEmpty()) break
+        def query = p.dependencies.createArtifactResolutionQuery()
+        batch.each { query = query.forModule(it[0], it[1], it[2]) }
+        def found = [] as Set
+        query.withArtifacts(MavenModule, MavenPomArtifact).execute().resolvedComponents.each { c ->
+          c.getArtifacts(MavenPomArtifact).findAll { it instanceof ResolvedArtifactResult }.each { a ->
+            def id = c.id as ModuleComponentIdentifier
+            found << "${id.group}:${id.module}:${id.version}".toString()
+            println "pom\t${id.group}:${id.module}:${id.version}\t${a.file.absolutePath}"
+            def parent = new groovy.xml.XmlSlurper(false, false).parse(a.file).parent
+            if (parent.size() > 0) {
+              queue << [parent.groupId.text().trim(), parent.artifactId.text().trim(), parent.version.text().trim()]
+            }
+          }
+        }
+        batch.each { if (!found.contains(it.join(':'))) println "nopom\t${it.join(':')}" }
+      }
+    }
+  }
+}
