@@ -1931,6 +1931,12 @@ async fn tool_without_scope_refused() {
         "add_project_note",
         "update_printer_setup",
         "log_printer_event",
+        "create_design",
+        "answer_intake",
+        "update_design",
+        "measure_model",
+        "render_preview",
+        "abandon_design",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -1949,7 +1955,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 14);
+    assert_eq!(not_view, 20);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
