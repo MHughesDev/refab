@@ -21,8 +21,8 @@ The worker that removes the ground, repairs and scales the reconstructed mesh fr
 - other worker modules
 
 ## Implements
-- `photos-to-cad.md` (new, written by P1-01)
-- `worker-protocol.md` (new, written by P1-01)
+- [photos-to-cad](../specs/photos-to-cad.md)
+- [worker-protocol](../specs/worker-protocol.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

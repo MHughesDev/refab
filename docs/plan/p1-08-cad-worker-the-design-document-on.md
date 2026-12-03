@@ -21,8 +21,8 @@ The worker that builds a part from a design document with build123d on Open CASC
 - other worker modules
 
 ## Implements
-- `design-document.md` (new, written by P1-01)
-- `worker-protocol.md` (new, written by P1-01)
+- [design-document](../specs/design-document.md)
+- [worker-protocol](../specs/worker-protocol.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

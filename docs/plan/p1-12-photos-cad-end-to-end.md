@@ -18,7 +18,7 @@ End-to-end tests of P1's exit criteria against the real server and workers with 
 
 ## Implements
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
-- `photos-to-cad.md` (new, written by P1-01)
+- [photos-to-cad](../specs/photos-to-cad.md)
 
 ## Decisions it follows
 - [ADR-0031](../decisions/0031-photos-to-cad-is-core-on-the-pc.md)

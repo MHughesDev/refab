@@ -3,7 +3,7 @@
 **Milestone:** P1 · **Status:** planned · **Depends on:** [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md), [P1-13](p1-13-projects-in-the-server.md)
 
 ## Goal
-The menu's Projects (ADR-0033): every saved project, newest first, and a project's page with its photos, renders, files, versions, notes (edit and delete the person's own) and print jobs; export a project; `Ask about this project` fills the composer.
+The menu's Projects (ADR-0033): every saved project, newest first, and a project's page with its photos, renders, files, versions, notes (add, edit, delete) and print jobs; export a project; `Ask about this project` fills the composer.
 
 ## Owns (may create and change)
 - apps/mobile/src/ui/** (the Projects screens and the menu entry only)
@@ -19,7 +19,7 @@ The menu's Projects (ADR-0033): every saved project, newest first, and a project
 
 ## Implements
 - [app-ui](../specs/app-ui.md)
-- `projects.md` (new, written by P1-01)
+- [projects](../specs/projects.md)
 
 ## Decisions it follows
 - [ADR-0029](../decisions/0029-chat-first-app-with-a-minimal-ui.md)

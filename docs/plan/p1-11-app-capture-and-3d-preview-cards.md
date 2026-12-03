@@ -20,7 +20,7 @@ The capture card (guided photos with the scale card in view, sent to the PC) and
 
 ## Implements
 - [app-socket › Cards](../specs/app-socket.md)
-- `photos-to-cad.md` (new, written by P1-01)
+- [photos-to-cad](../specs/photos-to-cad.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

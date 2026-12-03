@@ -20,8 +20,8 @@ In the server: detect the PC's graphics and record the compute tier; start each 
 - services/workers/**
 
 ## Implements
-- `worker-protocol.md` (new, written by P1-01)
-- `photos-to-cad.md` (new, written by P1-01)
+- [worker-protocol](../specs/worker-protocol.md)
+- [photos-to-cad](../specs/photos-to-cad.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

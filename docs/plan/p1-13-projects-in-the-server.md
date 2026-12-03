@@ -20,7 +20,7 @@ Saved projects (ADR-0033, `projects.md`): the project folder and its `project.js
 - services/workers/**
 
 ## Implements
-- `projects.md` (new, written by P1-01)
+- [projects](../specs/projects.md)
 - [mcp-tools](../specs/mcp-tools.md)
 - [0033-saved-projects-and-detected-printer-profiles](../decisions/0033-saved-projects-and-detected-printer-profiles.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)

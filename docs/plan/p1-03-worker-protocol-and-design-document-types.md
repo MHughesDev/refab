@@ -22,8 +22,8 @@ Add the worker protocol messages and the design document (schema version 1) to `
 - services/api/**
 
 ## Implements
-- `worker-protocol.md` (new, written by P1-01)
-- `design-document.md` (new, written by P1-01)
+- [worker-protocol](../specs/worker-protocol.md)
+- [design-document](../specs/design-document.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

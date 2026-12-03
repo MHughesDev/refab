@@ -1,6 +1,6 @@
 # P1-01 · Photos → CAD specs
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** nothing
+**Milestone:** P1 · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Write the contract for Photos → CAD before any code (ADR-0031, ADR-0032): the end-to-end flow, the design document schema, the worker protocol, the compute tiers, and the design tools, cards and API. Specs only; no code.

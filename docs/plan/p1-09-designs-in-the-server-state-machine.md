@@ -22,7 +22,7 @@ The design module of the server: the design state machine in SQLite, design vers
 ## Implements
 - [job-lifecycle › Design states](../specs/job-lifecycle.md)
 - [mcp-tools › Design tools (P1, ADR-0031)](../specs/mcp-tools.md)
-- `photos-to-cad.md` (new, written by P1-01)
+- [photos-to-cad](../specs/photos-to-cad.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
 ## Decisions it follows

@@ -512,7 +512,7 @@
    "id": "P1-01",
    "title": "Photos → CAD specs",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-01-photos-cad-specs.md",
    "depends": [],
    "parts": []

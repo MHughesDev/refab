@@ -20,7 +20,7 @@ Make `services/workers` a real worker: the protocol loop, job folder handling an
 - services/api/**
 
 ## Implements
-- `worker-protocol.md` (new, written by P1-01)
+- [worker-protocol](../specs/worker-protocol.md)
 - [licensing](../licensing.md)
 - [roadmap › P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)](../roadmap.md)
 
