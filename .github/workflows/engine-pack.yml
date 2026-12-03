@@ -242,6 +242,17 @@ jobs:
         run: C:\ow\test\Scripts\python.exe tools/ocp-wheel/check_import.py ocp
       - name: build123d makes a box
         run: C:\ow\test\Scripts\python.exe tools/ocp-wheel/check_import.py box
+      # The workers folder's packages as the install ships them, with this wheel
+      # and build123d (services/workers/packaging/package.py, P1-18), and the
+      # native licence check on them. Not blocking yet: SciPy's modules (Qhull,
+      # xsf) and Pillow's _avif await a licence decision (docs/licensing.md,
+      # "The CAD worker's packages"); drop continue-on-error once it is made.
+      - name: Workers packages with this wheel, and their native licences
+        continue-on-error: true
+        run: |
+          $wheel = (Get-ChildItem C:\ow\dist -Filter *.whl | Select-Object -First 1).FullName
+          uv run --no-project --python $env:PYTHON_VERSION python services/workers/packaging/package.py --wheels-only --out C:\ow\workers --ocp-wheel $wheel --require-ocp-wheel
+          python .github/license-allowlists/check_licenses.py native C:\ow\workers
       - name: Upload the wheel and its licence list
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
