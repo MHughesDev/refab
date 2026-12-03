@@ -415,8 +415,13 @@ test('project_controls_need_the_persons_tap: ComputeTierCard pins a lower tier a
   await press(view.find('a2ui:root:detect'));
   assert.deepEqual(projects.actions.at(-1), { method: 'detectCompute', args: [] });
   // Read again while it detects, until it is done.
-  for (let i = 0; i < 10 && view.find('a2ui:root:detecting'); i++) await flush();
-  assert.equal(view.find('a2ui:root:detecting'), undefined);
+  // The card polls every 5 ms here: wait on the clock, not a count of flushes.
+  const until = Date.now() + 2000;
+  while (view.find('a2ui:root:detecting') && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    await flush();
+  }
+  assert.ok(!view.find('a2ui:root:detecting'), 'still detecting after 2 s');
   assert.deepEqual(agent.messages, []);
   await view.unmount();
 });

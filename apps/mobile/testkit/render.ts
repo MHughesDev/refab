@@ -32,12 +32,29 @@ export interface Mounted {
   unmount(): Promise<void>;
 }
 
+/**
+ * A failed assertion that prints a test instance would walk the whole React
+ * tree through its parent links (gigabytes, until the test is killed): each
+ * instance prints as its type and testID instead.
+ */
+function shortPrint(r: ReactTestRenderer): void {
+  const proto = Object.getPrototypeOf(r.root) as Record<symbol, unknown>;
+  const key = Symbol.for('nodejs.util.inspect.custom');
+  if (proto[key]) return;
+  proto[key] = function (this: ReactTestInstance): string {
+    const type = typeof this.type === 'string' ? this.type : 'Component';
+    const id = (this.props as { testID?: unknown } | undefined)?.testID;
+    return id === undefined ? `<${type}>` : `<${type} testID=${JSON.stringify(id)}>`;
+  };
+}
+
 export async function mount(element: ReactElement): Promise<Mounted> {
   let renderer: ReactTestRenderer | undefined;
   await act(async () => {
     renderer = TestRenderer.create(element, { createNodeMock: () => ({}) });
   });
   const r = renderer as ReactTestRenderer;
+  shortPrint(r);
   const findAll = (predicate: (i: ReactTestInstance) => boolean): ReactTestInstance[] => {
     try {
       return r.root.findAll(i => typeof i.type === 'string' && predicate(i));
