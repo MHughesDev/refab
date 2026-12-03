@@ -11,7 +11,7 @@
 import { DesignProgressHub, RefabA2uiSession } from '#a2ui';
 import type { ComputeKit, DesignKit, HumanOnlyApi, ProjectKit, RendererToAgentMessage, TransportMetadata } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
-import type { AppEvent, AppFrame, AssistantUnavailableReason, ServerFrame } from '../api/pending.ts';
+import type { AppEvent, AppFrame, AssistantProvider, AssistantUnavailableReason, ServerFrame } from '../api/pending.ts';
 import type { PinnedSocket, TransportError } from '../api/transport.ts';
 
 export type LinkState = 'connecting' | 'open' | 'unreachable' | 'certificate_mismatch' | 'closed';
@@ -27,6 +27,8 @@ export interface AssistantStatus {
   available: boolean | null;
   reason?: AssistantUnavailableReason;
   message?: string;
+  /** The model provider the PC uses (`none` when the Assistant is off), so the chat can word its notice. */
+  provider?: AssistantProvider;
 }
 
 export interface LinkSnapshot {
@@ -178,7 +180,7 @@ export class AppLink {
         return;
       }
       case 'assistant.status':
-        this.update({ assistant: { available: frame.available === true, reason: frame.reason, message: frame.message } });
+        this.update({ assistant: { available: frame.available === true, reason: frame.reason, message: frame.message, provider: frame.provider } });
         return;
       case 'design.progress':
         this.designProgress.publish(frame);
@@ -247,6 +249,9 @@ export function degradedNotice(snapshot: LinkSnapshot): string | undefined {
       usage_cap_reached: 'The Refab Assistant has reached the monthly usage cap you set.',
       suspended_by_kill_switch: 'Agents are paused by the kill switch until you turn them back on.',
       not_available: 'The Refab Assistant is not available on this PC right now.',
+      // app-socket.md, "Degraded states": the PC's own sentences.
+      turned_off: 'The Assistant is off. Turn it on in Settings, or connect Claude or another agent on your PC.',
+      tools_unsupported: "This model can't use Refab's tools. Choose another model in Settings.",
     };
     return `${why[snapshot.assistant.reason ?? 'not_available'] ?? why.not_available} ${keep}`;
   }
