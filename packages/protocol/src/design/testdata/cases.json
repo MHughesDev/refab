@@ -1,0 +1,272 @@
+{
+  "about": "Design document cases for packages/protocol (Rust) and services/workers (Python). Each case is a base document with JSON Patch operations (add, replace, remove), or raw text. expect is null for a document the schema accepts, else the refusal's code and a path prefix both readers' paths start with. In a value, {\"$text\": [s, n]} is the string s repeated n times, {\"$list\": [x, n]} a list of n copies of x, and {\"$object\": [prefix, n, x]} an object of n keys prefix0, prefix1, ... each x. The Python test also checks every non-text case against the spec's JSON Schema: valid exactly when expect is null.",
+  "bases": {
+    "minimal": {
+      "schema_version": 1,
+      "units": "mm",
+      "name": "Ball",
+      "features": [{ "id": "ball", "type": "sphere", "diameter": 10, "at": [0, 0, 0] }]
+    },
+    "all": {
+      "schema_version": 1,
+      "units": "mm",
+      "name": "Every feature",
+      "description": "Every feature type, every shape and every optional field, for schema tests only.",
+      "parameters": {
+        "w": { "value": 40, "unit": "mm", "min": 10, "max": 100, "key": true, "description": "Width." },
+        "n": { "value": 4, "unit": "count" },
+        "a": { "value": 90, "unit": "deg" },
+        "r": { "value": 0.5, "unit": "ratio", "key": false }
+      },
+      "references": [
+        { "id": "scan", "kind": "mesh", "source": "design_scan" },
+        { "id": "model", "kind": "step", "source": "design_model" },
+        { "id": "other", "kind": "mesh", "source": "fil_01JD7X8K3M5N6P7Q8R9S0T1V2W" }
+      ],
+      "sketches": [
+        {
+          "id": "plate",
+          "plane": { "base": "XY", "offset": { "op": "mul", "args": [{ "param": "r" }, 2] } },
+          "shapes": [
+            { "shape": "rectangle", "center": [0, 0], "width": { "param": "w" }, "height": 20, "angle": 15, "corner_radius": 2 },
+            { "shape": "circle", "op": "subtract", "center": [5, 5], "diameter": 3 },
+            { "shape": "slot", "op": "subtract", "center": [-5, 0], "length": 8, "width": 2, "angle": -30 },
+            { "shape": "regular_polygon", "op": "add", "center": [0, 8], "sides": 6, "diameter": 4, "angle": 0 },
+            { "shape": "polygon", "op": "subtract", "points": [[0, 0], [1, 0], [0, 1]] }
+          ]
+        },
+        { "id": "side", "plane": { "base": "XZ" }, "shapes": [{ "shape": "polygon", "points": [[1, 0], [5, 0], [5, 5], [1, 5]] }] },
+        { "id": "end", "plane": { "base": "YZ", "offset": -2.5 }, "shapes": [{ "shape": "circle", "center": [0, 0], "diameter": 2 }] }
+      ],
+      "features": [
+        { "id": "base", "type": "box", "mode": "add", "size": [{ "param": "w" }, 30, 5], "at": [0, 0, 0], "anchor": "bottom_center" },
+        { "id": "post", "type": "cylinder", "diameter": 6, "height": 10, "at": [0, 0, 5], "axis": "Z" },
+        { "id": "tip", "type": "cone", "mode": "add", "bottom_diameter": 6, "top_diameter": 0, "height": 4, "at": [0, 0, 15], "axis": "Y" },
+        { "id": "ball", "type": "sphere", "mode": "body", "diameter": 8, "at": [10, 0, 10] },
+        { "id": "plate_body", "type": "extrude", "mode": "add", "sketch": "plate", "distance": 3, "direction": "both" },
+        { "id": "ring", "type": "revolve", "mode": "add", "sketch": "side", "axis": "v", "angle": { "param": "a" } },
+        { "id": "scan_in", "type": "import", "mode": "intersect", "reference": "scan" },
+        {
+          "id": "bolts", "type": "hole", "positions": [[5, 5, 5], [-5, 5, 5]], "axis": "-Z", "diameter": 3.2, "depth": 4,
+          "counterbore": { "diameter": 6, "depth": 2 }
+        },
+        {
+          "id": "sinks", "type": "hole", "positions": [[5, -5, 5]], "axis": "+X", "diameter": 3.2, "depth": "through",
+          "countersink": { "diameter": 6, "angle": 90 }
+        },
+        {
+          "id": "round", "type": "fillet", "radius": 1,
+          "edges": {
+            "created_by": "base", "kind": "line", "parallel_to": "X", "extreme": { "axis": "Z", "side": "max" },
+            "within": { "min": [-50, -50, -1], "max": [50, 50, 6] }
+          }
+        },
+        { "id": "bevel", "type": "chamfer", "edges": { "kind": "circle" }, "distance": 0.5 },
+        {
+          "id": "hollow", "type": "shell", "thickness": 1.2,
+          "open_faces": {
+            "created_by": "base", "kind": "plane", "normal": "+Z", "extreme": { "axis": "Z", "side": "min" },
+            "within": { "min": [-50, -50, 4], "max": [50, 50, 6] }
+          }
+        },
+        { "id": "row", "type": "linear_pattern", "source": ["bolts"], "direction": [1, 0, 0], "spacing": 10, "count": 3 },
+        {
+          "id": "around", "type": "circular_pattern", "source": ["post", "tip"],
+          "axis": { "origin": [0, 0, 0], "direction": "Z" }, "count": { "param": "n" }, "angle": 180
+        },
+        { "id": "flip", "type": "mirror", "source": ["row"], "plane": { "base": "YZ", "offset": 0 } },
+        { "id": "join", "type": "boolean", "operation": "add", "bodies": ["ball"] }
+      ],
+      "split": {
+        "mode": "planes",
+        "planes": [{ "base": "XY", "offset": 10 }],
+        "joint": { "kind": "dowel", "diameter": 4, "length": 10, "count": 3, "clearance": 0.2 }
+      }
+    }
+  },
+  "cases": [
+    { "name": "the L-bracket example", "base": "l_bracket", "ops": [], "expect": null },
+    { "name": "the knob example", "base": "knob", "ops": [], "expect": null },
+    { "name": "a minimal document", "base": "minimal", "ops": [], "expect": null },
+    { "name": "every feature and shape", "base": "all", "ops": [], "expect": null },
+
+    { "name": "not JSON", "text": "{\"schema_version\": 1,", "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "trailing text", "text": "{} {}", "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "NaN is not JSON", "text": "{\"schema_version\": NaN}", "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "an array, not an object", "text": "[]", "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "a string, not an object", "text": "\"mm\"", "expect": { "code": "schema_invalid", "path": "" } },
+    {
+      "name": "a duplicate key at the root",
+      "text": "{\"schema_version\": 1, \"units\": \"mm\", \"name\": \"a\", \"name\": \"b\", \"features\": [{\"id\": \"b\", \"type\": \"sphere\", \"diameter\": 1, \"at\": [0, 0, 0]}]}",
+      "expect": { "code": "schema_invalid", "path": "" }
+    },
+    {
+      "name": "a duplicate key in a feature",
+      "text": "{\"schema_version\": 1, \"units\": \"mm\", \"name\": \"a\", \"features\": [{\"id\": \"b\", \"type\": \"sphere\", \"diameter\": 1, \"diameter\": 2, \"at\": [0, 0, 0]}]}",
+      "expect": { "code": "schema_invalid", "path": "/features/0" }
+    },
+    {
+      "name": "nested 65 deep (64 arrays in the root object)",
+      "text": "{\"schema_version\": 1, \"units\": \"mm\", \"name\": \"a\", \"features\": [], \"x\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "expect": { "code": "schema_invalid", "path": "/x" }
+    },
+    { "name": "a lone surrogate", "text": "{\"schema_version\": 1, \"units\": \"mm\", \"name\": \"\\ud800\", \"features\": []}", "expect": { "code": "schema_invalid", "path": "" } },
+
+    { "name": "no schema_version", "base": "minimal", "ops": [{ "op": "remove", "path": "/schema_version" }], "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "schema_version 2", "base": "minimal", "ops": [{ "op": "replace", "path": "/schema_version", "value": 2 }], "expect": { "code": "unsupported_version", "path": "/schema_version" } },
+    { "name": "schema_version 0.5", "base": "minimal", "ops": [{ "op": "replace", "path": "/schema_version", "value": 0.5 }], "expect": { "code": "unsupported_version", "path": "/schema_version" } },
+    { "name": "schema_version 2 in an otherwise broken document", "base": "minimal", "ops": [{ "op": "replace", "path": "/schema_version", "value": 2 }, { "op": "add", "path": "/colour", "value": "red" }], "expect": { "code": "unsupported_version", "path": "/schema_version" } },
+    { "name": "schema_version as text", "base": "minimal", "ops": [{ "op": "replace", "path": "/schema_version", "value": "1" }], "expect": { "code": "schema_invalid", "path": "/schema_version" } },
+    { "name": "schema_version 1.0 is 1", "base": "minimal", "ops": [{ "op": "replace", "path": "/schema_version", "value": 1.0 }], "expect": null },
+    { "name": "units in", "base": "minimal", "ops": [{ "op": "replace", "path": "/units", "value": "in" }], "expect": { "code": "schema_invalid", "path": "/units" } },
+    { "name": "no units", "base": "minimal", "ops": [{ "op": "remove", "path": "/units" }], "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "an unknown root field", "base": "minimal", "ops": [{ "op": "add", "path": "/colour", "value": "red" }], "expect": { "code": "schema_invalid", "path": "/colour" } },
+    { "name": "an empty name", "base": "minimal", "ops": [{ "op": "replace", "path": "/name", "value": "" }], "expect": { "code": "schema_invalid", "path": "/name" } },
+    { "name": "a name of 64 characters", "base": "minimal", "ops": [{ "op": "replace", "path": "/name", "value": { "$text": ["n", 64] } }], "expect": null },
+    { "name": "a name of 64 non-ASCII characters", "base": "minimal", "ops": [{ "op": "replace", "path": "/name", "value": { "$text": ["\u00e9", 64] } }], "expect": null },
+    { "name": "a name of 65 characters", "base": "minimal", "ops": [{ "op": "replace", "path": "/name", "value": { "$text": ["n", 65] } }], "expect": { "code": "schema_invalid", "path": "/name" } },
+    { "name": "a name that is a number", "base": "minimal", "ops": [{ "op": "replace", "path": "/name", "value": 7 }], "expect": { "code": "schema_invalid", "path": "/name" } },
+    { "name": "a description of 2000 characters", "base": "minimal", "ops": [{ "op": "add", "path": "/description", "value": { "$text": ["d", 2000] } }], "expect": null },
+    { "name": "a description of 2001 characters", "base": "minimal", "ops": [{ "op": "add", "path": "/description", "value": { "$text": ["d", 2001] } }], "expect": { "code": "schema_invalid", "path": "/description" } },
+    { "name": "a null description", "base": "minimal", "ops": [{ "op": "add", "path": "/description", "value": null }], "expect": { "code": "schema_invalid", "path": "/description" } },
+    { "name": "no features", "base": "minimal", "ops": [{ "op": "replace", "path": "/features", "value": [] }], "expect": { "code": "schema_invalid", "path": "/features" } },
+    { "name": "no features field", "base": "minimal", "ops": [{ "op": "remove", "path": "/features" }], "expect": { "code": "schema_invalid", "path": "" } },
+    { "name": "200 features", "base": "minimal", "ops": [{ "op": "replace", "path": "/features", "value": { "$list": [{ "id": "ball", "type": "sphere", "diameter": 10, "at": [0, 0, 0] }, 200] } }], "expect": null },
+    { "name": "201 features", "base": "minimal", "ops": [{ "op": "replace", "path": "/features", "value": { "$list": [{ "id": "ball", "type": "sphere", "diameter": 10, "at": [0, 0, 0] }, 201] } }], "expect": { "code": "schema_invalid", "path": "/features" } },
+    { "name": "features as an object", "base": "minimal", "ops": [{ "op": "replace", "path": "/features", "value": { "ball": {} } }], "expect": { "code": "schema_invalid", "path": "/features" } },
+    { "name": "empty references, sketches and parameters", "base": "minimal", "ops": [{ "op": "add", "path": "/references", "value": [] }, { "op": "add", "path": "/sketches", "value": [] }, { "op": "add", "path": "/parameters", "value": {} }], "expect": null },
+
+    { "name": "64 parameters", "base": "minimal", "ops": [{ "op": "add", "path": "/parameters", "value": { "$object": ["p", 64, { "value": 1, "unit": "mm" }] } }], "expect": null },
+    { "name": "65 parameters", "base": "minimal", "ops": [{ "op": "add", "path": "/parameters", "value": { "$object": ["p", 65, { "value": 1, "unit": "mm" }] } }], "expect": { "code": "schema_invalid", "path": "/parameters" } },
+    { "name": "a parameter name with a capital", "base": "l_bracket", "ops": [{ "op": "add", "path": "/parameters/Width", "value": { "value": 1, "unit": "mm" } }], "expect": { "code": "schema_invalid", "path": "/parameters" } },
+    { "name": "a parameter name starting with a digit", "base": "l_bracket", "ops": [{ "op": "add", "path": "/parameters/1st", "value": { "value": 1, "unit": "mm" } }], "expect": { "code": "schema_invalid", "path": "/parameters" } },
+    { "name": "a parameter name of 33 characters", "base": "l_bracket", "ops": [{ "op": "add", "path": "/parameters/abcdefghijabcdefghijabcdefghijabc", "value": { "value": 1, "unit": "mm" } }], "expect": { "code": "schema_invalid", "path": "/parameters" } },
+    { "name": "a parameter in cm", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/unit", "value": "cm" }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter without a unit", "base": "l_bracket", "ops": [{ "op": "remove", "path": "/parameters/width/unit" }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter that is an expression", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/value", "value": { "param": "depth" } }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter of 10001", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/value", "value": 10001 }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter of -10000", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/min", "value": -10000 }], "expect": null },
+    { "name": "a parameter max of 1e5", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/max", "value": 1e5 }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter key as text", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/key", "value": "yes" }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter with a formula field", "base": "l_bracket", "ops": [{ "op": "add", "path": "/parameters/width/formula", "value": "depth * 2" }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a parameter description of 201 characters", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/description", "value": { "$text": ["d", 201] } }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+    { "name": "a null parameter min", "base": "l_bracket", "ops": [{ "op": "replace", "path": "/parameters/width/min", "value": null }], "expect": { "code": "schema_invalid", "path": "/parameters/width" } },
+
+    { "name": "five references", "base": "all", "ops": [{ "op": "add", "path": "/references/-", "value": { "id": "r4", "kind": "mesh", "source": "design_scan" } }, { "op": "add", "path": "/references/-", "value": { "id": "r5", "kind": "mesh", "source": "design_scan" } }], "expect": { "code": "schema_invalid", "path": "/references" } },
+    { "name": "a reference of kind obj", "base": "all", "ops": [{ "op": "replace", "path": "/references/0/kind", "value": "obj" }], "expect": { "code": "schema_invalid", "path": "/references/0" } },
+    { "name": "a reference to a path", "base": "all", "ops": [{ "op": "replace", "path": "/references/0/source", "value": "C:\\scans\\part.stl" }], "expect": { "code": "schema_invalid", "path": "/references/0" } },
+    { "name": "a reference to a URL", "base": "all", "ops": [{ "op": "replace", "path": "/references/0/source", "value": "https://example.com/part.stl" }], "expect": { "code": "schema_invalid", "path": "/references/0" } },
+    { "name": "a reference to a malformed file ID", "base": "all", "ops": [{ "op": "replace", "path": "/references/2/source", "value": "fil_01jd7x8k3m5n6p7q8r9s0t1v2w" }], "expect": { "code": "schema_invalid", "path": "/references/2" } },
+    { "name": "a reference to a job ID", "base": "all", "ops": [{ "op": "replace", "path": "/references/2/source", "value": "job_01JD7X8K3M5N6P7Q8R9S0T1V2W" }], "expect": { "code": "schema_invalid", "path": "/references/2" } },
+    { "name": "a reference with a path field", "base": "all", "ops": [{ "op": "add", "path": "/references/0/path", "value": "part.stl" }], "expect": { "code": "schema_invalid", "path": "/references/0" } },
+
+    { "name": "fifty sketches", "base": "minimal", "ops": [{ "op": "add", "path": "/sketches", "value": { "$list": [{ "id": "s", "plane": { "base": "XY" }, "shapes": [{ "shape": "circle", "center": [0, 0], "diameter": 1 }] }, 50] } }], "expect": null },
+    { "name": "51 sketches", "base": "minimal", "ops": [{ "op": "add", "path": "/sketches", "value": { "$list": [{ "id": "s", "plane": { "base": "XY" }, "shapes": [{ "shape": "circle", "center": [0, 0], "diameter": 1 }] }, 51] } }], "expect": { "code": "schema_invalid", "path": "/sketches" } },
+    { "name": "a plane AB", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/plane/base", "value": "AB" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/plane" } },
+    { "name": "a plane without a base", "base": "all", "ops": [{ "op": "remove", "path": "/sketches/0/plane/base" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/plane" } },
+    { "name": "a null plane offset", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/plane/offset", "value": null }], "expect": { "code": "schema_invalid", "path": "/sketches/0/plane" } },
+    { "name": "a plane with a normal", "base": "all", "ops": [{ "op": "add", "path": "/sketches/0/plane/normal", "value": [0, 0, 1] }], "expect": { "code": "schema_invalid", "path": "/sketches/0/plane" } },
+    { "name": "a sketch without shapes", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes", "value": [] }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes" } },
+    { "name": "a sketch with 101 shapes", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/1/shapes", "value": { "$list": [{ "shape": "circle", "center": [0, 0], "diameter": 1 }, 101] } }], "expect": { "code": "schema_invalid", "path": "/sketches/1/shapes" } },
+    { "name": "a sketch id of 1", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/id", "value": 1 }], "expect": { "code": "schema_invalid", "path": "/sketches/0" } },
+    { "name": "an ellipse", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/1/shapes/0", "value": { "shape": "ellipse", "center": [0, 0], "width": 2, "height": 1 } }], "expect": { "code": "schema_invalid", "path": "/sketches/1/shapes/0" } },
+    { "name": "a shape without a shape", "base": "all", "ops": [{ "op": "remove", "path": "/sketches/0/shapes/1/shape" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/1" } },
+    { "name": "a rectangle without a height", "base": "all", "ops": [{ "op": "remove", "path": "/sketches/0/shapes/0/height" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/0" } },
+    { "name": "a circle with a radius", "base": "all", "ops": [{ "op": "add", "path": "/sketches/0/shapes/1/radius", "value": 2 }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/1" } },
+    { "name": "a shape op intersect", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/1/op", "value": "intersect" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/1" } },
+    { "name": "a slot without a width", "base": "all", "ops": [{ "op": "remove", "path": "/sketches/0/shapes/2/width" }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/2" } },
+    { "name": "a polygon of 2 sides", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/3/sides", "value": 2 }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/3" } },
+    { "name": "a polygon of 65 sides", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/3/sides", "value": 65 }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/3" } },
+    { "name": "a polygon of 6.0 sides", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/3/sides", "value": 6.0 }], "expect": null },
+    { "name": "a polygon of 6.5 sides", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/3/sides", "value": 6.5 }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/3" } },
+    { "name": "sides from a parameter", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/3/sides", "value": { "param": "n" } }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/3" } },
+    { "name": "a polygon of two points", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/4/points", "value": [[0, 0], [1, 1]] }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/4" } },
+    { "name": "a polygon of 501 points", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/4/points", "value": { "$list": [[0, 0], 501] } }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/4" } },
+    { "name": "a 2D point with three coordinates", "base": "all", "ops": [{ "op": "replace", "path": "/sketches/0/shapes/1/center", "value": [0, 0, 0] }], "expect": { "code": "schema_invalid", "path": "/sketches/0/shapes/1" } },
+
+    { "name": "a number as text", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": "10" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "an expression as text", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": "2 * 5" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a value of 10001", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": 10001 }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a value of true", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": true }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a null value", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": null }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a parameter reference with an extra field", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "param": "d", "scale": 2 } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a parameter reference to a bad name", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "param": "D" } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a power expression", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "pow", "args": [2, 3] } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "an expression of one argument", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "add", "args": [2] } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "an expression of three arguments", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "add", "args": [1, 2, 3] } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "an expression with a name field", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "add", "args": [1, 2], "fn": "eval" } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "an expression with a bad operand", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "div", "args": [{ "op": "add", "args": [1, "x"] }, 2] } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a nested expression", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "div", "args": [{ "op": "add", "args": [{ "op": "mul", "args": [3, { "op": "sub", "args": [5, 1] }] }, 2] }, 2] } }], "expect": null },
+    { "name": "a division by zero passes the schema", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "op": "div", "args": [1, 0] } }], "expect": null },
+    { "name": "an unknown parameter passes the schema", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/diameter", "value": { "param": "nowhere" } }], "expect": null },
+    { "name": "a 3D point with two coordinates", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/at", "value": [0, 0] }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a 3D point as an object", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/at", "value": { "x": 0, "y": 0, "z": 0 } }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+
+    { "name": "a loft", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/type", "value": "loft" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a feature without a type", "base": "minimal", "ops": [{ "op": "remove", "path": "/features/0/type" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a feature without an id", "base": "minimal", "ops": [{ "op": "remove", "path": "/features/0/id" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a feature id starting with a digit", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/id", "value": "1ball" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a feature id of 33 characters", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/id", "value": "abcdefghijabcdefghijabcdefghijabc" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a feature id of 32 characters", "base": "minimal", "ops": [{ "op": "replace", "path": "/features/0/id", "value": "abcdefghijabcdefghijabcdefghijab" }], "expect": null },
+    { "name": "a feature with a script field", "base": "minimal", "ops": [{ "op": "add", "path": "/features/0/script", "value": "import os" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a sphere with a mode union", "base": "minimal", "ops": [{ "op": "add", "path": "/features/0/mode", "value": "union" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a box with a size of two", "base": "all", "ops": [{ "op": "replace", "path": "/features/0/size", "value": [1, 2] }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a box anchored at the top", "base": "all", "ops": [{ "op": "replace", "path": "/features/0/anchor", "value": "top" }], "expect": { "code": "schema_invalid", "path": "/features/0" } },
+    { "name": "a cylinder along W", "base": "all", "ops": [{ "op": "replace", "path": "/features/1/axis", "value": "W" }], "expect": { "code": "schema_invalid", "path": "/features/1" } },
+    { "name": "a cylinder along +Z", "base": "all", "ops": [{ "op": "replace", "path": "/features/1/axis", "value": "+Z" }], "expect": { "code": "schema_invalid", "path": "/features/1" } },
+    { "name": "a cylinder along lower-case z", "base": "all", "ops": [{ "op": "replace", "path": "/features/1/axis", "value": "z" }], "expect": { "code": "schema_invalid", "path": "/features/1" } },
+    { "name": "a cone without a top", "base": "all", "ops": [{ "op": "remove", "path": "/features/2/top_diameter" }], "expect": { "code": "schema_invalid", "path": "/features/2" } },
+    { "name": "an extrude upwards", "base": "all", "ops": [{ "op": "replace", "path": "/features/4/direction", "value": "up" }], "expect": { "code": "schema_invalid", "path": "/features/4" } },
+    { "name": "an extrude without a sketch", "base": "all", "ops": [{ "op": "remove", "path": "/features/4/sketch" }], "expect": { "code": "schema_invalid", "path": "/features/4" } },
+    { "name": "a revolve about w", "base": "all", "ops": [{ "op": "replace", "path": "/features/5/axis", "value": "w" }], "expect": { "code": "schema_invalid", "path": "/features/5" } },
+    { "name": "an import with a transform", "base": "all", "ops": [{ "op": "add", "path": "/features/6/at", "value": [0, 0, 0] }], "expect": { "code": "schema_invalid", "path": "/features/6" } },
+    { "name": "a hole with a mode", "base": "all", "ops": [{ "op": "add", "path": "/features/7/mode", "value": "cut" }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a hole along X", "base": "all", "ops": [{ "op": "replace", "path": "/features/7/axis", "value": "X" }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a blind hole depth by name", "base": "all", "ops": [{ "op": "replace", "path": "/features/7/depth", "value": "blind" }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a hole depth from a parameter", "base": "all", "ops": [{ "op": "replace", "path": "/features/7/depth", "value": { "param": "w" } }], "expect": null },
+    { "name": "a hole without positions", "base": "all", "ops": [{ "op": "replace", "path": "/features/7/positions", "value": [] }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a hole of 101 positions", "base": "all", "ops": [{ "op": "replace", "path": "/features/7/positions", "value": { "$list": [[0, 0, 0], 101] } }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a counterbore without a depth", "base": "all", "ops": [{ "op": "remove", "path": "/features/7/counterbore/depth" }], "expect": { "code": "schema_invalid", "path": "/features/7" } },
+    { "name": "a countersink with a depth", "base": "all", "ops": [{ "op": "add", "path": "/features/8/countersink/depth", "value": 1 }], "expect": { "code": "schema_invalid", "path": "/features/8" } },
+    { "name": "a counterbore and a countersink pass the schema", "base": "all", "ops": [{ "op": "add", "path": "/features/7/countersink", "value": { "diameter": 6, "angle": 90 } }], "expect": null },
+    { "name": "a fillet of every edge", "base": "all", "ops": [{ "op": "replace", "path": "/features/9/edges", "value": {} }], "expect": { "code": "schema_invalid", "path": "/features/9" } },
+    { "name": "a fillet of planes", "base": "all", "ops": [{ "op": "replace", "path": "/features/9/edges/kind", "value": "plane" }], "expect": { "code": "schema_invalid", "path": "/features/9" } },
+    { "name": "an edge selector by normal", "base": "all", "ops": [{ "op": "add", "path": "/features/10/edges/normal", "value": "+Z" }], "expect": { "code": "schema_invalid", "path": "/features/10" } },
+    { "name": "an edge selector by index", "base": "all", "ops": [{ "op": "replace", "path": "/features/10/edges", "value": { "index": 3 } }], "expect": { "code": "schema_invalid", "path": "/features/10" } },
+    { "name": "an extreme at the top", "base": "all", "ops": [{ "op": "replace", "path": "/features/9/edges/extreme/side", "value": "top" }], "expect": { "code": "schema_invalid", "path": "/features/9" } },
+    { "name": "a within box without max", "base": "all", "ops": [{ "op": "remove", "path": "/features/9/edges/within/max" }], "expect": { "code": "schema_invalid", "path": "/features/9" } },
+    { "name": "a shell of lines", "base": "all", "ops": [{ "op": "replace", "path": "/features/11/open_faces/kind", "value": "line" }], "expect": { "code": "schema_invalid", "path": "/features/11" } },
+    { "name": "a face normal along Z", "base": "all", "ops": [{ "op": "replace", "path": "/features/11/open_faces/normal", "value": "Z" }], "expect": { "code": "schema_invalid", "path": "/features/11" } },
+    { "name": "a face selector parallel to X", "base": "all", "ops": [{ "op": "add", "path": "/features/11/open_faces/parallel_to", "value": "X" }], "expect": { "code": "schema_invalid", "path": "/features/11" } },
+    { "name": "a shell of no faces", "base": "all", "ops": [{ "op": "replace", "path": "/features/11/open_faces", "value": {} }], "expect": { "code": "schema_invalid", "path": "/features/11" } },
+    { "name": "a pattern of nothing", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/source", "value": [] }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern of 21 sources", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/source", "value": { "$list": ["bolts", 21] } }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern of 20 sources", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/source", "value": { "$list": ["bolts", 20] } }], "expect": null },
+    { "name": "a pattern source by text", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/source", "value": "bolts" }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern of one", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/count", "value": 1 }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern of 101", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/count", "value": 101 }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern of 100", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/count", "value": 100 }], "expect": null },
+    { "name": "a pattern of 2.5", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/count", "value": 2.5 }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a pattern count by expression", "base": "all", "ops": [{ "op": "replace", "path": "/features/12/count", "value": { "op": "add", "args": [1, 2] } }], "expect": { "code": "schema_invalid", "path": "/features/12" } },
+    { "name": "a circular pattern about +Z", "base": "all", "ops": [{ "op": "replace", "path": "/features/13/axis/direction", "value": "+Z" }], "expect": { "code": "schema_invalid", "path": "/features/13" } },
+    { "name": "a circular pattern without an origin", "base": "all", "ops": [{ "op": "remove", "path": "/features/13/axis/origin" }], "expect": { "code": "schema_invalid", "path": "/features/13" } },
+    { "name": "a mirror without a plane", "base": "all", "ops": [{ "op": "remove", "path": "/features/14/plane" }], "expect": { "code": "schema_invalid", "path": "/features/14" } },
+    { "name": "a boolean body operation", "base": "all", "ops": [{ "op": "replace", "path": "/features/15/operation", "value": "body" }], "expect": { "code": "schema_invalid", "path": "/features/15" } },
+    { "name": "a boolean with a mode", "base": "all", "ops": [{ "op": "add", "path": "/features/15/mode", "value": "add" }], "expect": { "code": "schema_invalid", "path": "/features/15" } },
+
+    { "name": "an auto split", "base": "minimal", "ops": [{ "op": "add", "path": "/split", "value": { "mode": "auto", "joint": { "kind": "pin", "diameter": 5, "length": 8, "count": 2 } } }], "expect": null },
+    { "name": "an auto split with planes", "base": "all", "ops": [{ "op": "replace", "path": "/split/mode", "value": "auto" }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a planes split without planes", "base": "all", "ops": [{ "op": "remove", "path": "/split/planes" }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a planes split of no planes", "base": "all", "ops": [{ "op": "replace", "path": "/split/planes", "value": [] }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a planes split of 9 planes", "base": "all", "ops": [{ "op": "replace", "path": "/split/planes", "value": { "$list": [{ "base": "XY", "offset": 1 }, 9] } }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a split mode by hand", "base": "all", "ops": [{ "op": "replace", "path": "/split/mode", "value": "manual" }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a split without a joint", "base": "all", "ops": [{ "op": "remove", "path": "/split/joint" }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a glued joint by name", "base": "all", "ops": [{ "op": "replace", "path": "/split/joint/kind", "value": "glue" }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a joint of 9", "base": "all", "ops": [{ "op": "replace", "path": "/split/joint/count", "value": 9 }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a joint of 0", "base": "all", "ops": [{ "op": "replace", "path": "/split/joint/count", "value": 0 }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a joint count from a parameter", "base": "all", "ops": [{ "op": "replace", "path": "/split/joint/count", "value": { "param": "n" } }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a joint with a depth", "base": "all", "ops": [{ "op": "add", "path": "/split/joint/depth", "value": 3 }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a null split", "base": "minimal", "ops": [{ "op": "add", "path": "/split", "value": null }], "expect": { "code": "schema_invalid", "path": "/split" } },
+    { "name": "a none joint", "base": "minimal", "ops": [{ "op": "add", "path": "/split", "value": { "mode": "auto", "joint": { "kind": "none" } } }], "expect": null }
+  ]
+}

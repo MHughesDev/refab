@@ -12,6 +12,7 @@
 
 pub mod ack;
 pub mod commands;
+pub mod design;
 pub mod envelope;
 pub mod events;
 pub mod ids;
