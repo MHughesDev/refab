@@ -1368,6 +1368,99 @@ mod rule10_scan {
         assert_eq!(synced_auto_approve_limits(&p), None);
     }
 
+    /// Scan `w`'s file the way the bridge core does before the check: under
+    /// the policy `start_scan_policy` gives for `cmd` (G-07).
+    fn pre_scan(w: &World, cmd: &Command) -> crate::PreScan {
+        let config = SyncedConfig::from_sync(w.sync.as_ref().unwrap());
+        let policy = crate::start_scan_policy(cmd, Some(&config)).unwrap();
+        let sha = w.job.as_ref().unwrap().gcode_sha256.clone();
+        let file = w.file.clone().unwrap();
+        crate::PreScan {
+            result: crate::scan_file(&mut &file[..], &sha, &policy),
+            gcode_sha256: sha,
+            policy,
+        }
+    }
+
+    #[test]
+    fn a_matching_pre_scan_stands_for_the_file() {
+        let mut w = World::new();
+        let mut gate = World::gate();
+        let cmd = w.start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        // The file is not read again: not even needed.
+        w.file = None;
+        assert_accepted(&w.check(&mut gate, &cmd));
+
+        // A pre-scan that failed fails the start.
+        let mut w = World::new();
+        w.set_file("G28\nM104 S251\n");
+        let cmd = w.start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        let v = w.check(&mut gate, &cmd);
+        assert_rejected(&v, Rule::GcodeScan, RejectReason::GcodeScan);
+        assert!(v.detail().unwrap().contains("line 2"), "{v}");
+
+        // Under a standing token, the token's own limits are in the policy.
+        let mut w = World::new();
+        w.enable_auto_approve();
+        w.set_file("M104 S230\nM140 S90\nG28\n");
+        let cmd = w.standing_start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        w.file = None;
+        assert_accepted(&w.check(&mut gate, &cmd));
+    }
+
+    #[test]
+    fn a_pre_scan_for_other_settings_or_another_file_is_refused() {
+        // The caps changed after the scan: refused, even with the file there.
+        let mut w = World::new();
+        let mut gate = World::gate();
+        let cmd = w.start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        w.set_printer(|p| p.safety.max_nozzle_c = Some(200));
+        assert_rejected(
+            &w.check(&mut gate, &cmd),
+            Rule::GcodeScan,
+            RejectReason::GcodeScan,
+        );
+        // Raw G-code turned off after the scan.
+        let mut w = World::new();
+        w.set_printer(|p| p.safety.raw_gcode_allowed = true);
+        let cmd = w.start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        w.set_printer(|p| p.safety.raw_gcode_allowed = false);
+        assert_rejected(
+            &w.check(&mut gate, &cmd),
+            Rule::GcodeScan,
+            RejectReason::GcodeScan,
+        );
+        // Another file prepared since (and a start for it).
+        let mut w = World::new();
+        let cmd = w.start();
+        w.pre_scan = Some(pre_scan(&w, &cmd));
+        w.set_file("G28\nG1 X5\n");
+        let cmd = w.start();
+        assert_rejected(
+            &w.check(&mut gate, &cmd),
+            Rule::GcodeScan,
+            RejectReason::GcodeScan,
+        );
+    }
+
+    #[test]
+    fn start_scan_policy_is_only_for_a_start_on_a_synced_printer() {
+        let mut w = World::new();
+        let config = SyncedConfig::from_sync(w.sync.as_ref().unwrap());
+        let pause = w.pause();
+        assert_eq!(crate::start_scan_policy(&pause, Some(&config)), None);
+        let start = w.start();
+        assert_eq!(crate::start_scan_policy(&start, None), None);
+        let policy = crate::start_scan_policy(&start, Some(&config)).unwrap();
+        assert_eq!(policy.limits.nozzle_c, Some(250));
+        assert_eq!(policy.limits.bed_c, Some(100));
+    }
+
     #[test]
     fn standing_token_file_temps_within_token_limits_pass() {
         let mut w = World::new();

@@ -16,7 +16,7 @@ use refab_protocol::{
 use crate::action::ActionClass;
 use crate::config::{PrinterSettings, SyncedConfig};
 use crate::dedupe::{DedupeKey, DedupeStore, RETENTION_SECS, StoreStart};
-use crate::scan::{self, MotionLimits, ScanPolicy, TempLimits};
+use crate::scan::{self, MotionLimits, ScanError, ScanPolicy, TempLimits};
 use crate::verdict::{Rule, Verdict};
 
 /// Largest clock offset from hub time at which physical commands may run, s
@@ -53,6 +53,20 @@ pub struct StandingRecords {
     pub standing_starts_24h: Option<u32>,
 }
 
+/// A `job.start`'s file scanned before the check, outside the caller's lock
+/// on the gate (G-07: a stop never waits for a scan). Rule 10 takes its
+/// result only when it was scanned for the job's SHA-256 under the very
+/// policy the rule computes at check time (see [`start_scan_policy`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreScan {
+    /// The SHA-256 the file was checked against.
+    pub gcode_sha256: Sha256Hex,
+    /// The policy it was scanned under.
+    pub policy: ScanPolicy,
+    /// What [`scan::scan_file`] said.
+    pub result: Result<(), ScanError>,
+}
+
 /// What the bridge knows locally when a command arrives. The printer fields
 /// are about the command's printer.
 pub struct Context<'a> {
@@ -75,6 +89,9 @@ pub struct Context<'a> {
     pub job: Option<&'a PreparedJob>,
     /// The cached job file, for the scan on `job.start`. The gate only reads it.
     pub job_file: Option<&'a mut dyn Read>,
+    /// The `job.start`'s file, already scanned. Used instead of `job_file`
+    /// when it matches; when it does not, the start is refused.
+    pub pre_scan: Option<&'a PreScan>,
 }
 
 /// The bridge local gate. Pure except for its dedupe store.
@@ -640,7 +657,48 @@ pub(crate) fn synced_auto_approve_limits(printer: &ResolvedPrinter) -> Option<(u
     ))
 }
 
-/// Rule 10 (`job.start`): scan the cached job file.
+/// The policy rule 10 scans a `job.start`'s file under, with the token's
+/// claims as they stand unverified (G-07): what to scan with before the
+/// check. `None` when the command is not a start, or the printer or its
+/// limits are unknown (the check refuses those anyway). Rule 10 computes it
+/// again from the verified claims and uses a [`PreScan`] only if it is the
+/// same.
+pub fn start_scan_policy(command: &Command, config: Option<&SyncedConfig>) -> Option<ScanPolicy> {
+    let CommandBody::JobStart(start) = command.body() else {
+        return None;
+    };
+    let PrinterSettings::Synced(printer) = config?.printer(command.printer_id()?) else {
+        return None;
+    };
+    start_policy(printer, Some(start.token.unverified_claims())).ok()
+}
+
+/// Rule 10's policy for a start on `printer` with the token's claims.
+fn start_policy(
+    printer: &ResolvedPrinter,
+    token: Option<&ApprovalClaims>,
+) -> Result<ScanPolicy, String> {
+    let mut limits = caps(printer);
+    if let Some(ApprovalClaims {
+        approval: Approval::Standing {
+            limits: token_limits,
+            ..
+        },
+        ..
+    }) = token
+    {
+        // The bridge's own auto-approve limits, from the last config.sync, so
+        // a token minted with looser limits is still caught.
+        let (nozzle, bed) = synced_auto_approve_limits(printer)
+            .ok_or("the printer's auto-approve temperature limits are unknown")?;
+        limits.nozzle_c = Some(nozzle.min(token_limits.max_nozzle_c));
+        limits.bed_c = Some(bed.min(token_limits.max_bed_c));
+    }
+    Ok(policy(printer, limits, printer.safety.raw_gcode_allowed))
+}
+
+/// Rule 10 (`job.start`): scan the cached job file, or take the scan done
+/// before the check when it was done for this file under this policy.
 fn rule10_scan(
     cmd: &Command,
     settings: Option<PrinterSettings<'_>>,
@@ -653,24 +711,15 @@ fn rule10_scan(
     else {
         return Ok(());
     };
-    let mut limits = caps(printer);
-    if let Some(ApprovalClaims {
-        approval: Approval::Standing {
-            limits: token_limits,
-            ..
-        },
-        ..
-    }) = token
-    {
-        // The bridge's own auto-approve limits, from the last config.sync, so
-        // a token minted with looser limits is still caught.
-        let (nozzle, bed) = synced_auto_approve_limits(printer).ok_or_else(|| {
-            scan_fail("the printer's auto-approve temperature limits are unknown".into())
-        })?;
-        limits.nozzle_c = Some(nozzle.min(token_limits.max_nozzle_c));
-        limits.bed_c = Some(bed.min(token_limits.max_bed_c));
+    let policy = start_policy(printer, token).map_err(scan_fail)?;
+    if let Some(pre) = ctx.pre_scan {
+        if pre.gcode_sha256 != job.gcode_sha256 || pre.policy != policy {
+            return Err(scan_fail(
+                "the file was scanned for other settings or another file".into(),
+            ));
+        }
+        return pre.result.clone().map_err(|e| scan_fail(e.to_string()));
     }
-    let policy = policy(printer, limits, printer.safety.raw_gcode_allowed);
     let file = ctx
         .job_file
         .as_mut()

@@ -90,6 +90,8 @@ struct World {
     state: Option<PrinterState>,
     job: Option<PreparedJob>,
     file: Option<Vec<u8>>,
+    /// The start's file scanned before the check (G-07).
+    pre_scan: Option<crate::PreScan>,
     offset: Option<i64>,
     now: Timestamp,
 }
@@ -133,6 +135,7 @@ impl World {
                 gcode_sha256: sha(&file),
             }),
             file: Some(file),
+            pre_scan: None,
             offset: Some(0),
             now: at(0),
         };
@@ -366,6 +369,7 @@ impl World {
             standing: self.standing,
             job: self.job.as_ref(),
             job_file: file.as_mut().map(|f| f as &mut dyn std::io::Read),
+            pre_scan: self.pre_scan.as_ref(),
         };
         gate.check(cmd, ctx, self.now)
     }

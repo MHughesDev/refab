@@ -19,7 +19,7 @@ mod network_ops;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +29,10 @@ use refab_config::sync::from_settings;
 use refab_config::{Actor as SettingsActor, OnServerDisconnect, ResolvedBridge};
 use refab_driver::{Axes, Heater as DriverHeater, RelativeMove};
 use refab_driver_moonraker::{TempCaps, UserCaps};
-use refab_gate::{Context, FileStore, Gate, PreparedJob as GatePreparedJob, SyncedConfig};
+use refab_gate::{
+    ActionClass, Context, FileStore, Gate, PreScan, PreparedJob as GatePreparedJob, ScanPolicy,
+    SyncedConfig, start_scan_policy,
+};
 use refab_link::{CommandHandler, DeviceKeyStore, LinkStatus, SnapshotProvider};
 use refab_protocol::commands::{
     Axis, ConfigSync, Connection, JobPrepare, LOCAL_ONLY_FIELDS, PrinterAdd, PrinterUpdate,
@@ -39,7 +42,7 @@ use refab_protocol::events::{CapabilitiesReport, Heater, PrinterSnapshot, StateS
 use refab_protocol::token::TokenVerifier;
 use refab_protocol::{
     Ack, AckStatus, BridgeBody, Command, CommandBody, CommandResult, DeviceId, MessageId, Outcome,
-    PrinterId, RejectReason, Secret,
+    PrinterId, RejectReason, Secret, Sha256Hex,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -151,12 +154,45 @@ struct Inner {
     cache: Arc<JobCache>,
     env: Arc<Env>,
     printers: Mutex<BTreeMap<PrinterId, PrinterHandle>>,
+    /// Stop-direction commands accepted per printer (G-07): a heat, move,
+    /// start, resume or raw G-code command received before one is refused.
+    stops: Mutex<BTreeMap<PrinterId, u64>>,
     /// The person's temperature caps per printer, for drivers that check
     /// them too (the Moonraker driver, ADR-0050); set from every sync.
     caps: Mutex<BTreeMap<PrinterId, UserCaps>>,
     update: Mutex<Option<UpdateAvailable>>,
     cloud_connected: AtomicBool,
     changes: ConnectionChanges,
+    /// Runs before each pre-scan, so a test can hold a scan (G-07).
+    #[cfg(test)]
+    scan_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+/// How many times a start's file is scanned when the settings or the
+/// prepared file keep changing while it is scanned (G-07).
+const SCAN_ATTEMPTS: u32 = 3;
+
+/// What a start's file is scanned for: the policy rule 10 will use, the
+/// prepared file's SHA-256 and its cached path.
+#[derive(Clone, Debug, PartialEq)]
+struct ScanTarget {
+    policy: ScanPolicy,
+    sha: Sha256Hex,
+    path: PathBuf,
+}
+
+fn scan_target(
+    command: &Command,
+    config: Option<&SyncedConfig>,
+    view: Option<&PrinterView>,
+) -> Option<ScanTarget> {
+    let policy = start_scan_policy(command, config)?;
+    let prepared = view?.prepared.as_ref()?;
+    Some(ScanTarget {
+        policy,
+        sha: prepared.gcode_sha256.clone(),
+        path: prepared.path.clone(),
+    })
 }
 
 /// The person's caps for `printer` in `config`; unknown when it has none.
@@ -260,10 +296,13 @@ impl BridgeCore {
             cache: Arc::new(JobCache::new(cache_dir, deps.downloader)),
             env,
             printers: Mutex::new(BTreeMap::new()),
+            stops: Mutex::new(BTreeMap::new()),
             caps: Mutex::new(BTreeMap::new()),
             update: Mutex::new(None),
             cloud_connected: AtomicBool::new(false),
             changes: ConnectionChanges::open(config.data_dir.join("connection_changes.json")),
+            #[cfg(test)]
+            scan_hook: Mutex::new(None),
         });
         let core = BridgeCore { inner };
         core.reload_identity();
@@ -278,6 +317,12 @@ impl BridgeCore {
         }
         tracing::info!(printers = registry.all().len(), "bridge core started");
         Ok(core)
+    }
+
+    /// Run `hook` before each pre-scan (a test holds a scan with it).
+    #[cfg(test)]
+    pub(crate) fn set_scan_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *lock(&self.inner.scan_hook) = hook;
     }
 
     /// Load the device identity again (after pairing or unpairing).
@@ -418,7 +463,18 @@ impl BridgeCore {
 
     /// Gate, then execute. The ack is the gate's verdict, or a rejection of
     /// the core's own (`not_allowed`) after an accepted verdict.
-    async fn handle_command(&self, command: Command) -> Ack {
+    ///
+    /// A start's file is scanned before the gate's lock is taken (G-07: a
+    /// stop never waits for a scan); the rules, the dedupe record, the stop
+    /// check and the hand-over to the printer run under the lock, with
+    /// everything read afresh there. If the settings or the prepared file
+    /// changed during the scan, it is scanned again; the last attempt goes
+    /// to the gate as it is, which refuses a scan that no longer matches.
+    ///
+    /// `stop_epoch`: for a heat, move, start, resume or raw G-code command,
+    /// the printer's count of accepted stops when the command was received
+    /// ([`BridgeCore::receipt`]).
+    async fn handle_command(&self, command: Command, stop_epoch: Option<u64>) -> Ack {
         let command_id = command.id().clone();
         let kind = command.body().type_name();
         let Some((device_id, keys)) = self.identity() else {
@@ -429,88 +485,108 @@ impl BridgeCore {
                 "the bridge is not paired",
             );
         };
-        let printer_id = command.printer_id().cloned();
-        let view = printer_id.as_ref().and_then(|p| self.view(p));
-        let local = printer_id
-            .as_ref()
-            .map(|p| self.inner.local.get(p))
-            .unwrap_or_default();
-        let config = self
-            .inner
-            .env
-            .config
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let job = view.as_ref().and_then(|v| match command.body() {
-            CommandBody::JobStart(_) => v.prepared.as_ref().map(|p| GatePreparedJob {
-                job_id: p.job_id.clone(),
-                gcode_sha256: p.gcode_sha256.clone(),
-            }),
-            CommandBody::JobResume(_) => v.job.as_ref().map(|j| GatePreparedJob {
-                job_id: j.job_id.clone(),
-                gcode_sha256: j.gcode_sha256.clone(),
-            }),
-            _ => None,
-        });
-        let path = match (command.body(), &view) {
-            (CommandBody::JobStart(_), Some(v)) => v.prepared.as_ref().map(|p| p.path.clone()),
-            _ => None,
-        };
-        let now = self.inner.time.now();
-        let offset = self.inner.time.clock_offset_s();
-        let records = printer_id
-            .as_ref()
-            .map(|p| {
-                self.inner
-                    .standing
-                    .records(p, standing::hub_now(&*self.inner.time))
-            })
-            .unwrap_or_default();
-        let standing_start = match command.body() {
-            CommandBody::JobStart(s) => matches!(
-                s.token.unverified_claims().approval,
-                refab_protocol::token::Approval::Standing { .. }
-            ),
-            _ => false,
-        };
-        // The scan reads the cached file: blocking I/O.
-        let verdict = blocking(|| {
-            let mut file = path.and_then(|p| fs::File::open(p).ok());
-            let ctx = Context {
-                device_id: &device_id,
-                keys: &keys,
-                clock_offset_s: offset,
-                config: config.as_ref(),
-                printer_state: view.as_ref().map(|v| &v.state),
-                local,
-                standing: records,
-                job: job.as_ref(),
-                job_file: file.as_mut().map(|f| f as &mut dyn Read),
-            };
-            lock(&self.inner.gate).check(&command, ctx, now)
-        });
-        if !verdict.is_accepted() {
-            tracing::info!(command = %command_id, kind, %verdict, "command not accepted");
-            return verdict.to_ack(command_id);
-        }
-        match self.execute(command, view) {
-            Ok(()) => {
-                tracing::info!(command = %command_id, kind, "command accepted");
-                // A standing start the bridge accepted counts for the daily
-                // limit (the gate verified the token before this).
-                if standing_start && let Some(p) = &printer_id {
-                    self.inner
-                        .standing
-                        .record_standing_start(p, standing::hub_now(&*self.inner.time));
+        let mut slot = Some(command);
+        for attempt in 1..=SCAN_ATTEMPTS {
+            let command = slot.as_ref().expect("not yet executed");
+            let (target, pre_scan) = self.pre_scan(command);
+            let last = attempt == SCAN_ATTEMPTS;
+            let step = blocking(|| {
+                let mut gate = lock(&self.inner.gate);
+                let command = slot.as_ref().expect("not yet executed");
+                let printer_id = command.printer_id().cloned();
+                let view = printer_id.as_ref().and_then(|p| self.view(p));
+                let config = self.config_now();
+                if !last && scan_target(command, config.as_ref(), view.as_ref()) != target {
+                    return None;
                 }
-                verdict.to_ack(command_id)
+                let local = printer_id
+                    .as_ref()
+                    .map(|p| self.inner.local.get(p))
+                    .unwrap_or_default();
+                let job = view.as_ref().and_then(|v| match command.body() {
+                    CommandBody::JobStart(_) => v.prepared.as_ref().map(|p| GatePreparedJob {
+                        job_id: p.job_id.clone(),
+                        gcode_sha256: p.gcode_sha256.clone(),
+                    }),
+                    CommandBody::JobResume(_) => v.job.as_ref().map(|j| GatePreparedJob {
+                        job_id: j.job_id.clone(),
+                        gcode_sha256: j.gcode_sha256.clone(),
+                    }),
+                    _ => None,
+                });
+                let records = printer_id
+                    .as_ref()
+                    .map(|p| {
+                        self.inner
+                            .standing
+                            .records(p, standing::hub_now(&*self.inner.time))
+                    })
+                    .unwrap_or_default();
+                let standing_start = match command.body() {
+                    CommandBody::JobStart(s) => matches!(
+                        s.token.unverified_claims().approval,
+                        refab_protocol::token::Approval::Standing { .. }
+                    ),
+                    _ => false,
+                };
+                // Read under the lock, so a command that waited past its
+                // expiry is `expired` (rule 1).
+                let now = self.inner.time.now();
+                let ctx = Context {
+                    device_id: &device_id,
+                    keys: &keys,
+                    clock_offset_s: self.inner.time.clock_offset_s(),
+                    config: config.as_ref(),
+                    printer_state: view.as_ref().map(|v| &v.state),
+                    local,
+                    standing: records,
+                    job: job.as_ref(),
+                    job_file: None,
+                    pre_scan: pre_scan.as_ref(),
+                };
+                let verdict = gate.check(command, ctx, now);
+                if !verdict.is_accepted() {
+                    tracing::info!(command = %command_id, kind, %verdict, "command not accepted");
+                    return Some(verdict.to_ack(command_id.clone()));
+                }
+                let class = ActionClass::of(command.body());
+                if let (Some(seen), Some(p)) = (stop_epoch, &printer_id)
+                    && self.stop_epoch(p) != seen
+                {
+                    let detail = "a stop for this printer came after it";
+                    tracing::info!(command = %command_id, kind, detail, "command refused by the core");
+                    return Some(reject(command_id.clone(), RejectReason::NotAllowed, detail));
+                }
+                let command = slot.take().expect("not yet executed");
+                Some(match self.execute(command, view) {
+                    Ok(()) => {
+                        tracing::info!(command = %command_id, kind, "command accepted");
+                        if class == ActionClass::Stop
+                            && let Some(p) = &printer_id
+                        {
+                            *lock(&self.inner.stops).entry(p.clone()).or_default() += 1;
+                        }
+                        // A standing start the bridge accepted counts for the
+                        // daily limit (the gate verified the token before this).
+                        if standing_start && let Some(p) = &printer_id {
+                            self.inner
+                                .standing
+                                .record_standing_start(p, standing::hub_now(&*self.inner.time));
+                        }
+                        verdict.to_ack(command_id.clone())
+                    }
+                    Err(detail) => {
+                        tracing::info!(command = %command_id, kind, detail, "command refused by the core");
+                        reject(command_id.clone(), RejectReason::NotAllowed, detail)
+                    }
+                })
+            });
+            if let Some(ack) = step {
+                return ack;
             }
-            Err(detail) => {
-                tracing::info!(command = %command_id, kind, detail, "command refused by the core");
-                reject(command_id, RejectReason::NotAllowed, detail)
-            }
+            tracing::debug!(command = %command_id, attempt, "settings or file changed during the scan; scanning again");
         }
+        unreachable!("the last attempt always decides")
     }
 
     /// The last `config.sync`, parsed.
@@ -521,6 +597,52 @@ impl BridgeCore {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// Accepted stop-direction commands for `printer` so far.
+    fn stop_epoch(&self, printer: &PrinterId) -> u64 {
+        lock(&self.inner.stops).get(printer).copied().unwrap_or(0)
+    }
+
+    /// What the core notes when a command is received, before it waits for
+    /// anything: for a heat, move, start, resume or raw G-code command, the
+    /// printer's stop count, so a stop that overtakes it wins (G-07).
+    fn receipt(&self, command: &Command) -> Option<u64> {
+        let class = ActionClass::of(command.body());
+        if !class.is_physical() {
+            return None;
+        }
+        command.printer_id().map(|p| self.stop_epoch(p))
+    }
+
+    /// Scan a start's file for the settings and file as they are now, with
+    /// no lock held. `None` for anything else, or when the file cannot be
+    /// opened (the gate then refuses the start).
+    fn pre_scan(&self, command: &Command) -> (Option<ScanTarget>, Option<PreScan>) {
+        if !matches!(command.body(), CommandBody::JobStart(_)) {
+            return (None, None);
+        }
+        let config = self.config_now();
+        let view = command.printer_id().and_then(|p| self.view(p));
+        let Some(target) = scan_target(command, config.as_ref(), view.as_ref()) else {
+            return (None, None);
+        };
+        #[cfg(test)]
+        let hook = lock(&self.inner.scan_hook).clone();
+        // The cached file is content-addressed and never changes.
+        let pre = blocking(|| {
+            #[cfg(test)]
+            if let Some(hook) = hook {
+                hook();
+            }
+            let mut file = fs::File::open(&target.path).ok()?;
+            Some(PreScan {
+                result: refab_gate::scan_file(&mut file, &target.sha, &target.policy),
+                gcode_sha256: target.sha.clone(),
+                policy: target.policy.clone(),
+            })
+        });
+        (Some(target), pre)
     }
 
     /// Run a command the gate accepted. `Err` is a `not_allowed` rejection.
@@ -1129,8 +1251,10 @@ impl BridgeCore {
 
 impl CommandHandler for BridgeCore {
     fn handle(&self, command: Command) -> impl std::future::Future<Output = Ack> + Send {
+        // Noted now, at receipt, before the command waits for anything.
+        let stop_epoch = self.receipt(&command);
         let core = self.clone();
-        async move { core.handle_command(command).await }
+        async move { core.handle_command(command, stop_epoch).await }
     }
 }
 
