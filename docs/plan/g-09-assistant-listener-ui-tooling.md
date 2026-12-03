@@ -1,6 +1,6 @@
 # G-09 · Assistant recovery, a capped LAN handshake, the grant's printers, a bed-clear card, allowed macros, and tooling
 
-**Milestone:** M2 gaps · **Status:** planned · **Depends on:** M1-14, M1-16, M1-21, W-03
+**Milestone:** M2 gaps · **Status:** done · **Depends on:** M1-14, M1-16, M1-21, W-03
 
 ## Goal
 1. **Assistant recovery.** On a 400 saying a thinking block does not belong to this conversation (`assistant/claude.rs` maps every 400 to `Rejected`), strip the thinking blocks from the history sent and retry once; a second failure is the ordinary error. Test with the fake model.

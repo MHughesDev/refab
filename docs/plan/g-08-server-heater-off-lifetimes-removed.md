@@ -1,6 +1,6 @@
 # G-08 · The server: heater off in any state, one command lifetime, removed phones and printers
 
-**Milestone:** M2 gaps · **Status:** planned · **Depends on:** M1-10, M1-17, M1-18, M2-04
+**Milestone:** M2 gaps · **Status:** done · **Depends on:** M1-10, M1-17, M1-18, M2-04
 
 ## Goal
 1. **Heater off is always allowed (SAFETY).** The policy engine (`services/api/crates/policy/src/engine.rs`) refuses every `SetTemperature` unless the printer is idle or paused, a target of 0 included, while the bridge gate treats a target of 0 as a stop-direction command allowed in any state. Turning a heater off only makes the printer safer: allow a target of 0 in any state (still needs the printer-control permission; still a person's or a granted agent's action as today). Align `safety-policy.md` (layer 1), `jobs-api.md` (manual controls: remove "for a target of 0 too") and add explicit unit tests.

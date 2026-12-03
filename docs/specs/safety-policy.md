@@ -37,6 +37,8 @@ The server answers only these callers: the tray, a paired phone, an agent with a
 - **Loopback** (`127.0.0.1`, plain HTTP): the bridge, the tray and agents on the PC. The tray's credential and agent grant tokens are accepted only here, and only from a loopback peer.
 - **Local network** (one private-network address, HTTPS with the server's own certificate): phones. Only a phone's device credential is accepted here, and the pairing request is the only one served without it. It serves `/healthz` and the `/v1/…` API only: the hub's endpoints (`/devices/…`, `/hub`), the MCP endpoint and the bridge's file downloads (`/v1/bridge-files/…`) are never served on it (`404`). It is off until the tray turns it on, which the tray does when a person first asks to pair a phone (the setting `REFAB_LAN_ADDR`, `supervision-channel.md`). It never binds `0.0.0.0`, `::`, a loopback, link-local, shared (100.64/10) or public address: only IPv4 10/8, 172.16/12, 192.168/16 or IPv6 fc00::/7.
 
+On the local-network listener at most 32 TLS handshakes run at once, each with a 10 s limit; a connection over that is closed at once, so a flood from the private network cannot exhaust the server (G-09). A connection whose handshake finished no longer counts.
+
 The server's certificate is self-signed, made at its first start (ECDSA P-256), and its private key is held with DPAPI. The phone does not check names or a chain: it checks only the fingerprint, the SHA-256 of the DER certificate, so the certificate stays valid when the PC's address changes.
 
 **Pairing a phone.**
