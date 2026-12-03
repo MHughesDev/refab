@@ -892,6 +892,9 @@ async fn design_version_must_be_approved() {
     .execute(t.app.db.pool())
     .await
     .unwrap();
+    // The design service's own rows (P1-09): a built version whose STL is
+    // the model.
+    seed_built_design(&t, &project, &design, &model).await;
     let agent = t.assistant().await;
     let e = slice(&t.app, &agent, by_file(&printer, &model))
         .await
@@ -912,6 +915,11 @@ async fn design_version_must_be_approved() {
     assert_eq!(jobs_count(&t).await, 0);
 
     sqlx::query("UPDATE project_versions SET state = 'approved' WHERE design_id = ?")
+        .bind(&design)
+        .execute(t.app.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE design_versions SET state = 'approved' WHERE design_id = ?")
         .bind(&design)
         .execute(t.app.db.pool())
         .await
@@ -1221,4 +1229,72 @@ fn time_limit_said_plainly() {
     assert_eq!(limit_text(TIMEOUT), "10 minutes");
     assert_eq!(limit_text(Duration::from_secs(60)), "1 minute");
     assert_eq!(limit_text(Duration::from_secs(2)), "2 seconds");
+}
+
+/// A design in review with version 1 built, its STL being `model`, in the
+/// design service's tables (P1-09).
+async fn seed_built_design(t: &T, project: &str, design: &str, model: &str) {
+    use crate::designs::machine::{Source, State, VersionState};
+    use crate::designs::store::{
+        self, Actor, DesignData, DesignRow, VersionData, VersionFiles, VersionRow,
+    };
+    let row = DesignRow {
+        design_id: design.to_owned(),
+        project_id: project.to_owned(),
+        state: State::Review,
+        d: DesignData {
+            name: "Part".into(),
+            source: Source::Description,
+            description: None,
+            model_file_id: None,
+            state_reason: None,
+            prior_state: None,
+            answers: Default::default(),
+            scale_bar_mm: None,
+            scan: None,
+            scan_cad_mesh: None,
+            scan_tier: None,
+            scan_pipeline: None,
+            fell_back: false,
+            run: None,
+            created_by: Actor::system(),
+        },
+        created_at: 1,
+        updated_at: 1,
+    };
+    let version = VersionRow {
+        version_id: crate::ids::new_id("dsv"),
+        design_id: design.to_owned(),
+        version: 1,
+        state: VersionState::Built,
+        v: VersionData {
+            parent_version: None,
+            change_kind: "document".into(),
+            change_summary: "First".into(),
+            document: serde_json::json!({}),
+            document_sha256: "0".repeat(64),
+            document_file_id: model.to_owned(),
+            files: VersionFiles {
+                stl: Some(model.to_owned()),
+                ..Default::default()
+            },
+            renders: vec![],
+            key_dimensions: vec![],
+            bounding_box_mm: None,
+            volume_mm3: None,
+            target: None,
+            fits_target: None,
+            pieces: vec![],
+            warnings: vec![],
+            errors: vec![],
+            approved: None,
+            run_id: None,
+            created_by: Actor::system(),
+        },
+        created_at: 1,
+    };
+    let mut tx = t.app.db.write().await.unwrap();
+    store::insert(&mut tx, &row).await.unwrap();
+    store::insert_version(&mut tx, &version).await.unwrap();
+    tx.commit().await.unwrap();
 }

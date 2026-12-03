@@ -349,46 +349,15 @@ pub async fn slice(
     .await
 }
 
-/// The model file of design `design` version `version`, if that version is
-/// approved: found by its project's approval record (`project_versions`,
-/// projects spec) until the design service (P1-09) serves designs.
+/// The model file of design `design` version `version`, if a person
+/// approved that version (the design service, P1-09: `design_not_approved`
+/// for any other): its STL, else its 3MF.
 async fn design_model(app: &AppState, design: &str, version: u32) -> Result<String, ServiceError> {
-    let mut tx = app.db.read().await?;
-    let row: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT project_id, state, stl_sha256, threemf_sha256 FROM project_versions
-         WHERE design_id = ? AND version = ?",
-    )
-    .bind(design)
-    .bind(i64::from(version))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((project, state, stl, threemf)) = row else {
-        tx.rollback().await?;
-        return Err(ServiceError::NotFound("design version"));
-    };
-    if state != "approved" {
-        tx.rollback().await?;
-        return Err(conflict(
-            "design_not_approved",
-            "this design version is not approved for printing: a person approves it in the 3D preview",
-        ));
-    }
-    for sha in [stl, threemf].into_iter().flatten() {
-        let file: Option<(String,)> = sqlx::query_as(
-            "SELECT file_id FROM files WHERE sha256 = ? AND project_id = ? AND deleted_at IS NULL
-             AND kind IN ('mesh', 'cad') ORDER BY created_at LIMIT 1",
-        )
-        .bind(&sha)
-        .bind(&project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((f,)) = file {
-            tx.rollback().await?;
-            return Ok(f);
-        }
-    }
-    tx.rollback().await?;
-    Err(ServiceError::NotFound("design version's model file"))
+    let v = crate::designs::approved_version(app, design, version).await?;
+    v.v.files
+        .stl
+        .or(v.v.files.threemf)
+        .ok_or(ServiceError::NotFound("design version's model file"))
 }
 
 /// Slice `m` for its printer: the policy's Prepare check, then
