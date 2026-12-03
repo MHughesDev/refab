@@ -1,7 +1,7 @@
 # Use rmcp, the official Rust MCP SDK, for the MCP adapter
 
 ## Status
-Accepted (2026-12-02)
+Accepted (2026-12-02). The OAuth part (the protected-resource document and JWKS validation) is superseded by ADR-0040: with no accounts (ADR-0028), the MCP server checks the tray's local grant tokens. The choice of rmcp stands.
 
 ## Context and Problem Statement
 ADR-0014 noted the Rust MCP SDK might lack Streamable HTTP or OAuth support. The MCP server is a thin adapter over the tool layer (ADR-0012, ADR-0021) and must serve Streamable HTTP with OAuth 2.1 resource-server behaviour.

@@ -163,7 +163,7 @@ For each grant, ready-made set-up for Claude Code, Claude Desktop and any other 
 - `{port}`: the loopback listener's port (`REFAB_LISTEN_ADDR`, default `47100`);
 - `{token}`: the grant's token (`rfa.…`).
 
-The stdio command (`{exe} mcp`, with the token in the environment variable `REFAB_AGENT_TOKEN`) and the HTTP address (`http://127.0.0.1:{port}/v1/mcp`) are the MCP server's transports. The package that builds the MCP server confirms them in `mcp-tools.md` before W-04 builds this text; if they differ, this text follows `mcp-tools.md`.
+The stdio command (`{exe} mcp`, with the token in the environment variable `REFAB_AGENT_TOKEN`) and the HTTP address (`http://127.0.0.1:{port}/v1/mcp`) are the MCP server's transports. M3-01 confirmed them (`mcp-tools.md`, "Transports"). The stdio launcher reaches the server on `127.0.0.1:47100` unless `REFAB_LISTEN_ADDR` is set: when the server's loopback port is not 47100, every stdio block below also sets `REFAB_LISTEN_ADDR=127.0.0.1:{port}` in the environment (for Claude Code, a second `--env`; for Claude Desktop, a second `env` entry).
 
 **Tabs** (one per client), each with `Copy` and one muted line saying where it goes:
 - **Claude Code**: `Run this in a terminal.`

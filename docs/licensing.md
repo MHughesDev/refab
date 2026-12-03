@@ -37,7 +37,7 @@ Software the user installed themselves is not ours to ship. Refab may call a sli
 | React Native, Expo | Mobile app | MIT | App | OK |
 | Tauri | Tray app shell | MIT / Apache-2.0 | Windows install | OK |
 | serialport-rs | USB serial | MPL-2.0 (docs.rs) | Bridge | OK. Publish any changes to its files. |
-| MCP Rust SDK (`rmcp`) | Local MCP server | Verify (official SDKs are MIT/Apache) | Server | Verify before adopting |
+| MCP Rust SDK (`rmcp`) | Local MCP server | Apache-2.0 (=3.12.0; with pastey, sse-stream: MIT OR Apache-2.0; unicode-general-category: Apache-2.0) | Server | OK (M3-01) |
 | axum, tokio, sqlx, serde, schemars | Rust core | MIT / Apache-2.0 | Server + bridge | OK (verify versions) |
 | SQLite | The server's database (ADR-0028) | Public domain | Server | Allowed. Its Rust bindings (e.g. sqlx's SQLite driver, `libsqlite3-sys`) are checked against this policy by the package that adds them. |
 | OrcaSlicer | Slicing | **AGPL-3.0** | Only the user's own install; never bundled or downloaded by us | Called unmodified through its command line, as a separate process. Profiles are data; check their licence before shipping any. Legal check before launch that calling it does not make Refab a distributor. |

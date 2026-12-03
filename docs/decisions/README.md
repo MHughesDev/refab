@@ -27,7 +27,7 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted; amended by 0029 and 0038 |
 | 0022 | [A2UI v1.0 for the cards in the Assistant chat, with human-only cards outside the agent's reach](0022-a2ui-for-agent-rendered-cards.md) | Accepted |
 | 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted; amended by 0028 |
-| 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
+| 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted; OAuth part superseded by 0040 |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Superseded by 0028 |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
 | 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Superseded by 0028 |
@@ -43,3 +43,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0037 | [The Assistant sets up printers with the person, and each printer keeps a logbook](0037-assistant-sets-up-printers-and-keeps-a-logbook.md) | Accepted |
 | 0038 | [The person chooses the Assistant's model: Anthropic, any OpenAI-compatible endpoint, or none](0038-choose-the-assistant-model-provider.md) | Accepted |
 | 0039 | [Notice-only licences are allowed for the workers' Python packages too](0039-notice-only-licences-for-worker-python-packages.md) | Accepted |
+| 0040 | [The MCP server uses the tray's local grant tokens, not OAuth](0040-mcp-server-uses-local-grant-tokens-not-oauth.md) | Accepted |
