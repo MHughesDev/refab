@@ -11,7 +11,9 @@ P1-15. The overlay folder holds, in this order of precedence:
        - openblas: build OpenBLAS's C translation of LAPACK (no Fortran, no GCC
          runtime) and ship the LAPACK licence with it;
        - geogram: leave out the bundled TetGen, Triangle and HLBFGS (each "for
-         non-commercial use" only, docs/licensing.md item 4) and Lua.
+         non-commercial use" only, docs/licensing.md item 4) and Lua; and give
+         its bundled PoissonRecon <unordered_map> where it asks for <hash_map>,
+         which current MSVC no longer has.
        - kubazip: fetch an exact commit instead of the tag. Upstream moved the
          v0.3.6 tag to 02f1934 ("Fix Arbitrary File Write Vulnerability",
          kuba--/zip#388), so the tag's archive no longer matched the pinned
@@ -31,6 +33,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OWN_PORTS = HERE / "overlay-ports"
 ALICEVISION_PORTS = ("cctag", "popsift", "liblemon", "opencv4")
+
+# geogram 1.9.3's bundled PoissonRecon includes <hash_map> on Windows, which
+# current MSVC no longer has (error C1083). Before configuring, its Hash.h gets
+# <unordered_map> and a `stdext::hash_map` alias over it; the port stops if the
+# include is not where it was, so a geogram bump that fixes it is noticed.
+GEOGRAM_HASH_MAP_FIX = """# Refab: current MSVC has no <hash_map> (PoissonRecon's Hash.h)
+set(_refab_hash "${SOURCE_PATH}/src/lib/geogram/third_party/PoissonRecon/Hash.h")
+file(READ "${_refab_hash}" _refab_hash_text)
+string(FIND "${_refab_hash_text}" "#include <hash_map>" _refab_at)
+if(_refab_at EQUAL -1)
+    message(FATAL_ERROR "Refab: PoissonRecon/Hash.h no longer includes <hash_map>; drop the fix in prepare_overlays.py")
+endif()
+string(REPLACE "#include <hash_map>" "#include <unordered_map>\nnamespace stdext { template <class K, class V, class H = std::hash<K>, class E = std::equal_to<K>, class A = std::allocator<std::pair<const K, V>>> using hash_map = std::unordered_map<K, V, H, E, A>; }" _refab_hash_text "${_refab_hash_text}")
+file(WRITE "${_refab_hash}" "${_refab_hash_text}")
+
+"""
 
 # port -> file -> [(exact old text, new text)]; each old text must occur exactly once.
 PATCHES: dict[str, dict[str, list[tuple[str, str]]]] = {
@@ -65,6 +83,10 @@ PATCHES: dict[str, dict[str, list[tuple[str, str]]]] = {
                 "        -DGEOGRAM_WITH_TRIANGLE=OFF\n"
                 "        -DGEOGRAM_WITH_HLBFGS=OFF\n"
                 "        -DGEOGRAM_WITH_LUA=OFF",
+            ),
+            (
+                "vcpkg_cmake_configure(",
+                GEOGRAM_HASH_MAP_FIX + "vcpkg_cmake_configure(",
             ),
         ],
     },

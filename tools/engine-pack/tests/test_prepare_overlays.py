@@ -73,6 +73,9 @@ class Prepare(unittest.TestCase):
         geogram = (self.out / "geogram" / "portfile.cmake").read_text()
         for flag in ("TETGEN", "TRIANGLE", "HLBFGS", "LUA"):
             self.assertIn(f"-DGEOGRAM_WITH_{flag}=OFF", geogram)
+        # PoissonRecon's <hash_map> is replaced before configuring.
+        self.assertLess(geogram.index("PoissonRecon/Hash.h"), geogram.index("vcpkg_cmake_configure("))
+        self.assertIn("using hash_map = std::unordered_map", geogram)
         self.assertTrue((self.out / "lapack" / "vcpkg-cmake-wrapper.cmake").is_file())
         # the checkouts themselves are untouched
         self.assertEqual((self.vcpkg / "ports" / "openblas" / "portfile.cmake").read_text(), OPENBLAS)
