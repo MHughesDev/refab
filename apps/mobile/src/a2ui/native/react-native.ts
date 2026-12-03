@@ -3,7 +3,8 @@
 // not exercised under Node (react-native is the app's dependency, not this
 // package's).
 
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { BackHandler, Image, Modal, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from 'react-native';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { NativePrimitives } from './primitives.ts';
 
 export const reactNativePrimitives: NativePrimitives = {
@@ -14,4 +15,10 @@ export const reactNativePrimitives: NativePrimitives = {
   Image,
   ScrollView,
   Modal,
+  Svg,
+  Path,
+  Rect,
+  Circle,
+  useColorScheme,
+  backHandler: BackHandler,
 };

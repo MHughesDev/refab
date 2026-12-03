@@ -1046,6 +1046,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "Unlicense"
   },
   {
+    "name": "boolbase",
+    "versions": "1.0.0",
+    "licence": "ISC",
+    "usedUnder": "ISC"
+  },
+  {
     "name": "bplist-creator",
     "versions": "0.1.0",
     "licence": "MIT",
@@ -1196,6 +1202,24 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "css-select",
+    "versions": "5.2.2",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
+    "name": "css-tree",
+    "versions": "1.1.3",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
+    "name": "css-what",
+    "versions": "6.2.2",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
     "name": "csstype",
     "versions": "3.2.4",
     "licence": "MIT",
@@ -1244,6 +1268,30 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "dom-serializer",
+    "versions": "2.0.0",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
+    "name": "domelementtype",
+    "versions": "2.3.0",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
+    "name": "domhandler",
+    "versions": "5.0.3",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
+    "name": "domutils",
+    "versions": "3.2.2",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
     "name": "ee-first",
     "versions": "1.1.1",
     "licence": "MIT",
@@ -1266,6 +1314,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "versions": "1.0.4, 2.0.3",
     "licence": "MIT",
     "usedUnder": "MIT"
+  },
+  {
+    "name": "entities",
+    "versions": "4.5.0",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
   },
   {
     "name": "error-stack-parser",
@@ -1718,6 +1772,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "ISC"
   },
   {
+    "name": "mdn-data",
+    "versions": "2.0.14",
+    "licence": "CC0-1.0",
+    "usedUnder": "CC0-1.0"
+  },
+  {
     "name": "memoize-one",
     "versions": "5.2.1",
     "licence": "MIT",
@@ -1898,6 +1958,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "ISC"
   },
   {
+    "name": "nth-check",
+    "versions": "2.1.1",
+    "licence": "BSD-2-Clause",
+    "usedUnder": "BSD-2-Clause"
+  },
+  {
     "name": "nullthrows",
     "versions": "1.1.1",
     "licence": "MIT",
@@ -2042,6 +2108,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "react-dom",
+    "versions": "19.3.1",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
     "name": "react-is",
     "versions": "18.3.1",
     "licence": "MIT",
@@ -2050,6 +2122,12 @@ export const PACKAGES: readonly NoticePackage[] = [
   {
     "name": "react-native",
     "versions": "0.88.1",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
+    "name": "react-native-svg",
+    "versions": "15.16.0",
     "licence": "MIT",
     "usedUnder": "MIT"
   },
