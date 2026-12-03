@@ -36,6 +36,8 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: 'Approval mode, safety limits', controls: [], cards: ['SettingsCard'] },
   { row: "A network printer's access code", controls: [], cards: ['SecureInput'] },
   { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
+  { row: 'See projects: files, photos, renders, versions, notes, print jobs', controls: [], cards: [] },
+  { row: 'Add a note to a project', controls: [/^project:[^:]+:note:(input|add)$/], cards: [] },
 ];
 
 /** Actions that are not from the chat, each named in the spec's "Not from the chat" line. */
@@ -50,7 +52,8 @@ export const NAVIGATION: readonly RegExp[] = [
   /^back$/,
   /^chip:.+$/,
   /^header:kill-switch-on$/,
-  /^menu:(printers|jobs|settings)$/,
+  /^menu:(printers|jobs|projects|settings)$/,
+  /^projects:prj_[^:]+$/,
   /^printers:[^:]+$/,
   /^printer:[^:]+:settings$/,
   /^approval-pin:more$/,
@@ -60,7 +63,7 @@ export const NAVIGATION: readonly RegExp[] = [
 ];
 
 /** Controls that only put text in the composer; the person sends it. */
-export const COMPOSER_ONLY: readonly RegExp[] = [/^printer:[^:]+:ask$/, /^suggestion:[^:]+$/];
+export const COMPOSER_ONLY: readonly RegExp[] = [/^printer:[^:]+:ask$/, /^project:[^:]+:ask$/, /^suggestion:[^:]+$/];
 
 /** The conversation itself (the chat, its cards and the in-app events): not the frame. */
 export const CONVERSATION: readonly RegExp[] = [/^chat:/, /^event:/, /^bed-clear:/];

@@ -1,8 +1,10 @@
 // The fake PC with what the frame reads and taps (app-ui.md), answering as
 // services/api does: the job list with its filters, the kill switch and its
-// release, the person's controls, and a printer scan.
+// release, the person's controls, a printer scan, and saved projects
+// (projects.md, "HTTP API": the list, one project, a person's note).
 
 import type { JobRecord } from '../src/api/pending.ts';
+import type { Project, ProjectFile, ProjectNote, ProjectSummary } from '../src/api/projects.ts';
 import { TransportError } from '../src/api/transport.ts';
 import type { PinnedRequest, PinnedResponse } from '../src/api/transport.ts';
 import { CREDENTIAL, FakePc, NOW_S } from '../testkit/fake-pc.ts';
@@ -23,7 +25,135 @@ const ROUTES: readonly [string, RegExp][] = [
   ['POST', /^\/v1\/jobs\/[^/]+\/(pause|resume|cancel)$/],
   ['POST', /^\/v1\/printers\/[^/]+\/(temperature|home)$/],
   ['POST', /^\/v1\/printers\/scan$/],
+  ['GET', /^\/v1\/projects$/],
+  ['GET', /^\/v1\/projects\/[^/]+$/],
+  ['POST', /^\/v1\/projects\/[^/]+\/notes$/],
 ];
+
+/** A Refab ID of this prefix, as the server makes them (`prj_01J…`). */
+export const pid = (prefix: string, tail: string): string => `${prefix}_01JEZ3Q6V8C${tail.padStart(15, '0')}`;
+
+export const KNOB = pid('prj', 'P1');
+export const SHELF = pid('prj', 'P2');
+export const OLD = pid('prj', 'P3');
+const DESIGN = pid('dsn', 'D1');
+const JOB = pid('job', 'J1');
+const PHONE = { kind: 'person' as const, id: 'phone:pho_01TESTPHONE' };
+const SYSTEM = { kind: 'system' as const, id: null };
+
+function file(n: string, role: ProjectFile['role'], path: string, bytes: number, from: Partial<ProjectFile['from']> & { kind: ProjectFile['from']['kind'] }): ProjectFile {
+  return {
+    file_id: pid('fil', n),
+    role,
+    path,
+    sha256: '0'.repeat(64),
+    bytes,
+    media_type: 'application/octet-stream',
+    created_by: from.kind === 'upload' || from.kind === 'capture' ? PHONE : SYSTEM,
+    created_at: at(7200),
+    from: { design_id: null, version: null, job_id: null, ...from },
+  };
+}
+
+/** A knob, photographed, scanned, modelled and printed once (projects.md, "Example"). */
+function knob(): Project {
+  const photos = Array.from({ length: 8 }, (_, i) =>
+    file(`F${i + 1}`, 'photo', `photos/${DESIGN}/${String(i + 1).padStart(4, '0')}.jpg`, 2_481_152, { kind: 'capture', design_id: DESIGN }),
+  );
+  return {
+    schema_version: 1,
+    project_id: KNOB,
+    name: 'Amplifier knob',
+    status: 'active',
+    created_at: at(9000),
+    updated_at: at(1800),
+    imported_from: null,
+    designs: [
+      {
+        design_id: DESIGN,
+        name: 'Control knob',
+        source: 'photos',
+        state: 'approved',
+        versions: [
+          {
+            version: 1,
+            version_id: pid('dsv', 'V1'),
+            state: 'approved',
+            change_summary: 'First version from the scan and the shaft measurement.',
+            document: `cad/${DESIGN}/v1/design.json`,
+            created_by: { kind: 'agent', id: 'agt_01JEZ3Q6V8C0000000000000A1' },
+            created_at: at(5400),
+            approved: { by: 'phone:pho_01TESTPHONE', at: at(3600) },
+          },
+        ],
+      },
+    ],
+    files: [
+      ...photos,
+      file('S1', 'scan', `scans/${DESIGN}/cad_mesh.stl`, 912_000, { kind: 'scan', design_id: DESIGN }),
+      file('C1', 'cad', `cad/${DESIGN}/v1/design.json`, 4_100, { kind: 'design_version', design_id: DESIGN, version: 1 }),
+      file('C2', 'cad', `cad/${DESIGN}/v1/part.step`, 61_000, { kind: 'design_version', design_id: DESIGN, version: 1 }),
+      file('M1', 'model', `models/${DESIGN}/v1/part.stl`, 120_400, { kind: 'design_version', design_id: DESIGN, version: 1 }),
+      file('M2', 'model', `models/${DESIGN}/v1/part.3mf`, 81_233, { kind: 'design_version', design_id: DESIGN, version: 1 }),
+      file('R1', 'render', `renders/${DESIGN}/v1/iso.png`, 40_000, { kind: 'design_version', design_id: DESIGN, version: 1 }),
+      file('G1', 'gcode', `gcode/${JOB}.gcode`, 1_700_000, { kind: 'slice', design_id: DESIGN, version: 1, job_id: JOB }),
+      file('U1', 'file', 'files/shaft-drawing.pdf', 51_000, { kind: 'upload' }),
+    ],
+    jobs: [
+      {
+        job_id: JOB,
+        name: 'Control knob v1',
+        printer_id: 'prn_ender3',
+        printer_name: 'Ender 3',
+        state: 'completed',
+        design_id: DESIGN,
+        version: 1,
+        piece: null,
+        gcode_file_id: pid('fil', 'G1'),
+        created_at: at(3000),
+        updated_at: at(1800),
+      },
+    ],
+    notes: [
+      {
+        note_id: pid('nte', 'N1'),
+        author: { kind: 'agent', id: 'agt_01JEZ3Q6V8C0000000000000A1', name: 'Refab Assistant' },
+        text: 'The shaft is a 6 mm D-shaft.',
+        imported: false,
+        created_at: at(6000),
+        updated_at: at(6000),
+      },
+      {
+        note_id: pid('nte', 'N2'),
+        author: { kind: 'person', id: 'phone:pho_01TESTPHONE', name: 'Pixel 8' },
+        text: 'Printed in PETG: the fit was tight by about 0.2 mm.',
+        imported: false,
+        created_at: at(1800),
+        updated_at: at(1800),
+      },
+    ],
+    bytes_total: 0,
+  };
+}
+
+function empty(id: string, name: string, status: Project['status'], agoS: number): Project {
+  return { schema_version: 1, project_id: id, name, status, created_at: at(agoS), updated_at: at(agoS), imported_from: null, designs: [], files: [], jobs: [], notes: [], bytes_total: 0 };
+}
+
+function summaryOf(p: Project): ProjectSummary {
+  return {
+    project_id: p.project_id,
+    name: p.name,
+    status: p.status,
+    designs: p.designs.length,
+    files: p.files.length,
+    jobs: p.jobs.length,
+    notes: p.notes.length,
+    bytes_total: p.files.reduce((n, f) => n + f.bytes, 0),
+    thumbnail_file_id: null,
+    updated_at: p.updated_at,
+  };
+}
 
 export class FramePc extends FakePc {
   /** Every job, newest first, as `GET /v1/jobs` lists them. */
@@ -44,6 +174,8 @@ export class FramePc extends FakePc {
     { job_id: 'job_old', name: 'Old benchy', printer_id: 'prn_ender3', printer_name: 'Ender 3', state: 'completed', created_at: at(86400 * 2), updated_at: at(86400 * 2) },
   ];
   killSwitch = false;
+  /** Saved projects, in no particular order: the server sorts. */
+  projects: Project[] = [empty(SHELF, 'Shelf bracket', 'active', 86400 * 3), knob(), empty(OLD, 'Old clamp', 'archived', 86400 * 9)];
   /** Set to make a read fail with a server error. */
   failing = new Set<'jobs' | 'kill-switch'>();
 
@@ -79,6 +211,34 @@ export class FramePc extends FakePc {
     if (path === '/v1/kill-switch/release') {
       this.killSwitch = false;
       return json(200, { kill_switch: { engaged: false }, released: [], grants: [] });
+    }
+    if (r.method === 'GET' && path === '/v1/projects') {
+      const status = url.searchParams.get('status') ?? 'active';
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      const list = this.projects
+        .filter(p => status === 'all' || p.status === status)
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+        .slice(0, limit);
+      return json(200, { projects: list.map(summaryOf) });
+    }
+    const project = /^\/v1\/projects\/([^/]+)(\/notes)?$/.exec(path);
+    if (project) {
+      const found = this.projects.find(p => p.project_id === project[1]);
+      if (!found) return json(404, { error: { code: 'not_found', message: 'project' } });
+      if (r.method === 'GET') return json(200, { project: { ...found, bytes_total: summaryOf(found).bytes_total } });
+      if (found.status === 'archived') return json(409, { error: { code: 'project_archived', message: 'archived' } });
+      const { text } = JSON.parse(r.body ?? '{}') as { text: string };
+      const note: ProjectNote = {
+        note_id: pid('nte', `N${found.notes.length + 10}`),
+        author: { kind: 'person', id: 'phone:pho_01TESTPHONE', name: 'Test phone' },
+        text,
+        imported: false,
+        created_at: at(0),
+        updated_at: at(0),
+      };
+      found.notes.push(note);
+      found.updated_at = at(0);
+      return json(201, { note });
     }
     if (path === '/v1/printers/scan') {
       return json(200, {

@@ -22,7 +22,7 @@ import type { FakePc } from '../testkit/fake-pc.ts';
 import { createElement, flush, mount, press, TEST_PRIMITIVES, textOf } from '../testkit/render.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { FramePc } from './frame-pc.ts';
-import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openSettings } from './nav.ts';
+import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 
@@ -85,6 +85,12 @@ async function walk(view: Mounted, visit: (where: string) => void): Promise<void
   }
   await openJobs(view);
   visit('jobs');
+  await openProjects(view);
+  visit('projects');
+  for (const row of view.byTestId(/^projects:prj_[^:]+$/).map(r => String(r.props.testID).slice('projects:'.length))) {
+    await openProject(view, row);
+    visit(`project ${row}`);
+  }
   await openSettings(view);
   visit('settings');
   await openPrinters(view);
@@ -198,7 +204,7 @@ test('every_pressable_is_at_least_44', async () => {
 
 test('no_raw_state_names_or_ids_in_frame_text', async () => {
   const RAW = new Set(['idle', 'preparing', 'printing', 'paused', 'finishing', 'busy', 'offline', 'error', 'draft', 'slicing', 'ready', 'queued', 'delivering', 'starting', 'completed', 'failed', 'cancelled', 'runout', 'thermal', 'command', 'usb', 'network']);
-  const ID = /\b(prn|job|apr|dev|ph)_[A-Za-z0-9]+/;
+  const ID = /\b(prn|job|apr|dev|ph|pho|prj|dsn|dsv|fil|nte|agt)_[A-Za-z0-9]+/;
   const SNAKE = /\b[a-z]+_[a-z_]+\b/;
   const CODE = /\bE_[A-Z_]+\b/;
   for (const pc of states()) {

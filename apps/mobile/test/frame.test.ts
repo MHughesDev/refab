@@ -1,7 +1,7 @@
 // The frame around the chat (app-ui.md, ADR-0029): the header and its
 // chips, the approval card pinned above the composer, Stop and the kill
 // switch, the empty chat, the printer page, Printers, the Jobs screen, and
-// the parity of every frame action with the chat.
+// the parity of every frame action with the chat (Projects included).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,8 +14,8 @@ import { classifyControl, FRAME_ACTIONS, NOT_FROM_CHAT } from '../src/ui/parity.
 import { mountApp } from '../testkit/app.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
-import { FramePc } from './frame-pc.ts';
-import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openSettings } from './nav.ts';
+import { FramePc, KNOB, OLD } from './frame-pc.ts';
+import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const gets = (pc: FramePc): string[] => pc.requests.filter(r => r.method === 'GET').map(r => r.path);
 const actions = (pc: FramePc): string[] => pc.actions.map(r => `${r.method} ${r.path}`);
@@ -605,6 +605,12 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
   }
   await openJobs(view);
   visit();
+  await openProjects(view);
+  visit();
+  for (const id of [KNOB, OLD]) {
+    await openProject(view, id);
+    visit(); // an active project (with Add note) and an archived one
+  }
   await openSettings(view);
   visit();
   await press(view.find('settings:licences'));

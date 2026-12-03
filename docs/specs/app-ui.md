@@ -101,8 +101,8 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Approval mode, safety limits | `get_settings`; `request_settings_change` places `SettingsCard` |
 | A network printer's access code | `SecureInput` (`access_code`) |
 | The model API key | `SecureInput` (once the Assistant can answer) |
-| See projects: files, photos, renders, versions, notes, print jobs (P1) | `list_projects`, `get_project` |
-| Add a note to a project (P1) | `add_project_note` (the Assistant writes it, as the author) |
+| See projects: files, photos, renders, versions, notes, print jobs | `list_projects`, `get_project` |
+| Add a note to a project | `add_project_note` (the Assistant writes it, as the author) |
 | Edit or delete a note; rename, archive, export or delete a project (P1) | `request_project_change` places `ProjectCard` |
 | See a design version in 3D (P1) | `render_preview` places `DesignPreview` |
 | Approve a design version for printing (P1) | `ApproveDesignButton`, pinned to `DesignPreview` |
