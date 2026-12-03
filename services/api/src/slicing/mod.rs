@@ -312,18 +312,13 @@ pub async fn slice(
 ) -> Result<JobView, ServiceError> {
     let (file_id, source) = match (&req.design_id, req.version, &req.file_id) {
         (Some(d), Some(v), None) => {
-            if req.piece.is_some() {
-                return Err(ServiceError::Unavailable(
-                    "slicing one piece of a split version arrives with the design tools".into(),
-                ));
-            }
-            let file = design_model(app, d, v).await?;
+            let file = design_model(app, d, v, req.piece).await?;
             (
                 file,
                 Source::DesignVersion {
                     design_id: d.clone(),
                     version: v,
-                    piece: None,
+                    piece: req.piece,
                 },
             )
         }
@@ -351,13 +346,75 @@ pub async fn slice(
 
 /// The model file of design `design` version `version`, if a person
 /// approved that version (the design service, P1-09: `design_not_approved`
-/// for any other): its STL, else its 3MF.
-async fn design_model(app: &AppState, design: &str, version: u32) -> Result<String, ServiceError> {
+/// for any other): with `piece`, that piece's own STL (`no_such_piece` for
+/// a piece the version does not have); else, for a split version, its
+/// plate; else its STL, else its 3MF. A file whose hash the approval
+/// recorded must still have it (`design_not_approved`).
+async fn design_model(
+    app: &AppState,
+    design: &str,
+    version: u32,
+    piece: Option<u32>,
+) -> Result<String, ServiceError> {
     let v = crate::designs::approved_version(app, design, version).await?;
-    v.v.files
-        .stl
-        .or(v.v.files.threemf)
-        .ok_or(ServiceError::NotFound("design version's model file"))
+    let pieces = &v.v.pieces;
+    let (file, approved_as) = match piece {
+        Some(n) => {
+            let Some(p) = pieces
+                .iter()
+                .find(|p| p["index"].as_u64() == Some(u64::from(n)))
+            else {
+                return Err(conflict(
+                    "no_such_piece",
+                    if pieces.is_empty() {
+                        format!(
+                            "version {version} is not split into pieces: slice it without a piece"
+                        )
+                    } else {
+                        format!(
+                            "version {version} has pieces 1 to {}: give one of them",
+                            pieces.len()
+                        )
+                    },
+                ));
+            };
+            let file = p["file_id"]
+                .as_str()
+                .ok_or(ServiceError::NotFound("piece's model file"))?;
+            (file.to_owned(), Some(format!("piece_{n}")))
+        }
+        None if !pieces.is_empty() => (
+            v.v.files
+                .plate
+                .clone()
+                .ok_or(ServiceError::NotFound("split version's plate"))?,
+            None,
+        ),
+        None => match (&v.v.files.stl, &v.v.files.threemf) {
+            (Some(stl), _) => (stl.clone(), Some("stl".to_owned())),
+            (None, Some(threemf)) => (threemf.clone(), Some("threemf".to_owned())),
+            (None, None) => return Err(ServiceError::NotFound("design version's model file")),
+        },
+    };
+    let want = approved_as.and_then(|key| {
+        v.v.approved
+            .as_ref()
+            .and_then(|a| a.hashes.get(&key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    if let Some(want) = want {
+        let mut tx = app.db.read().await?;
+        let row = crate::projects::index::file(&mut tx, &file).await;
+        tx.rollback().await?;
+        if row?.map(|r| r.sha256) != Some(want) {
+            return Err(conflict(
+                "design_not_approved",
+                "the model is not the one the person approved: a person approves the version again",
+            ));
+        }
+    }
+    Ok(file)
 }
 
 /// Slice `m` for its printer: the policy's Prepare check, then

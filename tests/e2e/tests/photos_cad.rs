@@ -981,15 +981,15 @@ async fn e2e_p1_large_part_split_into_pieces_that_fit_and_approved_by_person() {
 /// `photos-to-cad.md`, "Slicing and printing" and "Tests": an approved
 /// split version slices one job per piece (`slice` with `piece`), each for
 /// the printer's effective profile; a piece that is not there is
-/// `no_such_piece`. Today `slice` answers `unavailable` ("slicing one
-/// piece of a split version arrives with the design tools").
-#[ignore = "gap: slice with a piece of a split version answers unavailable (services/api slicing)"]
+/// `no_such_piece`. Each piece's job slices that piece's own STL, records
+/// the piece, and is printed like any other job: `request_print` asks the
+/// person for its own approval. Without a piece the plate is sliced.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn e2e_p1_split_pieces_slice_as_their_own_jobs() {
     let w = World::start(fake_ender3(2)).await;
     let printer = w.add_printer(ender3(true)).await;
     workers_or_skip!(w, Workers::default());
-    let (_, token) = w.agent(json!(["view", "design", "prepare"])).await;
+    let (_, token) = w.agent(json!(["view", "design", "prepare", "print"])).await;
     let agent = McpAgent::new(&w, &token);
     let (id, version_id, pieces) = split_bracket(&w, &agent, printer.as_str()).await;
     let (status, res) = w
@@ -1012,9 +1012,18 @@ async fn e2e_p1_split_pieces_slice_as_their_own_jobs() {
             .await;
         jobs.push(find_str(&res, "job_id").expect("a job"));
     }
-    for job in &jobs {
+    for (n, job) in jobs.iter().enumerate() {
         let j = wait_job(&w, job, "ready").await;
         assert_eq!(j["printer_id"], printer.as_str(), "{j}");
+        let (s, error) = agent.call("get_slice", json!({"job_id": job})).await;
+        assert!(!error, "{s}");
+        let source = &s["slice"]["source"];
+        assert_eq!(source["kind"], "design_version", "{s}");
+        assert_eq!(source["piece"], n + 1, "{s}");
+        assert_eq!(
+            source["file_id"], pieces[n]["file_id"],
+            "the piece's own STL: {s}"
+        );
     }
     let (res, error) = agent
         .call(
@@ -1024,6 +1033,15 @@ async fn e2e_p1_split_pieces_slice_as_their_own_jobs() {
         .await;
     assert!(error, "{res}");
     assert_eq!(res["code"], "no_such_piece", "{res}");
+
+    // Each piece prints as its own job, under the printer's approval mode.
+    let (asked, error) = agent
+        .call("request_print", json!({"job_id": jobs[0]}))
+        .await;
+    assert!(!error, "{asked}");
+    assert_eq!(asked["status"], "awaiting_approval", "{asked}");
+    let (other, _) = agent.call("get_job", json!({"job_id": jobs[1]})).await;
+    assert_eq!(other["job"]["state"], "ready", "{other}");
 }
 
 // --- 6 · No printer chosen: designed for the largest ------------------------------

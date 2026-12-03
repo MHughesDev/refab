@@ -931,8 +931,119 @@ async fn design_version_must_be_approved() {
     assert_eq!(s.source.design_id.as_deref(), Some(design.as_str()));
     assert_eq!(s.source.version, Some(1));
     assert_eq!(s.source.file_id, model);
+    assert_eq!(s.source.piece, None);
+    // A version with no split has no pieces.
     let e = slice(&t.app, &agent, by_design(Some(1))).await.unwrap_err();
-    assert_eq!(code(&e), "unavailable");
+    assert_eq!(code(&e), "no_such_piece");
+}
+
+/// A split version, approved: each piece slices its own STL as its own
+/// job, recorded with the piece; a piece the version does not have is
+/// `no_such_piece`; without a piece the plate is sliced; a piece whose
+/// file is not the one the person approved is `design_not_approved`. Each
+/// piece's job is then printed like any other: `request_print` asks for
+/// its own approval (the e2e test).
+#[tokio::test]
+async fn split_version_slices_each_piece_as_its_own_job() {
+    use crate::designs::store::{Approval, VersionFiles};
+    let t = T::new().await;
+    use_runner(&t, FakeRunner::new(&[]));
+    let (_b, printer, _client) = t.setup(ender3()).await;
+    let piece1 = binary_stl(100.0, 40.0, 15.0);
+    let piece2 = binary_stl(120.0, 40.0, 15.0);
+    let hashes = [
+        ("piece_1", crate::files::sha256_hex(&piece1)),
+        ("piece_2", "0".repeat(64)), // not what is stored: changed since
+    ];
+    let p1 = upload(&t, FileKind::Mesh, "piece_1.stl", piece1).await;
+    let p2 = upload(&t, FileKind::Mesh, "piece_2.stl", piece2).await;
+    let whole = upload(
+        &t,
+        FileKind::Mesh,
+        "part.stl",
+        binary_stl(300.0, 40.0, 15.0),
+    )
+    .await;
+    let plate = upload(
+        &t,
+        FileKind::Mesh,
+        "plate.stl",
+        binary_stl(200.0, 200.0, 15.0),
+    )
+    .await;
+    let project = crate::ids::new_id("prj");
+    let design = crate::ids::new_id("dsn");
+    sqlx::query(
+        "INSERT INTO projects (project_id, name, status, manifest_sha256, designs, files, notes,
+                               bytes_total, created_at, updated_at)
+         VALUES (?, 'Long bracket', 'active', ?, 1, 4, 0, 0, 0, 0)",
+    )
+    .bind(&project)
+    .bind("0".repeat(64))
+    .execute(t.app.db.pool())
+    .await
+    .unwrap();
+    let piece = |index: u32, file: &str| {
+        json!({"index": index, "kind": "part", "file_id": file,
+               "bounding_box_mm": {"x": 100, "y": 40, "z": 15}, "fits_target": true})
+    };
+    seed_design(
+        &t,
+        &project,
+        &design,
+        VersionFiles {
+            stl: Some(whole.clone()),
+            plate: Some(plate.clone()),
+            ..Default::default()
+        },
+        vec![piece(1, &p1), piece(2, &p2)],
+        Some(Approval {
+            by: "tray".into(),
+            at: 1,
+            hashes: hashes
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), json!(v)))
+                .collect(),
+        }),
+    )
+    .await;
+    let agent = t.assistant().await;
+    let by_design = |piece| SliceRequest {
+        printer_id: printer.clone(),
+        design_id: Some(design.clone()),
+        version: Some(1),
+        piece,
+        file_id: None,
+        name: None,
+        material: None,
+        quality: None,
+    };
+
+    let job = slice(&t.app, &agent, by_design(Some(1)))
+        .await
+        .unwrap()
+        .job_id;
+    t.wait(&job, JobState::Ready).await;
+    let s = slice_of(&t, &job).await;
+    assert_eq!(s.source.kind, "design_version");
+    assert_eq!(s.source.piece, Some(1));
+    assert_eq!(s.source.file_id, p1, "the piece's own STL");
+
+    for missing in [3, 16] {
+        let e = slice(&t.app, &agent, by_design(Some(missing)))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "no_such_piece", "piece {missing}");
+    }
+    let e = slice(&t.app, &agent, by_design(Some(2))).await.unwrap_err();
+    assert_eq!(code(&e), "design_not_approved", "a piece that changed");
+
+    let plate_job = slice(&t.app, &agent, by_design(None)).await.unwrap().job_id;
+    t.wait(&plate_job, JobState::Ready).await;
+    let s = slice_of(&t, &plate_job).await;
+    assert_eq!(s.source.piece, None);
+    assert_eq!(s.source.file_id, plate, "the plate, not the whole part");
+    assert_eq!(jobs_count(&t).await, 2);
 }
 
 /// The slicer's own error fails the job at once, with its words (and none
@@ -1234,14 +1345,33 @@ fn time_limit_said_plainly() {
 /// A design in review with version 1 built, its STL being `model`, in the
 /// design service's tables (P1-09).
 async fn seed_built_design(t: &T, project: &str, design: &str, model: &str) {
-    use crate::designs::machine::{Source, State, VersionState};
-    use crate::designs::store::{
-        self, Actor, DesignData, DesignRow, VersionData, VersionFiles, VersionRow,
+    let files = crate::designs::store::VersionFiles {
+        stl: Some(model.to_owned()),
+        ..Default::default()
     };
+    seed_design(t, project, design, files, vec![], None).await;
+}
+
+/// A design with version 1 built (or approved, with `approved`), with
+/// these files and pieces, in the design service's tables (P1-09).
+async fn seed_design(
+    t: &T,
+    project: &str,
+    design: &str,
+    files: crate::designs::store::VersionFiles,
+    pieces: Vec<serde_json::Value>,
+    approved: Option<crate::designs::store::Approval>,
+) {
+    use crate::designs::machine::{Source, State, VersionState};
+    use crate::designs::store::{self, Actor, DesignData, DesignRow, VersionData, VersionRow};
     let row = DesignRow {
         design_id: design.to_owned(),
         project_id: project.to_owned(),
-        state: State::Review,
+        state: if approved.is_some() {
+            State::Approved
+        } else {
+            State::Review
+        },
         d: DesignData {
             name: "Part".into(),
             source: Source::Description,
@@ -1266,28 +1396,29 @@ async fn seed_built_design(t: &T, project: &str, design: &str, model: &str) {
         version_id: crate::ids::new_id("dsv"),
         design_id: design.to_owned(),
         version: 1,
-        state: VersionState::Built,
+        state: if approved.is_some() {
+            VersionState::Approved
+        } else {
+            VersionState::Built
+        },
         v: VersionData {
             parent_version: None,
             change_kind: "document".into(),
             change_summary: "First".into(),
             document: serde_json::json!({}),
             document_sha256: "0".repeat(64),
-            document_file_id: model.to_owned(),
-            files: VersionFiles {
-                stl: Some(model.to_owned()),
-                ..Default::default()
-            },
+            document_file_id: files.stl.clone().unwrap_or_default(),
+            files,
             renders: vec![],
             key_dimensions: vec![],
             bounding_box_mm: None,
             volume_mm3: None,
             target: None,
             fits_target: None,
-            pieces: vec![],
+            pieces,
             warnings: vec![],
             errors: vec![],
-            approved: None,
+            approved,
             run_id: None,
             created_by: Actor::system(),
         },
