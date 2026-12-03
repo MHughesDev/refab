@@ -2060,6 +2060,14 @@
           ],
           "description": "After a print."
         },
+        "allowed_macros": {
+          "default": [],
+          "description": "Klipper extended commands and macros a job file or raw line may call\nbeyond the gate's own list, by name (G-07, ADR-0050). Their\ntemperature-like parameters are still checked against the caps.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "allowed_remote_actions": {
           "description": "Allowed remote actions (stop-direction ones are always allowed).",
           "items": {
@@ -3170,6 +3178,16 @@
       "class": "safety",
       "default": false,
       "key": "safety.raw_gcode_allowed",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": [],
+      "key": "safety.allowed_macros",
       "owner": "user",
       "scopes": [
         "printer"

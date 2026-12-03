@@ -273,6 +273,7 @@ fn defaults_match_spec() {
         ("safety.max_job_duration_s", json!(8 * 3600)),
         ("safety.on_filament_runout", json!("pause_and_notify")),
         ("safety.raw_gcode_allowed", json!(false)),
+        ("safety.allowed_macros", json!([])),
         ("command_expiry_s", json!(60)),
         // Printer: approval mode (user only)
         ("approval_mode", json!("always_ask")),
@@ -579,6 +580,10 @@ fn agent_cannot_enable_auto_approve_raise_cap_or_add_allowed_agent() {
         (
             Actor::Agent(agent()),
             Write::set("safety.raw_gcode_allowed", true),
+        ),
+        (
+            Actor::Agent(agent()),
+            Write::set("safety.allowed_macros", ["START_PRINT"]),
         ),
         (
             Actor::Agent(agent()),
@@ -2384,4 +2389,64 @@ fn policy_relied_keys_are_setup() {
     for key in POLICY_RELIED_SETUP_KEYS {
         assert!(agent_may_write(key), "{key}");
     }
+}
+
+/// `safety.allowed_macros` (G-07, ADR-0050): a person's safety setting,
+/// names only, never set by an agent, the Assistant or anyone but the user.
+#[test]
+fn allowed_macros_is_a_person_only_safety_list_of_names() {
+    assert_eq!(class_of("safety.allowed_macros"), Class::Safety);
+    assert!(!agent_may_write("safety.allowed_macros"));
+    let f = crate::fields::field("safety.allowed_macros").unwrap();
+    assert_eq!(f.owner, Owner::User);
+    assert!(printer(&stack()).safety.allowed_macros.is_empty());
+
+    let base = stack();
+    let names = json!(["START_PRINT", "end_print", "_CLEAN_NOZZLE", "M600_like2"]);
+    let s = commit(
+        &base,
+        Scope::Printer,
+        &as_user(),
+        &[Write::set("safety.allowed_macros", names.clone())],
+    );
+    assert_eq!(
+        printer(&s).safety.allowed_macros,
+        ["START_PRINT", "end_print", "_CLEAN_NOZZLE", "M600_like2"]
+    );
+
+    for actor in non_user_actors() {
+        assert_refused(
+            apply(
+                &base,
+                Scope::Printer,
+                &actor,
+                &[Write::set("safety.allowed_macros", names.clone())],
+            ),
+            "settings_change_refused",
+        );
+    }
+
+    let too_many: Vec<String> = (0..=MAX_ALLOWED_MACROS).map(|i| format!("M_{i}")).collect();
+    for bad in [
+        json!(["START PRINT"]),
+        json!(["2START"]),
+        json!([""]),
+        json!(["START_PRINT", "start_print"]),
+        json!(["SET_HEATER_TEMPERATURE HEATER=extruder"]),
+        json!(["A".repeat(MACRO_NAME_MAX + 1)]),
+        json!(too_many),
+        json!("START_PRINT"),
+        json!([5]),
+    ] {
+        let r = apply(
+            &base,
+            Scope::Printer,
+            &as_user(),
+            &[Write::set("safety.allowed_macros", bad.clone())],
+        );
+        assert!(r.is_err(), "{bad}");
+    }
+    assert!(valid_macro_name("_X"));
+    assert!(valid_macro_name(&"A".repeat(MACRO_NAME_MAX)));
+    assert!(!valid_macro_name("\u{c4}BC"));
 }
