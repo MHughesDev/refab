@@ -8,6 +8,23 @@ import { AgentSetup } from "./AgentSetup";
 /** The scopes a person can give an agent here. */
 export const SCOPES = ["view", "design", "prepare", "print", "control"] as const;
 
+/** A printer a grant may be limited to: its ID and its name. */
+export interface PrinterChoice {
+  id: string;
+  name: string;
+}
+
+/**
+ * A grant's printers in words (desktop-app.md, "Phones & agents"): `All
+ * printers` for no list, else the names, an ID no longer known shown as
+ * `a removed printer`.
+ */
+export function grantPrintersWords(printers: string[] | null, known: PrinterChoice[]): string {
+  if (printers === null) return "All printers";
+  if (printers.length === 0) return "No printers";
+  return printers.map((id) => known.find((p) => p.id === id)?.name ?? "a removed printer").join(", ");
+}
+
 /**
  * A new token, shown once with a copy button. It lives only in this
  * component's parent state and is gone when the person closes it. `Copy`
@@ -49,6 +66,11 @@ export function Grants() {
   const [info, setInfo] = useState<InstallInfo | null>(null);
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["view"]);
+  /** The printers the PC knows, for the picker and the grants' lines. */
+  const [known, setKnown] = useState<PrinterChoice[]>([]);
+  /** `All printers` (no list) or `Chosen printers`, and which are ticked. */
+  const [allPrinters, setAllPrinters] = useState(true);
+  const [chosen, setChosen] = useState<string[]>([]);
   /** The token just made, and for which grant: shown once, then dropped. */
   const [fresh, setFresh] = useState<{ agentId: string; token: string } | null>(null);
   /** The extension file `Add to Claude Desktop` just saved, shown with its token. */
@@ -68,6 +90,13 @@ export function Grants() {
   useEffect(() => {
     void load();
     api.installInfo().then(setInfo, () => setInfo(null));
+    // Names only: grants still work without them.
+    Promise.resolve()
+      .then(() => api.printers())
+      .then(
+        (rows) => setKnown(rows.map((r) => ({ id: r.printer_id, name: r.name }))),
+        () => setKnown([]),
+      );
   }, [load, api]);
 
   const act = async (f: () => Promise<void>) => {
@@ -83,8 +112,13 @@ export function Grants() {
   const create = (e: FormEvent) => {
     e.preventDefault();
     void act(async () => {
-      const created = await api.createGrant(name.trim(), scopes, null);
+      // Only printers still on the list, in the list's order.
+      const printers = allPrinters ? null : known.filter((p) => chosen.includes(p.id)).map((p) => p.id);
+      if (printers !== null && printers.length === 0) return;
+      const created = await api.createGrant(name.trim(), scopes, printers);
       setName("");
+      setAllPrinters(true);
+      setChosen([]);
       setSavedFile(null);
       setFresh({ agentId: created.grant.agent_id, token: created.token });
       setSetupFor(created.grant.agent_id);
@@ -100,6 +134,9 @@ export function Grants() {
 
   const toggle = (scope: string, on: boolean) =>
     setScopes((s) => (on ? [...s.filter((x) => x !== scope), scope] : s.filter((x) => x !== scope)));
+  const pick = (printerId: string, on: boolean) =>
+    setChosen((c) => (on ? [...c.filter((x) => x !== printerId), printerId] : c.filter((x) => x !== printerId)));
+  const noPrinterChosen = !allPrinters && !known.some((p) => chosen.includes(p.id));
 
   return (
     <section className="card" aria-label="Agents">
@@ -139,6 +176,9 @@ export function Grants() {
               <span className="note">
                 {g.kind}: {g.scopes.join(", ")}
                 {g.revoked ? " (revoked)" : g.suspended ? " (suspended by the kill switch)" : ""}
+              </span>
+              <span className="note" data-testid={`grant-printers-${g.agent_id}`}>
+                {grantPrintersWords(g.printers, known)}
               </span>
               {!g.revoked && (
                 <>
@@ -191,7 +231,31 @@ export function Grants() {
             </label>
           ))}
         </fieldset>
-        <button type="submit" disabled={!name.trim() || scopes.length === 0}>
+        <fieldset className="stack">
+          <legend>Printers</legend>
+          <div className="row">
+            <label>
+              <input type="radio" name="grant-printers" checked={allPrinters} onChange={() => setAllPrinters(true)} /> All printers
+            </label>
+            <label>
+              <input type="radio" name="grant-printers" checked={!allPrinters} onChange={() => setAllPrinters(false)} /> Chosen printers
+            </label>
+          </div>
+          {!allPrinters &&
+            (known.length === 0 ? (
+              <p className="note">No printers yet. Add a printer first, or give this agent all printers.</p>
+            ) : (
+              <div className="row">
+                {known.map((p) => (
+                  <label key={p.id}>
+                    <input type="checkbox" checked={chosen.includes(p.id)} onChange={(e) => pick(p.id, e.target.checked)} /> {p.name}
+                  </label>
+                ))}
+              </div>
+            ))}
+          {noPrinterChosen && known.length > 0 && <p className="note">Tick at least one printer.</p>}
+        </fieldset>
+        <button type="submit" disabled={!name.trim() || scopes.length === 0 || noPrinterChosen}>
           Create agent token
         </button>
       </form>

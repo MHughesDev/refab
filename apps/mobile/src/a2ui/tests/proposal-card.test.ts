@@ -72,7 +72,7 @@ test('proposal_card_shows_now_and_proposed_and_saves_only_on_tap', async () => {
   // The reason, labelled as the Assistant's words.
   assert.equal(textOf(view.find('a2ui:root:reason')), 'The Assistant: “You said you fitted a 0.6 hardened nozzle; it is rated to 300 °C.”');
   // Nothing saved by showing it.
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   // No code path saves without the button's own press: invoking the card's
   // props programmatically, or running the gate without a tap, does nothing.
@@ -92,7 +92,7 @@ test('proposal_card_shows_now_and_proposed_and_saves_only_on_tap', async () => {
   );
   // A press handler called without a tap's event saves nothing.
   await fire(view.find('a2ui:root:save'), 'onPress', undefined);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.match(textOf(view.find('a2ui:root')), /Tap the button/);
 
   // The person changes a value first, then taps Save: one change by the person with the proposal's ID and version.
@@ -205,13 +205,13 @@ test('proposal card is placed by IDs only: a proposal names its proposal; other 
     t.session.receive({ version: '1.0', createSurface: { surfaceId, catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'SettingsCard', ...REFAB, ...card }] } });
     assert.ok(t.session.getSurface(surfaceId), surfaceId);
   }
-  assert.deepEqual(t.api.calls, []);
+  assert.deepEqual([...t.api.calls], []);
 });
 
 test('proposal card placed for one printer does not show another printer proposal', async () => {
   const { view, api } = await render({ section: 'proposal', proposalId: 'spr_1', printerId: 'prn_other' }, [proposal()]);
   assert.match(textOf(view.find('a2ui:root')), /for something else/);
   assert.equal(view.find('a2ui:root:save'), undefined);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   await view.unmount();
 });

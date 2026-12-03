@@ -305,7 +305,7 @@ test('project_controls_need_the_persons_tap: ProjectCard shows the project and c
   const onPress = save?.props.onPress as (e: unknown) => void;
   await act(async () => onPress({}));
   await flush();
-  assert.deepEqual(projects.actions, [], 'no tap, no rename');
+  assert.deepEqual([...projects.actions], [], 'no tap, no rename');
   assert.match(textOf(view.find('a2ui:root:status')), /Tap the button/);
   await press(view.find('a2ui:root:rename:save'));
   assert.deepEqual(projects.actions, [{ method: 'renameProject', args: ['prj_1', 'Volume knob'] }]);
@@ -349,14 +349,14 @@ test('project_controls_need_the_persons_tap: ProjectCard shows the project and c
 test('delete_asks_naming_what_goes', async () => {
   const { view, projects, agent, changed } = await render(projectCard());
   await press(view.find('a2ui:root:delete'));
-  assert.deepEqual(projects.actions, [], 'asking sends nothing');
+  assert.deepEqual([...projects.actions], [], 'asking sends nothing');
   assert.equal(
     textOf(view.find('a2ui:root:delete:question')),
     'Delete “Amplifier knob”? This deletes its 1 design, 3 files and 2 notes, and its folder on your PC. Finished print jobs keep their history. This cannot be undone.',
   );
   await press(view.find('a2ui:root:delete:keep'));
   assert.equal(view.find('a2ui:root:delete:question'), undefined);
-  assert.deepEqual(projects.actions, []);
+  assert.deepEqual([...projects.actions], []);
   // In use: the server's reason in words, and the project stays.
   await press(view.find('a2ui:root:delete'));
   projects.failNext = { code: 'project_in_use', status: 409 };
@@ -379,7 +379,7 @@ test('delete_asks_naming_what_goes', async () => {
 test('project_controls_need_the_persons_tap: ProjectImportCard names the file and imports it from Import only', async () => {
   const { view, projects, agent, changed } = await render([{ id: 'root', component: 'ProjectImportCard', ...REFAB, fileId: 'fil_up' }]);
   assert.equal(textOf(view.find('a2ui:root:file')), 'knob-from-work.refab · 2.4 MB');
-  assert.deepEqual(projects.actions, []);
+  assert.deepEqual([...projects.actions], []);
   projects.failNext = { code: 'bad_project', status: 422, message: 'an entry is outside the project' };
   await press(view.find('a2ui:root:import'));
   assert.match(textOf(view.find('a2ui:root:status')), /an entry is outside the project\. Nothing was imported\./);
@@ -407,7 +407,7 @@ test('project_controls_need_the_persons_tap: ComputeTierCard pins a lower tier a
     ['cpu', 'Processor only', false],
   ]);
   await press(view.find('a2ui:root:pin:none'));
-  assert.deepEqual(projects.actions, [], 'the pin in force: nothing to send');
+  assert.deepEqual([...projects.actions], [], 'the pin in force: nothing to send');
   await press(view.find('a2ui:root:pin:cpu'));
   assert.deepEqual(projects.actions, [{ method: 'setComputePin', args: ['cpu'] }]);
   assert.equal(textOf(view.find('a2ui:root:tier')), 'Processor only: coarser scans');

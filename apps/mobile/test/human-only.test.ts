@@ -83,6 +83,23 @@ test('approve_disabled_until_bed_clear_checked: the bed-clear prompt at start ti
   await app.view.unmount();
 });
 
+test("bed_clear_card_in_the_chat: the Assistant's BedClearCard confirms from the person's tick and press only", async () => {
+  const app = await openApp();
+  app.pc.jobs.job_cube = { ...app.pc.jobs.job_cube, state: 'awaiting_bed_clear' };
+  await place(app, 'srf_bed', [{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_cube' }]);
+  const root = surfaceRoot(app, 'srf_bed');
+  assert.ok(root, 'the card is shown in the chat');
+  assert.match(textOf(root), /20 mm cube on Ender 3/);
+  const confirm = one(app, /:confirm$/);
+  assert.equal(isDisabled(confirm), true, 'waits for the tick');
+  await press(one(app, /:root:bed-clear$/));
+  assert.equal(isDisabled(one(app, /:confirm$/)), false);
+  await press(one(app, /:confirm$/));
+  assert.deepEqual(app.pc.actions.map(r => [r.method, r.path, r.body]), [['POST', '/v1/jobs/job_cube/bed-clear', JSON.stringify({ confirmed: true })]]);
+  assert.equal(app.pc.framesFromApp.length, 0, 'nothing goes to the Assistant');
+  await app.view.unmount();
+});
+
 /** Stop in the header, each printer's Stop in its sheet, and the kill switch in the menu: shown and enabled. */
 async function checkAlwaysEnabled(app: TestApp): Promise<void> {
   const check = (id: string): void => {

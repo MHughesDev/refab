@@ -8,7 +8,7 @@
 //   action: it shows what the API says (app-socket.md, "Cards").
 // - Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
 //   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton,
-//   ComputeTierCard, ProjectCard, ProjectImportCard).
+//   ComputeTierCard, ProjectCard, ProjectImportCard, BedClearCard).
 //   SettingsCard's `proposal` section shows a change an agent proposed
 //   (ADR-0037), read from the API by its proposal ID; its `assistant`
 //   section is Settings → Assistant in a card (ADR-0038), with no ID.
@@ -159,6 +159,9 @@ const components: Record<string, Record<string, unknown>> = {
   ApprovalCard: humanOnlyComponent('ApprovalCard', 'Approve or deny a print start (with bed-clear confirmation when the printer requires it).', {
     approvalRequestId: { ...ENTITY_ID, description: 'Refab approval request ID.' },
   }),
+  BedClearCard: humanOnlyComponent('BedClearCard', 'Confirm the bed is clear for an approved job that waits for it, and start it (G-09).', {
+    jobId: { ...ENTITY_ID, description: 'Refab job ID of the job waiting for bed-clear.' },
+  }),
   CancelJobButton: humanOnlyComponent('CancelJobButton', 'Cancel a print job.', {
     jobId: { ...ENTITY_ID, description: 'Refab job ID.' },
   }),
@@ -220,6 +223,9 @@ const functions: Record<string, Record<string, unknown>> = {
     bedClearConfirmed: { type: 'boolean' },
   }),
   denyJob: humanOnlyFunction('denyJob', 'Denies a print start.', { approvalRequestId: ENTITY_ID }),
+  confirmBedClear: humanOnlyFunction('confirmBedClear', "Confirms the bed is clear for a job waiting for it, so it starts. Only the person's tick and press.", {
+    jobId: ENTITY_ID,
+  }),
   cancelJob: humanOnlyFunction('cancelJob', 'Cancels a print job.', { jobId: ENTITY_ID }),
   stopPrinter: humanOnlyFunction('stopPrinter', 'Emergency-stops a printer.', { printerId: ENTITY_ID }),
   engageKillSwitch: humanOnlyFunction('engageKillSwitch', 'Engages the account kill switch.', {}),
@@ -283,7 +289,7 @@ export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
   catalogId: REFAB_CATALOG_ID,
   instructions: [
     'Use the agent cards to show results and ask the user to choose: PrinterPicker to pick a printer, SliceSummary after slicing, PrintProgress while a job prints, DesignPreview (IDs only) to show a design.',
-    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton, ComputeTierCard, ProjectCard, ProjectImportCard) take only the IDs their schema lists. Place them when the user must decide, type a secret, take photos or change a project; the app fills them from the Refab API and you will learn only the outcome.',
+    'Human-only cards (ApprovalCard, BedClearCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton, ComputeTierCard, ProjectCard, ProjectImportCard) take only the IDs their schema lists. Place them when the user must decide, type a secret, take photos or change a project; the app fills them from the Refab API and you will learn only the outcome.',
     `Never reference the human-only functions (${Object.keys(functions).join(', ')}): the renderer rejects any message that does.`,
   ].join('\n\n'),
   components,
@@ -313,6 +319,7 @@ export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new
   ['ComputeTierCard', []],
   ['ProjectCard', ['projectId']],
   ['ProjectImportCard', ['fileId']],
+  ['BedClearCard', ['jobId']],
 ]);
 
 /**

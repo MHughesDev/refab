@@ -19,7 +19,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
@@ -30,6 +30,13 @@ use crate::secrets::{SecretName, SecretStore};
 
 /// How long a TLS handshake may take.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How many TLS handshakes may run at once. A connection accepted while
+/// this many are running is dropped at once, so a flood of half-open
+/// connections on the private network holds at most this many tasks (each
+/// for at most [`HANDSHAKE_TIMEOUT`]) and never exhausts the server. A
+/// connection whose handshake is done no longer counts.
+pub const MAX_HANDSHAKES: usize = 32;
 
 /// The certificate's only name. Phones ignore it; it does not depend on the
 /// PC's address, so the certificate stays the same when the address changes.
@@ -151,7 +158,8 @@ pub type LanStream = Closable<TlsStream<TcpStream>>;
 
 /// The local-network listener: TCP accept, then the TLS handshake in its own
 /// task (so a slow client never holds up others), then the connection is
-/// handed to the HTTP server.
+/// handed to the HTTP server. At most [`MAX_HANDSHAKES`] handshakes run at
+/// once; a connection over that is closed without a handshake.
 pub struct LanListener {
     rx: mpsc::Receiver<(LanStream, SocketAddr)>,
     local: SocketAddr,
@@ -171,7 +179,19 @@ impl LanListener {
         config: Arc<ServerConfig>,
         conns: Arc<Connections>,
     ) -> io::Result<Self> {
+        Self::with_cap(tcp, config, conns, MAX_HANDSHAKES)
+    }
+
+    /// As [`LanListener::new`], with at most `max_handshakes` handshakes
+    /// at once (tests use a small cap).
+    pub fn with_cap(
+        tcp: TcpListener,
+        config: Arc<ServerConfig>,
+        conns: Arc<Connections>,
+        max_handshakes: usize,
+    ) -> io::Result<Self> {
         let local = tcp.local_addr()?;
+        let handshakes = Arc::new(Semaphore::new(max_handshakes));
         let (tx, rx) = mpsc::channel(16);
         let acceptor = TlsAcceptor::from(config);
         let task = tokio::spawn(async move {
@@ -184,11 +204,21 @@ impl LanListener {
                         continue;
                     }
                 };
+                // Over the cap: closed at once, before any task or buffer.
+                let Ok(permit) = handshakes.clone().try_acquire_owned() else {
+                    tracing::debug!(%peer, "too many TLS handshakes at once; connection dropped");
+                    drop(stream);
+                    continue;
+                };
                 let acceptor = acceptor.clone();
                 let tx = tx.clone();
                 let conns = conns.clone();
                 tokio::spawn(async move {
-                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
+                    let handshake =
+                        tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
+                    // The handshake is over, whichever way: it no longer counts.
+                    drop(permit);
+                    match handshake {
                         Ok(Ok(tls)) => {
                             let registration = conns.open(peer);
                             let _ = tx.send((Closable::new(tls, registration), peer)).await;

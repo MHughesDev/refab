@@ -1,8 +1,10 @@
 {
-  "//": "The app's type check. The A2UI renderer (src/a2ui, M1-15) is seen through declarations emitted from it (scripts/a2ui-types.mjs, tsconfig.a2ui-types.json); Node and Metro load its sources through package.json `imports`. The app has no Node types; tests and the test kit are checked by tsconfig.test.json.",
+  "//": "The app's type check, strict, the A2UI renderer (src/a2ui, M1-15) included from its sources (G-09). Node and Metro load the renderer through package.json `imports`; `#a2ui` resolves to the same sources here. The app has no Node types; tests (test/, testkit/ and the renderer's own src/a2ui/tests) are checked by tsconfig.test.json.",
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
@@ -15,10 +17,26 @@
     "skipLibCheck": true,
     "types": [],
     "paths": {
-      "#a2ui": ["./.types/a2ui/index.d.ts"],
-      "#a2ui/react-native": ["./.types/a2ui/native/react-native.d.ts"]
+      "#a2ui": [
+        "./src/a2ui/index.ts"
+      ],
+      "#a2ui/react-native": [
+        "./src/a2ui/native/react-native.ts"
+      ]
     }
   },
-  "include": ["index.ts", "src/**/*.ts", "modules/*/index.ts", "modules/*/src/**/*.ts"],
-  "exclude": ["node_modules", "android", "ios", ".types", "src/a2ui"]
+  "include": [
+    "index.ts",
+    "src/**/*.ts",
+    "modules/*/index.ts",
+    "modules/*/src/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "android",
+    "ios",
+    ".types",
+    "src/a2ui/tests",
+    "src/a2ui/vendor"
+  ]
 }

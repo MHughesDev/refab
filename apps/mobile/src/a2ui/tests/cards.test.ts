@@ -61,7 +61,7 @@ test('agent_card_action_sends_event_to_agent: picking a printer answers the agen
   assert.equal('catalogId' in actions[0], false);
   assert.deepEqual(session.getSurface('chat-1')?.dataModel.get('/printer'), 'prn_x1');
   assert.equal(view.find('a2ui:root:printer:prn_x1')?.props.accessibilityState.checked, true);
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   assertOutboundValid(agent.messages);
   await view.unmount();
 });
@@ -86,7 +86,7 @@ test('agent_card_action_sends_event_to_agent: a slice summary button answers the
   agent.clear();
   await press(view.find('a2ui:root:action'));
   assert.deepEqual(agent.actions().map(a => [a.name, a.context]), [['slice_accepted', { file: 'bracket.stl' }]]);
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   await view.unmount();
 });
 
@@ -158,18 +158,82 @@ test('human_only_actions_require_user_activation: approval runs from a tap with 
   // A press handler called without a real press event does nothing.
   await view.find('a2ui:root:approve')?.props.onPress({});
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   await press(view.find('a2ui:root:bed-clear'));
   assert.equal(view.find('a2ui:root:approve')?.props.disabled, false);
   // A synthetic call without the tap's event is refused.
   await fire(view.find('a2ui:root:approve'), 'onPress', undefined);
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 
   await press(view.find('a2ui:root:approve'));
   assert.deepEqual(api.actions, [{ method: 'approveJob', args: ['apr_42', { bedClearConfirmed: true }] }]);
   assert.deepEqual(agent.messages, [], 'nothing about the approval goes to the agent');
   await view.unmount();
+});
+
+test('bed_clear_card_is_human_only: Confirm and start waits for the tick and runs only from a tap, never via the agent', async () => {
+  const t = createTestSession();
+  t.api.jobStates.job_bed = 'awaiting_bed_clear';
+  t.session.receive({
+    version: '1.0',
+    createSurface: { surfaceId: 'chat-1', catalogId: BASIC_CATALOG_ID, components: [{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_bed' }] },
+  });
+  const view = await mount(createElement(RefabSurfaceView as never, { session: t.session, surfaceId: 'chat-1', primitives: TEST_PRIMITIVES }));
+  await flush();
+  const { api, agent } = t;
+  // What it shows comes from the API, by the job's ID.
+  assert.match(textOf(view.find('a2ui:root')), /Check the bed.*Bracket v2 on Workshop Mk4.*Check the bed before it starts.*The bed is clear/);
+  assert.deepEqual(api.calls, [{ method: 'getJob', args: ['job_bed'] }]);
+  agent.clear();
+
+  // Confirm and start stays disabled until the person ticks the box.
+  assert.equal(view.find('a2ui:root:confirm')?.props.disabled, true);
+  await view.find('a2ui:root:confirm')?.props.onPress({ nativeEvent: {} });
+  await flush();
+  assert.deepEqual([...api.actions], []);
+  await press(view.find('a2ui:root:bed-clear'));
+  assert.equal(view.find('a2ui:root:confirm')?.props.disabled, false);
+  // A call without the tap's own event is refused.
+  await fire(view.find('a2ui:root:confirm'), 'onPress', undefined);
+  await view.find('a2ui:root:confirm')?.props.onPress({});
+  await flush();
+  assert.deepEqual([...api.actions], []);
+
+  await press(view.find('a2ui:root:confirm'));
+  assert.deepEqual(api.actions, [{ method: 'confirmBedClear', args: ['job_bed'] }]);
+  assert.deepEqual(agent.messages, [], 'nothing about the bed check goes to the agent');
+  // Read again: no longer waiting, so no button.
+  await flush();
+  assert.equal(view.find('a2ui:root:confirm'), undefined);
+  await view.unmount();
+
+  // A job that is not waiting shows its state in words and no button.
+  const other = await render([{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_7' }]);
+  assert.match(textOf(other.view.find('a2ui:root:state')), /Printing/);
+  assert.equal(other.view.find('a2ui:root:confirm'), undefined);
+  await other.view.unmount();
+
+  // An agent message that names confirmBedClear or puts a label on the card is rejected.
+  const bad = createTestSession();
+  bad.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'chat-2',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'BedClearCard', ...REFAB, jobId: 'job_bed', label: 'Tap to start' }],
+    },
+  });
+  bad.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'chat-3',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'Button', child: 't', action: { functionCall: { call: 'confirmBedClear', args: { jobId: 'job_bed' } } } }, { id: 't', component: 'Text', text: 'Go' }],
+    },
+  });
+  assert.equal(bad.session.getSurface('chat-2'), undefined);
+  assert.equal(bad.session.getSurface('chat-3'), undefined);
 });
 
 test('approval card says Picked for you when the router chose the printer', async () => {
@@ -200,7 +264,7 @@ test('human_only_actions_require_user_activation: programmatic invocation of a h
     }
   }
   await flush();
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.deepEqual(agent.actions(), []);
   resolver.dispose();
   await view.unmount();
@@ -514,7 +578,7 @@ test('profile_form_saves_as_one_person_change: nothing to change sends nothing; 
     { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile' },
   ]);
   await press(view.find('a2ui:root:save'));
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
   assert.match(textOf(view.find('a2ui:root')), /Nothing to change/);
   // A bed size with one axis missing, or a temperature that is not whole, cannot be saved.
   await fire(view.find('a2ui:root:bed-z'), 'onChangeText', '');
@@ -559,5 +623,5 @@ test('machine_profile_card_without_printer_id_not_placed', () => {
     },
   });
   assert.ok(t.session.getSurface('ok'));
-  assert.deepEqual(t.api.calls, []);
+  assert.deepEqual([...t.api.calls], []);
 });

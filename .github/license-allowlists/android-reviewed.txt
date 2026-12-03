@@ -1,0 +1,7 @@
+# Maven modules in the Android app (apps/mobile) whose POMs, and their parent
+# POMs, name no licence, with the licence reviewed for that exact version from
+# the module's own licence file (docs/licensing.md item 6; check_licenses.py
+# gradle). A new version is reviewed again. A licence here must pass
+# permissive.txt; it never overrides one a POM states.
+#
+# group:name    version    SPDX licence    where it was read

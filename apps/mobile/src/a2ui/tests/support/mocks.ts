@@ -163,9 +163,15 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
   async denyJob(id: string): Promise<void> {
     this.record('denyJob', id);
   }
+  /** The job states `getJob` answers, by ID (default `printing`). */
+  jobStates: Record<string, string> = {};
   async getJob(id: string): Promise<JobView> {
     this.record('getJob', id);
-    return { id, name: 'Bracket v2', printerName: 'Workshop Mk4', state: 'printing' };
+    return { id, name: 'Bracket v2', printerName: 'Workshop Mk4', state: this.jobStates[id] ?? 'printing' };
+  }
+  async confirmBedClear(id: string): Promise<void> {
+    this.record('confirmBedClear', id);
+    this.jobStates[id] = 'starting';
   }
   async cancelJob(id: string): Promise<void> {
     this.record('cancelJob', id);

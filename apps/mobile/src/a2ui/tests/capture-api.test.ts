@@ -90,7 +90,7 @@ test('photos_upload_over_paired_connection_only: only a photo file on this phone
   for (const uri of ['https://example.com/a.jpg', 'http://192.168.1.20/a.jpg', 'data:image/jpeg;base64,AAAA', '/sdcard/a.jpg']) {
     await assert.rejects(api.uploadPhoto('dsn_1', { uri, width: 4000, height: 3000 }), /taken on this phone/);
   }
-  assert.deepEqual(native.calls, []);
+  assert.deepEqual([...native.calls], []);
 });
 
 test('photos_upload_over_paired_connection_only: the upload refuses a missing pin or plain HTTP, and says why the PC refused', async () => {
@@ -98,7 +98,7 @@ test('photos_upload_over_paired_connection_only: the upload refuses a missing pi
   const unpinned = new RefabDesignApi(createPinnedTransport(native), createPinnedDownloader(native), { ...PAIRED, fingerprint: 'not-a-pin' });
   await assert.rejects(unpinned.uploadPhoto('dsn_1', photoAt(1, 0, 30)), /reach your PC/);
   await assert.rejects(unpinned.fileBytes('fil_glb', 1000), /reach your PC/);
-  assert.deepEqual(native.calls, []);
+  assert.deepEqual([...native.calls], []);
 
   const { native: n2, api } = setup();
   n2.answers.push({ status: 409, body: JSON.stringify({ error: { code: 'not_capturing', message: 'The design is not capturing.' } }) });
@@ -116,7 +116,7 @@ test('photos_upload_over_paired_connection_only: the gate runs the camera then t
   };
   await assert.rejects(gate.run('uploadPhoto', { designId: 'dsn_1', take }, undefined));
   assert.equal(taken, 0);
-  assert.deepEqual(native.calls, []);
+  assert.deepEqual([...native.calls], []);
   await gate.run('uploadPhoto', { designId: 'dsn_1', take }, userActivationFromPress({ nativeEvent: {} }));
   assert.equal(taken, 1);
   assert.equal(native.calls.length, 1);
@@ -185,7 +185,7 @@ test('design api: a download needs a pin, https and a limit; a native failure ne
   await assert.rejects(d.download({ url: `${BASE}/x`, headers: {}, fingerprint: 'nope', maxBytes: 10 }), TransportError);
   await assert.rejects(d.download({ url: 'http://192.168.1.20:47101/x', headers: {}, fingerprint: FINGERPRINT, maxBytes: 10 }), TransportError);
   await assert.rejects(d.download({ url: `${BASE}/x`, headers: {}, fingerprint: FINGERPRINT, maxBytes: 0 }), TransportError);
-  assert.deepEqual(native.calls, []);
+  assert.deepEqual([...native.calls], []);
   native.reject = { code: 'ERR_CERT_MISMATCH' };
   await assert.rejects(d.download({ url: `${BASE}/v1/files/x/content`, headers: {}, fingerprint: FINGERPRINT, maxBytes: 10 }), (e: TransportError) => {
     assert.equal(e.kind, 'certificate_mismatch');

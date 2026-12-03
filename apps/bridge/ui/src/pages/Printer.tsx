@@ -1,11 +1,13 @@
 // A printer's page (desktop-app.md, "A printer"): two columns. Left: the
 // status, the temperature chart, the controls, Up next and Recent prints.
-// Right: This printer (the profile with its sources), Safety, Connection
+// Right: This printer (the profile with its sources), Safety (with the
+// allowed macros, G-09), Connection
 // and Remove printer. Every control is the person's own click. `Rename`
 // (G-01) is in the header, beside the name.
 
 import { useEffect, useState, type FormEvent } from "react";
 import { chipOf, isFinal, leftLabel, printerJobs, printersNeedingYou, recentPrints, stateText, type JobRecord } from "@refab/client";
+import { AllowedMacros } from "../components/AllowedMacros";
 import { ApprovalModeSection } from "../components/AutoApprove";
 import { AccessCodeField, AutoApproveBox, StopButton } from "../components/Printers";
 import { useServer } from "../context";
@@ -365,6 +367,7 @@ export function PrinterPage({
               <dt>Hottest bed allowed</dt>
               <dd>{caps?.bed_c ? `${caps.bed_c}°` : "Not set"}</dd>
             </dl>
+            <AllowedMacros printerId={printerId} />
             {row ? <AutoApproveBox printer={row} /> : <p className="muted small">The tick shows once the bridge reports this printer.</p>}
             <p className="muted small">Only you can change these, here or on a paired phone.</p>
           </Card>

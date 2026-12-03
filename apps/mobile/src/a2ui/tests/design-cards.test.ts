@@ -379,7 +379,7 @@ test('design_cards_reapproval_needed: an agent cannot put the words on a card, o
     assert.equal(t.session.getSurface(surfaceId), undefined, surfaceId);
     assert.ok(t.agent.errors().length > 0, surfaceId);
   }
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 });
 
 // ---------------------------------------------------------------------------
@@ -405,7 +405,7 @@ test('design_cards_no_human_only_action_without_tap: a press without its event, 
     await fire(button, 'onPress', undefined);
     await fire(button, 'onPress', {});
   }
-  assert.deepEqual(designs.actions, [], 'no change without a real tap');
+  assert.deepEqual([...designs.actions], [], 'no change without a real tap');
   assert.equal(device?.queue.length, 1, 'the camera took no photo');
 
   // A2UI actions on the cards' nodes run nothing either.
@@ -420,7 +420,7 @@ test('design_cards_no_human_only_action_without_tap: a press without its event, 
     }
   }
   await flush();
-  assert.deepEqual(designs.actions, []);
+  assert.deepEqual([...designs.actions], []);
   assert.deepEqual(agent.messages, []);
   resolver.dispose();
   await view.unmount();
@@ -438,7 +438,7 @@ test('design_cards_no_human_only_action_without_tap: the gate refuses every desi
     t.session.humanOnly.run('openScaleCard', { paper: 'a4' }, undefined),
   ];
   for (const call of calls) await assert.rejects(call, { code: 'USER_ACTIVATION_REQUIRED' });
-  assert.deepEqual(api.actions, []);
+  assert.deepEqual([...api.actions], []);
 });
 
 test('design_cards_no_human_only_action_without_tap: agent messages naming the design functions, or dressing the cards, are refused', () => {
@@ -477,7 +477,7 @@ test('design_cards_no_human_only_action_without_tap: agent messages naming the d
     },
   });
   assert.ok(t.session.getSurface('ok'));
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
 });
 
 test('design cards without a design kit say they are not available', async () => {

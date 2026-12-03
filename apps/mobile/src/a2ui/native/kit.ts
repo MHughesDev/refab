@@ -2,12 +2,24 @@
 // view reads, signal hooks, binding helpers and accessibility props.
 
 import { createContext, createElement, useCallback, useContext, useSyncExternalStore } from 'react';
+import type { Component, Key, ReactElement, ReactNode } from 'react';
 import { effect, getValue, isWritable, peekValue, ResolvedBinding } from '@a2ui/web_core';
 import type { ComponentNode, Signal, WritableBinding } from '@a2ui/web_core';
 import type { HumanOnlyGate } from '../core/human-only.ts';
 import type { NativePrimitives } from './primitives.ts';
 
-export const h = createElement;
+/**
+ * `createElement` for the views. A view returns `unknown` (a node, an array of
+ * them, or null), so children are taken as any rendered value. A function
+ * component's props are checked against it; a host primitive (React Native's
+ * or the test host's, injected and cast) takes open props.
+ */
+export function h<P>(type: (props: P) => unknown, props?: (P & { key?: Key }) | null, ...children: unknown[]): ReactElement;
+export function h<P>(type: new (props: P) => Component<P, unknown>, props?: (Omit<P, 'children'> & { key?: Key }) | null, ...children: unknown[]): ReactElement;
+export function h(type: string, props?: Record<string, unknown> | null, ...children: unknown[]): ReactElement;
+export function h(type: unknown, props?: unknown, ...children: unknown[]): ReactElement {
+  return createElement(type as never, props as never, ...(children as ReactNode[]));
+}
 
 /** Props every component view receives. */
 export interface ViewProps {

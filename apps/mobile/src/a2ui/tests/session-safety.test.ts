@@ -110,7 +110,7 @@ test('renderer_only_function_never_triggered_by_agent_message: callRendererFunct
     });
   }
   await settle();
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   assert.equal(agent.errors().length, 3);
   assertOutboundValid(agent.messages);
 });
@@ -127,7 +127,7 @@ test('renderer_only_function_never_triggered_by_agent_message: an agent button n
   const [error] = agent.errors();
   assert.equal(error.code, 'VALIDATION_FAILED');
   assert.equal(error.path, '/components/0/action/functionCall/@call');
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   assertOutboundValid(agent.messages);
 });
 
@@ -169,7 +169,7 @@ test('renderer_only_function_never_triggered_by_agent_message: even past the gua
   const closure = (peekValue(root.props) as { action: () => Promise<void> }).action;
   await closure();
   await settle();
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   resolver.dispose();
 });
 
@@ -183,7 +183,7 @@ test('human_only_actions_require_user_activation: the gate refuses without a fre
   await assert.rejects(gate.run('approveJob', args, { createdAt: now }), HumanOnlyActivationError);
   assert.throws(() => userActivationFromPress(undefined), HumanOnlyActivationError);
   assert.throws(() => userActivationFromPress({} as never), HumanOnlyActivationError);
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
 
   const tap = userActivationFromPress(press, () => now);
   await gate.run('approveJob', args, tap);
@@ -213,7 +213,7 @@ test('human_only_actions_require_user_activation: every human-only function goes
   for (const [name, args] of calls) {
     await assert.rejects(gate.run(name, args as never, undefined), HumanOnlyActivationError, name);
   }
-  assert.deepEqual(api.calls, []);
+  assert.deepEqual([...api.calls], []);
   for (const [name, args] of calls) {
     await gate.run(name, args as never, userActivationFromPress(press));
   }

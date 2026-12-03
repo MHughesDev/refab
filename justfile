@@ -157,6 +157,15 @@ licenses-native:
     uv run --no-project --python 3.13 python services/workers/packaging/package.py --wheels-only --out target/workers-wheels
     python3 .github/license-allowlists/check_licenses.py native target/workers-wheels
 
+# Android APK (apps/mobile): the Java and Kotlin (Maven) modules in the app's
+# release runtime classpath, each POM's licence against permissive.txt; GPL,
+# LGPL, AGPL and unknown fail. Needs the Android SDK and the prebuilt
+# apps/mobile/android, so run it after `just mobile-apk` (CI: the android-apk
+# job). Not part of `just licenses`.
+# Android: the APK's Maven dependencies' licences (after mobile-apk)
+licenses-android:
+    python3 .github/license-allowlists/check_licenses.py gradle -- apps/mobile/android/gradlew -p apps/mobile/android -q -I "{{justfile_directory()}}/.github/license-allowlists/maven-poms.init.gradle" -Prefab.pomProject=:app -Prefab.pomConfiguration=releaseRuntimeClasspath refabMavenPoms
+
 # Rebuild the architecture page (docs/architecture/page/RefabArchitecture.html)
 page:
     cd docs/architecture/page && python3 build.py

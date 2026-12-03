@@ -3,8 +3,9 @@
 // Agent cards (PrinterPicker, SliceSummary, PrintProgress) show what the
 // agent sent and answer it with A2UI `action` events.
 //
-// Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
-// KillSwitch, SecureInput, SettingsCard) take only IDs from the agent. They
+// Human-only cards (ApprovalCard, BedClearCard, CancelJobButton,
+// StopPrinterButton, KillSwitch, SecureInput, SettingsCard) take only IDs
+// from the agent. They
 // fetch what they show from the Refab API, and their buttons run through
 // HumanOnlyGate with an activation made from the tap itself. They never
 // dispatch anything to the agent. These are working defaults; the app (M1-11)
@@ -38,6 +39,7 @@ import {
 } from '@refab/client/status/logbook';
 import type { ProposalItem, ProposalState } from '@refab/client/api/logbook';
 import { limitsChange, limitsForm } from '@refab/client/api/auto-approve';
+import { stateText } from '@refab/client/status/frame';
 import type { LimitsForm } from '@refab/client/api/auto-approve';
 import { assistantValues, isAssistantProposal, PROVIDER_CHOICES } from '@refab/client/assistant/settings';
 import type { AssistantCheck } from '@refab/client/assistant/settings';
@@ -417,6 +419,58 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
         )
       : null,
     h(Status, { state, error: request.error }),
+  );
+};
+
+/**
+ * BedClearCard (G-09; app-socket.md, "Bed-clear in the chat"): an approved
+ * job that waits for bed-clear, read from the API by its ID. `Confirm and
+ * start` waits for the person's tick `The bed is clear` and runs
+ * `confirmBedClear` from the press itself; nothing goes to the agent. A job
+ * no longer waiting shows its state in words and no button.
+ */
+const BedClearCardView: ViewComponent = ({ node, props }: ViewProps) => {
+  const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
+  const { color } = useTheme();
+  const id = idProp(props, 'jobId');
+  const job = useApiData<JobView>(id ? api => api.getJob(id) : undefined, id ?? '');
+  const { state, run } = useHumanOnlyRun();
+  const [clear, setClear] = useState(false);
+  const failed = state.phase === 'failed';
+  useEffect(() => {
+    // A refusal (e.g. no longer waiting): read the job again.
+    if (failed) job.reload();
+  }, [failed]);
+  if (!humanOnly || !id) return h(Unavailable, { node, props, what: 'Bed check' });
+  const j = job.data;
+  const base = testIdOf(node);
+  const waiting = j?.state === 'awaiting_bed_clear' && state.phase !== 'done';
+  return h(
+    P.View as never,
+    layoutProps(node, props, { ...styles.card, borderWidth: 2, borderColor: color.accent, borderRadius: RADIUS.tile + 2 }),
+    h(P.Text as never, { style: styles.label }, 'Check the bed'),
+    h(P.Text as never, { style: { ...styles.title, fontSize: 18, lineHeight: 24 }, role: 'header' }, j ? (j.printerName ? `${j.name} on ${j.printerName}` : j.name) : 'Bed check'),
+    waiting ? h(P.Text as never, { style: styles.detail }, 'Check the bed before it starts') : null,
+    j && !waiting && state.phase !== 'done' ? h(P.Text as never, { testID: `${base}:state`, style: styles.detail }, stateText(j.state)) : null,
+    waiting ? h(Toggle, { testID: `${base}:bed-clear`, label: 'The bed is clear', checked: clear, onChange: setClear }) : null,
+    waiting
+      ? h(
+          P.View as never,
+          { style: { ...styles.row, justifyContent: 'flex-end' } },
+          h(ActionButton, {
+            testID: `${base}:confirm`,
+            label: 'Confirm and start',
+            tone: 'primary',
+            disabled: state.phase === 'busy' || !clear,
+            onPress: event => {
+              if (!clear) return;
+              run(event, 'confirmBedClear', { jobId: id }, 'Starting.', job.reload);
+            },
+          }),
+        )
+      : null,
+    h(Status, { state, error: job.error }),
   );
 };
 
@@ -1340,6 +1394,7 @@ export const refabViews: Readonly<Record<string, ViewComponent>> = {
   SliceSummary: SliceSummaryView,
   PrintProgress: PrintProgressView,
   ApprovalCard: ApprovalCardView,
+  BedClearCard: BedClearCardView,
   CancelJobButton: CancelJobButtonView,
   StopPrinterButton: StopPrinterButtonView,
   KillSwitch: KillSwitchView,

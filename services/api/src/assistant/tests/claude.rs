@@ -26,6 +26,21 @@ enum Answer {
     Overloaded,
     /// 400 for a request that asks for fallbacks; a reply otherwise.
     NoFallbacks,
+    /// 400 "a thinking block does not belong" for a request whose history
+    /// holds a thinking block; a reply otherwise.
+    ThinkingMismatch,
+    /// That 400 for every request.
+    AlwaysThinkingMismatch,
+}
+
+/// The 400 the API answers for a thinking block from another conversation.
+fn thinking_mismatch() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"type": "error", "error": {"type": "invalid_request_error",
+            "message": "messages.1.content.0: Invalid `signature` in `thinking` block: this thinking block does not belong to this conversation"}})),
+    )
+        .into_response()
 }
 
 #[derive(Clone)]
@@ -45,6 +60,14 @@ async fn messages(
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_owned()))
         .collect();
     let asks_fallbacks = body.get("fallbacks").is_some();
+    let has_thinking = body["messages"].as_array().is_some_and(|ms| {
+        ms.iter().any(|m| {
+            m["content"].as_array().is_some_and(|c| {
+                c.iter()
+                    .any(|b| b["type"] == "thinking" || b["type"] == "redacted_thinking")
+            })
+        })
+    });
     fake.seen.lock().unwrap().push((pairs, body));
     if headers.get("x-api-key").and_then(|v| v.to_str().ok()) != Some(KEY) {
         return (
@@ -70,7 +93,9 @@ async fn messages(
             Json(json!({"type": "error", "error": {"type": "invalid_request_error", "message": "fallbacks: this beta is not enabled for your organization"}})),
         )
             .into_response(),
-        Answer::Reply | Answer::NoFallbacks => Json(json!({
+        Answer::ThinkingMismatch if has_thinking => thinking_mismatch(),
+        Answer::AlwaysThinkingMismatch => thinking_mismatch(),
+        Answer::Reply | Answer::NoFallbacks | Answer::ThinkingMismatch => Json(json!({
             "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
             "content": [{"type": "text", "text": "Hello from the fake API."}],
             "stop_reason": "end_turn",
@@ -206,4 +231,84 @@ async fn api_key_never_logged() {
         "the refusals were logged (without the key)"
     );
     logs.assert_none(&[KEY]);
+}
+
+/// A history with thinking blocks: the person's message, the model's reply
+/// (thinking, redacted thinking and text), and the next message.
+fn request_with_thinking() -> ModelRequest {
+    let mut r = request();
+    r.messages.push(ModelMessage {
+        role: Role::Assistant,
+        content: vec![
+            json!({"type": "thinking", "thinking": "", "signature": "from-another-key"}),
+            json!({"type": "redacted_thinking", "data": "xyz"}),
+            json!({"type": "text", "text": "Hello."}),
+        ],
+    });
+    r.messages.push(ModelMessage {
+        role: Role::Assistant,
+        content: vec![json!({"type": "thinking", "thinking": "", "signature": "s"})],
+    });
+    r.messages.push(ModelMessage {
+        role: Role::User,
+        content: vec![json!({"type": "text", "text": "Again"})],
+    });
+    r
+}
+
+/// A 400 saying a thinking block does not belong to this conversation: the
+/// same request is sent once more with every thinking block left out (a
+/// message left empty dropped), and that answer is the reply. A second such
+/// 400 is the ordinary error, after exactly one resend; a request without
+/// thinking blocks is never sent again.
+#[tokio::test]
+async fn thinking_mismatch_strips_and_retries_once() {
+    let logs = crate::auth::test_logs::capture();
+    let (base, fake) = serve_fake().await;
+    let model = ClaudeModel::with_base(&base).unwrap();
+    let key = Secret::new(KEY);
+
+    *fake.answer.lock().unwrap() = Answer::ThinkingMismatch;
+    let res = model.send(&key, &request_with_thinking()).await.unwrap();
+    assert_eq!(res.texts(), ["Hello from the fake API."]);
+    let seen = fake.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2, "sent once, then once more");
+    let first = seen[0].1["messages"].to_string();
+    assert!(first.contains("from-another-key") && first.contains("redacted_thinking"));
+    let second = &seen[1].1;
+    assert!(!second["messages"].to_string().contains("thinking"));
+    assert_eq!(
+        second["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "Hello."}]},
+            {"role": "user", "content": [{"type": "text", "text": "Again"}]},
+        ]),
+        "the rest of the history is sent as it was"
+    );
+    assert_eq!(second["system"], seen[0].1["system"]);
+    assert_eq!(second["fallbacks"], "default");
+
+    // The resend fails the same way: the ordinary error, no third request.
+    *fake.answer.lock().unwrap() = Answer::AlwaysThinkingMismatch;
+    let before = fake.seen.lock().unwrap().len();
+    assert_eq!(
+        model.send(&key, &request_with_thinking()).await,
+        Err(ModelError::Rejected {
+            status: 400,
+            code: Some("invalid_request_error".into())
+        })
+    );
+    assert_eq!(fake.seen.lock().unwrap().len() - before, 2);
+
+    // No thinking block to drop: not sent again.
+    let before = fake.seen.lock().unwrap().len();
+    assert!(matches!(
+        model.send(&key, &request()).await,
+        Err(ModelError::Rejected { status: 400, .. })
+    ));
+    assert_eq!(fake.seen.lock().unwrap().len() - before, 1);
+
+    // The API's message is read, never logged.
+    logs.assert_none(&["does not belong", "from-another-key", KEY]);
 }

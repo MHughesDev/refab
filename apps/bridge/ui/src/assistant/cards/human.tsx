@@ -75,6 +75,57 @@ export function ApprovalCardView({ node }: CardProps) {
   );
 }
 
+/**
+ * BedClearCard (G-09; app-socket.md, "Bed-clear in the chat"): an approved
+ * job waiting for bed-clear, read by its ID. `Confirm and start` waits for
+ * the tick and sends `POST /v1/jobs/{job_id}/bed-clear` with this click's
+ * press; a job no longer waiting shows its state in words.
+ */
+export function BedClearCardView({ node }: CardProps) {
+  const server = useServer();
+  const id = idOf(node, "jobId");
+  const { data, error, reload } = useLoad(() => server.getJob(id as never), id);
+  const [clear, setClear] = useState(false);
+  const { busy, result, run } = useAct(reload);
+  if (!data) {
+    return (
+      <CardFrame label="A print waits for the bed check">
+        <Loading error={error} />
+      </CardFrame>
+    );
+  }
+  const tick = `bed-clear-card-${id}`;
+  return (
+    <CardFrame label={`${data.name} waits for the bed check`} title="Check the bed">
+      <p>
+        <strong>{data.name}</strong> <span className="muted">on {data.printer_name ?? "a removed printer"}</span>
+      </p>
+      {data.state === "awaiting_bed_clear" ? (
+        <>
+          <p className="muted small">Check the bed before it starts</p>
+          <label className="tick" htmlFor={tick}>
+            <input id={tick} type="checkbox" checked={clear} onChange={(e) => setClear(e.target.checked)} />
+            The bed is clear
+          </label>
+          <div className="card-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !clear}
+              onClick={onPress(() => run(() => server.confirmBedClear(id as never), "Starting."))}
+            >
+              Confirm and start
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted small">{stateText(data.state)}</p>
+      )}
+      <Result result={result} />
+    </CardFrame>
+  );
+}
+
 export function CancelJobView({ node, pinned }: CardProps & { pinned?: boolean }) {
   const server = useServer();
   const id = idOf(node, "jobId");

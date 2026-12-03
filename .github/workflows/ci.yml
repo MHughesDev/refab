@@ -332,6 +332,10 @@ jobs:
             echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
             sleep $((attempt * 60))
           done
+      # The APK's Java and Kotlin dependencies, from their POMs (docs/licensing.md
+      # item 6): GPL, LGPL, AGPL or an unknown licence fails the job.
+      - name: Android dependency licences (just licenses-android)
+        run: just licenses-android
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: refab-android-test-apk

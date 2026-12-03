@@ -1,6 +1,7 @@
 // One node of a surface as React Native views.
 
 import { Component, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import type { ComponentNode } from '@a2ui/web_core';
 import { h, useKit, useSignal } from './kit.ts';
 
@@ -63,7 +64,7 @@ class ViewErrorBoundary extends Component<BoundaryProps, { failed: boolean }> {
     });
   }
 
-  render(): unknown {
-    return this.state.failed ? null : (this.props.children as never);
+  render(): ReactNode {
+    return this.state.failed ? null : (this.props.children as ReactNode);
   }
 }

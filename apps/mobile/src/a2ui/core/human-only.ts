@@ -1,5 +1,5 @@
 // Human-only actions (safety-policy.md "Human-only actions", ADR-0021,
-// ADR-0022): Approve/Deny with bed-clear, Cancel, Stop Printer, the kill
+// ADR-0022): Approve/Deny with bed-clear, bed-clear at start (G-09), Cancel, Stop Printer, the kill
 // switch, secrets and safety settings; and from P1 a design's photos, its
 // capture and approving a version for printing, a project's rename, archive,
 // export, delete and its notes' edits, importing a project, and the scan
@@ -176,6 +176,12 @@ export interface HumanOnlyApi {
   approveJob(approvalRequestId: string, options: { bedClearConfirmed: boolean }): Promise<void>;
   denyJob(approvalRequestId: string): Promise<void>;
   getJob(jobId: string): Promise<JobView>;
+  /**
+   * Human-only (G-09): `POST /v1/jobs/{job_id}/bed-clear` `{confirmed: true}`
+   * for a job waiting for bed-clear. Without it, the BedClearCard's button
+   * says it is not available here.
+   */
+  confirmBedClear?(jobId: string): Promise<void>;
   cancelJob(jobId: string): Promise<void>;
   getPrinter(printerId: string): Promise<PrinterView>;
   stopPrinter(printerId: string): Promise<void>;
@@ -197,6 +203,7 @@ export interface HumanOnlyApi {
 export interface HumanOnlyCalls {
   approveJob: { approvalRequestId: string; bedClearConfirmed: boolean };
   denyJob: { approvalRequestId: string };
+  confirmBedClear: { jobId: string };
   cancelJob: { jobId: string };
   stopPrinter: { printerId: string };
   engageKillSwitch: Record<string, never>;
@@ -352,6 +359,10 @@ export class HumanOnlyGate {
       }
       case 'denyJob':
         return api.denyJob((args as HumanOnlyCalls['denyJob']).approvalRequestId);
+      case 'confirmBedClear': {
+        if (!api.confirmBedClear) throw new Error('The bed check is not available here.');
+        return api.confirmBedClear((args as HumanOnlyCalls['confirmBedClear']).jobId);
+      }
       case 'cancelJob':
         return api.cancelJob((args as HumanOnlyCalls['cancelJob']).jobId);
       case 'stopPrinter':

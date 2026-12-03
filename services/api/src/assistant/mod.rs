@@ -228,6 +228,9 @@ pub struct Assistant {
     /// once, and the person asking again shows it again (app-socket.md,
     /// "Cards").
     projects_shown: Mutex<std::collections::HashSet<String>>,
+    /// The jobs whose `BedClearCard` was placed: once each per conversation
+    /// (app-socket.md, "Cards"), however often a tool shows the job waiting.
+    bed_clear_shown: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -461,6 +464,7 @@ impl Assistant {
             surfaces: Mutex::new(VecDeque::new()),
             approvals: Mutex::default(),
             projects_shown: Mutex::default(),
+            bed_clear_shown: Mutex::default(),
             openai: Mutex::new(None),
             app,
             providers,
@@ -1084,6 +1088,11 @@ impl Assistant {
                         }
                     }
                     for card in placed {
+                        if let Some(job) = cards::bed_clear_job(&card)
+                            && !lock(&self.bed_clear_shown).insert(job.to_owned())
+                        {
+                            continue;
+                        }
                         self.place(card);
                     }
                 }

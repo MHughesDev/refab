@@ -5,6 +5,7 @@
     python3 check_licenses.py python -- <command printing `pip-licenses --format=json --from=all`>
     python3 check_licenses.py native <workers folder> [--out <licence list .md>]
     python3 check_licenses.py deny-sync deny.toml
+    python3 check_licenses.py gradle -- <command printing maven-poms.init.gradle's lines>
     python3 check_licenses.py --self-test
 
 `npm` and `python` run the command after `--`, fail if it fails, and check every
@@ -25,6 +26,15 @@ EPL-1.0, ADR-0041's Qhull, BSD-3-Clause-LBNL and Apache-2.0 WITH LLVM-exception
 OpenBLAS and the Microsoft C++ runtime. A file a wheel installed must be reviewed
 for that package and version.
 `deny-sync` fails unless deny.toml [licenses].allow equals permissive.txt.
+`gradle` (the Android APK's Java and Kotlin dependencies; distributed in the
+app) runs the command after `--`, which prints, through maven-poms.init.gradle,
+every Maven module in the app's release runtime classpath and its POM with
+their parent POMs, and checks the licence each POM (or its nearest parent that
+names one) states against permissive.txt: GPL, LGPL, AGPL and anything it
+cannot name fail. Several licences in one POM must all pass. A module whose
+POMs name no licence takes the one reviewed for its exact version in
+android-reviewed.txt; a module with no POM, or a dependency that did not
+resolve, fails.
 
 Licences are SPDX expressions: `A OR B` passes if either side passes, `A AND B`
 only if both do, and `A WITH exception` as A unless the pair itself is allowed by
@@ -51,6 +61,8 @@ COPYLEFT_FILE = HERE / "workers-copyleft.txt"
 # whose metadata says UNKNOWN ([python.<name>]); ADR-0034.
 WORKERS_REVIEWED_FILE = REPO / "services" / "workers" / "packaging" / "reviewed-licences.toml"
 BUILD_ONLY_FILE = HERE / "npm-build-only.txt"
+# Android (Maven) modules whose POMs name no licence, reviewed by exact version.
+ANDROID_REVIEWED_FILE = HERE / "android-reviewed.txt"
 
 # The only licences npm-build-only.txt may name (docs/licensing.md, item 6).
 BUILD_ONLY_LICENCES = ("BlueOak-1.0.0", "CC-BY-4.0", "0BSD", "Unlicense", "Python-2.0")
@@ -553,6 +565,160 @@ def render_native(rows: list[tuple[str, str, str]]) -> str:
     return "\n".join(out) + "\n"
 
 
+# --- Gradle (the Android APK's Maven dependencies) ------------------------------
+
+# How POMs name licences: their URL (without scheme, `www.`, a trailing `/` or a
+# `.txt`/`.html`/`.php` ending) or their name (lower case, single spaces), as
+# SPDX ids. Anything else is unknown, and fails.
+POM_LICENCE_URLS = {
+    "apache.org/licenses/license-2.0": "Apache-2.0",
+    "opensource.org/licenses/apache-2.0": "Apache-2.0",
+    "opensource.org/licenses/mit": "MIT",
+    "opensource.org/licenses/mit-license": "MIT",
+    "opensource.org/licenses/bsd-license": "BSD-3-Clause",
+    "opensource.org/licenses/bsd-3-clause": "BSD-3-Clause",
+    "opensource.org/licenses/bsd-2-clause": "BSD-2-Clause",
+    "opensource.org/licenses/isc": "ISC",
+    "mozilla.org/mpl/2.0": "MPL-2.0",
+    "creativecommons.org/publicdomain/zero/1.0": "CC0-1.0",
+    "unlicense.org": "Unlicense",
+}
+POM_LICENCE_NAMES = {
+    "apache 2": "Apache-2.0",
+    "apache 2.0": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "apache license v2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "apache software license - version 2.0": "Apache-2.0",
+    "apache-2.0": "Apache-2.0",
+    "asl 2.0": "Apache-2.0",
+    "the apache license, version 2.0": "Apache-2.0",
+    "the apache software license, version 2.0": "Apache-2.0",
+    "mit": "MIT",
+    "mit license": "MIT",
+    "the mit license": "MIT",
+    "bsd-3-clause": "BSD-3-Clause",
+    "bsd 3-clause": "BSD-3-Clause",
+    "new bsd license": "BSD-3-Clause",
+    "the 3-clause bsd license": "BSD-3-Clause",
+    "bsd-2-clause": "BSD-2-Clause",
+    "the 2-clause bsd license": "BSD-2-Clause",
+    "isc": "ISC",
+    "mozilla public license 2.0": "MPL-2.0",
+    "mozilla public license, version 2.0": "MPL-2.0",
+    "cc0": "CC0-1.0",
+    "cc0-1.0": "CC0-1.0",
+    "the unlicense": "Unlicense",
+}
+
+
+def pom_url_key(url: str) -> str:
+    key = re.sub(r"^[a-z]+://", "", url.strip().lower())
+    key = re.sub(r"^www\.", "", key).rstrip("/")
+    return re.sub(r"\.(txt|html?|php)$", "", key)
+
+
+def pom_licence(name: str, url: str) -> str | None:
+    """One POM <license> as an SPDX id, or None when it cannot be named. A
+    GPL-family licence is always named as one, whatever its URL says."""
+    words = " ".join(name.lower().split())
+    if re.fullmatch(r"(a|l)?gpl-[0-9.]+(-only|-or-later)?", words):
+        return name.strip()
+    if "affero" in words or re.search(r"\bagpl", words):
+        return "AGPL-3.0-only"
+    if "lesser" in words or "library general" in words or re.search(r"\blgpl", words):
+        return "LGPL-2.1-only"
+    if "general public license" in words or re.search(r"\bgpl", words):
+        return "GPL-2.0-only"
+    if words in POM_LICENCE_NAMES:
+        return POM_LICENCE_NAMES[words]
+    if url and pom_url_key(url) in POM_LICENCE_URLS:
+        return POM_LICENCE_URLS[pom_url_key(url)]
+    return None
+
+
+def read_pom(path: Path) -> tuple[str | None, list[tuple[str, str]]]:
+    """A POM's parent ("group:name:version" or None) and its <license> (name, url) pairs."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(path).getroot()
+    for el in root.iter():
+        if isinstance(el.tag, str) and "}" in el.tag:
+            el.tag = el.tag.split("}", 1)[1]
+    text = lambda el, tag: (el.findtext(tag) or "").strip()  # noqa: E731
+    parent = root.find("parent")
+    parent_id = None
+    if parent is not None:
+        parent_id = f"{text(parent, 'groupId')}:{text(parent, 'artifactId')}:{text(parent, 'version')}"
+    licences = [(text(lic, "name"), text(lic, "url")) for lic in root.findall("licenses/license")]
+    return parent_id, licences
+
+
+def parse_maven_poms(text: str) -> tuple[list[str], dict[str, Path], list[str]]:
+    """maven-poms.init.gradle's lines: (modules, POMs by module, problems). Any
+    other line (Gradle's own output) is ignored."""
+    modules: list[str] = []
+    poms: dict[str, Path] = {}
+    problems: list[str] = []
+    for line in text.splitlines():
+        parts = line.rstrip("\r").split("\t")
+        if parts[0] == "module" and len(parts) == 2:
+            modules.append(parts[1])
+        elif parts[0] == "pom" and len(parts) == 3:
+            poms[parts[1]] = Path(parts[2])
+        elif parts[0] == "failed" and len(parts) == 2:
+            problems.append(f"{parts[1]}: did not resolve, so its licence is unknown")
+    return sorted(set(modules)), poms, problems
+
+
+def read_android_reviewed(path: Path) -> dict[str, str]:
+    """`group:name version SPDX reason`: {"group:name:version": SPDX}."""
+    reviewed = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        fields = line.split()
+        if len(fields) < 4 or fields[0].count(":") != 1:
+            raise ValueError(f"{path.name}: needs `group:name version licence reason`: {line}")
+        reviewed[f"{fields[0]}:{fields[1]}"] = fields[2]
+    return reviewed
+
+
+def check_gradle(modules: list[str], poms: dict[str, Path], permissive: list[str],
+                 reviewed: dict[str, str] | None = None) -> list[str]:
+    allowed = permissive_predicate(permissive)
+    reviewed = reviewed or {}
+    problems = []
+    for module in modules:
+        if module not in poms:
+            problems.append(f"{module}: no POM, so its licence is unknown")
+            continue
+        stated: list[tuple[str, str]] = []
+        seen, current = set(), module
+        while current and current in poms and current not in seen:
+            seen.add(current)
+            parent, stated = read_pom(poms[current])
+            if stated:
+                break
+            current = parent
+        if not stated:
+            if module in reviewed:
+                licence = reviewed[module]
+                ok, why = licence_ok(licence, allowed)
+                if not ok:
+                    problems.append(f"{module}: reviewed as {licence}, which is not allowed in the app {why}".rstrip())
+                continue
+            problems.append(f"{module}: its POMs name no licence (review it in {ANDROID_REVIEWED_FILE.name})")
+            continue
+        for name, url in stated:
+            lid = pom_licence(name, url)
+            if lid is None:
+                problems.append(f"{module}: unknown licence {name or '(no name)'!r} {url}".rstrip())
+            elif not allowed(lid):
+                problems.append(f"{module}: {lid} ({name}) is not allowed in the app")
+    return problems
+
+
 # --- deny.toml ------------------------------------------------------------------
 
 
@@ -610,6 +776,12 @@ def main(argv: list[str]) -> int:
         if len(argv) == 5:
             Path(argv[4]).write_text(render_native(rows), encoding="utf-8")
         return finish(f"native files ({root})", f"{len(rows)} file(s) checked", problems)
+    if len(argv) >= 4 and argv[1] == "gradle" and argv[2] == "--":
+        modules, poms, problems = parse_maven_poms(run(argv[3:]))
+        if not modules and not problems:
+            problems = ["the command listed no Maven modules (is it maven-poms.init.gradle's task?)"]
+        problems += check_gradle(modules, poms, permissive, read_android_reviewed(ANDROID_REVIEWED_FILE))
+        return finish("gradle (apps/mobile APK)", f"{len(modules)} Maven module(s) checked", problems)
     if len(argv) == 3 and argv[1] == "deny-sync":
         return finish("deny.toml", f"its allow-list equals {PERMISSIVE_FILE.name}", check_deny_sync(Path(argv[2]), permissive))
     print(__doc__)
@@ -797,6 +969,111 @@ class Python(unittest.TestCase):
     def test_a_reviewed_licence_is_still_checked(self):
         reviewed = {"odd": {"version": "1.0", "licence": "GPL-2.0-only", "file": "COPYING"}}
         self.assertEqual(len(self.check([py_pkg("odd")], reviewed=reviewed)), 1)
+
+
+class Gradle(unittest.TestCase):
+    """The APK's Maven dependencies: what each POM, or its parent, states."""
+
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.poms: dict[str, Path] = {}
+
+    def pom(self, module, licences=(), parent=None):
+        group, name, version = module.split(":")
+        parent_xml = ""
+        if parent:
+            pg, pn, pv = parent.split(":")
+            parent_xml = f"<parent><groupId>{pg}</groupId><artifactId>{pn}</artifactId><version>{pv}</version></parent>"
+        lic_xml = "".join(f"<license><name>{n}</name><url>{u}</url></license>" for n, u in licences)
+        lic_xml = f"<licenses>{lic_xml}</licenses>" if licences else ""
+        path = Path(self.dir.name) / f"{name}-{version}.pom"
+        path.write_text(
+            '<?xml version="1.0"?><project xmlns="http://maven.apache.org/POM/4.0.0">'
+            f"{parent_xml}<groupId>{group}</groupId><artifactId>{name}</artifactId>"
+            f"<version>{version}</version>{lic_xml}</project>", encoding="utf-8")
+        self.poms[module] = path
+
+    def check(self, modules, reviewed=None):
+        return check_gradle(modules, self.poms, POLICY, reviewed)
+
+    def test_permissive_poms_pass(self):
+        self.pom("com.squareup.okhttp3:okhttp:4.9.2",
+                 [("The Apache Software License, Version 2.0", "http://www.apache.org/licenses/LICENSE-2.0.txt")])
+        self.pom("com.facebook.react:react-android:0.79.2", [("MIT License", "https://opensource.org/licenses/MIT")])
+        self.pom("x:by-url:1", [("Some words", "https://www.apache.org/licenses/LICENSE-2.0.html")])
+        self.assertEqual(self.check(list(self.poms)), [])
+
+    def test_gpl_lgpl_and_agpl_fail(self):
+        for name, url in (("GNU General Public License, version 2", "https://www.gnu.org/licenses/gpl-2.0.html"),
+                          ("GPL2 w/ CPE", "https://openjdk.org/legal/gplv2+ce.html"),
+                          ("GNU Lesser General Public License", "https://www.gnu.org/licenses/lgpl.html"),
+                          ("LGPL-2.1-only", ""),
+                          ("GNU Affero General Public License v3", "https://www.gnu.org/licenses/agpl-3.0.html"),
+                          # A GPL name is GPL whatever URL it gives.
+                          ("GNU General Public License", "http://www.apache.org/licenses/LICENSE-2.0.txt")):
+            with self.subTest(name=name):
+                self.pom("x:copyleft:1", [(name, url)])
+                problems = self.check(["x:copyleft:1"])
+                self.assertEqual(len(problems), 1)
+                self.assertIn("is not allowed", problems[0])
+
+    def test_unknown_licence_fails(self):
+        for name, url in (("Android Software Development Kit License", "https://developer.android.com/studio/terms.html"),
+                          ("Eclipse Public License 1.0", "http://www.eclipse.org/legal/epl-v10.html"),
+                          ("", ""), ("BSD", "")):
+            with self.subTest(name=name):
+                self.pom("x:odd:1", [(name, url)])
+                self.assertEqual(len(self.check(["x:odd:1"])), 1)
+
+    def test_every_licence_in_a_pom_must_pass(self):
+        self.pom("x:dual:1", [("Apache-2.0", ""), ("GNU General Public License", "")])
+        self.assertEqual(len(self.check(["x:dual:1"])), 1)
+
+    def test_the_nearest_parent_that_names_a_licence_counts(self):
+        self.pom("org.hamcrest:hamcrest-parent:1.3", [("New BSD License", "http://www.opensource.org/licenses/bsd-license.php")])
+        self.pom("org.hamcrest:hamcrest-core:1.3", parent="org.hamcrest:hamcrest-parent:1.3")
+        self.assertEqual(self.check(["org.hamcrest:hamcrest-core:1.3"]), [])
+        self.pom("x:gpl-parent:1", [("GPL-3.0-only", "")])
+        self.pom("x:child:1", parent="x:gpl-parent:1")
+        self.assertEqual(len(self.check(["x:child:1"])), 1)
+        # The child's own licence wins over its parent's.
+        self.pom("x:mit-child:1", [("MIT", "")], parent="x:gpl-parent:1")
+        self.assertEqual(self.check(["x:mit-child:1"]), [])
+
+    def test_no_pom_or_no_licence_fails(self):
+        self.assertEqual(len(self.check(["x:missing:1"])), 1)
+        self.pom("x:silent:1", parent="x:absent-parent:1")
+        self.assertEqual(len(self.check(["x:silent:1"])), 1)
+
+    def test_a_reviewed_licence_is_for_its_version_and_still_checked(self):
+        self.pom("x:silent:1")
+        self.pom("x:silent:2")
+        self.assertEqual(self.check(["x:silent:1"], {"x:silent:1": "MIT"}), [])
+        self.assertEqual(len(self.check(["x:silent:2"], {"x:silent:1": "MIT"})), 1)
+        self.assertEqual(len(self.check(["x:silent:1"], {"x:silent:1": "GPL-2.0-only"})), 1)
+        # A reviewed licence never overrides one the POM states.
+        self.pom("x:stated:1", [("GPL-3.0-only", "")])
+        self.assertEqual(len(self.check(["x:stated:1"], {"x:stated:1": "MIT"})), 1)
+
+    def test_the_init_scripts_lines_are_read(self):
+        text = ("Picked up JAVA_TOOL_OPTIONS: ...\n"
+                "module\tcom.squareup.okio:okio:2.8.0\n"
+                "module\tcom.squareup.okio:okio:2.8.0\n"
+                "pom\tcom.squareup.okio:okio:2.8.0\t/cache/okio-2.8.0.pom\n"
+                "nopom\tx:y:1\n"
+                "failed\tcom.example:gone:1.0\n")
+        modules, poms, problems = parse_maven_poms(text)
+        self.assertEqual(modules, ["com.squareup.okio:okio:2.8.0"])
+        self.assertEqual(poms, {"com.squareup.okio:okio:2.8.0": Path("/cache/okio-2.8.0.pom")})
+        self.assertEqual(len(problems), 1)
+        self.assertIn("com.example:gone:1.0", problems[0])
+
+    def test_the_committed_reviewed_file_reads(self):
+        for module, licence in read_android_reviewed(ANDROID_REVIEWED_FILE).items():
+            self.assertEqual(module.count(":"), 2)
+            self.assertTrue(licence_ok(licence, permissive_predicate(read_list(PERMISSIVE_FILE)))[0], module)
 
 
 class CopyleftFile(unittest.TestCase):
