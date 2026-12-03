@@ -1,6 +1,6 @@
 # G-10 · No Google Play services or ML Kit in the phone app
 
-**Milestone:** M4 gaps · **Status:** planned · **Depends on:** G-09 (the Android licence check), M1-16 (pairing by QR), P1-11 (capture)
+**Milestone:** M4 gaps · **Status:** done · **Depends on:** G-09 (the Android licence check), M1-16 (pairing by QR), P1-11 (capture)
 
 ## Goal
 G-09's Android licence check found that the APK carries Google Play services and ML Kit (`play-services-base`, `-basement`, `-tasks`, `-code-scanner`, `-mlkit-barcode-scanning`, `-mlkit-document-scanner`, `com.google.mlkit:*`, `com.google.android.odml:image`), all pulled in by `expo-camera`'s barcode scanner and document scanner. They are proprietary (Android SDK License, ML Kit Terms of Service), and ML Kit sends usage and performance metrics to Google, which breaks Refab's promise that nothing leaves the user's network except what they chose (`docs/privacy.md`, ADR-0028). The orchestrator's decision, to record first in **ADR-0051** (MADR, Accepted, "the owner gave the orchestrator authority for decisions like this one"): the phone app ships no Google Play services and no ML Kit.
