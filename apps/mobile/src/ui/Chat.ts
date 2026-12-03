@@ -6,7 +6,10 @@
 // suggestions that only fill the composer. Above the composer, the pinned
 // approval card while a print waits for this person. The composer's text
 // belongs to the home screen, so a suggestion or `Ask about this printer`
-// can fill it; only Send sends it.
+// can fill it; only Send sends it. When the Assistant is off (ADR-0038,
+// the provider `none`), a short notice takes the composer's place and
+// points to the Windows app, where an agent on the PC is connected; when it
+// cannot answer, one line says why with the one button that fixes it.
 //
 // Agent cards answer the Assistant over the app socket. Human-only cards
 // (approval, cancel, stop, kill switch, secure input, settings) are filled
@@ -17,6 +20,7 @@ import type { ReactNode } from 'react';
 import { RefabSurfaceView, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { AppEvent } from '../api/pending.ts';
+import { ASSISTANT_OFF_HEADING, ASSISTANT_OFF_LINE, chatNoticeButton } from '@refab/client/assistant/settings';
 import { degradedNotice } from '../assistant/link.ts';
 import type { AppLink, ChatEntry, LinkSnapshot } from '../assistant/link.ts';
 import type { Suggestion } from '../status/frame.ts';
@@ -117,6 +121,25 @@ function Entry({ entry, link, openUrl }: { entry: ChatEntry; link: AppLink; open
   );
 }
 
+/**
+ * The Assistant is off (`turned_off`): in place of the composer and the
+ * suggestions, what to use instead and the way back to Settings → Assistant.
+ */
+function AssistantOff({ onSettings }: { onSettings: () => void }): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const { styles: s, color } = useTheme();
+  return h(
+    P.View as never,
+    {
+      testID: 'assistant-off',
+      style: { gap: SPACE.s, paddingHorizontal: SPACE.xl, paddingTop: SPACE.l, paddingBottom: SPACE.l, backgroundColor: color.surface, borderTopWidth: 1, borderColor: color.hairline },
+    },
+    h(P.Text as never, { testID: 'assistant-off:heading', style: s.strong, role: 'header' }, ASSISTANT_OFF_HEADING),
+    h(P.Text as never, { testID: 'assistant-off:line', style: s.muted }, ASSISTANT_OFF_LINE),
+    h(Button, { testID: 'assistant-off:settings', label: 'Assistant settings', tone: 'secondary', onPress: onSettings }),
+  );
+}
+
 /** The empty conversation: a heading, one muted line, three suggestions that fill the composer. */
 function EmptyChat({ suggestions, onSuggest }: { suggestions: readonly Suggestion[]; onSuggest: (text: string) => void }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
@@ -162,7 +185,7 @@ export function Chat({
   suggestions,
   pinned,
   openUrl,
-  onEnterApiKey,
+  onAssistantSettings,
 }: {
   link: AppLink;
   snapshot: LinkSnapshot;
@@ -176,14 +199,21 @@ export function Chat({
   pinned?: ReactNode;
   /** Opens a link a card's media points to. */
   openUrl: (url: string) => void;
-  /** Opens Settings at the model API key. */
-  onEnterApiKey: () => void;
+  /** Opens Settings → Assistant (the key, the provider, the address). */
+  onAssistantSettings: () => void;
 }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
   const { styles: s, color } = useTheme();
   const [upload, setUpload] = useState<{ phase: 'idle' | 'busy' | 'failed'; text?: string }>({ phase: 'idle' });
-  const notice = degradedNotice(snapshot);
+  // The PC's reason may be one this app's link types do not list (ADR-0038's `turned_off`, `tools_unsupported`).
+  const reason = snapshot.assistant.reason as string | undefined;
+  const off = snapshot.assistant.available === false && reason === 'turned_off';
+  const own = degradedNotice(snapshot);
+  const said = snapshot.assistant.available === false ? snapshot.assistant.message?.trim() : undefined;
+  // The status's message, shown as is; the app's own words when the PC sent none.
+  const notice = off ? undefined : own && said ? said : own;
+  const fix = notice && snapshot.assistant.available === false ? chatNoticeButton(reason, snapshot.assistant.message) : null;
   const canTalk = snapshot.link === 'open' && snapshot.assistant.available !== false;
 
   const send = (): void => {
@@ -222,9 +252,11 @@ export function Chat({
         ? h(
             Notice,
             { testID: 'degraded', text: notice },
-            snapshot.assistant.reason === 'no_api_key'
-              ? h(Button, { testID: 'degraded:enter-key', label: 'Enter your API key', tone: 'secondary', compact: true, onPress: onEnterApiKey })
-              : null,
+            fix === 'enter_key'
+              ? h(Button, { testID: 'degraded:enter-key', label: 'Enter your API key', tone: 'secondary', compact: true, onPress: onAssistantSettings })
+              : fix === 'settings'
+                ? h(Button, { testID: 'degraded:settings', label: 'Assistant settings', tone: 'secondary', compact: true, onPress: onAssistantSettings })
+                : null,
           )
         : null,
       snapshot.events.map(event => h(EventCard, { key: event.event_id, event, link, client })),
@@ -233,28 +265,31 @@ export function Chat({
     // Outside the scrolling conversation: suggestions only fill the composer.
     empty ? h(P.View as never, { style: { paddingHorizontal: SPACE.xl, paddingBottom: SPACE.l } }, h(EmptyChat, { suggestions, onSuggest: setDraft })) : null,
     pinned ? h(P.View as never, { testID: 'approval-pin', style: { paddingHorizontal: SPACE.m, paddingBottom: SPACE.s + 2, gap: SPACE.s } }, pinned) : null,
-    upload.text
+    upload.text && !off
       ? h(P.Text as never, { testID: 'upload:status', style: { ...(upload.phase === 'failed' ? s.error : s.secondary), paddingHorizontal: SPACE.l } }, upload.text)
       : null,
-    h(
-      P.View as never,
-      {
-        testID: 'composer',
-        style: { flexDirection: 'row', alignItems: 'flex-end', gap: SPACE.s, paddingHorizontal: SPACE.m, paddingTop: SPACE.s + 2, paddingBottom: SPACE.l, backgroundColor: color.surface, borderTopWidth: 1, borderColor: color.hairline },
-      },
-      h(IconButton, { testID: 'chat:upload', icon: 'plus', label: 'Add a file', variant: 'outlined', disabled: !canTalk || upload.phase === 'busy', onPress: pickAndUpload }),
-      h(P.TextInput as never, {
-        testID: 'chat:input',
-        accessibilityLabel: 'Message to the Refab Assistant',
-        placeholder: canTalk ? 'Message' : 'The Assistant is not available',
-        placeholderTextColor: color.muted,
-        editable: canTalk,
-        value: draft,
-        onChangeText: setDraft,
-        onSubmitEditing: send,
-        style: { ...s.input, flex: 1, borderRadius: RADIUS.pill },
-      }),
-      h(IconButton, { testID: 'chat:send', icon: 'send', label: 'Send', variant: 'accent', disabled: !canTalk || draft.trim().length === 0, onPress: send }),
-    ),
+    // Nothing can be typed to the Assistant while it is off: no composer.
+    off
+      ? h(AssistantOff, { onSettings: onAssistantSettings })
+      : h(
+        P.View as never,
+        {
+          testID: 'composer',
+          style: { flexDirection: 'row', alignItems: 'flex-end', gap: SPACE.s, paddingHorizontal: SPACE.m, paddingTop: SPACE.s + 2, paddingBottom: SPACE.l, backgroundColor: color.surface, borderTopWidth: 1, borderColor: color.hairline },
+        },
+        h(IconButton, { testID: 'chat:upload', icon: 'plus', label: 'Add a file', variant: 'outlined', disabled: !canTalk || upload.phase === 'busy', onPress: pickAndUpload }),
+        h(P.TextInput as never, {
+          testID: 'chat:input',
+          accessibilityLabel: 'Message to the Refab Assistant',
+          placeholder: canTalk ? 'Message' : 'The Assistant is not available',
+          placeholderTextColor: color.muted,
+          editable: canTalk,
+          value: draft,
+          onChangeText: setDraft,
+          onSubmitEditing: send,
+          style: { ...s.input, flex: 1, borderRadius: RADIUS.pill },
+        }),
+        h(IconButton, { testID: 'chat:send', icon: 'send', label: 'Send', variant: 'accent', disabled: !canTalk || draft.trim().length === 0, onPress: send }),
+        ),
   );
 }

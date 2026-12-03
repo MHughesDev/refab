@@ -268,12 +268,17 @@ export interface ChangeResponse {
 
 // --- Secrets (human-only; written, never read back) ---------------------------
 
-/** The secrets a person may set: `PUT /v1/secrets/{name}`. */
-export type SecretName = 'model-api-key';
+/** The secrets a person may set: `PUT /v1/secrets/{name}` (ADR-0038: one key per model provider). */
+export type SecretName = 'model-api-key' | 'openai-compatible-api-key';
 
-/** `PUT /v1/secrets/{name}` → `204`. */
+/**
+ * `PUT /v1/secrets/{name}` → `204`. `origin` only for
+ * `openai-compatible-api-key`: the origin of the saved `assistant.base_url`
+ * the key is entered for (`409 origin_changed` otherwise).
+ */
 export interface SecretBody {
   value: string;
+  origin?: string;
 }
 
 // --- Files --------------------------------------------------------------------

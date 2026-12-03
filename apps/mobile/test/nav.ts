@@ -53,3 +53,10 @@ export async function backToChat(view: Mounted): Promise<void> {
   for (let i = 0; i < 6 && view.find('back'); i++) await press(view.find('back'));
   assert.ok(view.find('chat'), 'the chat is open');
 }
+
+/** Opens Settings → Assistant from the menu's Settings. */
+export async function openAssistantSettings(view: Mounted): Promise<void> {
+  await openSettings(view);
+  await press(view.find('settings:assistant'));
+  assert.ok(view.find('assistant-settings'), 'Settings → Assistant is open');
+}

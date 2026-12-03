@@ -109,6 +109,12 @@ async function walk(view: Mounted, visit: (where: string) => void): Promise<void
   }
   await openSettings(view);
   visit('settings');
+  await press(view.find('settings:assistant'));
+  visit('assistant settings');
+  if (view.find('assistant:model:choose')) {
+    await press(view.find('assistant:model:choose'));
+    visit('assistant settings, the models');
+  }
   await openPrinters(view);
   await press(view.find('printers:add'));
   visit('add printer');
@@ -130,6 +136,14 @@ function states(): FramePc[] {
   const empty = new FramePc();
   empty.printers = [];
   empty.jobList = [];
+  // Settings → Assistant: an OpenAI-compatible address with estimated usage and its last check;
+  // Off; and Anthropic without a key.
+  Object.assign(fault.assistant.settings, { provider: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct' });
+  fault.assistant.openaiKeyOrigin = 'http://127.0.0.1:11434';
+  fault.assistant.usage.estimated = true;
+  fault.assistant.lastCheck = { outcome: 'no_tool_calls', detail: 'no_tool_call', message: "Reached, but this model can't use tools. Choose a model that supports tool calling.", at: '2030-03-17T17:46:40Z', provider: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct' };
+  heating.assistant.settings.provider = 'none';
+  error.assistant.anthropicKey = false;
   return [base, fault, heating, error, empty];
 }
 

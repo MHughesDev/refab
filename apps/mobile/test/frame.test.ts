@@ -15,7 +15,7 @@ import { mountApp } from '../testkit/app.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
 import { FramePc, KNOB, OLD, withLogbook } from './frame-pc.ts';
-import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
+import { backToChat, openAssistantSettings, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const gets = (pc: FramePc): string[] => pc.requests.filter(r => r.method === 'GET').map(r => r.path);
 const actions = (pc: FramePc): string[] => pc.actions.map(r => `${r.method} ${r.path}`);
@@ -498,8 +498,8 @@ test('no_key_notice_opens_settings', async () => {
   await flush();
   assert.match(textOf(view.find('degraded')), /API key/);
   await press(view.find('degraded:enter-key'));
-  assert.ok(view.find('settings'));
-  assert.ok(view.find('api-key:control'));
+  assert.ok(view.find('assistant-settings'), 'Settings → Assistant opens');
+  assert.ok(view.find('assistant:key:enter'));
   assert.ok(view.find('header'), 'the frame stays');
   await view.unmount();
 
@@ -635,6 +635,15 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
   visit();
   await press(view.find('settings:licences'));
   visit();
+  // Settings → Assistant, with an OpenAI-compatible address saved and its key set.
+  Object.assign(pc.assistant.settings, { provider: 'openai_compatible', base_url: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b' });
+  pc.assistant.openaiKeyOrigin = 'http://127.0.0.1:11434';
+  await openAssistantSettings(view);
+  visit();
+  await press(view.find('assistant:model:choose'));
+  visit(); // the models the address lists
+  await press(view.find('assistant:key:enter'));
+  visit(); // the secure field
   await openPrinters(view);
   await press(view.find('printers:add'));
   await flush();

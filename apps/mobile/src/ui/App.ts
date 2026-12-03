@@ -3,7 +3,7 @@
 // header (menu, printer chips, Stop) on every screen, the Assistant chat
 // with the oldest waiting approval card pinned above its composer, and the
 // screens the header opens (a printer's page, the menu, Printers, Jobs,
-// Projects and a project's page, Settings) and the Stop sheet. Colours come from the theme for the phone's
+// Projects and a project's page, Settings, Settings → Assistant) and the Stop sheet. Colours come from the theme for the phone's
 // light or dark setting; Android's Back goes back one screen.
 // The frame reads everything from the API, never from the app socket or the
 // model, and none of its taps go to the Assistant.
@@ -19,6 +19,7 @@ import { PairingStore } from '../pairing/store.ts';
 import { approvalsWaiting, chipOf, loadFrame, printersNeedingYou, suggestions } from '../status/frame.ts';
 import type { FrameData } from '../status/frame.ts';
 import { AddPrinterScreen } from './AddPrinter.ts';
+import { AssistantSettingsScreen } from './AssistantSettings.ts';
 import { Chat } from './Chat.ts';
 import { controlTargets } from './Controls.ts';
 import { Header } from './Header.ts';
@@ -47,6 +48,7 @@ type View =
   | { kind: 'projects' }
   | { kind: 'project'; projectId: string; name: string }
   | { kind: 'settings' }
+  | { kind: 'assistant-settings' }
   | { kind: 'notices' }
   | { kind: 'add-printer' }
   | { kind: 'printer'; printerId: string }
@@ -184,7 +186,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       client,
       draft,
       setDraft,
-      onEnterApiKey: () => push({ kind: 'settings' }),
+      onAssistantSettings: () => push({ kind: 'assistant-settings' }),
       openUrl: platform.openUrl,
       suggestions: suggestions(frame.items, frame.jobs),
       // The oldest print waiting for this person, pinned above the composer while one waits.
@@ -247,13 +249,16 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       Screen,
       { testID: 'screen:settings', title: 'Settings', onBack: back },
       h(SettingsBody, {
-        client,
         session: link.session,
         printers: frame.items,
         networkPrinters: frame.networkPrinterIds,
+        onAssistant: () => push({ kind: 'assistant-settings' }),
         onLicences: () => push({ kind: 'notices' }),
       }),
     );
+  } else if (top.kind === 'assistant-settings') {
+    // Settings → Assistant (ADR-0038): the person's own screen, never the Assistant's.
+    content = h(AssistantSettingsScreen, { client, onBack: back });
   } else if (top.kind === 'notices') {
     content = h(NoticesScreen, { onBack: back });
   } else if (top.kind === 'add-printer') {
