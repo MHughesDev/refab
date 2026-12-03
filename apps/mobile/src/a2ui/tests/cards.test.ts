@@ -9,6 +9,7 @@ import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '../core/catalogs.ts';
 import { invokeNodeAction } from '../core/actions.ts';
 import { createTestSession } from './support/mocks.ts';
 import type { TestSession } from './support/mocks.ts';
+import type { PrinterSettingsView } from '../core/human-only.ts';
 import { createElement, fire, flush, mount, press, TEST_PRIMITIVES, textOf } from './support/render.ts';
 import type { Mounted } from './support/render.ts';
 import { validateAgainst } from './support/schemas.ts';
@@ -258,9 +259,140 @@ test('settings card: auto-approve needs the standing bed-clear acknowledgment an
   agent.clear();
   await press(view.find('a2ui:root:save'));
   assert.deepEqual(api.actions, [
-    { method: 'saveSettings', args: ['prn_mk4', { section: 'approval_mode', approvalMode: 'auto_approve', standingBedClearAck: true }] },
+    {
+      method: 'saveSettings',
+      args: ['prn_mk4', { section: 'approval_mode', approvalMode: 'auto_approve', standingBedClearAck: true, maxJobsPerDay: 5, limits: limitsOf(5) }],
+    },
   ]);
   assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+/** The limits a save sends with nothing but `Prints a day` filled in. */
+function limitsOf(perDay: number, agents: string[] = [], materials: string[] = []) {
+  return {
+    set: { 'auto_approve.allowed_agents': agents, 'auto_approve.materials': materials, 'auto_approve.max_jobs_per_day': perDay },
+    unset: ['auto_approve.max_nozzle_c', 'auto_approve.max_bed_c', 'auto_approve.max_duration_s', 'auto_approve.allowed_hours'],
+  };
+}
+
+async function renderWithSettings(settings: Partial<PrinterSettingsView>): Promise<TestSession & { view: Mounted }> {
+  const t = createTestSession();
+  t.api.printerSettings = settings;
+  t.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'chat-1',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'approval_mode' }],
+    },
+  });
+  const view = await mount(
+    createElement(RefabSurfaceView as never, { session: t.session, surfaceId: 'chat-1', primitives: TEST_PRIMITIVES }),
+  );
+  await flush();
+  return { ...t, view };
+}
+
+test('auto_approve_ack_needs_its_own_tick: the exact words, unticked, and Save waits for it', async () => {
+  const { view, agent, api } = await renderWithSettings({ localAutoApproveAllowed: true });
+  await press(view.find('a2ui:root:mode:auto_approve'));
+  const tick = view.find('a2ui:root:bed-clear-ack');
+  assert.equal(
+    tick?.props.accessibilityLabel,
+    "I'm responsible for keeping the bed of Workshop Mk4 clear. Refab may start prints on it without asking me, within these limits.",
+  );
+  assert.equal(tick?.props.accessibilityState.checked, false, 'never ticked for the person');
+  assert.match(textOf(view.find('a2ui:root:pc')), /On the PC: allowed/);
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, true);
+  // `Prints a day` must be 1 to 100.
+  await fire(view.find('a2ui:root:per-day'), 'onChangeText', '0');
+  await press(view.find('a2ui:root:bed-clear-ack'));
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, true);
+  await fire(view.find('a2ui:root:per-day'), 'onChangeText', '3');
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, false);
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(
+    api.actions.filter(a => a.method === 'saveSettings'),
+    [{ method: 'saveSettings', args: ['prn_mk4', { section: 'approval_mode', approvalMode: 'auto_approve', standingBedClearAck: true, maxJobsPerDay: 3, limits: limitsOf(3) }] }],
+  );
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('auto_approve_mode_on: when it ends, Renew needs the tick again, Turn off needs none', async () => {
+  const { view, api } = await renderWithSettings({
+    approvalMode: 'auto_approve',
+    localAutoApproveAllowed: false,
+    ackAt: '2026-12-01T09:00:00Z',
+  });
+  assert.match(textOf(view.find('a2ui:root:ack-now')), /^Bed check by you · ends \w+/);
+  assert.match(textOf(view.find('a2ui:root:pc')), /not allowed yet/);
+  assert.equal(view.find('a2ui:root:save'), undefined);
+  assert.equal(view.find('a2ui:root:renew')?.props.disabled, true);
+  await press(view.find('a2ui:root:bed-clear-ack'));
+  await press(view.find('a2ui:root:renew'));
+  await press(view.find('a2ui:root:turn-off'));
+  assert.deepEqual(
+    api.actions.filter(a => a.method === 'saveSettings').map(a => a.args[1]),
+    [
+      { section: 'approval_mode', approvalMode: 'auto_approve', standingBedClearAck: true, maxJobsPerDay: 5, limits: limitsOf(5) },
+      { section: 'approval_mode', approvalMode: 'always_ask', standingBedClearAck: false },
+    ],
+  );
+  await view.unmount();
+});
+
+test('auto_approve_limits: every limit on the card, saved with the mode and the acknowledgment', async () => {
+  const { view, api, agent } = await renderWithSettings({
+    localAutoApproveAllowed: true,
+    agents: [
+      { id: 'agt_assistant', name: 'Refab Assistant' },
+      { id: 'agt_claude', name: 'Claude Desktop' },
+    ],
+  });
+  await press(view.find('a2ui:root:mode:auto_approve'));
+  const text = textOf(view.find('a2ui:root'));
+  for (const label of ['Which assistants', 'Materials', 'Hottest nozzle', 'Hottest bed', 'Longest print', 'When: from', 'Prints a day']) {
+    assert.ok(text.includes(label), label);
+  }
+  assert.equal(view.find('a2ui:root:agent-agt_claude')?.props.accessibilityState.checked, false, 'no agent is on the list for the person');
+  await press(view.find('a2ui:root:agent-agt_claude'));
+  await fire(view.find('a2ui:root:materials'), 'onChangeText', 'PLA, PETG');
+  await fire(view.find('a2ui:root:maxBedC'), 'onChangeText', '70');
+  await fire(view.find('a2ui:root:hoursFrom'), 'onChangeText', '22:00');
+  await press(view.find('a2ui:root:bed-clear-ack'));
+  // Half a window is refused on the card, with the reason.
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, true);
+  assert.match(textOf(view.find('a2ui:root:limits-error')), /When: both times/);
+  await fire(view.find('a2ui:root:hoursTo'), 'onChangeText', '06:00');
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, false);
+  agent.clear();
+  await press(view.find('a2ui:root:save'));
+  const [saved] = api.actions.filter(a => a.method === 'saveSettings');
+  assert.deepEqual(saved?.args[1], {
+    section: 'approval_mode',
+    approvalMode: 'auto_approve',
+    standingBedClearAck: true,
+    maxJobsPerDay: 5,
+    limits: {
+      set: {
+        'auto_approve.allowed_agents': ['agt_claude'],
+        'auto_approve.materials': ['PLA', 'PETG'],
+        'auto_approve.max_bed_c': 70,
+        'auto_approve.allowed_hours': { start: '22:00', end: '06:00' },
+        'auto_approve.max_jobs_per_day': 5,
+      },
+      unset: ['auto_approve.max_nozzle_c', 'auto_approve.max_duration_s'],
+    },
+  });
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('auto_approve_turned_off_line: why the system ended it', async () => {
+  const { view } = await renderWithSettings({ turnedOff: 'Turned off: the print was stopped.' });
+  assert.equal(textOf(view.find('a2ui:root:turned-off')), 'Turned off: the print was stopped.');
   await view.unmount();
 });
 

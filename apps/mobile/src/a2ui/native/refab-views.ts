@@ -35,6 +35,8 @@ import {
   valueWords,
 } from '@refab/client/status/logbook';
 import type { ProposalItem, ProposalState } from '@refab/client/api/logbook';
+import { limitsChange, limitsForm } from '@refab/client/api/auto-approve';
+import type { LimitsForm } from '@refab/client/api/auto-approve';
 import { assistantValues, isAssistantProposal, PROVIDER_CHOICES } from '@refab/client/assistant/settings';
 import type { AssistantCheck } from '@refab/client/assistant/settings';
 import type { Extruder, Leveling } from '@refab/client/api/types';
@@ -557,6 +559,18 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
   assistant: 'Assistant',
 };
 
+/** The standing bed-clear acknowledgment, in its exact words (safety-policy.md). */
+export function ackWords(printerName: string): string {
+  return `I'm responsible for keeping the bed of ${printerName} clear. Refab may start prints on it without asking me, within these limits.`;
+}
+
+/** `Bed check by you · ends Tue`: the acknowledgment lasts 7 days. */
+export function ackLine(at: string): string {
+  const ends = new Date(Date.parse(at) + 7 * 24 * 3600 * 1000);
+  const day = Number.isNaN(ends.getTime()) ? '' : ends.toLocaleDateString('en-GB', { weekday: 'short' });
+  return day ? `Bed check by you · ends ${day}` : 'Bed check by you';
+}
+
 const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
   const styles = useCardStyles();
@@ -569,6 +583,7 @@ const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
   const { state, run } = useHumanOnlyRun();
   const [mode, setMode] = useState<ApprovalMode | undefined>(undefined);
   const [ack, setAck] = useState(false);
+  const [form, setForm] = useState<LimitsForm | undefined>(undefined);
   const [nozzle, setNozzle] = useState<string | undefined>(undefined);
   const [bed, setBed] = useState<string | undefined>(undefined);
   if (!humanOnly || !printerId || (section !== 'approval_mode' && section !== 'safety_limits')) {
@@ -581,6 +596,7 @@ const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
   let body: unknown = null;
   if (s && shown === 'approval_mode') {
     const current = mode ?? s.approvalMode;
+    const isOn = s.approvalMode === 'auto_approve';
     const option = (value: ApprovalMode, label: string): unknown =>
       h(
         P.Pressable as never,
@@ -595,38 +611,131 @@ const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
         },
         h(P.Text as never, { style: styles.text }, label),
       );
+    const limits: LimitsForm = form ?? s.limits ?? limitsForm({ max_jobs_per_day: s.maxJobsPerDay ?? 5 });
+    const edit = (patch: Partial<LimitsForm>): void => setForm({ ...limits, ...patch });
+    const checked = limitsChange(limits);
+    const limitsValid = 'change' in checked;
+    const saveAuto = (event: unknown, label: string): void => {
+      if (!('change' in checked)) return;
+      run(
+        event as never,
+        'saveSettings',
+        {
+          printerId,
+          patch: {
+            section: 'approval_mode',
+            approvalMode: 'auto_approve',
+            standingBedClearAck: ack,
+            maxJobsPerDay: checked.change.set['auto_approve.max_jobs_per_day'] as number,
+            limits: checked.change,
+          },
+        },
+        label,
+        settings.reload,
+      );
+    };
+    const field = (key: keyof Omit<LimitsForm, 'agents'>, label: string, hint: string, numeric = true, id: string = key): unknown[] => [
+      h(P.Text as never, { key: `${key}-label`, style: styles.detail }, label),
+      h(P.TextInput as never, {
+        key,
+        testID: `${base}:${id}`,
+        accessibilityLabel: label,
+        placeholder: hint,
+        value: limits[key],
+        keyboardType: numeric ? 'numeric' : 'default',
+        onChangeText: (v: string) => edit({ [key]: v } as Partial<LimitsForm>),
+        style: styles.input,
+      }),
+    ];
     body = [
       h(P.View as never, { key: 'modes', ...controlProps(node, props, { role: 'radiogroup', label: 'Approval mode' }), style: { gap: 6 } }, [
         option('always_ask', 'Always ask me'),
-        option('auto_approve', 'Auto-approve'),
+        option('auto_approve', 'Start on its own'),
       ]),
+      isOn && s.ackAt
+        ? h(P.Text as never, { key: 'ack-now', testID: `${base}:ack-now`, style: styles.detail }, ackLine(s.ackAt))
+        : null,
+      !isOn && s.turnedOff ? h(P.Text as never, { key: 'turned-off', testID: `${base}:turned-off`, style: styles.detail }, s.turnedOff) : null,
       current === 'auto_approve'
-        ? h(Toggle, {
-            key: 'ack',
-            testID: `${base}:bed-clear-ack`,
-            label: 'I will clear the bed after every print',
-            checked: ack,
-            onChange: setAck,
-          })
+        ? [
+            h(P.Text as never, { key: 'agents-label', style: styles.detail }, 'Which assistants'),
+            ...(s.agents ?? []).map(a =>
+              h(Toggle, {
+                key: `agent-${a.id}`,
+                testID: `${base}:agent-${a.id}`,
+                label: a.name,
+                checked: limits.agents.includes(a.id),
+                onChange: (on: boolean) =>
+                  edit({ agents: on ? [...limits.agents.filter(x => x !== a.id), a.id] : limits.agents.filter(x => x !== a.id) }),
+              }),
+            ),
+            ...field('materials', 'Materials', 'PLA, PETG', false),
+            ...field('maxNozzleC', 'Hottest nozzle', 'Up to the limit'),
+            ...field('maxBedC', 'Hottest bed', 'Up to the limit'),
+            ...field('maxDurationMin', 'Longest print (minutes)', 'Up to the limit'),
+            ...field('hoursFrom', 'When: from', 'Any time', false),
+            ...field('hoursTo', 'When: to', 'Any time', false),
+            ...field('perDay', 'Prints a day', '5', true, 'per-day'),
+            'error' in checked
+              ? h(P.Text as never, { key: 'limits-error', testID: `${base}:limits-error`, style: styles.detail }, checked.error)
+              : null,
+            h(Toggle, {
+              key: 'ack',
+              testID: `${base}:bed-clear-ack`,
+              label: ackWords(s.printerName),
+              checked: ack,
+              onChange: setAck,
+            }),
+            h(
+              P.Text as never,
+              { key: 'bridge', testID: `${base}:pc`, style: styles.detail },
+              s.localAutoApproveAllowed ? 'On the PC: allowed' : 'On the PC: not allowed yet. Tick "Allow auto-approve" in the Windows app.',
+            ),
+          ]
         : null,
-      current === 'auto_approve' && !s.localAutoApproveAllowed
-        ? h(P.Text as never, { key: 'bridge', style: styles.detail }, 'Auto-approve also needs "Allow auto-approve" ticked for this printer in the bridge on its PC.')
-        : null,
-      h(ActionButton, {
-        key: 'save',
-        testID: `${base}:save`,
-        label: 'Save',
-        tone: 'primary',
-        disabled: busy || (current === 'auto_approve' && !ack),
-        onPress: event =>
-          run(
-            event,
-            'saveSettings',
-            { printerId, patch: { section: 'approval_mode', approvalMode: current, standingBedClearAck: current === 'auto_approve' && ack } },
-            'Saved.',
-            settings.reload,
-          ),
-      }),
+      isOn && current === 'auto_approve'
+        ? [
+            h(ActionButton, {
+              key: 'renew',
+              testID: `${base}:renew`,
+              label: 'Renew',
+              tone: 'primary',
+              disabled: busy || !ack || !limitsValid,
+              onPress: event => saveAuto(event, 'Renewed.'),
+            }),
+            h(ActionButton, {
+              key: 'off',
+              testID: `${base}:turn-off`,
+              label: 'Turn off',
+              tone: 'secondary',
+              disabled: busy,
+              onPress: event =>
+                run(
+                  event,
+                  'saveSettings',
+                  { printerId, patch: { section: 'approval_mode', approvalMode: 'always_ask', standingBedClearAck: false } },
+                  'Saved: Always ask me.',
+                  settings.reload,
+                ),
+            }),
+          ]
+        : h(ActionButton, {
+            key: 'save',
+            testID: `${base}:save`,
+            label: 'Save',
+            tone: 'primary',
+            disabled: busy || (current === 'auto_approve' && (!ack || !limitsValid)),
+            onPress: event =>
+              current === 'auto_approve'
+                ? saveAuto(event, 'Saved.')
+                : run(
+                    event,
+                    'saveSettings',
+                    { printerId, patch: { section: 'approval_mode', approvalMode: current, standingBedClearAck: false } },
+                    'Saved.',
+                    settings.reload,
+                  ),
+          }),
     ];
   } else if (s && shown === 'safety_limits') {
     const nozzleText = nozzle ?? String(s.maxNozzleTempC);

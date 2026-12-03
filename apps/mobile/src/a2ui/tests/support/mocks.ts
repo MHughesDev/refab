@@ -125,6 +125,8 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
   proposals: Record<string, Proposal> = {};
   /** The settings `getCurrentSettings` answers. */
   current: CurrentSettingsView = { version: 3, resolved: {} };
+  /** Overrides of what `getPrinterSettings` answers. */
+  printerSettings: Partial<PrinterSettingsView> = {};
   /** The Assistant's settings (M1-32); unset it to have a host without them. */
   assistant?: RecordingAssistantApi = new RecordingAssistantApi(this.calls);
 
@@ -187,6 +189,8 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
       localAutoApproveAllowed: false,
       maxNozzleTempC: 260,
       maxBedTempC: 100,
+      maxJobsPerDay: 5,
+      ...this.printerSettings,
     };
   }
   async getPrinterProfile(printerId: string): Promise<PrinterProfileView> {

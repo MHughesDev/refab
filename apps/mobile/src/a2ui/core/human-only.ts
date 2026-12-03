@@ -15,6 +15,7 @@
 
 import type { PrinterProfile } from '@refab/client/api/types';
 import type { Proposal } from '@refab/client/api/logbook';
+import type { LimitsChange, LimitsForm } from '@refab/client/api/auto-approve';
 import { checkAfterSave, isAssistantProposal, proposalChange } from '@refab/client/assistant/settings';
 import type { AssistantCheck, AssistantDocument, AssistantSettingsChange } from '@refab/client/assistant/settings';
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
@@ -61,6 +62,16 @@ export interface PrinterSettingsView {
   localAutoApproveAllowed: boolean;
   maxNozzleTempC: number;
   maxBedTempC: number;
+  /** When the standing bed-clear acknowledgment was given (RFC 3339), while auto-approve is on (M2). */
+  ackAt?: string;
+  /** `auto_approve.max_jobs_per_day`: standing starts in any 24 hours (M2; default 5). */
+  maxJobsPerDay?: number;
+  /** Every auto-approve limit, as the form shows it (M2). */
+  limits?: LimitsForm;
+  /** The grants a person may put on the list, by name (the Refab Assistant first). */
+  agents?: Array<{ id: string; name: string }>;
+  /** `Turned off: the print was stopped.` while the system's turn-off stands (M2). */
+  turnedOff?: string | null;
 }
 
 /** What the profile form (SettingsCard `machine_profile`) shows, fetched from the API by printer ID. */
@@ -86,7 +97,15 @@ export interface CurrentSettingsView {
 }
 
 export type SettingsPatch =
-  | { section: 'approval_mode'; approvalMode: ApprovalMode; standingBedClearAck: boolean }
+  | {
+      section: 'approval_mode';
+      approvalMode: ApprovalMode;
+      standingBedClearAck: boolean;
+      /** `Prints a day` (1–100), sent with the mode when given. */
+      maxJobsPerDay?: number;
+      /** Every limit, sent with the mode and the acknowledgment as one change (M2). */
+      limits?: LimitsChange;
+    }
   | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number }
   /** The profile form's one change, built by the card from the form (app-ui.md, "The profile form"). */
   | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[] }
