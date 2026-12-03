@@ -197,7 +197,14 @@ def test_synthetic_scan_of_a_known_box_with_the_scale_card_within_tolerance(tmp_
         assert read_png_size(run / f"out/render_{view}.png") == (512, 512)
 
     stages = [p.stage.root for p in progress]
-    assert stages[0] == "read" and stages[-1] == "render"
+    # Progress is sent at most 4 a second (worker-protocol.md), so on a fast
+    # machine later stages may be folded into the result: check the order of
+    # what arrived, not that every stage arrived.
+    from refab_workers.mesh.tasks import CLEAN_STAGES
+
+    assert stages and stages[0] == "read"
+    order = [CLEAN_STAGES.index(s) for s in stages]
+    assert order == sorted(order), stages
     assert [p.fraction for p in progress] == sorted(p.fraction for p in progress)
 
 
