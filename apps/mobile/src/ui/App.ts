@@ -305,7 +305,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       content = h(
         Screen,
         { testID: 'screen:printer-settings', title: `${item.name} settings`, onBack: back },
-        h(PrinterSettings, { session: link.session, printer: item, network: frame.networkPrinterIds.has(item.printerId) }),
+        h(PrinterSettings, { session: link.session, printer: item, network: frame.networkPrinterIds.has(item.printerId), client }),
       );
     } else {
       const target = controlTargets(frame.printers, frame.jobs ?? []).find(t => t.printerId === item.printerId);

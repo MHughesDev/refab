@@ -24,15 +24,48 @@ import { LocalCardView } from './local-cards.ts';
 /** The privacy policy: docs/privacy.md on GitHub (the Play listing's privacy-policy URL). */
 export const PRIVACY_POLICY_URL = 'https://github.com/MHughesDev/refab/blob/main/docs/privacy.md';
 
-/** One printer's human-only settings: its profile form, approval mode, safety limits, and its access code if it is on the network. */
+/** `Allowed macros: CLEAN_NOZZLE, PURGE_LINE`, or `none` (app-ui.md, "Per-printer settings (M2)"). */
+export function allowedMacrosLine(value: unknown): string {
+  const names = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string').map(v => v.toUpperCase()) : [];
+  return `Allowed macros: ${names.length > 0 ? names.join(', ') : 'none'}. Change them in the Windows app.`;
+}
+
+/**
+ * The printer's allowed Klipper macros (`safety.allowed_macros`, G-09): one
+ * read-only line. The phone never edits them; only a person's click on the
+ * Windows app's printer page does, and no agent can. Nothing shows until the
+ * printer's settings are read.
+ */
+export function AllowedMacrosLine({ client, printerId }: { client: Pick<RefabClient, 'getPrinterSettings'>; printerId: string }): ReturnType<typeof h> | null {
+  const { primitives: P } = usePlatform();
+  const { styles } = useTheme();
+  const [line, setLine] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    client.getPrinterSettings(printerId as never).then(
+      doc => live && setLine(allowedMacrosLine(doc.resolved.safety.allowed_macros)),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, printerId]);
+  if (line === undefined) return null;
+  return h(P.Text as never, { testID: `settings:${printerId}:macros`, style: styles.secondary }, line);
+}
+
+/** One printer's human-only settings: its profile form, approval mode, safety limits (with the allowed macros, read-only), and its access code if it is on the network. */
 export function PrinterSettings({
   session,
   printer,
   network,
+  client,
 }: {
   session: RefabA2uiSession;
   printer: StripItem;
   network: boolean;
+  /** For the read-only allowed macros line; without it the line is left out. */
+  client?: Pick<RefabClient, 'getPrinterSettings'>;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const id = printer.printerId;
@@ -43,6 +76,7 @@ export function PrinterSettings({
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'machine_profile' } }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'approval_mode' } }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'safety_limits' } }),
+    client ? h(AllowedMacrosLine, { client, printerId: id }) : null,
     network ? h(LocalCardView, { session, card: { component: 'SecureInput', printerId: id, secret: 'access_code' } }) : null,
   );
 }
@@ -100,7 +134,7 @@ export function SettingsBody({
     P.View as never,
     { testID: 'settings', style: { gap: SPACE.xxl } },
     h(LinkRow, { testID: 'settings:assistant', icon: 'chat', label: 'Assistant', detail: 'Model provider, key and limits', last: true, onPress: onAssistant }),
-    printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId) })),
+    printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId), client })),
     printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
     // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
     h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(GroupLabel, { text: 'Scans' }), h(LocalCardView, { session, card: { component: 'ComputeTierCard' } })),
