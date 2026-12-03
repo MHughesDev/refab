@@ -735,24 +735,76 @@ async fn bridge_file(
 
 // --- Activity ----------------------------------------------------------------
 
+/// `GET /v1/activity` (jobs-api spec, "Activity"): a person only (the
+/// [`Person`] extractor answers an agent `403 human_only` and logs it before
+/// the query is read); agents read the log with `get_activity_log`.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ActivityQuery {
     #[serde(default)]
     limit: Option<i64>,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    actor: Option<String>,
+    #[serde(default)]
+    printer_id: Option<String>,
+    #[serde(default)]
+    since: Option<i64>,
+    #[serde(default)]
+    until: Option<i64>,
+}
+
+fn activity_filter(q: ActivityQuery) -> Result<activity::Filter, ServiceError> {
+    let bad = |what: &str| ServiceError::BadRequest(format!("{what} is not valid"));
+    let plain_id = |s: &str| {
+        (1..=80).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if let Some(l) = q.limit
+        && !(1..=activity::MAX_PAGE).contains(&l)
+    {
+        return Err(bad("limit (1 to 500)"));
+    }
+    if q.before.as_deref().is_some_and(|b| !plain_id(b)) {
+        return Err(bad("before"));
+    }
+    if q.printer_id.as_deref().is_some_and(|p| !plain_id(p)) {
+        return Err(bad("printer_id"));
+    }
+    if q.since.is_some_and(|s| s < 0) || q.until.is_some_and(|u| u < 0) {
+        return Err(bad("since or until"));
+    }
+    let actor = match q.actor.as_deref() {
+        None => None,
+        Some(a) => Some(activity::ActorFilter::parse(a).ok_or_else(|| bad("actor"))?),
+    };
+    Ok(activity::Filter {
+        limit: q.limit,
+        before: q.before,
+        actor,
+        printer_id: q.printer_id,
+        since: q.since,
+        until: q.until,
+    })
 }
 
 async fn list_activity(
     State(app): State<AppState>,
-    principal: Principal,
-    Query(q): Query<ActivityQuery>,
+    _person: Person,
+    query: Result<Query<ActivityQuery>, axum::extract::rejection::QueryRejection>,
 ) -> ApiResult<Json<Value>> {
-    need(&principal, GrantScope::View)?;
+    let Ok(Query(q)) = query else {
+        return Err(ServiceError::BadRequest("the query is not valid".into()).into());
+    };
+    let filter = activity_filter(q)?;
     let mut tx = app.db.read().await.map_err(ServiceError::from)?;
-    let entries = activity::recent(&mut tx, q.limit.unwrap_or(100))
+    let (entries, next) = activity::page(&mut tx, &filter)
         .await
         .map_err(ServiceError::from)?;
     tx.rollback().await.map_err(ServiceError::from)?;
-    Ok(Json(json!({ "activity": entries })))
+    Ok(Json(json!({ "activity": entries, "next_before": next })))
 }
 
 // --- Jobs, approvals, kill switch, notifications (M1-10) ---------------------
