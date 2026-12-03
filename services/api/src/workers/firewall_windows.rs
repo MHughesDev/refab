@@ -171,7 +171,9 @@ impl Netsh for SystemNetsh {
     }
 }
 
-/// Whether this process runs as an administrator (elevated).
+/// Whether this process runs as an administrator (elevated). Only the
+/// real-firewall test needs it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn elevated() -> bool {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: the pseudo-handle of this process; `token` is a valid out-pointer.
@@ -209,7 +211,13 @@ mod tests {
             eprintln!("skipped: not an administrator");
             return;
         }
-        let install = std::env::temp_dir().join(format!("refab-fw-test-{}", std::process::id()));
+        // Not `temp_dir()`: on GitHub's runners it is an 8.3 short path
+        // (`RUNNER~1`), which netsh cannot resolve for a program that does
+        // not exist. `%LOCALAPPDATA%` is the long form, as a real install's
+        // is, and the programs are not created: the installer adds rules for
+        // engine programs before they exist.
+        let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        let install = PathBuf::from(local).join(format!("refab-fw-test-{}", std::process::id()));
         let list: Vec<FenceRule> = rule_list_named("Refab P1-22 test rule: ", &install)
             .into_iter()
             .take(3)

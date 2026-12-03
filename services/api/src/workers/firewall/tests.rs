@@ -263,7 +263,11 @@ fn netsh_commands_are_exact() {
         add_args(&list[0]),
         format!(
             r#"advfirewall firewall add rule name="Refab worker network block: workers\python\python.exe" dir=out action=block enable=yes profile=any protocol=any program="{}" description="Refab's Photos to CAD workers never use the network.""#,
-            install().join("workers/python/python.exe").display()
+            install()
+                .join("workers")
+                .join("python")
+                .join("python.exe")
+                .display()
         )
     );
     assert!(list.iter().all(quotable));
