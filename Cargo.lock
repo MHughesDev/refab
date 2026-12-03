@@ -3839,9 +3839,12 @@ name = "refab-bridge-core"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "if-addrs",
  "refab-config",
  "refab-driver",
  "refab-driver-marlin-usb",
+ "refab-driver-moonraker",
+ "refab-driver-octoprint",
  "refab-gate",
  "refab-link",
  "refab-protocol",
@@ -3849,6 +3852,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "tempfile",
  "tokio",
  "tracing",
