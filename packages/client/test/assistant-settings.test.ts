@@ -6,11 +6,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RefabApi, RefabApiError } from '../src/api/client.ts';
 import type { ApiRequest, ApiTransport } from '../src/api/transport.ts';
+import { keyWords, valueWords } from '../src/status/logbook.ts';
 import {
   addressRefusal,
   changeFrom,
   changesTarget,
   chatNoticeButton,
+  checkAfterSave,
+  isAssistantProposal,
+  proposalChange,
   checkView,
   chooseProvider,
   displayOrigin,
@@ -189,4 +193,42 @@ test('an_error_keeps_its_details', async () => {
     assert.deepEqual(e.details.detail, { reason: 'own_address' });
     return true;
   });
+});
+
+// --- A proposal of the Assistant's settings (M1-32) ---------------------------------
+
+test('an Assistant proposal is saved as one change with base_version and proposal_id', () => {
+  assert.deepEqual(
+    proposalChange(
+      {
+        set: { 'assistant.provider': 'openai_compatible', 'assistant.base_url': ' http://127.0.0.1:11434/v1 ', 'assistant.model': 'llama3.1:8b', 'assistant.retention_days': 30 },
+        unset: [],
+      },
+      4,
+      'spr_1',
+    ),
+    { base_version: 4, proposal_id: 'spr_1', provider: 'openai_compatible', base_url: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b', retention_days: 30 },
+  );
+  assert.deepEqual(proposalChange({ set: {}, unset: ['assistant.base_url'] }, 2, 'spr_2'), { base_version: 2, proposal_id: 'spr_2', base_url: null });
+  // Only the address may be cleared; nothing else and no other key is sent.
+  assert.throws(() => proposalChange({ set: {}, unset: ['assistant.model'] }, 1, 'spr_3'));
+  assert.throws(() => proposalChange({ set: { approval_mode: 'auto_approve' }, unset: [] }, 1, 'spr_3'));
+  assert.throws(() => proposalChange({ set: { 'assistant.provider': 'evil' }, unset: [] }, 1, 'spr_3'));
+  assert.throws(() => proposalChange({ set: { 'assistant.monthly_cap_tokens': 1.5 }, unset: [] }, 1, 'spr_3'));
+});
+
+test("which proposals are the Assistant's own, and when a save is checked", () => {
+  const item = (key: string) => ({ key });
+  assert.equal(isAssistantProposal({ scope: 'install', items: [item('assistant.model')] }), true);
+  assert.equal(isAssistantProposal({ scope: 'install', items: [item('assistant.model'), item('default_approval_mode')] }), false);
+  assert.equal(isAssistantProposal({ scope: 'printer', items: [item('assistant.model')] }), false);
+  assert.equal(isAssistantProposal({ scope: 'install', items: [] }), false);
+  const s: AssistantSettings = { provider: 'anthropic', base_url: null, model: 'claude-sonnet-5-5', monthly_cap_tokens: 5, retention_days: 9, version: 1 };
+  assert.equal(checkAfterSave(s, { ...s, model: 'claude-opus-5-5' }), true);
+  assert.equal(checkAfterSave(s, { ...s, monthly_cap_tokens: 6 }), false);
+  assert.equal(checkAfterSave(s, { ...s, provider: 'none' }), false);
+  assert.equal(keyWords('assistant.monthly_cap_tokens'), 'Monthly limit');
+  assert.equal(valueWords('assistant.retention_days', 30), '30 days');
+  assert.equal(valueWords('assistant.provider', 'none'), 'Off');
+  assert.equal(valueWords('assistant.provider', 'openai_compatible'), 'OpenAI-compatible');
 });

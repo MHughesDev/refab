@@ -4,6 +4,7 @@
 // person reads, and the agent's marks on profile values into their source
 // words. It decides no safety rule and sends nothing.
 
+import { PROVIDER_CHOICES } from '../assistant/settings.ts';
 import type { LogChange, LogEntry, LogKind, LogPage, LogSource, Proposal, ProposalItem, ProposalState, SettingsMark } from '../api/logbook.ts';
 import { agoLabel } from './strip.ts';
 
@@ -112,6 +113,12 @@ export const KEY_WORDS: Readonly<Record<string, string>> = {
   'maintenance.nozzle_hours_reminder': 'Nozzle check every',
   'maintenance.prints_since_relevel': 'Prints since levelling',
   'maintenance.nozzle_hours': 'Nozzle hours',
+  // The Assistant's settings (ADR-0038), as Settings → Assistant names them.
+  'assistant.provider': 'Model provider',
+  'assistant.base_url': 'Address',
+  'assistant.model': 'Model',
+  'assistant.monthly_cap_tokens': 'Monthly limit',
+  'assistant.retention_days': 'Keep chat for',
 };
 
 /** A key's plain name: from the table, else its last part in words (`max_speed_mm_s` → `Max speed`). */
@@ -135,6 +142,8 @@ function unitOf(key: string): string {
   if (key.endsWith('_c')) return '°';
   if (key.endsWith('_hours') || key.endsWith('_hours_reminder')) return ' h';
   if (key.endsWith('_prints')) return ' prints';
+  if (key.endsWith('_tokens')) return ' tokens';
+  if (key.endsWith('_days')) return ' days';
   return '';
 }
 
@@ -158,6 +167,10 @@ const VALUE_WORDS: Readonly<Record<string, string>> = {
 /** A value in plain words, with its key's unit: `0.6 mm`, `Hardened steel`, `On`, `Not set`. */
 export function valueWords(key: string, value: unknown): string {
   if (value === null || value === undefined) return 'Not set';
+  if (key === 'assistant.provider') {
+    const choice = PROVIDER_CHOICES.find(c => c.provider === value);
+    if (choice) return choice.label;
+  }
   if (typeof value === 'boolean') return value ? 'On' : 'Off';
   if (typeof value === 'number') return `${value}${unitOf(key)}`;
   if (typeof value === 'string') {
