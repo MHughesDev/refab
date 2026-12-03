@@ -62,19 +62,30 @@ REPLACE_README = """Open CASCADE Technology in this package
 =======================================
 
 The DLLs in OCP/occt are Open CASCADE Technology {occt}, unmodified, built from
-https://github.com/Open-Cascade-SAS/OCCT at tag {occt_tag} without FreeImage,
-FFmpeg, TBB, VTK or OpenVR. They are licensed under the GNU LGPL 2.1 with the
+https://github.com/Open-Cascade-SAS/OCCT at tag {occt_tag} {occt_commit}
+without FreeImage, FFmpeg, TBB, VTK or OpenVR. They are licensed under the GNU LGPL 2.1 with the
 Open CASCADE exception (OCCT/LICENSE_LGPL_21.txt, OCCT/OCCT_LGPL_EXCEPTION.txt).
 
 You may replace them with your own build of the same OCCT version: put DLLs with
 the same names in OCP/occt. The build settings are in Refab's repository,
-tools/ocp-wheel/build-ocp.ps1. Refab provides the source of the OCCT version it
-ships on request, as docs/licensing.md and ADR-0032 describe.
+tools/ocp-wheel/build-ocp.ps1.
+
+The exact source they were built from, that commit's files with no patches, is
+occt-{occt}-source.tar.gz: a file on each Refab release on GitHub, beside the
+installer (ADR-0043), made by the same build as this package.
 
 The other files: OCP.*.pyd is CadQuery/OCP {ocp} (Apache-2.0, OCP/LICENSE),
 compiled with pybind11 (BSD-3-Clause) and fmt (MIT); OCP/libs holds FreeType
-(FreeType License); licences.md lists every file with its licence.
+(FreeType License). The list of every file in this package with its licence,
+licences.md, is kept beside the package in its build's files; a Refab install
+lists every native file of its workers in workers/licences-native.md.
 """
+
+
+def readme(occt: str, occt_tag: str, ocp: str, occt_commit: str = "") -> str:
+    """OCP/licenses/README.txt."""
+    return REPLACE_README.format(occt=occt, occt_tag=occt_tag, ocp=ocp,
+                                 occt_commit=f"(commit {occt_commit})" if occt_commit else "")
 
 
 def stage(args) -> int:
@@ -113,7 +124,7 @@ def stage(args) -> int:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
     (pkg / "licenses" / "README.txt").write_text(
-        REPLACE_README.format(occt=args.occt_version, occt_tag=args.occt_tag, ocp=args.ocp_version), encoding="utf-8"
+        readme(args.occt_version, args.occt_tag, args.ocp_version, args.occt_commit), encoding="utf-8"
     )
     print(f"make_wheel: staged {len(deps.found)} DLLs ({sum(1 for _ in (pkg / 'occt').iterdir())} OCCT) in {out}")
     return 0
@@ -232,6 +243,7 @@ def main(argv=None) -> int:
     s.add_argument("--python-tag", default="cp313")
     s.add_argument("--occt-version", required=True)
     s.add_argument("--occt-tag", required=True)
+    s.add_argument("--occt-commit", default="", help="the commit the tag points at (occt_source.py checked it)")
     s.add_argument("--ocp-version", required=True)
     s.add_argument("--out", required=True)
     t = sub.add_parser("tree")

@@ -4,11 +4,14 @@
 #   pwsh tools/ocp-wheel/build-ocp.ps1 -Work C:\ow
 #
 # Pinned versions come from the environment (.github/workflows/engine-pack.yml):
-# VCPKG_COMMIT, OCCT_TAG, OCP_VERSION, OCP_SRC_SHA256, PYBIND11_VERSION,
-# PYTHON_VERSION, WHEEL_VERSION. Steps:
+# VCPKG_COMMIT, OCCT_TAG, OCCT_COMMIT, OCCT_SRC_TAR_SHA256, OCP_VERSION,
+# OCP_SRC_SHA256, PYBIND11_VERSION, PYTHON_VERSION, WHEEL_VERSION. Steps:
 #   1. vcpkg (pinned commit): FreeType (no extras), RapidJSON, fmt.
-#   2. Open CASCADE from its tag, configured against that vcpkg tree with
-#      FreeImage, FFmpeg, TBB, VTK, OpenVR, Draco, Tcl/Tk and Draw off.
+#   2. Open CASCADE from its tag, cloned with core.autocrlf off and checked to
+#      be exactly OCCT_COMMIT; its exact source archive (occt_source.py,
+#      ADR-0043) into $Work\occt-source, checked against OCCT_SRC_TAR_SHA256;
+#      then configured against that vcpkg tree with FreeImage, FFmpeg, TBB,
+#      VTK, OpenVR, Draco, Tcl/Tk and Draw off.
 #   3. OCP's generated sources from its release (checked by SHA-256), VTK
 #      stripped (strip_vtk.py), built with pybind11 for CPython 3.13.
 #   4. The wheel: make_wheel.py stage, tree and pack.
@@ -20,7 +23,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $Here = $PSScriptRoot
-foreach ($name in 'VCPKG_COMMIT', 'VCPKG_CACHE', 'OCCT_TAG', 'OCCT_VERSION', 'OCP_VERSION', 'OCP_SRC_SHA256', 'PYBIND11_VERSION', 'PYTHON_VERSION', 'WHEEL_VERSION') {
+foreach ($name in 'VCPKG_COMMIT', 'VCPKG_CACHE', 'OCCT_TAG', 'OCCT_COMMIT', 'OCCT_SRC_TAR_SHA256', 'OCCT_VERSION', 'OCP_VERSION', 'OCP_SRC_SHA256', 'PYBIND11_VERSION', 'PYTHON_VERSION', 'WHEEL_VERSION') {
     if (-not [Environment]::GetEnvironmentVariable($name)) { throw "$name is not set" }
 }
 New-Item -ItemType Directory -Force -Path $Work, $env:VCPKG_CACHE | Out-Null
@@ -59,8 +62,17 @@ $Triplet = Join-Path $Installed 'x64-windows-refab'
 #    in bin\ under their plain names.
 $Occt = Join-Path $Work 'occt'
 if (-not (Test-Path "$Occt\.git")) {
-    git clone --quiet --depth 1 --branch $env:OCCT_TAG https://github.com/Open-Cascade-SAS/OCCT.git $Occt
+    # core.autocrlf off (kept in the clone's config): the files as the repository's own .gitattributes check
+    # them out, the same bytes occt_source.py archives on any platform.
+    git clone --quiet --config core.autocrlf=false --depth 1 --branch $env:OCCT_TAG https://github.com/Open-Cascade-SAS/OCCT.git $Occt
 }
+# The exact source (LGPL-2.1 section 6, ADR-0043): the clone must be the pinned
+# commit, unchanged; the archive's tar must match its pin. The release publishes
+# it beside the installer.
+$Py313 = (uv python find $env:PYTHON_VERSION).Trim()
+& $Py313 -I "$Here\occt_source.py" make --repo $Occt --commit $env:OCCT_COMMIT `
+    --version $env:OCCT_VERSION --tag $env:OCCT_TAG --tar-sha256 $env:OCCT_SRC_TAR_SHA256 `
+    --out (Join-Path $Work 'occt-source')
 $OcctInstall = Join-Path $Work 'occt-install'
 if (-not (Test-Path "$OcctInstall\bin\TKernel.dll")) {
     cmake -S $Occt -B "$Work\occt-build" -G Ninja `
@@ -122,7 +134,8 @@ python "$Here\make_wheel.py" stage --pyd $Pyd.FullName --occt-bin $OcctBin `
     --notice "pybind11/LICENSE=$pybind11Licence" `
     --notice "fmt.txt=$Triplet\share\fmt\copyright" `
     --notice "rapidjson.txt=$Triplet\share\rapidjson\copyright" `
-    --python-tag cp313 --occt-version $env:OCCT_VERSION --occt-tag $env:OCCT_TAG --ocp-version $env:OCP_VERSION `
+    --python-tag cp313 --occt-version $env:OCCT_VERSION --occt-tag $env:OCCT_TAG --occt-commit $env:OCCT_COMMIT `
+    --ocp-version $env:OCP_VERSION `
     --out $Stage
 & $VenvPy "$Here\make_wheel.py" tree --stage $Stage
 python "$Here\make_wheel.py" pack --stage $Stage --version $env:WHEEL_VERSION --python-tag cp313 --out "$Work\dist"
