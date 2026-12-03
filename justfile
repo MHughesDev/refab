@@ -72,7 +72,7 @@ mobile-apk:
 
 # The bridge crates' tests (CI runs these on Windows as well as Linux)
 test-bridge:
-    cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
+    cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-driver-moonraker -p refab-driver-octoprint -p refab-link -p refab-bridge-core
 
 # The tray app's unsigned Windows installer (NSIS) with the refab-api server
 # as its sidecar and the workers folder (workers-package) as a resource:
