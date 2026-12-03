@@ -48,6 +48,10 @@ jobs:
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
       - run: just lint
+      # The real-worker tests (refab-api and the P1 end-to-end tests) skip
+      # without the workers' environment; make it so they run.
+      - name: Workers' Python environment
+        run: uv sync --locked --all-packages
       - run: just test-rust
       - run: just deps
 

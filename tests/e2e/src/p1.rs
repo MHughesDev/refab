@@ -41,9 +41,8 @@ pub fn repo() -> PathBuf {
 
 /// The workers' development Python (`uv sync`), if it exists. Without it
 /// the P1 end-to-end tests that need a real worker say so and pass, as the
-/// server's own real-worker tests do (CI's Rust job has no Python
-/// environment; the owner's checklist and `just check` after `uv sync`
-/// run them).
+/// server's own real-worker tests do. CI's Rust job runs `uv sync` first,
+/// so they run there.
 pub fn worker_python() -> Option<PathBuf> {
     let python = if cfg!(windows) {
         repo().join(".venv/Scripts/python.exe")
