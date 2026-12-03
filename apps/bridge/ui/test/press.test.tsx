@@ -35,6 +35,11 @@ const acting: [string, () => Promise<unknown>][] = [
   ["set_autostart", () => tauriApi.setAutostart(true)],
   ["set_keep_running", () => tauriApi.setKeepRunning(false)],
   ["quit_app", () => tauriApi.quitApp()],
+  ["check_for_updates", () => tauriApi.checkForUpdates()],
+  ["set_update_check_daily", () => tauriApi.setUpdateCheckDaily(false)],
+  ["install_update", () => tauriApi.installUpdate()],
+  ["install_update_when_idle", () => tauriApi.installUpdateWhenIdle()],
+  ["cancel_update_wait", () => tauriApi.cancelUpdateWait()],
 ];
 
 describe("press", () => {
