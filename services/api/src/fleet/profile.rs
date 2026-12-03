@@ -179,13 +179,43 @@ pub struct PrinterProfile {
     pub profile: EffectiveProfile,
 }
 
+/// The profile with the version of the printer's layer it was read at
+/// (`{profile}` of the HTTP route; G-04). A profile change sends it back as
+/// `base_version`, so a change made against values that moved on since is
+/// the settings route's `409 version_conflict`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct VersionedProfile {
+    /// `prn_…`.
+    pub printer_id: String,
+    /// The printer settings layer's version (0 before its first change).
+    pub version: i64,
+    /// The catalog profile, the values with their sources, and the caps.
+    #[serde(flatten)]
+    pub profile: EffectiveProfile,
+}
+
 /// Read a printer's effective profile. Anyone who may view the printer may
-/// read it; a printer `who` does not reach is not found.
+/// read it; a printer `who` does not reach is not found. The agent tool's
+/// shape: without the version (no tool writes the profile).
 pub async fn printer_profile(
     app: &AppState,
     who: &Principal,
     printer: &PrinterId,
 ) -> Result<PrinterProfile, ServiceError> {
+    let read = versioned_printer_profile(app, who, printer).await?;
+    Ok(PrinterProfile {
+        printer_id: read.printer_id,
+        profile: read.profile,
+    })
+}
+
+/// [`printer_profile`] with the layer's version, read in the same
+/// transaction as the values (`GET /v1/printers/{printer_id}/profile`).
+pub async fn versioned_printer_profile(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+) -> Result<VersionedProfile, ServiceError> {
     if !who.reaches(printer) {
         return Err(ServiceError::NotFound("printer"));
     }
@@ -196,8 +226,9 @@ pub async fn printer_profile(
     // profile shows what is known, the policy refuses what is unsafe).
     let view: ResolvedPrinter =
         serde_json::from_value(doc.resolved).map_err(ServiceError::internal)?;
-    Ok(PrinterProfile {
+    Ok(VersionedProfile {
         printer_id: printer.to_string(),
+        version: doc.version,
         profile: view.effective_profile(),
     })
 }
@@ -478,5 +509,185 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = call(&w.lan, Method::GET, &path, None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    /// `GET .../profile` as `who` sees it.
+    async fn read_profile(w: &World, who: &str, p: &PrinterId) -> Value {
+        let (status, res) = call(
+            &w.lan,
+            Method::GET,
+            &format!("/v1/printers/{p}/profile"),
+            Some(who),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        res["profile"].clone()
+    }
+
+    /// `PATCH /v1/settings/printer/{p}` as `who`.
+    async fn change(w: &World, who: &str, p: &PrinterId, body: Value) -> (StatusCode, Value) {
+        // The tray's credential is the PC's own (loopback); a phone's, the LAN's.
+        let router = if who == w.tray() { &w.loopback } else { &w.lan };
+        call(
+            router,
+            Method::PATCH,
+            &format!("/v1/settings/printer/{p}"),
+            Some(who),
+            Some(body),
+        )
+        .await
+    }
+
+    /// G-04: `{profile}` carries the printer layer's version, the same
+    /// number as its settings document; every change to the layer moves
+    /// it, the bridge's detected values included. The agent tool's profile
+    /// has no version (no tool writes the profile).
+    #[tokio::test]
+    async fn profile_has_a_version() {
+        let w = World::new().await;
+        let (device, p) = printer(&w).await;
+        let (_, phone) = w.pair_phone("Pixel").await;
+
+        // Nothing changed yet: version 0.
+        assert_eq!(read_profile(&w, &phone, &p).await["version"], 0);
+
+        // Detection moves it.
+        store(&w, &device, &p, &bltouch()).await.expect("changed");
+        let profile = read_profile(&w, &phone, &p).await;
+        assert_eq!(profile["version"], 1);
+        assert_eq!(profile["version"], json!(layer(&w, &p).await.1));
+
+        // A person's change moves it, and it matches the settings document.
+        let (status, res) = change(
+            &w,
+            &phone,
+            &p,
+            json!({"set": {"machine.nozzle_diameter_mm": 0.4}, "base_version": 1}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let profile = read_profile(&w, &phone, &p).await;
+        assert_eq!(profile["version"], 2);
+        let (status, doc) = call(
+            &w.lan,
+            Method::GET,
+            &format!("/v1/settings/printer/{p}"),
+            Some(&phone),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{doc}");
+        assert_eq!(profile["version"], doc["version"]);
+
+        // The agent tool's shape carries none.
+        let person = Principal::Person(crate::principal::Person::new(
+            crate::principal::PersonVia::Tray,
+            w.app.install.person_id.clone(),
+        ));
+        let agent = printer_profile(&w.app, &person, &p).await.unwrap();
+        let tool = serde_json::to_value(&agent).unwrap();
+        assert!(tool.get("version").is_none(), "{tool}");
+        assert_eq!(tool["values"], profile["values"]);
+    }
+
+    /// G-04: a profile change made against a version the layer has moved on
+    /// from (here, the window saved first) is `409 version_conflict`, and
+    /// nothing changes; read again, the profile shows the values now, and a
+    /// change with that version goes through.
+    #[tokio::test]
+    async fn profile_change_with_a_stale_base_version_is_a_conflict() {
+        let w = World::new().await;
+        let (device, p) = printer(&w).await;
+        let (_, phone) = w.pair_phone("Pixel").await;
+        store(&w, &device, &p, &bltouch()).await.expect("changed");
+
+        // The phone and the window both read the profile at version 1.
+        let seen = read_profile(&w, &phone, &p).await;
+        assert_eq!(seen["version"], 1);
+
+        // The window saves first.
+        let (status, res) = change(
+            &w,
+            w.tray(),
+            &p,
+            json!({"set": {"machine.max_nozzle_c": 250}, "base_version": seen["version"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+
+        // The phone's save, against what it saw, is refused; nothing changes.
+        let (status, res) = change(
+            &w,
+            &phone,
+            &p,
+            json!({"set": {"machine.max_nozzle_c": 260}, "base_version": seen["version"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{res}");
+        assert_eq!(res["error"]["code"], "version_conflict", "{res}");
+        let (stored, version) = layer(&w, &p).await;
+        assert_eq!(version, 2);
+        assert_eq!(stored["machine.max_nozzle_c"], 250);
+
+        // The values now, and the next save with their version.
+        let now = read_profile(&w, &phone, &p).await;
+        assert_eq!(now["version"], 2);
+        assert_eq!(
+            now["values"]["max_nozzle_c"],
+            json!({"value": 250, "source": "person"})
+        );
+        let (status, res) = change(
+            &w,
+            &phone,
+            &p,
+            json!({"set": {"machine.max_nozzle_c": 260}, "base_version": now["version"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert_eq!(
+            read_profile(&w, &phone, &p).await["values"]["max_nozzle_c"],
+            json!({"value": 260, "source": "person"})
+        );
+
+        // A detected report also moves the version: a save against the
+        // version before it is refused the same way.
+        let before = read_profile(&w, &phone, &p).await["version"].clone();
+        let mut report = bltouch();
+        report.leveling = Some(serde_json::from_value(json!("abl")).unwrap());
+        store(&w, &device, &p, &report).await.expect("changed");
+        let (status, res) = change(
+            &w,
+            &phone,
+            &p,
+            json!({"set": {"machine.nozzle_diameter_mm": 0.6}, "base_version": before}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{res}");
+        assert_eq!(res["error"]["code"], "version_conflict", "{res}");
+    }
+
+    /// G-04, as the spec says: a profile change without `base_version` is
+    /// accepted, as on every settings route (the apps always send one).
+    #[tokio::test]
+    async fn profile_change_without_base_version_is_accepted() {
+        let w = World::new().await;
+        let (device, p) = printer(&w).await;
+        let (_, phone) = w.pair_phone("Pixel").await;
+        store(&w, &device, &p, &bltouch()).await.expect("changed");
+        let (status, res) = change(
+            &w,
+            &phone,
+            &p,
+            json!({"set": {"machine.nozzle_diameter_mm": 0.4}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        let profile = read_profile(&w, &phone, &p).await;
+        assert_eq!(profile["version"], 2);
+        assert_eq!(
+            profile["values"]["nozzle_diameter_mm"],
+            json!({"value": 0.4, "source": "person"})
+        );
     }
 }

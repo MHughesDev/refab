@@ -287,7 +287,7 @@ async fn printer_profile(
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
     let printer = parse_printer(&printer_id)?;
-    let profile = fleet::profile::printer_profile(&app, &principal, &printer).await?;
+    let profile = fleet::profile::versioned_printer_profile(&app, &principal, &printer).await?;
     Ok(Json(json!({ "profile": profile })))
 }
 
