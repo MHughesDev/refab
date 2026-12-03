@@ -876,7 +876,7 @@
    "id": "W-05",
    "title": "Windows app: signed updates, never mid-print",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-05-windows-app-signed-updates-never-mid.md",
    "depends": [
     "W-01",

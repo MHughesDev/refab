@@ -1,6 +1,6 @@
 # W-05 · Windows app: signed updates, never mid-print
 
-**Milestone:** W · **Status:** planned · **Depends on:** [W-01](w-01-release-pipeline-draft-github-releases-and.md), [W-03](w-03-windows-app-shell-home-printers-and.md)
+**Milestone:** W · **Status:** done · **Depends on:** [W-01](w-01-release-pipeline-draft-github-releases-and.md), [W-03](w-03-windows-app-shell-home-printers-and.md)
 
 ## Goal
 The updater of `docs/specs/releases.md` "Updates": `tauri-plugin-updater` reading `latest.json` from the latest GitHub release, the public key built in, a daily check (setting, on by default) and `Check now`; `Install` and `Install when idle`, refused while any printer is active; a clean server shutdown, the bridge stopped, the installer run passively; the PC panel and Settings → Updates show the state.

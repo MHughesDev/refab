@@ -1741,7 +1741,7 @@
    "name": "Updater",
    "group": "Bridge",
    "where": "apps/bridge › update",
-   "state": "t",
+   "state": "b",
    "text": "Signed updates of the one install (window, bridge and server), read from the latest GitHub release with no server of ours: offered, never forced, and installed only while no printer is active.",
    "specs": [
     "specs/releases.md#Updates (the Windows app)"
