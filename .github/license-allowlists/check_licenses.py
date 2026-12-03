@@ -258,7 +258,7 @@ def python_licence(pkg: dict) -> str:
 
 
 def workspace_python_names() -> set[str]:
-    """Our own uv workspace members (skipped: they are LicenseRef-Proprietary)."""
+    """Our own uv workspace members (skipped: they are ours, MIT; ADR-0030)."""
     root = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
     names = set()
     for member in root.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", []):

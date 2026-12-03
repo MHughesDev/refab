@@ -84,21 +84,24 @@
    "group": "Refab catalog",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Later, not in v1: Photos → CAD (ADR-0028). Guides a scan round the object with the scale card and sends the photos to the PC over the paired connection.",
+   "text": "P1 (ADR-0031): guides the photos round the object with the printed scale card in view, and sends them to the PC over the paired connection. The Assistant places it when a design starts from photos.",
    "specs": [
-    "roadmap.md#Later",
-    "specs/mcp-tools.md#Later: design tools (not in v1)"
-   ]
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
+    "specs/mcp-tools.md#Design tools (P1, ADR-0031)"
+   ],
+   "package": "P1-11"
   },
   "app-review": {
    "name": "3D Preview Card",
    "group": "Refab catalog",
    "where": "apps/mobile",
    "state": "t",
-   "text": "Shows the design in 3D with key dimensions; the user asks for changes in chat (\"deeper grip ridges\", \"add a gusset\"). Later, not in v1, with the CAD agent (ADR-0028).",
+   "text": "P1 (ADR-0031): shows a design version in 3D (a GLB from the CAD worker) with key dimensions; the user asks for changes in chat (\"deeper grip ridges\", \"add a gusset\") and approves a version for printing.",
    "specs": [
-    "specs/job-lifecycle.md#Design states"
-   ]
+    "specs/job-lifecycle.md#Design states",
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)"
+   ],
+   "package": "P1-11"
   },
   "app-upload": {
    "name": "Uploads",
@@ -229,7 +232,7 @@
    "group": "App",
    "where": "apps/mobile",
    "state": "p",
-   "text": "A chat with the Refab Assistant, with A2UI cards for printer choice and progress (capture and 3D preview come later). Human-only cards (approve, cancel, stop, kill switch, settings, secrets) and a status strip are plain UI whose taps go straight to the server's API on the PC. It pairs with the PC by a QR code; there is no account.",
+   "text": "A chat with the Refab Assistant, with A2UI cards for printer choice and progress (capture and 3D preview in P1). Human-only cards (approve, cancel, stop, kill switch, settings, secrets) and a status strip are plain UI whose taps go straight to the server's API on the PC. It pairs with the PC by a QR code; there is no account.",
    "specs": [
     "product-overview.md#Agent-first (ADR-0021)",
     "roadmap.md#M1 — Vertical slice: phone → PC → Ender 3 (USB)"
@@ -964,13 +967,14 @@
    "group": "Jobs",
    "where": "services/api › jobs",
    "state": "t",
-   "text": "created → capturing → reconstructing → cleaning → intake → modeling → review → approved. Text-only designs skip capture and reconstruction, which come later with Photos → CAD (ADR-0028).",
+   "text": "created → capturing → reconstructing → cleaning → intake → modeling → review → approved. Designs from a description and measurements, or from an uploaded STL/STEP, skip capture and reconstruction. P1 (ADR-0031).",
    "specs": [
     "specs/job-lifecycle.md#Design states"
    ],
    "decided": [
     "An explicit state machine in SQLite (0007, 0028). Not: a workflow engine such as Temporal."
-   ]
+   ],
+   "package": "P1-09"
   },
   "jobs-machine": {
    "name": "Print Job State Machine",
@@ -3401,72 +3405,84 @@
    "package": "M1-10"
   },
   "worker-runner": {
-   "name": "Queue Runner",
+   "name": "Worker Host",
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "Later, not in v1 (ADR-0028): claims work items from the queue, runs one step, writes results to the files folder, and reports back. Every step is idempotent.",
+   "text": "P1 (ADR-0031): the server starts each worker run as a separate process on the embedded Python runtime, in a Windows job object with time and memory limits, a folder per job and no network; it talks to it through the worker protocol and records the PC's compute tier (CUDA, other GPU, CPU only).",
    "specs": [
     "specs/job-lifecycle.md#Rules"
    ],
    "decided": [
-    "Python only where its libraries are needed (0014)."
-   ]
+    "Python only where its libraries are needed (0014, 0031).",
+    "Workers on the PC, never a cloud service (0031)."
+   ],
+   "never": [
+    "Never reaches the network.",
+    "Never reads outside its job folder."
+   ],
+   "package": "P1-04"
   },
   "photo-mesh": {
    "name": "Photos to Mesh",
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "Later, not in v1 (ADR-0028): sends the photos to the KIRI Engine API and fetches the mesh. Own GPU photogrammetry (COLMAP, OpenMVS) would come after that.",
+   "text": "P1 (ADR-0032): runs AliceVision's command-line pipeline for the PC's compute tier: full quality on CUDA, an OpenCL path for AMD and Intel once it passes its checks, a coarse draft on the CPU. AliceVision ships as an optional engine pack after a licence audit.",
    "specs": [
-    "roadmap.md#Later",
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
     "licensing.md#Planned dependencies"
    ],
    "decided": [
-    "Python only where its libraries are needed (0014)."
+    "AliceVision, MPL-2.0, as separate processes (0032). Not: an online service (0031); OpenMVS (AGPL)."
    ],
    "weighing": [
-    "KIRI Engine's business terms for use inside a paid product must be in writing (licensing)."
-   ]
+    "Which libraries the official AliceVision Windows release bundles, and whether the CUDA runtime may be redistributed (P1 audit).",
+    "Whether MeshroomCL passes the licence and quality checks for AMD and Intel GPUs."
+   ],
+   "package": "P1-06"
   },
   "mesh-clean": {
    "name": "Mesh Cleanup and Scaling",
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "Later, not in v1 (ADR-0028): removes the ground, repairs and scales the mesh from the scale card. PyMeshLab is GPL, and everything Refab ships now runs on the user's PC, so it cannot ship (0028); another library is needed.",
+   "text": "P1 (ADR-0032): removes the ground, repairs and scales the mesh from the scale card, with permissive libraries only (trimesh, manifold3d, NumPy, SciPy).",
    "specs": [
     "licensing.md#Planned dependencies",
-    "roadmap.md#Later"
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)"
    ],
    "decided": [
-    "Python only where its libraries are needed (0014)."
-   ]
+    "Permissive mesh tools only (0032). Not: PyMeshLab or pymeshfix (GPL)."
+   ],
+   "package": "P1-07"
   },
   "cad-agent": {
-   "name": "CAD Agent",
+   "name": "CAD Worker",
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "Later, not in v1 (ADR-0028): an LLM writes build123d code in a sandbox from the mesh, the intake answers and the printer's calibration; outputs STEP, STL and key dimensions.",
+   "text": "P1 (ADR-0031, ADR-0032): builds a part from the design document, a JSON feature tree the Assistant writes and the schema checks, with build123d on Open CASCADE; outputs STEP, STL, 3MF and key dimensions.",
    "specs": [
-    "roadmap.md#Later",
-    "specs/mcp-tools.md#Later: design tools (not in v1)"
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
+    "specs/mcp-tools.md#Design tools (P1, ADR-0031)"
    ],
    "decided": [
-    "Python only where its libraries are needed (0014)."
+    "build123d on Open CASCADE, OCCT as replaceable DLLs (0032).",
+    "The model describes parts as data; it never writes code that runs (0031)."
    ],
    "never": [
-    "Never runs generated code outside the sandbox."
-   ]
+    "Never runs code the model wrote.",
+    "Never accepts a design document outside the schema."
+   ],
+   "package": "P1-08"
   },
   "slicer": {
    "name": "Slicing",
    "group": "Installed tool",
    "where": "the user's own OrcaSlicer or PrusaSlicer",
    "state": "t",
-   "text": "The slicer the user installed (OrcaSlicer or PrusaSlicer), called unmodified through its command line, per printer profile and preset. Returns G-code, time, filament and cost. Refab never bundles or downloads it. Ready G-code needs no slicer. M2.",
+   "text": "The slicer the user installed (OrcaSlicer or PrusaSlicer), called unmodified through its command line, per printer profile and preset. Returns G-code, time, filament and cost. Refab never bundles or downloads it. Ready G-code needs no slicer. P1 (moved from M2, ADR-0031).",
    "specs": [
     "licensing.md#Planned dependencies",
     "specs/configuration.md#Slicing presets"
@@ -3474,34 +3490,30 @@
    "decided": [
     "The user's installed slicer by its command line, never bundled or downloaded (0028). Not: slicing in the cloud (0006, superseded).",
     "Both are AGPL: run unmodified as a separate process, never linked (0013)."
-   ]
+   ],
+   "package": "P1-10"
   },
   "renders": {
    "name": "Preview Renders",
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "Later, not in v1 (ADR-0028): renders and dimensions for review and approval sheets.",
+   "text": "P1 (ADR-0032): PNG renders and a GLB for the 3D preview card, with key dimensions, for review and approval.",
    "specs": [
-    "specs/job-lifecycle.md#Design states"
+    "specs/job-lifecycle.md#Design states",
+    "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)"
    ],
    "decided": [
     "Python only where its libraries are needed (0014)."
-   ]
-  },
-  "kiri": {
-   "name": "KIRI Engine API",
-   "group": "Outside service",
-   "where": "outside the product",
-   "state": "x",
-   "text": "A commercial photogrammetry API: up to 200 photos per upload, minutes to process."
+   ],
+   "package": "P1-08"
   },
   "llm": {
    "name": "Model API",
    "group": "Outside service",
    "where": "outside the product",
    "state": "x",
-   "text": "The language model behind the Refab Assistant (and later the CAD agent), Anthropic's Claude by default, called through its API with the user's own key. The conversation is the one thing that leaves the PC; usage is on the user's own bill."
+   "text": "The language model behind the Refab Assistant (including the design documents it writes for the CAD worker), Anthropic's Claude by default, called through its API with the user's own key. The conversation is the one thing that leaves the PC; usage is on the user's own bill."
   },
   "cfg-account": {
    "name": "Install Layer",
@@ -4118,7 +4130,6 @@
       {
        "title": "Outside Services",
        "ids": [
-        "kiri",
         "llm"
        ]
       }
@@ -5361,7 +5372,7 @@
     [
      "jobs",
      "worker-runner",
-     "work items on the queue (later, not in v1)",
+     "worker runs, through the worker protocol",
      "use",
      {
       "jobs": "jobs-queue"
@@ -5410,18 +5421,6 @@
      "worker-runner",
      "renders",
      "a render step",
-     "use"
-    ],
-    [
-     "photo-mesh",
-     "kiri",
-     "photos; a mesh back",
-     "use"
-    ],
-    [
-     "cad-agent",
-     "llm",
-     "the brief and measurements; build123d code back",
      "use"
     ],
     [
@@ -5485,7 +5484,7 @@
      "name": "S1 · Knob From a Scan (Assistant, Always Ask)",
      "steps": [
       {
-       "text": "\"My dryer knob broke.\" Later, not in v1: Photos → CAD (ADR-0028). The Assistant opens the camera card and guides the scan; the photos go to the PC's files folder over the paired connection.",
+       "text": "\"My dryer knob broke.\" P1 (ADR-0031). The Assistant opens the camera card and guides the scan; the photos go to the PC's files folder over the paired connection.",
        "at": [
         "user",
         "mobile-app",
@@ -5515,7 +5514,6 @@
         "jobs",
         "worker-runner",
         "photo-mesh",
-        "kiri",
         "cad-agent",
         "llm"
        ],
@@ -5537,15 +5535,11 @@
          "photo-mesh"
         ],
         [
-         "photo-mesh",
-         "kiri"
-        ],
-        [
          "worker-runner",
          "cad-agent"
         ],
         [
-         "cad-agent",
+         "assistant",
          "llm"
         ]
        ]
@@ -5737,7 +5731,7 @@
      "name": "S2 · The Same Knob Through Claude Desktop (Auto-Approve)",
      "steps": [
       {
-       "text": "Later, not in v1: Photos → CAD (ADR-0028). Auto-approve is on for Claude Desktop, an agent on the PC with a grant token from the tray, on the Ender 3: PLA, at most 4 h, bed at most 70 °C. The user set it in the app and ticked Allow auto-approve in the tray too.",
+       "text": "P1 (ADR-0031). Auto-approve is on for Claude Desktop, an agent on the PC with a grant token from the tray, on the Ender 3: PLA, at most 4 h, bed at most 70 °C. The user set it in the app and ticked Allow auto-approve in the tray too.",
        "at": [
         "rest-api",
         "config-resolver",
@@ -5994,7 +5988,7 @@
      "name": "S4 · An L-Bracket From a Description (Assistant, Auto-Approve)",
      "steps": [
       {
-       "text": "\"I need an L-bracket for a shelf.\" Later, not in v1: Photos → CAD (ADR-0028). The Assistant asks for size, thickness, screw size and load.",
+       "text": "\"I need an L-bracket for a shelf.\" P1 (ADR-0031). The Assistant asks for size, thickness, screw size and load.",
        "at": [
         "user",
         "mobile-app",
@@ -6041,7 +6035,7 @@
          "cad-agent"
         ],
         [
-         "cad-agent",
+         "assistant",
          "llm"
         ],
         [
@@ -6117,7 +6111,7 @@
      "name": "S5 · A Test-Fit Loop (Assistant, Always Ask)",
      "steps": [
       {
-       "text": "\"The knob is loose, about 0.2 mm.\" Later, not in v1: Photos → CAD (ADR-0028). The Assistant adjusts the hole and offers a 10-minute test ring first.",
+       "text": "\"The knob is loose, about 0.2 mm.\" P1 (ADR-0031). The Assistant adjusts the hole and offers a 10-minute test ring first.",
        "at": [
         "user",
         "mobile-app",

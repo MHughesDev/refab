@@ -240,20 +240,33 @@ pub struct Added {
     pub access_code_relayed: bool,
 }
 
-/// Add a printer to a bridge (human-only: the request may carry a secret).
-/// The printer is stored only if `printer.add` reached the bridge's session;
-/// otherwise nothing is stored and the person enters the code again later.
-pub async fn add_printer(
-    app: &AppState,
-    person: &Person,
-    req: AddPrinter,
-) -> Result<Added, ServiceError> {
-    let name = req.name.trim().to_owned();
+/// A printer's name as stored: trimmed, 1 to 64 characters.
+fn printer_name(raw: &str) -> Result<String, ServiceError> {
+    let name = raw.trim().to_owned();
     if !(1..=64).contains(&name.chars().count()) {
         return Err(ServiceError::BadRequest(
             "name must be 1 to 64 characters".into(),
         ));
     }
+    Ok(name)
+}
+
+/// Add a printer to a bridge (human-only: the request may carry a secret).
+/// The printer is stored only if `printer.add` reached the bridge's session;
+/// otherwise nothing is stored and the person enters the code again later.
+/// An agent adds a printer only through [`discovery::add_found`], which
+/// builds the request itself and never carries an access code.
+pub async fn add_printer(
+    app: &AppState,
+    person: &Person,
+    req: AddPrinter,
+) -> Result<Added, ServiceError> {
+    add_as(app, ActorRef::from(person), req).await
+}
+
+/// [`add_printer`] as `actor`, who is logged as having added it.
+async fn add_as(app: &AppState, actor: ActorRef, req: AddPrinter) -> Result<Added, ServiceError> {
+    let name = printer_name(&req.name)?;
     // No write transaction is open while a command is sent: the hub records
     // each command in its own write transaction, and SQLite has one writer.
     // The printer is stored first, so a bridge report about it is never
@@ -310,7 +323,7 @@ pub async fn add_printer(
             .await?;
         activity::record(
             &mut tx,
-            Entry::new(ActorRef::from(person), "printer.add_failed", Outcome::Error)
+            Entry::new(actor.clone(), "printer.add_failed", Outcome::Error)
                 .detail(json!({"device_id": req.device_id, "reason": e.to_string()})),
         )
         .await?;
@@ -324,7 +337,7 @@ pub async fn add_printer(
     let mut tx = app.db.write().await?;
     activity::record(
         &mut tx,
-        Entry::new(ActorRef::from(person), "printer.added", Outcome::Ok)
+        Entry::new(actor, "printer.added", Outcome::Ok)
             .printer(&printer)
             .detail(json!({
                 "device_id": req.device_id,

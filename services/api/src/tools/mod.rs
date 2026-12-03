@@ -42,7 +42,7 @@ use std::sync::OnceLock;
 use refab_config::{GrantScope, Owner};
 use refab_policy::{Reason, SettingsLink};
 use refab_protocol::commands::Axis;
-use refab_protocol::{AgentId, JobId, PrinterId};
+use refab_protocol::{AgentId, DeviceId, JobId, PrinterId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
@@ -50,7 +50,8 @@ use crate::activity::{self, ActorRef, Entry, Outcome};
 use crate::config::Target;
 use crate::error::ServiceError;
 use crate::files::{FileKind, MAX_BYTES, NewFile};
-use crate::fleet::{HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
+use crate::fleet::discovery::{AddFound, ScanResult};
+use crate::fleet::{Added, HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
 use crate::grants::GrantRecord;
 use crate::jobs::{JobState, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
@@ -127,6 +128,16 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
         "get_printer_status",
         GrantScope::View,
         "Get one printer's detailed state: status, temperatures, progress and bridge-local settings.",
+    ),
+    (
+        "scan_for_printers",
+        GrantScope::Prepare,
+        "Find printers: ask the Refab tray on the PC to list the printers it sees on USB now (takes up to 3 s). Opens no port; nothing moves or heats. Each entry says whether it is already added; add a new one with add_printer.",
+    ),
+    (
+        "add_printer",
+        GrantScope::Prepare,
+        "Add a USB printer that scan_for_printers found, by its device_id and discovery_key, with a name. It starts in always_ask with no machine profile: nothing can heat it or start a print until the person picks its profile or sets its limits in the settings card. Never takes an access code; a network printer is added by the person in the app.",
     ),
     (
         "upload_file",
@@ -222,6 +233,17 @@ pub async fn call(
     input: Value,
 ) -> Result<ToolOutput, ToolError> {
     call_with(app, &AppBackend(app), agent, name, input).await
+}
+
+/// Does `result` fit tool `name`'s output schema? For the tests of other
+/// modules that run a tool through the real services.
+#[cfg(test)]
+pub(crate) fn check_output(name: &str, result: &Value) -> Result<(), String> {
+    let def = registry()
+        .iter()
+        .find(|d| d.name == name)
+        .ok_or_else(|| format!("no tool {name}"))?;
+    schema::validate(&def.output_schema, result)
 }
 
 /// [`call`] with the application services behind `backend` (tests stand
@@ -403,6 +425,16 @@ struct PrinterInput {
     printer_id: PrinterId,
 }
 
+/// `add_printer`: a scan entry and a name, nothing else (no driver, no
+/// connection, no access code).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddPrinterInput {
+    device_id: DeviceId,
+    discovery_key: String,
+    name: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct JobInput {
@@ -560,6 +592,38 @@ fn sent_summary(sent: &SentCommand, printer: &PrinterId) -> String {
     }
 }
 
+/// What a scan found, in one or two sentences.
+fn scan_summary(scan: &ScanResult) -> String {
+    let new = scan
+        .found
+        .iter()
+        .filter(|f| f.added_printer_id.is_none())
+        .count();
+    let mut s = format!(
+        "{} printer(s) found, {new} not added yet.",
+        scan.found.len()
+    );
+    if let Some(note) = &scan.note {
+        s.push(' ');
+        s.push_str(note);
+    }
+    s
+}
+
+/// What adding a printer did, and what the person does next.
+fn added_summary(added: &Added, in_allow_list: bool) -> String {
+    let mut s = format!(
+        "Added printer {} ({}). It starts in always_ask with no machine profile, so it cannot heat or start a print until the person picks its profile or sets its limits in the settings card.",
+        added.printer.name, added.printer.printer_id
+    );
+    if !in_allow_list {
+        s.push_str(
+            " It is not in this agent's printer allow-list: you cannot see or use it until a person adds it there in the tray on the PC.",
+        );
+    }
+    s
+}
+
 /// `request_print`'s status (mcp-tools spec): what the job's state means for
 /// the agent asking to start it.
 fn start_status(state: JobState) -> &'static str {
@@ -664,6 +728,39 @@ async fn run(
                 None => format!("{}: its bridge has not reported a state yet.", printer.name),
             };
             output(json!({ "printer": to_json(&printer)? }), summary)
+        }
+        "scan_for_printers" => {
+            let NoInput {} = parse(input)?;
+            let scan = b.scan_for_printers(who).await.map_err(service_error)?;
+            output(to_json(&scan)?, scan_summary(&scan))
+        }
+        "add_printer" => {
+            let i: AddPrinterInput = parse(input)?;
+            let req = AddFound {
+                device_id: i.device_id,
+                discovery_key: i.discovery_key,
+                name: i.name,
+            };
+            let added = b
+                .add_found_printer(who, req)
+                .await
+                .map_err(|e| match e {
+                    ServiceError::NotFound(_) => ToolError::new(
+                        "not_found",
+                        "the bridge does not see this printer now, or the bridge is not connected; nothing was added. Call scan_for_printers again and use one of its entries.",
+                    ),
+                    other => service_error(other),
+                })?;
+            let in_allow_list =
+                PrinterId::parse(&added.printer.printer_id).is_ok_and(|p| who.reaches(&p));
+            output(
+                json!({
+                    "printer_id": added.printer.printer_id,
+                    "printer": to_json(&added.printer)?,
+                    "in_allow_list": in_allow_list,
+                }),
+                added_summary(&added, in_allow_list),
+            )
         }
         "upload_file" => {
             let i: UploadInput = parse(input)?;

@@ -32,8 +32,8 @@ Every tool calls the same application services as the app's human actions (ADR-0
 | `get_settings` | view | Read a printer's settings, including its approval mode, limits and both auto-approve switches |
 | `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, scopes), with a pointer to the setting in the app or the tray; nothing changes |
 
-### Later: design tools (not in v1)
-These come back with Photos → CAD (ADR-0028 removed it from v1). They are not served in v1.
+### Design tools (P1, ADR-0031)
+Photos → CAD is in v1, milestone P1. These tools are not served until P1 builds them; P1's specs package defines their inputs over the design document (ADR-0031).
 
 | Tool | Scope | Purpose |
 |---|---|---|
@@ -55,7 +55,7 @@ These come back with Photos → CAD (ADR-0028 removed it from v1). They are not 
 - The renderer never tells an agent what a person did on a human-only card. Agents learn the outcome (approved, denied, cancelled, stopped, kill switch, settings saved) only from the API, through `get_job`, `list_jobs` and `get_settings`. For the Assistant, the adapter also adds a short system note to the conversation from the same job and settings events, never from the renderer.
 
 ## Slice tools: schemas
-The exact input and output of the M1 slice's tools (work package M1-13). The server holds these schemas word for word (`services/api/src/tools/schemas.json`; a test compares them with this section). Every input is an object that allows no other field, so a field named like a secret is refused. An output schema's `$ref` names a shared definition below; each tool's output schema as served carries the definitions it uses under `$defs`. A `pattern` is an entity ID: its prefix, `_` and a ULID.
+The exact input and output of the M1 slice's tools (work packages M1-13 and M1-20). The server holds these schemas word for word (`services/api/src/tools/schemas.json`; a test compares them with this section). Every input is an object that allows no other field, so a field named like a secret is refused. An output schema's `$ref` names a shared definition below; each tool's output schema as served carries the definitions it uses under `$defs`. A `pattern` is an entity ID: its prefix, `_` and a ULID.
 
 Every call goes through these checks, in order, and stops at the first that fails:
 1. the tool exists (`unknown_tool`);
@@ -131,6 +131,73 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         "state",
         "local_settings",
         "telemetry"
+      ],
+      "additionalProperties": false
+    },
+    "FoundPrinter": {
+      "type": "object",
+      "description": "A printer a bridge sees now (printers-api, \"Finding printers\"). Nothing found is stored.",
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "The bridge that sees it."
+        },
+        "discovery_key": {
+          "type": "string",
+          "description": "Stable per physical printer on that bridge (usb:COM3)."
+        },
+        "transport": {
+          "type": "string",
+          "enum": [
+            "usb",
+            "network"
+          ]
+        },
+        "driver": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The driver that would handle it (marlin_usb), if the bridge knows."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name the port or printer reports."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model the printer reports."
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The COM port, or host:port."
+        },
+        "added_printer_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A printer on this install already uses it; null otherwise."
+        }
+      },
+      "required": [
+        "device_id",
+        "discovery_key",
+        "transport",
+        "driver",
+        "name",
+        "model",
+        "address",
+        "added_printer_id"
       ],
       "additionalProperties": false
     },
@@ -427,6 +494,97 @@ The camera snapshot URL and the current job's detail come with later tools; `sta
     },
     "required": [
       "printer"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `scan_for_printers`
+Asks every bridge with a live session to list the printers it sees now and answers what they found, within 3 s (printers-api, "Finding printers": the same service as `POST /v1/printers/scan`). The bridge lists its ports and opens none, so nothing moves, heats or resets. An entry already added as a printer outside the grant's printer allow-list is left out, so the agent learns nothing of that printer, not even its ID; a free port is always shown. `printer.scan` is logged with the agent.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "found": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/FoundPrinter"
+        }
+      },
+      "note": {
+        "type": "string",
+        "description": "A plain sentence for the person, only when something is missing: no bridge is connected, or a bridge did not finish within 3 s."
+      }
+    },
+    "required": [
+      "found"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `add_printer`
+Adds a printer that `scan_for_printers` found (printers-api, "An agent adding a found printer"). The server looks the entry up in a fresh scan of that bridge and builds the connection itself; the agent never gives a driver, a connection or an access code. v1 takes only a USB entry with a `driver`. The printer starts in `always_ask` with no machine profile and no settings change follows, so nothing can heat it or start a print until the person picks a profile or sets the limits in the `SettingsCard` the Assistant places. The new printer is in no grant's printer allow-list: an agent whose grant lists printers does not see it until a person adds it there in the tray (`in_allow_list` is then `false`, and the summary says so).
+
+Refusals: `not_found` (the bridge is unknown or does not see the entry now), `already_added` (the entry has an `added_printer_id`), `bad_input` (not a USB entry with a driver: the message tells the person to add it from Printers in the app; or a bad name), `bridge_offline` (`printer.add` did not reach the bridge; nothing is stored). `printer.added` is logged with the agent.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "device_id": {
+        "type": "string",
+        "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "The bridge, from a scan_for_printers entry."
+      },
+      "discovery_key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "The entry's discovery_key, from scan_for_printers."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The printer's name, 1 to 64 characters."
+      }
+    },
+    "required": [
+      "device_id",
+      "discovery_key",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string"
+      },
+      "printer": {
+        "$ref": "#/$defs/Printer"
+      },
+      "in_allow_list": {
+        "type": "boolean",
+        "description": "Whether this agent's grant reaches the new printer. False when the grant lists printers and this one is not among them: a person adds it there in the tray on the PC."
+      }
+    },
+    "required": [
+      "printer_id",
+      "printer",
+      "in_allow_list"
     ],
     "additionalProperties": false
   }

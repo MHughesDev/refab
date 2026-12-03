@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Refab tray window (Tauri front end, React): status, phones, agent grants, printers, Stop, the kill switch and the model API key. Talks only to the tray's own commands.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

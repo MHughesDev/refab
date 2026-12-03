@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "TypeScript protocol types generated from refab-protocol (packages/protocol). Do not edit src/generated.ts; run `just schema`.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "types": "./src/index.ts",
   "exports": {

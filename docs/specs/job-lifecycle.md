@@ -3,7 +3,7 @@
 A **design** turns inputs into a printable model; a **print job** puts a sliced model on a printer. Both are explicit state machines stored in the server's SQLite database on the PC (ADR-0007, ADR-0028). Every transition is logged with actor and timestamp.
 
 ## Design states
-Not in v1. ADR-0028 removed Photos → CAD and the Python workers from v1, so in v1 a print job starts from a file the user or an agent uploads: ready G-code, or a model (STL, 3MF) that the server slices. The design state machine below is kept for when Photos → CAD returns (roadmap, "Later").
+In v1, milestone P1 (ADR-0031). Until P1's specs package lands, a print job starts from a file the user or an agent uploads: ready G-code, or a model (STL, 3MF) that the server slices. The design state machine below is the starting point; P1's specs package revises it.
 ```
 created
   → capturing            (photos being uploaded; optional for text-only designs)

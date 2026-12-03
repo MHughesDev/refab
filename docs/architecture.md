@@ -16,14 +16,14 @@ Refab is local only (ADR-0028): one install on the user's Windows control PC, no
 | D6 | **One rule set for every agent** | The in-app Assistant and outside MCP agents use one tool layer with identical powers; human-only controls never pass through any agent (ADR-0021, ADR-0022). |
 | D7 | **Local only** | Prints, approvals and the Assistant work from one install on the PC, through the same three safety layers. The user's data stays on the PC, apart from the conversation sent to the model API (ADR-0028). |
 
-**Constraints:** one developer; v1 is Android + Windows; commercial product; everything we ship is distributed, so nothing GPL, LGPL or AGPL ships (`docs/licensing.md`); Bambu can change third-party access rules; remote MCP connectors (claude.ai, ChatGPT) need a public URL, so they are out of scope.
+**Constraints:** one developer; v1 is Android + Windows; open source under MIT (ADR-0030); everything we ship is distributed, so nothing GPL, LGPL or AGPL ships, apart from Open CASCADE as replaceable libraries under ADR-0032 (`docs/licensing.md`); Bambu can change third-party access rules; remote MCP connectors (claude.ai, ChatGPT) need a public URL, so they are out of scope.
 
 ## 2. Style
 **Modular monolith server + bridge, both on the user's PC, in two processes.** The server is a modular monolith. Microservices would be too much for one developer. The bridge is a separate process so that layer 1 (the server's policy) and layer 2 (the bridge's gate) never share a process: one bug or crash cannot affect both (ADR-0028). Modules have clean boundaries so any can be split out later.
 
 ## 3. Components
 
-**Languages (ADR-0014):** Rust for the core (the server: API, MCP server, Device Hub; the bridge; protocol types), TypeScript + React for UIs. The Python workers are not in v1 (ADR-0028).
+**Languages (ADR-0014):** Rust for the core (the server: API, MCP server, Device Hub; the bridge; protocol types), TypeScript + React for UIs, and Python for the Photos → CAD workers, which run on the PC (ADR-0031).
 
 ```
  Android app, paired by QR                      Agents on the PC
@@ -91,7 +91,7 @@ The agent is the in-app Assistant or an outside MCP agent on the PC; the path is
 - **The PC loses its internet:** printing, the app and approvals carry on over the PC and the local network. Only the Assistant stops, because it needs the model API.
 
 ### File → print
-In v1 a print job starts from an uploaded file: ready G-code, or a model the server slices with the user's slicer. A **print job** goes `draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear (if required) → starting → printing → completed | failed | cancelled | not_delivered`. The design pipeline (Photos → CAD) is not in v1. The state machines are defined in `docs/specs/job-lifecycle.md`, which is authoritative.
+In v1 a print job starts from an uploaded file: ready G-code, or a model the server slices with the user's slicer. A **print job** goes `draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear (if required) → starting → printing → completed | failed | cancelled | not_delivered`. A **design** (Photos → CAD, ADR-0031) turns photos, a description with measurements, or an uploaded model into a printable part through the Python workers; an approved design version is sliced and becomes a print job. The state machines are defined in `docs/specs/job-lifecycle.md`, which is authoritative.
 
 ## 5. Deployment (v1)
 | Component | Where |
@@ -129,7 +129,7 @@ In v1 a print job starts from an uploaded file: ready G-code, or a model the ser
 
 **Notifications.** The app shows events while it is open, and the PC shows Windows notifications. There is no push.
 
-**Not in v1:** push notifications, Photos → CAD and the Python workers, billing and credits, a hosted MCP server, remote connectors, a web dashboard.
+**Not in v1:** push notifications, billing and credits, a hosted MCP server, remote connectors, a web dashboard.
 
 ## 6. Risks and tradeoffs
 | Type | Item | Mitigation |

@@ -445,7 +445,7 @@
    "id": "M1-20",
    "title": "Chat tools for printers: scan and add",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-20-chat-tools-for-printers-scan-and.md",
    "depends": [
     "M1-13",
@@ -464,6 +464,165 @@
     "M1-11",
     "M1-18",
     "M1-19"
+   ],
+   "parts": []
+  },
+  {
+   "id": "P1-01",
+   "title": "Photos → CAD specs",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-01-photos-cad-specs.md",
+   "depends": [],
+   "parts": []
+  },
+  {
+   "id": "P1-02",
+   "title": "Photos → CAD licence audit and GPU research",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-02-photos-cad-licence-audit-and-gpu.md",
+   "depends": [],
+   "parts": []
+  },
+  {
+   "id": "P1-03",
+   "title": "Worker protocol and design document types",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-03-worker-protocol-and-design-document-types.md",
+   "depends": [
+    "P1-01"
+   ],
+   "parts": []
+  },
+  {
+   "id": "P1-04",
+   "title": "Worker host and compute tiers in the server",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-04-worker-host-and-compute-tiers-in.md",
+   "depends": [
+    "P1-01",
+    "P1-03"
+   ],
+   "parts": [
+    "worker-runner"
+   ]
+  },
+  {
+   "id": "P1-05",
+   "title": "Python worker runtime, packaging and licence check",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-05-python-worker-runtime-packaging-and-licence.md",
+   "depends": [
+    "P1-01",
+    "P1-02",
+    "P1-03"
+   ],
+   "parts": []
+  },
+  {
+   "id": "P1-06",
+   "title": "Photogrammetry worker (AliceVision)",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-06-photogrammetry-worker-alicevision.md",
+   "depends": [
+    "P1-02",
+    "P1-05"
+   ],
+   "parts": [
+    "photo-mesh"
+   ]
+  },
+  {
+   "id": "P1-07",
+   "title": "Mesh worker: cleanup, repair and scale",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-07-mesh-worker-cleanup-repair-and-scale.md",
+   "depends": [
+    "P1-02",
+    "P1-05"
+   ],
+   "parts": [
+    "mesh-clean"
+   ]
+  },
+  {
+   "id": "P1-08",
+   "title": "CAD worker: the design document on build123d",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-08-cad-worker-the-design-document-on.md",
+   "depends": [
+    "P1-02",
+    "P1-03",
+    "P1-05"
+   ],
+   "parts": [
+    "cad-agent",
+    "renders"
+   ]
+  },
+  {
+   "id": "P1-09",
+   "title": "Designs in the server: state machine, API and tools",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-09-designs-in-the-server-state-machine.md",
+   "depends": [
+    "P1-01",
+    "P1-03",
+    "P1-04"
+   ],
+   "parts": [
+    "jobs-design"
+   ]
+  },
+  {
+   "id": "P1-10",
+   "title": "Slicing with the user's installed slicer",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-10-slicing-with-the-user-s-installed.md",
+   "depends": [
+    "P1-01"
+   ],
+   "parts": [
+    "slicer"
+   ]
+  },
+  {
+   "id": "P1-11",
+   "title": "App: capture and 3D preview cards",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-11-app-capture-and-3d-preview-cards.md",
+   "depends": [
+    "P1-01",
+    "M1-21"
+   ],
+   "parts": [
+    "app-capture",
+    "app-review"
+   ]
+  },
+  {
+   "id": "P1-12",
+   "title": "Photos → CAD end to end",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-12-photos-cad-end-to-end.md",
+   "depends": [
+    "P1-06",
+    "P1-07",
+    "P1-08",
+    "P1-09",
+    "P1-10",
+    "P1-11"
    ],
    "parts": []
   }

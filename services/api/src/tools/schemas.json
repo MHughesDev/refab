@@ -17,6 +17,73 @@
       "required": ["printer_id", "device_id", "name", "driver", "connection", "discovery_key", "state", "local_settings", "telemetry"],
       "additionalProperties": false
     },
+    "FoundPrinter": {
+      "type": "object",
+      "description": "A printer a bridge sees now (printers-api, \"Finding printers\"). Nothing found is stored.",
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "description": "The bridge that sees it."
+        },
+        "discovery_key": {
+          "type": "string",
+          "description": "Stable per physical printer on that bridge (usb:COM3)."
+        },
+        "transport": {
+          "type": "string",
+          "enum": [
+            "usb",
+            "network"
+          ]
+        },
+        "driver": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The driver that would handle it (marlin_usb), if the bridge knows."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name the port or printer reports."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model the printer reports."
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The COM port, or host:port."
+        },
+        "added_printer_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A printer on this install already uses it; null otherwise."
+        }
+      },
+      "required": [
+        "device_id",
+        "discovery_key",
+        "transport",
+        "driver",
+        "name",
+        "model",
+        "address",
+        "added_printer_id"
+      ],
+      "additionalProperties": false
+    },
     "Job": {
       "type": "object",
       "description": "A print job. Every job on this install, with who queued it.",
@@ -118,6 +185,83 @@
           "printer": {"$ref": "#/$defs/Printer"}
         },
         "required": ["printer"],
+        "additionalProperties": false
+      }
+    },
+    "scan_for_printers": {
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "found": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/FoundPrinter"
+            }
+          },
+          "note": {
+            "type": "string",
+            "description": "A plain sentence for the person, only when something is missing: no bridge is connected, or a bridge did not finish within 3 s."
+          }
+        },
+        "required": [
+          "found"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "add_printer": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "The bridge, from a scan_for_printers entry."
+          },
+          "discovery_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The entry's discovery_key, from scan_for_printers."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The printer's name, 1 to 64 characters."
+          }
+        },
+        "required": [
+          "device_id",
+          "discovery_key",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string"
+          },
+          "printer": {
+            "$ref": "#/$defs/Printer"
+          },
+          "in_allow_list": {
+            "type": "boolean",
+            "description": "Whether this agent's grant reaches the new printer. False when the grant lists printers and this one is not among them: a person adds it there in the tray on the PC."
+          }
+        },
+        "required": [
+          "printer_id",
+          "printer",
+          "in_allow_list"
+        ],
         "additionalProperties": false
       }
     },

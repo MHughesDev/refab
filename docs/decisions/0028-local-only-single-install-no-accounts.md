@@ -1,7 +1,7 @@
 # Local only: one install on the control PC, no cloud, no accounts
 
 ## Status
-Accepted (2026-12-02). Supersedes ADR-0006, ADR-0008, ADR-0009, ADR-0025 and ADR-0027. Amends ADR-0001, ADR-0002, ADR-0007, ADR-0013, ADR-0015 and ADR-0023 as described below.
+Accepted (2026-12-02). Supersedes ADR-0006, ADR-0008, ADR-0009, ADR-0025 and ADR-0027. Amends ADR-0001, ADR-0002, ADR-0007, ADR-0013, ADR-0015 and ADR-0023 as described below. Amended by ADR-0030 (MIT; how Refab is sold is no longer open), ADR-0031 (Photos → CAD and the Python workers are back in v1) and ADR-0032 (Open CASCADE may ship).
 
 ## Context and Problem Statement
 The owner changed the product direction. Refab runs **only on the control PC**: the Windows machine the printers are connected to. There is no Refab cloud, no accounts and no users. The user installs Refab and uses it straight away. Their data stays on that PC.

@@ -46,7 +46,7 @@ exceptions = [
 ]
 
 [licenses.private]
-# Our own crates are `publish = false` and LicenseRef-Proprietary.
+# Our own crates are `publish = false` and MIT (LICENSE, ADR-0030).
 ignore = true
 
 [bans]

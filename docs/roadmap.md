@@ -32,11 +32,26 @@ Refab is local only (ADR-0028): one install on the control PC, no cloud, no acco
 
 Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow auto-approve" tick. Until then every printer is `always_ask`.
 
+## P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)
+Core to v1. Built alongside M1 in separate paths (`services/workers`, the design module of the server, the design cards in the app).
+- **Workers on the PC.** The Python workers ship with an embedded Python runtime. The server starts, limits and supervises them through the worker protocol in `packages/protocol`; the tray shows their state.
+- **Compute tiers.** The server detects the PC's graphics and records the tier (CUDA, other GPU, CPU only), shown in the tray and the app. A person can pin a lower tier.
+- **Capture.** A capture card in the app guides the photos around the object with the printed scale card in view; the photos go to the PC.
+- **Reconstruction.** The photogrammetry worker runs AliceVision for the tier (the optional engine pack, after its licence audit); the mesh worker removes the ground, repairs and scales the mesh from the scale card.
+- **Design.** The Assistant's design tools (`create_design`, `get_design`, `answer_intake`, `update_design`, `measure_model`, `render_preview`) work on a design document (a JSON feature tree); the CAD worker builds it with build123d on Open CASCADE. The model never writes code that runs.
+- **Review.** Renders and a 3D preview with key dimensions in the chat; the person approves a design version.
+- **Slicing (moved from M2).** The user's installed slicer (OrcaSlicer or PrusaSlicer), through its command line, so an approved design prints through the existing approval path.
+- **Exit criteria:**
+  - A bracket designed from a description and measurements prints on the Ender 3 from the phone.
+  - A scanned object, with the scale card, reconstructs within 1 mm on a 50 mm feature on the CUDA tier; the CPU tier produces a draft and says so.
+  - The CAD worker refuses any design document outside the schema; no model-written code runs.
+  - Workers have no network access and are stopped by their time and memory limits.
+  - Every shipped component passes the licence check, with Open CASCADE as the one named LGPL exception.
+
 ## M2 — Wi-Fi printers, multi-printer, auto-approve
 - The `moonraker` and `octoprint` drivers, and network discovery on the local network.
 - A fleet view, per-printer settings, the layered configuration resolver, and a queue with routing ("best available printer").
 - Auto-approve, with its limits, the standing bed-clear acknowledgment and the tray tick.
-- Slicing with the slicer the user installed (OrcaSlicer or PrusaSlicer), through its command line.
 
 ## M3 — Agents on the PC (MCP)
 - The MCP adapter over the same tool layer (ADR-0024).
@@ -48,10 +63,9 @@ Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow 
 - The Play Store listing.
 - A privacy policy: the data stays on the PC, and the conversation goes to the model API.
 - Third-party notices, data export and backup, support diagnostics, and a legal review of licensing.
-- How Refab is sold without accounts (an owner decision).
 
 ## Later
+- **A Refab cloud server, as a later build.** The local install stays complete on its own and keeps working with no internet; a cloud server would be optional and come with its own ADR (ADR-0028 keeps v1 local only).
 - PrusaLink and Bambu drivers; Elegoo, Flashforge, Anycubic and Creality.
-- Photos → CAD (needs a capture and reconstruction service; ADR-0028 removed it from v1).
 - Access from away from home (guidance for the user's own VPN).
 - iOS and macOS; a web UI served by the PC on the local network; an on-printer Klipper plugin; phone-signed approvals.
