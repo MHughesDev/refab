@@ -425,6 +425,31 @@ fn ok(result: Value) -> Result<ToolOutput, ToolError> {
     })
 }
 
+/// A `get_slice` result (mcp-tools.md, `get_slice`) with its slice in
+/// `state`.
+fn get_slice_result(state: &str) -> Value {
+    json!({
+        "job": {"job_id": "job_1", "printer_id": "prn_1", "file_id": "fil_2", "name": "Bracket", "state": "ready"},
+        "slice": {
+            "state": state,
+            "source": {"kind": "file", "design_id": null, "version": null, "piece": null, "file_id": "fil_1"},
+            "slicer": {"name": "orcaslicer", "version": "2.3.0"},
+            "profile": "Refab: 220×220×250 mm, 0.4 mm nozzle, PLA standard",
+            "material": "PLA",
+            "quality": "standard",
+            "print_time_s": 3600,
+            "filament_g": 12.5,
+            "filament_mm": 4190.0,
+            "nozzle_c": 210.0,
+            "bed_c": 60.0,
+            "layer_height_mm": 0.2,
+            "gcode_file_id": "fil_2",
+            "warnings": [],
+            "error": null
+        }
+    })
+}
+
 /// Every card kind the builder makes, from typical tool results.
 fn every_card() -> Vec<(String, Value)> {
     let cases: Vec<(&str, Result<ToolOutput, ToolError>)> = vec![
@@ -440,12 +465,7 @@ fn every_card() -> Vec<(String, Value)> {
                 json!({"job": {"job_id": "job_1", "printer_id": "prn_1", "state": "printing", "progress": 0.4, "remaining_s": 1200}}),
             ),
         ),
-        (
-            "slice",
-            ok(
-                json!({"name": "Bracket", "print_time_s": 3600, "filament_g": 12.5, "printer_name": "X1", "material": "PLA", "cost": "€0.42"}),
-            ),
-        ),
+        ("get_slice", ok(get_slice_result("done"))),
         (
             "pick_best_printer",
             ok(json!({"candidates": [
@@ -1065,4 +1085,73 @@ async fn settings_refused_tray_only_or_invalid_places_no_card() {
         )
         .is_empty()
     );
+}
+
+// --- The slice summary (G-05) ------------------------------------------------
+
+/// `get_slice` with a `done` slice places the `SliceSummary` card: the
+/// job's name, the print time, the filament and the material with its
+/// quality; nothing else, and no action. A slice still `slicing`, a
+/// `failed` one, a job from ready G-code (`slice: null`), a slice without
+/// its time or filament, and a refused call place none.
+#[tokio::test]
+async fn slice_summary_card_from_get_slice_when_done() {
+    let input = json!({"job_id": "job_1"});
+    let cards = for_tool("get_slice", &input, &ok(get_slice_result("done")));
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].actions.is_empty());
+    assert_eq!(
+        cards[0].message["createSurface"]["components"],
+        json!([{
+            "id": "root",
+            "component": "SliceSummary",
+            "title": "Bracket",
+            "printTimeSeconds": 3600.0,
+            "filamentGrams": 12.5,
+            "material": "PLA, standard"
+        }])
+    );
+    Schemas::load().message(&cards[0].message).unwrap();
+
+    for state in ["slicing", "failed"] {
+        assert!(
+            for_tool("get_slice", &input, &ok(get_slice_result(state))).is_empty(),
+            "{state}"
+        );
+    }
+    let mut ready_gcode = get_slice_result("done");
+    ready_gcode["slice"] = Value::Null;
+    assert!(for_tool("get_slice", &input, &ok(ready_gcode)).is_empty());
+    let mut no_time = get_slice_result("done");
+    no_time["slice"]["print_time_s"] = Value::Null;
+    assert!(for_tool("get_slice", &input, &ok(no_time)).is_empty());
+    let refused = Err(ToolError::new("not_found", "no such job"));
+    assert!(for_tool("get_slice", &input, &refused).is_empty());
+
+    // In a turn: placed once, from the tool result.
+    let model = FakeModel::new(vec![
+        tool("tu_1", "get_slice", input.clone()),
+        text("Sliced: about an hour."),
+    ]);
+    let tools = FakeTools::new();
+    tools.answer("get_slice", ok(get_slice_result("done")));
+    let (_world, a) = setup(model, tools, Limits::default()).await;
+    let mut rx = a.subscribe();
+    say(&a, "How long will the bracket take?").await;
+    let placed = super::cards(&drain(&mut rx));
+    assert_eq!(only_root(&placed)["component"], "SliceSummary");
+}
+
+/// `slice` answers only `{job}` while it slices: it places no card, not
+/// even when a result carries a slice's facts.
+#[test]
+fn no_slice_summary_from_slice() {
+    let input = json!({"printer_id": "prn_1", "file_id": "fil_1"});
+    let started = ok(
+        json!({"job": {"job_id": "job_1", "printer_id": "prn_1", "name": "Bracket", "state": "slicing"}}),
+    );
+    assert!(for_tool("slice", &input, &started).is_empty());
+    assert!(for_tool("slice", &input, &ok(get_slice_result("done"))).is_empty());
+    let legacy = ok(json!({"name": "Bracket", "print_time_s": 3600, "filament_g": 12.5}));
+    assert!(for_tool("slice", &input, &legacy).is_empty());
 }

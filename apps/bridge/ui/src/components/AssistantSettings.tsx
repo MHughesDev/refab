@@ -13,39 +13,19 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorCode, errorMessage } from "../api";
 import { useApi, useServer } from "../context";
 import { onPress } from "../press";
-import type { AssistantCheck, AssistantOverview, AssistantSettings as Settings } from "../server";
+import { DEFAULT_ANTHROPIC_MODEL, PROVIDER_CHOICES, usageLine } from "@refab/client";
+import type { AssistantCheck, AssistantDocument, AssistantProvider as Provider, AssistantSettings as Settings } from "@refab/client";
 import { Result } from "../ui";
 
-type Provider = Settings["provider"];
-
-export const PROVIDERS: { value: Provider; label: string; line: string }[] = [
-  { value: "anthropic", label: "Anthropic", line: "Claude, with your Anthropic API key." },
-  { value: "openai_compatible", label: "OpenAI-compatible", line: "A cloud provider, or a model on this PC or your network." },
-  { value: "off", label: "Off", line: "No built-in Assistant. Use an agent on your PC instead." },
-];
-
-/** The default Anthropic model (app-ui.md). */
-export const ANTHROPIC_MODEL = "claude-sonnet-5-5";
-
-/** `1.2 M`, `350 k`, `900`. */
-export function tokensWord(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")} M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)} k`;
-  return String(n);
-}
-
-/** `1.2 M of 5 M tokens this month`, with `about` when estimated. */
-export function usageLine(usage: AssistantOverview["usage"]): string {
-  const used = `${usage.estimated ? "about " : ""}${tokensWord(usage.used_tokens)}`;
-  return usage.cap_tokens ? `${used} of ${tokensWord(usage.cap_tokens)} tokens this month` : `${used} tokens this month`;
-}
+// The provider choices, the default model and the usage line are the
+// shared client's (packages/client), the phone's words; `none` is Off.
 
 /** The fields the form changed, as one change. */
 export function changeOf(saved: Settings, form: Settings): Partial<Omit<Settings, "version">> {
   const change: Partial<Omit<Settings, "version">> = {};
   if (form.provider !== saved.provider) change.provider = form.provider;
   if (form.provider === "openai_compatible" && (form.base_url ?? "") !== (saved.base_url ?? "")) change.base_url = form.base_url;
-  if (form.provider !== "off" && form.model !== saved.model) change.model = form.model;
+  if (form.provider !== "none" && form.model !== saved.model) change.model = form.model;
   if (form.monthly_cap_tokens !== saved.monthly_cap_tokens) change.monthly_cap_tokens = form.monthly_cap_tokens;
   if (form.retention_days !== saved.retention_days) change.retention_days = form.retention_days;
   return change;
@@ -54,7 +34,8 @@ export function changeOf(saved: Settings, form: Settings): Partial<Omit<Settings
 /** What stops `Save` being offered, if anything. */
 export function formProblem(form: Settings): string | null {
   if (form.provider === "openai_compatible" && !(form.base_url ?? "").trim()) return "Enter the address first.";
-  if (form.provider !== "off" && !form.model.trim()) return "Enter a model.";
+  if (form.provider !== "none" && !form.model.trim()) return "Enter a model.";
+  if (!Number.isSafeInteger(form.monthly_cap_tokens) || form.monthly_cap_tokens < 1) return "Enter a monthly limit.";
   return null;
 }
 
@@ -65,12 +46,12 @@ const CHECK_MARK: Record<AssistantCheck["outcome"], string> = {
   unreachable: "Can't reach it",
 };
 
-function KeyField({ overview, provider, onSaved }: { overview: AssistantOverview; provider: Provider; onSaved: () => void }) {
+function KeyField({ overview, provider, onSaved }: { overview: AssistantDocument; provider: Provider; onSaved: () => void }) {
   const tray = useApi();
   const [value, setValue] = useState("");
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  if (provider === "off") return null;
+  if (provider === "none") return null;
   const anthropic = provider === "anthropic";
   const key = anthropic ? overview.keys.model_api_key : overview.keys.openai_compatible_api_key;
   const compat = overview.keys.openai_compatible_api_key;
@@ -140,7 +121,7 @@ function KeyField({ overview, provider, onSaved }: { overview: AssistantOverview
 
 export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void }) {
   const server = useServer();
-  const [overview, setOverview] = useState<AssistantOverview | null>(null);
+  const [overview, setOverview] = useState<AssistantDocument | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
   const [models, setModels] = useState<string[] | null>(null);
   const [check, setCheck] = useState<AssistantCheck | null>(null);
@@ -150,7 +131,7 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
 
   const load = useCallback(async () => {
     try {
-      const o = await server.assistantOverview();
+      const o = await server.getAssistant();
       setOverview(o);
       setForm(o.settings);
       setCheck(o.check);
@@ -175,12 +156,12 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
   const save = async () => {
     setResult(null);
     try {
-      const o = await server.saveAssistantSettings(change, saved.version);
+      const o = await server.changeAssistantSettings({ ...change, base_version: saved.version });
       const needsCheck = "provider" in change || "base_url" in change || "model" in change;
       setOverview(o);
       setForm(o.settings);
       setCheck(o.check);
-      setCheckAgain(needsCheck && o.settings.provider !== "off");
+      setCheckAgain(needsCheck && o.settings.provider !== "none");
       setResult({ ok: true, text: "Saved." });
     } catch (e) {
       if (errorCode(e) === "version_conflict") {
@@ -194,14 +175,14 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
   const runCheck = async () => {
     setCheckAgain(false);
     try {
-      setCheck(await server.checkAssistant());
+      setCheck(await server.checkAssistantConnection());
     } catch (e) {
       setResult({ ok: false, text: errorMessage(e) });
     }
   };
   const choose = async () => {
     try {
-      setModels(await server.assistantModels());
+      setModels(await server.listAssistantModels());
     } catch (e) {
       setModels([]);
       setResult({ ok: false, text: errorMessage(e) });
@@ -212,14 +193,14 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
     <div className="stack">
       <fieldset className="stack">
         <legend>Model provider</legend>
-        {PROVIDERS.map((p) => (
-          <label key={p.value} className="row">
+        {PROVIDER_CHOICES.map((p) => (
+          <label key={p.provider} className="row">
             <input
               type="radio"
               name="assistant-provider"
-              value={p.value}
-              checked={form.provider === p.value}
-              onChange={() => set({ provider: p.value, model: p.value === "anthropic" && !form.model ? ANTHROPIC_MODEL : form.model })}
+              value={p.provider}
+              checked={form.provider === p.provider}
+              onChange={() => set({ provider: p.provider, model: p.provider === "anthropic" && !form.model ? DEFAULT_ANTHROPIC_MODEL : form.model })}
             />
             <span>
               {p.label} <span className="muted small">· {p.line}</span>
@@ -228,7 +209,7 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
         ))}
         {form.provider === "openai_compatible" && <p className="muted small">Smaller models may use tools less reliably.</p>}
       </fieldset>
-      {form.provider === "off" && (
+      {form.provider === "none" && (
         <p className="muted">
           Use Claude Code, Claude Desktop or another agent on this PC.{" "}
           {onSetUpAgent && (
@@ -245,7 +226,7 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
           <p className="muted small">http only for this PC or your local network; https for anything else.</p>
         </div>
       )}
-      {form.provider !== "off" && (
+      {form.provider !== "none" && (
         <div className="field">
           <label htmlFor="assistant-model">Model</label>
           <div className="row">
@@ -269,8 +250,8 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
           )}
         </div>
       )}
-      <KeyField overview={overview} provider={saved.provider === form.provider ? form.provider : "off"} onSaved={() => void load()} />
-      {saved.provider !== "off" && form.provider === saved.provider && (
+      <KeyField overview={overview} provider={saved.provider === form.provider ? form.provider : "none"} onSaved={() => void load()} />
+      {saved.provider !== "none" && form.provider === saved.provider && (
         <div className="row">
           <button type="button" className="outlined" onClick={onPress(() => void runCheck())}>
             Check connection
@@ -288,9 +269,9 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
         <input
           id="assistant-cap"
           type="number"
-          min={0}
-          value={form.monthly_cap_tokens ?? ""}
-          onChange={(e) => set({ monthly_cap_tokens: e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value))) })}
+          min={1}
+          value={form.monthly_cap_tokens || ""}
+          onChange={(e) => set({ monthly_cap_tokens: e.target.value === "" ? 0 : Math.max(0, Math.round(Number(e.target.value))) })}
         />
         <p className="muted small">{usageLine(overview.usage)}</p>
         {overview.usage.estimated && <p className="muted small">This address doesn't report usage, so Refab estimates it.</p>}

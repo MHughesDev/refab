@@ -162,13 +162,22 @@ export interface MePendingFields {
  */
 export const APP_SOCKET_PATH = '/v1/app/socket';
 
-/** Why the Assistant cannot answer: the app shows a degraded-mode notice. */
+/**
+ * Why the Assistant cannot answer (app-socket.md, "Degraded states"): the
+ * app shows a degraded-mode notice. `turned_off` and `tools_unsupported`
+ * are ADR-0038's.
+ */
 export type AssistantUnavailableReason =
-  | 'no_api_key'
-  | 'model_unreachable'
-  | 'usage_cap_reached'
+  | 'turned_off'
+  | 'not_available'
   | 'suspended_by_kill_switch'
-  | 'not_available';
+  | 'no_api_key'
+  | 'usage_cap_reached'
+  | 'tools_unsupported'
+  | 'model_unreachable';
+
+/** The model provider (ADR-0038; `assistant.provider`): `none` is the Assistant turned off. */
+export type AssistantProvider = 'anthropic' | 'openai_compatible' | 'none';
 
 /** An event shown in the app while it is open. */
 export interface AppEvent {
@@ -208,7 +217,7 @@ export interface AppEvent {
 export type ServerFrame =
   | { type: 'assistant.text'; message_id: string; text: string }
   | { type: 'assistant.a2ui'; payload: unknown }
-  | { type: 'assistant.status'; available: boolean; reason?: AssistantUnavailableReason; message?: string }
+  | { type: 'assistant.status'; available: boolean; reason?: AssistantUnavailableReason; message?: string; provider?: AssistantProvider }
   | { type: 'event'; event: AppEvent }
   | DesignProgressFrame;
 

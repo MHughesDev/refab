@@ -4,13 +4,12 @@
 // socket, no UI. Each app holds the socket its own way (the window's lives
 // in Rust) and renders the cards with its own views.
 
-import type { AppEvent, AssistantUnavailableReason } from '../api/pending.ts';
+import type { AppEvent, AssistantProvider, AssistantUnavailableReason } from '../api/pending.ts';
 
-/** Why the Assistant cannot answer (app-socket.md, "Degraded states"), with ADR-0038's. */
-export type AssistantReason = AssistantUnavailableReason | 'turned_off' | 'tools_unsupported';
+export type { AssistantProvider };
 
-/** The model provider (ADR-0038). */
-export type AssistantProvider = 'anthropic' | 'openai_compatible' | 'none';
+/** Why the Assistant cannot answer (app-socket.md, "Degraded states"), with ADR-0038's: one list, in pending.ts. */
+export type AssistantReason = AssistantUnavailableReason;
 
 /** `assistant.status`. */
 export interface AssistantStatusFrame {
