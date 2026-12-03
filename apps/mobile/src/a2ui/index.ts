@@ -23,6 +23,7 @@ export {
   ID_ONLY_AGENT_COMPONENTS,
   REFAB_CATALOG_DOCUMENT,
   MACHINE_PROFILES,
+  SETTINGS_SECTIONS,
 } from './catalogs/refab-catalog.ts';
 export { DesignProgressHub, MODEL_MAX_BYTES, SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './core/design.ts';
 export type {
@@ -62,11 +63,13 @@ export { HumanOnlyGate, HumanOnlyActivationError, userActivationFromPress } from
 export type {
   ApprovalMode,
   ApprovalRequestView,
+  CurrentSettingsView,
   HumanOnlyApi,
   JobView,
   PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
+  ProposalView,
   SecretKind,
   SettingsPatch,
   SettingsSection,

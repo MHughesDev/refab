@@ -12,6 +12,9 @@
 //    label, metadata, checks or display values, so an agent cannot dress one
 //    up or relabel it for a screen reader. Their IDs are plain strings, not
 //    data bindings.
+// 3. A SettingsCard names its printer, except a proposal (ADR-0037), which
+//    names its proposal and, for a printer's layer, the printer; only a
+//    proposal takes a proposal ID.
 //
 // A message that breaks a rule is not applied at all.
 
@@ -66,6 +69,21 @@ function scanCalls(value: unknown, path: (string | number)[], out: GuardViolatio
   }
 }
 
+/** Rule 3: the IDs each SettingsCard section needs. */
+function checkSettingsCard(c: Record<string, unknown>, at: (string | number)[], out: GuardViolation[]): void {
+  const proposal = c.section === 'proposal';
+  const need = (key: string, wanted: boolean, why: string): void => {
+    if ((key in c) !== wanted) {
+      out.push({ code: 'HUMAN_ONLY_COMPONENT_PROPERTIES', path: pointer([...at, key]), message: `SettingsCard: ${why}` });
+    }
+  };
+  if (proposal) need('proposalId', true, 'a proposal needs its proposalId.');
+  else {
+    need('printerId', true, 'this section needs its printerId.');
+    need('proposalId', false, "only a proposal takes a proposalId.");
+  }
+}
+
 function checkComponents(components: unknown, path: (string | number)[], out: GuardViolation[]): void {
   if (!Array.isArray(components)) return;
   components.forEach((component, i) => {
@@ -76,6 +94,7 @@ function checkComponents(components: unknown, path: (string | number)[], out: Gu
     const idProps = HUMAN_ONLY_COMPONENTS.get(type) ?? ID_ONLY_AGENT_COMPONENTS.get(type);
     if (!idProps) return;
     const kind = HUMAN_ONLY_COMPONENTS.has(type) ? 'Human-only component' : 'Component';
+    if (type === 'SettingsCard') checkSettingsCard(c, [...path, i], out);
     for (const [key, value] of Object.entries(c)) {
       const here = pointer([...path, i, key]);
       if (COMPONENT_IDENTITY_KEYS.has(key)) continue;

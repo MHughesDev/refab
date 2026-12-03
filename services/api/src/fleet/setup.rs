@@ -1352,6 +1352,68 @@ pub async fn save_proposal(
     Ok(changed)
 }
 
+/// The line of a person's own set-up change (`printer-logbook.md`, "A
+/// set-up change with no entry").
+pub const CHANGED_IN_SETTINGS: &str = "Changed in settings";
+
+/// A person's own settings change on a printer (`PATCH
+/// /v1/settings/printer/{id}`, a proposal saved included) that wrote a
+/// set-up key gets a `setup_changed` entry of its own, `person`, `Changed
+/// in settings`, which lists the change with its Undo. A change of safety
+/// keys only is no logbook entry: it is in the settings history and the
+/// activity log. Returns the entry's ID, if one was written.
+pub async fn log_person_change(
+    app: &AppState,
+    person: &Person,
+    printer: &PrinterId,
+    changed: &Changed,
+) -> Result<Option<String>, ServiceError> {
+    let setup = written_keys(&changed.writes.to_string())
+        .iter()
+        .any(|k| refab_config::class_of(k) == Class::Setup);
+    if !setup {
+        return Ok(None);
+    }
+    let now = ts(app.clock.now());
+    let target = Target::Printer(printer.clone());
+    let mut tx = app.db.write().await?;
+    let entry_id = logbook::insert(
+        &mut tx,
+        &NewEntry {
+            printer: printer.clone(),
+            at: now,
+            kind: Kind::SetupChanged,
+            text: CHANGED_IN_SETTINGS.into(),
+            source: Source::Person,
+            author: Author::person(person),
+            detected: None,
+            question: None,
+        },
+        now,
+    )
+    .await?;
+    write_notes(
+        &mut tx,
+        &target,
+        changed.version,
+        &VersionNotes {
+            entry_id: Some(entry_id.clone()),
+            ..VersionNotes::default()
+        },
+        None,
+    )
+    .await?;
+    activity::record(
+        &mut tx,
+        Entry::new(ActorRef::from(person), "printer.log_added", Outcome::Ok)
+            .printer(printer)
+            .subject(entry_id.clone()),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Some(entry_id))
+}
+
 /// The class of a key, for the routes and tools.
 pub fn class_name(key: &str) -> &'static str {
     match refab_config::class_of(key) {

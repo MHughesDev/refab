@@ -2,8 +2,11 @@
 // services/api does: the job list with its filters, the kill switch and its
 // release, the person's controls, a printer scan, adding a printer, the
 // printer profile (printers-api.md, "Printer profile"), settings changes,
-// and saved projects (projects.md, "HTTP API": the list, one project, a person's note).
+// saved projects (projects.md, "HTTP API": the list, one project, a person's note),
+// and the printer logbook with Undo, confirming and proposals (printers-api.md,
+// "Logbook" and "Set-up changes, Undo, confirming and proposals").
 
+import type { LogAuthor, LogEntry, LogKind, LogPage, Proposal, SettingsMark } from '@refab/client/api/logbook';
 import type { JobRecord } from '../src/api/pending.ts';
 import type { Project, ProjectFile, ProjectNote, ProjectSummary } from '../src/api/projects.ts';
 import { TransportError } from '../src/api/transport.ts';
@@ -117,7 +120,103 @@ const ROUTES: readonly [string, RegExp][] = [
   ['POST', /^\/v1\/printers$/],
   ['GET', /^\/v1\/printers\/[^/]+\/profile$/],
   ['PATCH', /^\/v1\/settings\/printer\/[^/]+$/],
+  ['GET', /^\/v1\/printers\/[^/]+\/log$/],
+  ['POST', /^\/v1\/printers\/[^/]+\/log$/],
+  ['PATCH', /^\/v1\/printers\/[^/]+\/log\/[^/]+$/],
+  ['DELETE', /^\/v1\/printers\/[^/]+\/log\/[^/]+$/],
+  ['POST', /^\/v1\/printers\/[^/]+\/log\/[^/]+\/answer$/],
+  ['POST', /^\/v1\/settings\/printer\/[^/]+\/versions\/\d+\/undo$/],
+  ['POST', /^\/v1\/settings\/printer\/[^/]+\/confirm$/],
+  ['GET', /^\/v1\/settings\/proposals$/],
+  ['GET', /^\/v1\/settings\/proposals\/[^/]+$/],
+  ['POST', /^\/v1\/settings\/proposals\/[^/]+\/dismiss$/],
 ];
+
+const PHONE_AUTHOR: LogAuthor = { kind: 'person', id: 'phone:pho_01TESTPHONE', name: 'Phone' };
+export const ASSISTANT_AUTHOR: LogAuthor = { kind: 'agent', id: 'agt_01ASSISTANT', name: 'Assistant' };
+const DETECTION: LogAuthor = { kind: 'detection', id: 'detection', name: 'Detected' };
+
+/** One logbook entry as the server answers it; `over` sets the rest. */
+export function logEntry(printerId: string, entryId: string, kind: LogKind, text: string, agoS: number, over: Partial<LogEntry> = {}): LogEntry {
+  return {
+    entry_id: entryId,
+    printer_id: printerId as LogEntry['printer_id'],
+    at: NOW_S - agoS,
+    recorded_at: NOW_S - agoS,
+    kind,
+    text,
+    source: 'person',
+    author: PHONE_AUTHOR,
+    detected: null,
+    question: null,
+    answer: null,
+    changes: [],
+    edited: null,
+    ...over,
+  };
+}
+
+const EMPTY_COUNTERS: LogPage['counters'] = { prints_since_levelling: null, nozzle_hours: null, prints_since_nozzle_change: null, days_since_cleaned: null };
+
+/** An agent's mark on a key in a printer's layer, not yet confirmed. */
+export function agentMark(version: number, agoS: number): SettingsMark {
+  return { by_kind: 'agent', by_id: 'agt_01ASSISTANT', by_name: 'Assistant', version, at: NOW_S - agoS, confirmed: null };
+}
+
+/** A change the Assistant prepared for the Mk4: a bigger nozzle and a hotter cap. */
+export function mk4Proposal(over: Partial<Proposal> = {}): Proposal {
+  return {
+    proposal_id: 'spr_01MK4NOZZLE',
+    scope: 'printer',
+    id: 'prn_mk4',
+    base_version: 3,
+    items: [
+      { key: 'machine.nozzle_diameter_mm', now: 0.6, proposed: 0.8, class: 'setup' },
+      { key: 'safety.max_nozzle_c', now: 260, proposed: 280, class: 'safety' },
+    ],
+    reason: 'You said you fitted a 0.8 hardened nozzle.',
+    by: { kind: 'agent', id: 'agt_01ASSISTANT', name: 'Assistant' },
+    state: 'waiting',
+    created_at: NOW_S - 600,
+    closed_at: null,
+    ...over,
+  };
+}
+
+/**
+ * The logbook fixture: the Ender 3's nozzle the person told the Assistant
+ * about (0.4 to 0.6, with Undo), a detected mesh change asking `Did you
+ * relevel?`, the person's own entry and a relevel due after 52 prints; the
+ * Mk4 under auto-approve with a nozzle the Assistant set and no person has
+ * checked, and a suggested change waiting.
+ */
+export function withLogbook(pc: FramePc): FramePc {
+  pc.profiles.prn_ender3.values.nozzle_diameter_mm = { value: 0.6, source: 'person' };
+  pc.settingsDocs.prn_ender3 = { ...pc.settingsDocs.prn_ender3, version: 12, marks: { 'machine.nozzle_diameter_mm': agentMark(12, 3600) } };
+  pc.logs.prn_ender3 = {
+    entries: [
+      logEntry('prn_ender3', 'pev_01ENDERNOZZLE', 'nozzle_changed', 'Fitted a 0.6 nozzle', 3600, {
+        source: 'told',
+        author: ASSISTANT_AUTHOR,
+        changes: [{ version: 12, key: 'machine.nozzle_diameter_mm', before: 0.4, after: 0.6, undone: false }],
+      }),
+      logEntry('prn_ender3', 'pev_01ENDERMESH', 'calibrated', 'Bed mesh changed', 86400, {
+        source: 'detected',
+        author: DETECTION,
+        detected: { event: 'mesh_changed', detail: null, count: 1 },
+        question: { text: 'Did you relevel?', yes_kind: 'levelled' },
+      }),
+      logEntry('prn_ender3', 'pev_01ENDERCLEAN', 'cleaned', 'Wiped the bed', 3 * 86400),
+    ],
+    counters: { ...EMPTY_COUNTERS, prints_since_levelling: 52 },
+    due: ['relevel'],
+    next_before: null,
+  };
+  pc.profiles.prn_mk4 = profileOf('prn_mk4', { nozzle_diameter_mm: { value: 0.6, source: 'person' } });
+  pc.settingsDocs.prn_mk4 = { ...pc.settingsDocs.prn_mk4, version: 3, marks: { 'machine.nozzle_diameter_mm': agentMark(3, 7200) } };
+  pc.proposalList = [mk4Proposal()];
+  return pc;
+}
 
 /** A Refab ID of this prefix, as the server makes them (`prj_01J…`). */
 export const pid = (prefix: string, tail: string): string => `${prefix}_01JEZ3Q6V8C${tail.padStart(15, '0')}`;
@@ -309,18 +408,34 @@ export class FramePc extends FakePc {
   profiles: Record<string, PrinterProfile> = { prn_ender3: setUpEnder3('prn_ender3') };
   /** The profile a printer added here answers, by how many times it was read (the printer reports after it connects). */
   newProfile: (printerId: string, reads: number) => PrinterProfile = id => reportedEnder3(id);
+  /** Each printer's logbook, newest first (none: an empty logbook). */
+  logs: Record<string, LogPage> = {};
+  /** The proposals, in any state. */
+  proposalList: Proposal[] = [];
+  /** Set to refuse an Undo (e.g. `changed_since`). */
+  undoError?: PinnedResponse;
   private reads = new Map<string, number>();
+  private nextEntry = 1;
 
   override async request(r: PinnedRequest): Promise<PinnedResponse> {
     const url = new URL(r.url);
     if (!ROUTES.some(([method, re]) => method === r.method && re.test(url.pathname))) return super.request(r);
-    if (r.method === 'PATCH' && !this.patchError) return super.request(r);
+    const settingsPatch = r.method === 'PATCH' && /^\/v1\/settings\/printer\/[^/]+$/.test(url.pathname);
+    if (settingsPatch && !this.patchError) {
+      // A save of a proposal closes it (`saved`), as the server's `save_proposal` does.
+      const { proposal_id } = JSON.parse(r.body ?? '{}') as { proposal_id?: string };
+      const found = proposal_id ? this.proposalList.find(p => p.proposal_id === proposal_id) : undefined;
+      if (found) Object.assign(found, { state: 'saved', closed_at: NOW_S });
+      return super.request(r);
+    }
     if (this.unreachable) throw new TransportError('unreachable', 'no route to host');
     if (r.fingerprint !== this.certificate) throw new TransportError('certificate_mismatch', 'pin');
     this.requests.push({ method: r.method, path: url.pathname + url.search, headers: { ...r.headers }, body: r.body, fingerprint: r.fingerprint });
     if (!this.paired || r.headers.Authorization !== `Bearer ${CREDENTIAL}`) return json(401, { error: { code: 'unauthenticated', message: 'no' } });
     const path = url.pathname;
-    if (r.method === 'PATCH') return this.patchError as PinnedResponse;
+    if (settingsPatch) return this.patchError as PinnedResponse;
+    const logbook = this.logbook(r.method, path, url, r.body);
+    if (logbook) return logbook;
     if (r.method === 'GET' && path === '/v1/jobs') {
       if (this.failing.has('jobs')) return json(500, { error: { code: 'internal', message: 'jobs unavailable' } });
       const printerId = url.searchParams.get('printer_id');
@@ -413,5 +528,107 @@ export class FramePc extends FakePc {
       return json(job[2] === 'cancel' ? 200 : 202, { job: found });
     }
     return json(202, { sent: {} });
+  }
+
+  /** The logbook, Undo, confirming and proposals routes (printers-api.md, "Logbook"). */
+  private logbook(method: string, path: string, url: URL, body: string | undefined): PinnedResponse | undefined {
+    const req = JSON.parse(body ?? '{}') as Record<string, unknown>;
+    const page = (id: string): LogPage => (this.logs[id] ??= { entries: [], counters: { ...EMPTY_COUNTERS }, due: [], next_before: null });
+    let m = /^\/v1\/printers\/([^/]+)\/log$/.exec(path);
+    if (m) {
+      const printerId = m[1];
+      if (!this.printers.some(p => p.printer_id === printerId)) return error(404, 'not_found', 'printer');
+      const log = page(printerId);
+      if (method === 'GET') {
+        const kinds = url.searchParams.getAll('kind');
+        const sources = url.searchParams.getAll('source');
+        const limit = Number(url.searchParams.get('limit') ?? 50);
+        const entries = log.entries.filter(e => (kinds.length === 0 || kinds.includes(e.kind)) && (sources.length === 0 || sources.includes(e.source)));
+        return json(200, { ...log, entries: entries.slice(0, limit), next_before: entries.length > limit ? entries[limit - 1].entry_id : null });
+      }
+      const entry = logEntry(printerId, `pev_01NEW${String(this.nextEntry++).padStart(4, '0')}`, req.kind as LogKind, (req.text as string | undefined) ?? '', 0, {
+        ...(typeof req.at === 'number' ? { at: req.at } : {}),
+      });
+      log.entries.unshift(entry);
+      log.entries.sort((a, b) => b.at - a.at);
+      return json(201, { entry });
+    }
+    m = /^\/v1\/printers\/([^/]+)\/log\/([^/]+)(\/answer)?$/.exec(path);
+    if (m) {
+      const [printerId, entryId, answering] = [m[1], m[2], m[3]];
+      const log = page(printerId);
+      const entry = log.entries.find(e => e.entry_id === entryId);
+      if (!entry) return error(404, 'not_found', 'entry');
+      if (answering) {
+        if (!entry.question || entry.answer) return error(409, 'no_open_question', 'This entry has no open question.');
+        const answer = req.answer as 'yes' | 'no';
+        entry.answer = { answer, by: PHONE_AUTHOR, at: NOW_S };
+        if (answer === 'yes' && entry.question.yes_kind) entry.kind = entry.question.yes_kind;
+        if (answer === 'yes' && entry.kind === 'levelled') {
+          log.due = log.due.filter(d => d !== 'relevel');
+          log.counters.prints_since_levelling = 0;
+        }
+        return json(200, { entry });
+      }
+      if (method === 'DELETE') {
+        log.entries = log.entries.filter(e => e !== entry);
+        return { status: 204, body: '' };
+      }
+      Object.assign(entry, req, { edited: { by: PHONE_AUTHOR, at: NOW_S } });
+      return json(200, { entry });
+    }
+    m = /^\/v1\/settings\/printer\/([^/]+)\/versions\/(\d+)\/undo$/.exec(path);
+    if (m) {
+      if (this.undoError) return this.undoError;
+      const [printerId, version] = [m[1], Number(m[2])];
+      const doc = this.settingsDocs[printerId];
+      if (!doc) return error(404, 'not_found', 'printer');
+      const changes = (this.logs[printerId]?.entries ?? []).flatMap(e => e.changes.filter(c => c.version === version));
+      if (changes.length === 0) return error(404, 'not_found', 'version');
+      if (changes.every(c => c.undone)) return error(409, 'already_undone', 'That change was already undone.');
+      const next = doc.version + 1;
+      const marks = { ...(doc.marks ?? {}) };
+      for (const c of changes) {
+        c.undone = true;
+        marks[c.key] = { by_kind: 'person', by_id: PHONE_AUTHOR.id, by_name: 'Phone', version: next, at: NOW_S, confirmed: null };
+        const field = c.key.replace(/^machine\./, '');
+        const profile = this.profiles[printerId];
+        if (profile && field in profile.values) (profile.values as unknown as Record<string, Sourced<unknown>>)[field] = { value: c.before, source: 'person' };
+      }
+      // As the server's Undo: the change shows Undone; no new entry.
+      this.settingsDocs[printerId] = { ...doc, version: next, marks };
+      return json(200, { settings: this.settingsDocs[printerId] });
+    }
+    m = /^\/v1\/settings\/printer\/([^/]+)\/confirm$/.exec(path);
+    if (m) {
+      const printerId = m[1];
+      const doc = this.settingsDocs[printerId];
+      if (!doc) return error(404, 'not_found', 'printer');
+      if (req.version !== doc.version) return error(409, 'version_conflict', 'The settings changed.');
+      const marks = { ...(doc.marks ?? {}) };
+      for (const k of req.keys as string[]) {
+        const mark = marks[k];
+        if (mark) marks[k] = { ...mark, confirmed: { by: PHONE_AUTHOR, at: NOW_S } };
+      }
+      this.settingsDocs[printerId] = { ...doc, marks };
+      return json(200, { marks });
+    }
+    if (method === 'GET' && path === '/v1/settings/proposals') {
+      const printerId = url.searchParams.get('printer_id');
+      const state = url.searchParams.get('state') ?? 'waiting';
+      return json(200, { proposals: this.proposalList.filter(p => (!printerId || (p.scope === 'printer' && p.id === printerId)) && p.state === state) });
+    }
+    m = /^\/v1\/settings\/proposals\/([^/]+)(\/dismiss)?$/.exec(path);
+    if (m) {
+      const proposalId = m[1];
+      const found = this.proposalList.find(p => p.proposal_id === proposalId);
+      if (!found) return error(404, 'not_found', 'proposal');
+      if (m[2]) {
+        if (found.state !== 'waiting') return error(409, 'proposal_closed', 'That suggestion is closed.');
+        Object.assign(found, { state: 'dismissed', closed_at: NOW_S });
+      }
+      return json(200, { proposal: found });
+    }
+    return undefined;
   }
 }

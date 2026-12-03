@@ -16,6 +16,9 @@ import type {
   PrinterRecord,
   ProfileSourceKind,
 } from '../api/types.ts';
+import type { SettingsMark } from '../api/logbook.ts';
+import { agentMark, agentMarkWords } from './logbook.ts';
+import type { AgentMark } from './logbook.ts';
 
 /** Where a value comes from, as the API names it. */
 export type ProfileSource = ProfileSourceKind;
@@ -33,6 +36,20 @@ export interface ProfileFact {
   label: string;
   value: string;
   source?: ProfileSource;
+  /**
+   * The person's layer holds an agent's value here (ADR-0037): `Told the
+   * Assistant` until a person checks it, then `Checked by you`. Only on
+   * `This printer`, from the settings document's marks.
+   */
+  agent?: AgentMark;
+  /** The `machine.*` keys an agent set that the row shows (for Undo and `Is this right?`). */
+  keys?: string[];
+}
+
+/** A row's source mark in plain words: the agent's mark when it has one, else its source. */
+export function factSourceWords(fact: Pick<ProfileFact, 'source' | 'agent'>): string | undefined {
+  if (fact.agent) return agentMarkWords(fact.agent);
+  return fact.source ? SOURCE_WORDS[fact.source] : undefined;
 }
 
 export const LEVELING_WORDS: Readonly<Record<Leveling, string>> = {
@@ -228,26 +245,52 @@ function volumeWords(v: BuildVolume): string {
   return `${mm(v.x)} × ${mm(v.y)} × ${mm(v.z)} mm`;
 }
 
+/** A nozzle material as said: a machine word (`hardened_steel`, as an agent may write it) in words. */
+function materialWords(material: string | null): string | null {
+  return material === null ? null : material.replace(/_/g, ' ');
+}
+
 function nozzleWords(size: number | null, material: string | null): string {
-  return [size !== null ? `${size} mm` : undefined, material ?? undefined].filter(Boolean).join(' ');
+  return [size !== null ? `${size} mm` : undefined, materialWords(material) ?? undefined].filter(Boolean).join(' ');
+}
+
+interface PairPart {
+  id: string;
+  label: string;
+  text: string | null;
+  source: ProfileSource | null | undefined;
+  agent?: AgentMark;
+  key?: string;
+}
+
+/** What a part's mark says, to tell whether two parts share it. */
+function markOf(p: PairPart): string {
+  return p.agent ? agentMarkWords(p.agent) : String(p.source ?? '');
+}
+
+function factOf(p: PairPart & { text: string }): ProfileFact {
+  const fact: ProfileFact = { id: p.id, label: p.label, value: p.text, source: p.source ?? undefined };
+  if (p.agent) {
+    fact.agent = p.agent;
+    if (p.key) fact.keys = [p.key];
+  }
+  return fact;
 }
 
 /** Two values on one row share a mark when they share a source, else take a row each. */
-function pair(
-  facts: ProfileFact[],
-  id: string,
-  label: string,
-  a: { id: string; label: string; text: string | null; source: ProfileSource | null | undefined },
-  b: { id: string; label: string; text: string | null; source: ProfileSource | null | undefined },
-  joined: string,
-): void {
+function pair(facts: ProfileFact[], id: string, label: string, a: PairPart, b: PairPart, joined: string): void {
   if (a.text === null && b.text === null) return;
-  if (a.text !== null && b.text !== null && a.source !== b.source) {
-    facts.push({ id: a.id, label: a.label, value: a.text, source: a.source ?? undefined });
-    facts.push({ id: b.id, label: b.label, value: b.text, source: b.source ?? undefined });
+  if (a.text !== null && b.text !== null && markOf(a) !== markOf(b)) {
+    facts.push(factOf(a as PairPart & { text: string }));
+    facts.push(factOf(b as PairPart & { text: string }));
     return;
   }
-  facts.push({ id, label, value: joined, source: (a.text !== null ? a.source : b.source) ?? undefined });
+  const lead = a.text !== null ? a : b;
+  const fact: ProfileFact = { id, label, value: joined, source: lead.source ?? undefined };
+  if (lead.agent) fact.agent = lead.agent;
+  const keys = [a, b].filter(p => p.text !== null && p.agent && p.key).map(p => p.key as string);
+  if (keys.length > 0) fact.keys = keys;
+  facts.push(fact);
 }
 
 function connectionWords(printer: PrinterRecord): string {
@@ -266,25 +309,46 @@ function capSource(cap: number | null, max: { value: number | null; source: Prof
  * `This printer` on the printer page (app-ui.md, "Printers and the printer
  * page", part 5): the effective profile's values with their sources, the
  * caps in force, and the connection. Only what is known; with no profile
- * (not read yet), the connection alone.
+ * (not read yet), the connection alone. With the printer settings
+ * document's `marks`, a value of the person's layer that an agent set
+ * carries the agent's mark (ADR-0037).
  */
-export function readPrinterProfile(printer: PrinterRecord, profile: PrinterProfile | undefined): ProfileFact[] {
+export function readPrinterProfile(printer: PrinterRecord, profile: PrinterProfile | undefined, marks?: Record<string, SettingsMark>): ProfileFact[] {
   const facts: ProfileFact[] = [];
   if (profile) {
     const v = profile.values;
-    if (v.build_volume_mm.value) facts.push({ id: 'bed', label: 'Bed size', value: volumeWords(v.build_volume_mm.value), source: v.build_volume_mm.source ?? undefined });
+    // Only a value of the person's layer (`machine.*`) can carry an agent's mark.
+    const agentOf = (field: keyof PrinterProfile['values']): AgentMark | undefined =>
+      v[field].source === 'person' ? agentMark(marks, `machine.${field}`) : undefined;
+    const single = (id: string, label: string, value: string, field: keyof PrinterProfile['values']): ProfileFact =>
+      factOf({ id, label, text: value, source: v[field].source, agent: agentOf(field), key: v[field].source === 'person' ? `machine.${field}` : undefined });
+    if (v.build_volume_mm.value) facts.push(single('bed', 'Bed size', volumeWords(v.build_volume_mm.value), 'build_volume_mm'));
     const size = v.nozzle_diameter_mm.value;
     const material = v.nozzle_material.value;
     pair(
       facts,
       'nozzle',
       'Nozzle',
-      { id: 'nozzle-size', label: 'Nozzle', text: size !== null ? `${size} mm` : null, source: v.nozzle_diameter_mm.source },
-      { id: 'nozzle-material', label: 'Material', text: material, source: v.nozzle_material.source },
+      {
+        id: 'nozzle-size',
+        label: 'Nozzle',
+        text: size !== null ? `${size} mm` : null,
+        source: v.nozzle_diameter_mm.source,
+        agent: agentOf('nozzle_diameter_mm'),
+        key: v.nozzle_diameter_mm.source === 'person' ? 'machine.nozzle_diameter_mm' : undefined,
+      },
+      {
+        id: 'nozzle-material',
+        label: 'Material',
+        text: materialWords(material),
+        source: v.nozzle_material.source,
+        agent: agentOf('nozzle_material'),
+        key: v.nozzle_material.source === 'person' ? 'machine.nozzle_material' : undefined,
+      },
       nozzleWords(size, material),
     );
-    if (v.leveling.value) facts.push({ id: 'leveling', label: 'Bed levelling', value: LEVELING_WORDS[v.leveling.value], source: v.leveling.source ?? undefined });
-    if (v.extruder.value) facts.push({ id: 'extruder', label: 'Extruder', value: EXTRUDER_WORDS[v.extruder.value], source: v.extruder.source ?? undefined });
+    if (v.leveling.value) facts.push(single('leveling', 'Bed levelling', LEVELING_WORDS[v.leveling.value], 'leveling'));
+    if (v.extruder.value) facts.push(single('extruder', 'Extruder', EXTRUDER_WORDS[v.extruder.value], 'extruder'));
     const caps = profile.temperature_caps;
     const nozzleSource = capSource(caps.nozzle_c, v.max_nozzle_c);
     const bedSource = capSource(caps.bed_c, v.max_bed_c);

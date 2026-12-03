@@ -394,6 +394,10 @@ async fn write_settings(
         Some(id) => fleet::setup::save_proposal(app, person, &target, &id, &req).await?,
         None => config::change_as_person(app, person, &target, &req).await?,
     };
+    // A person's own set-up change shows in the printer's logbook.
+    if let Target::Printer(printer) = &target {
+        fleet::setup::log_person_change(app, person, printer, &changed).await?;
+    }
     Ok(Json(json!(changed)))
 }
 

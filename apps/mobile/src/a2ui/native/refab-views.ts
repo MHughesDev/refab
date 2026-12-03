@@ -25,6 +25,16 @@ import {
   SOURCE_WORDS,
 } from '@refab/client/status/profile';
 import type { FormField, FormValues, ProfileForm, ProfileSource } from '@refab/client/status/profile';
+import {
+  keyWords,
+  PROPOSAL_OUTCOME_WORDS,
+  proposalByWords,
+  proposalReasonWords,
+  resolvedAt,
+  turnsOnAutoApprove,
+  valueWords,
+} from '@refab/client/status/logbook';
+import type { ProposalItem, ProposalState } from '@refab/client/api/logbook';
 import type { Extruder, Leveling } from '@refab/client/api/types';
 import { MACHINE_PROFILES } from '../catalogs/refab-catalog.ts';
 import { invokeNodeAction } from '../core/actions.ts';
@@ -40,6 +50,7 @@ import type {
   PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
+  ProposalView,
   SecretKind,
   SettingsSection,
 } from '../core/human-only.ts';
@@ -538,6 +549,7 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
   approval_mode: 'Approval',
   safety_limits: 'Safety limits',
   machine_profile: 'Printer profile',
+  proposal: 'Suggested change',
 };
 
 const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
@@ -869,9 +881,273 @@ const ProfileFormView: ViewComponent = ({ node, props }: ViewProps) => {
   );
 };
 
-/** SettingsCard: the profile form for `machine_profile`, else approval mode or safety limits. */
-const SettingsCardView: ViewComponent = (viewProps: ViewProps) =>
-  idProp(viewProps.props, 'section') === 'machine_profile' ? h(ProfileFormView as never, viewProps) : h(LimitsSettingsView as never, viewProps);
+// ---------------------------------------------------------------------------
+// The proposal view (SettingsCard `proposal`; app-socket.md, "Proposals";
+// ADR-0037)
+
+/** How a proposed value is edited on the card: typed, picked from choices, or shown as is. */
+type ValueEditor = { kind: 'number' } | { kind: 'text' } | { kind: 'choice'; options: readonly unknown[] } | { kind: 'fixed' };
+
+const CHOICES: Readonly<Record<string, readonly unknown[]>> = {
+  approval_mode: ['always_ask', 'auto_approve'],
+  'machine.leveling': ['none', 'manual', 'abl', 'mesh'],
+  'machine.extruder': ['direct', 'bowden'],
+};
+
+function editorOf(item: ProposalItem): ValueEditor {
+  const choices = CHOICES[item.key];
+  if (choices) return { kind: 'choice', options: choices };
+  const sample = item.proposed ?? item.now;
+  if (typeof sample === 'boolean') return { kind: 'choice', options: [true, false] };
+  if (typeof sample === 'number') return { kind: 'number' };
+  if (typeof sample === 'string') return { kind: 'text' };
+  return { kind: 'fixed' };
+}
+
+function draftText(value: unknown): string {
+  return value === null || value === undefined ? '' : String(value);
+}
+
+/** The value a typed field stands for (`null`: cleared); `undefined` when it is not a number. */
+function typedValue(editor: ValueEditor, text: string): unknown {
+  if (editor.kind === 'number') {
+    const t = text.trim().replace(',', '.');
+    if (t === '') return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return text.trim() === '' ? null : text;
+}
+
+type ProposalRun = { phase: 'idle' } | { phase: 'busy' } | { phase: 'failed'; message: string };
+
+function errorCode(e: unknown): string | undefined {
+  const code = e instanceof Error ? (e as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * A change an agent proposed, filled in (ADR-0037): each key with its plain
+ * name, the value now and the value proposed side by side (a `Safety` mark
+ * on a safety key), the agent's reason labelled as its words, then `Not
+ * now` and `Save`. Everything is read from the API by the proposal ID; the
+ * proposed values are editable, and only the person's own tap on `Save`
+ * sends them, as one change by the person with the proposal's ID. Turning
+ * on auto-approve asks for the standing bed-clear acknowledgment, unticked.
+ * A `409 version_conflict` reloads the values now for the person to decide
+ * again. A proposal no longer waiting shows its outcome and no buttons.
+ */
+const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
+  const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
+  const { color } = useTheme();
+  const proposalId = idProp(props, 'proposalId');
+  const printerId = idProp(props, 'printerId');
+  const loaded = useApiData<ProposalView>(proposalId ? api => api.getProposal(proposalId) : undefined, proposalId ?? '');
+  const [drafts, setDrafts] = useState<Record<string, unknown>>({});
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [ack, setAck] = useState(false);
+  const [now, setNow] = useState<{ version: number; values: Record<string, unknown> } | undefined>(undefined);
+  const [runState, setRunState] = useState<ProposalRun>({ phase: 'idle' });
+  if (!humanOnly || !proposalId) return h(Unavailable, { node, props, what: 'Suggested change' });
+  const gate = humanOnly;
+  const base = testIdOf(node);
+  const data = loaded.data;
+  const proposal = data?.proposal;
+  // A card placed for a printer shows only that printer's proposal.
+  const mismatch = !!proposal && ((proposal.scope === 'printer' && printerId !== undefined && proposal.id !== printerId) || (proposal.scope === 'install' && printerId !== undefined));
+  let body: unknown = null;
+  if (proposal && !mismatch) {
+    const waiting = proposal.state === 'waiting';
+    const items = proposal.items;
+    const valueOf = (item: ProposalItem): unknown => (item.key in drafts ? drafts[item.key] : item.proposed);
+    const nowOf = (item: ProposalItem): unknown => (now ? now.values[item.key] : item.now);
+    const autoApprove = turnsOnAutoApprove(items.map(i => ({ key: i.key, proposed: valueOf(i) })));
+    const invalid = items.some(i => valueOf(i) === undefined);
+    const busy = runState.phase === 'busy';
+    const choose = (key: string, value: unknown): void => setDrafts(d => ({ ...d, [key]: value }));
+    const row = (item: ProposalItem, i: number): unknown => {
+      const editor = editorOf(item);
+      const id = `${base}:item:${i}`;
+      let field: unknown;
+      if (!waiting || editor.kind === 'fixed') {
+        field = h(P.Text as never, { testID: `${id}:proposed`, style: styles.title }, valueWords(item.key, valueOf(item)));
+      } else if (editor.kind === 'choice') {
+        field = h(
+          P.View as never,
+          { testID: `${id}:proposed`, role: 'radiogroup', accessibilityLabel: `${keyWords(item.key)}, proposed`, style: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } },
+          editor.options.map(o =>
+            h(
+              P.Pressable as never,
+              {
+                key: String(o),
+                testID: `${id}:choice:${String(o)}`,
+                role: 'radio',
+                accessibilityLabel: valueWords(item.key, o),
+                accessibilityState: { checked: valueOf(item) === o },
+                style: pressable(valueOf(item) === o ? styles.optionOn : styles.option),
+                onPress: () => choose(item.key, o),
+              },
+              h(P.Text as never, { style: styles.text }, valueWords(item.key, o)),
+            ),
+          ),
+        );
+      } else {
+        field = h(P.TextInput as never, {
+          testID: `${id}:input`,
+          accessibilityLabel: `${keyWords(item.key)}, proposed`,
+          value: texts[item.key] ?? draftText(item.proposed),
+          keyboardType: editor.kind === 'number' ? 'numeric' : 'default',
+          maxLength: editor.kind === 'number' ? 12 : 200,
+          onChangeText: (t: string) => {
+            setTexts(x => ({ ...x, [item.key]: t }));
+            choose(item.key, typedValue(editor, t));
+          },
+          style: styles.input,
+        });
+      }
+      return h(
+        P.View as never,
+        { key: item.key, testID: id, style: { gap: 4, paddingVertical: 4 } },
+        h(
+          P.View as never,
+          { style: { flexDirection: 'row', alignItems: 'center', gap: 8 } },
+          h(P.Text as never, { style: { ...styles.text, flex: 1 } }, keyWords(item.key)),
+          item.class === 'safety'
+            ? h(
+                P.View as never,
+                { testID: `${id}:safety`, style: { flexDirection: 'row', alignItems: 'center', gap: 6 } },
+                h(P.View as never, { accessible: false, style: { width: 8, height: 8, borderRadius: 4, backgroundColor: color.needsYou } }),
+                h(P.Text as never, { style: styles.detail }, 'Safety'),
+              )
+            : null,
+        ),
+        h(
+          P.View as never,
+          { style: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' } },
+          h(
+            P.View as never,
+            { style: { flex: 1, gap: 2 } },
+            h(P.Text as never, { style: styles.detail }, 'Now'),
+            h(P.Text as never, { testID: `${id}:now`, style: styles.text }, valueWords(item.key, nowOf(item))),
+          ),
+          h(P.View as never, { style: { flex: 1, gap: 2 } }, h(P.Text as never, { style: styles.detail }, 'Proposed'), field),
+        ),
+      );
+    };
+    // The activation is made from the press event, synchronously, inside the handler.
+    const activate = (event: PressEventLike): ReturnType<typeof userActivationFromPress> | undefined => {
+      if (busy) return undefined;
+      try {
+        return userActivationFromPress(event);
+      } catch {
+        setRunState({ phase: 'failed', message: 'Tap the button to do this.' });
+        return undefined;
+      }
+    };
+    const save = (event: PressEventLike): void => {
+      const activation = activate(event);
+      if (!activation) return;
+      const set: Record<string, unknown> = {};
+      const unset: string[] = [];
+      for (const item of items) {
+        const v = valueOf(item);
+        if (v === null) unset.push(item.key);
+        else set[item.key] = v;
+      }
+      setRunState({ phase: 'busy' });
+      gate
+        .run(
+          'saveSettings',
+          {
+            printerId: proposal.scope === 'printer' ? proposal.id : undefined,
+            patch: {
+              section: 'proposal',
+              proposalId,
+              scope: proposal.scope,
+              baseVersion: now?.version ?? proposal.base_version,
+              set,
+              unset,
+              standingBedClearAck: autoApprove && ack,
+            },
+          },
+          activation,
+        )
+        .then(
+          () => {
+            setRunState({ phase: 'idle' });
+            loaded.reload();
+          },
+          (e: unknown) => {
+            const code = errorCode(e);
+            if (code === 'version_conflict') {
+              // The settings changed since: show the values now; the person decides again.
+              gate.api.getCurrentSettings(proposal.scope, proposal.scope === 'printer' ? proposal.id : undefined).then(
+                cur => {
+                  setNow({ version: cur.version, values: Object.fromEntries(items.map(i => [i.key, resolvedAt(cur.resolved, i.key)])) });
+                  setRunState({ phase: 'failed', message: 'The settings changed since. Check the values now and save again.' });
+                },
+                () => setRunState({ phase: 'failed', message: 'The settings changed since. Try again.' }),
+              );
+              return;
+            }
+            if (code === 'proposal_closed') loaded.reload();
+            // A refused change says why, in the server's words (they never hold a secret).
+            setRunState({ phase: 'failed', message: code && e instanceof Error && e.message ? e.message : 'That did not go through. Try again.' });
+          },
+        );
+    };
+    const dismiss = (event: PressEventLike): void => {
+      const activation = activate(event);
+      if (!activation) return;
+      setRunState({ phase: 'busy' });
+      gate.run('dismissProposal', { proposalId }, activation).then(
+        () => {
+          setRunState({ phase: 'idle' });
+          loaded.reload();
+        },
+        () => setRunState({ phase: 'failed', message: 'That did not go through. Try again.' }),
+      );
+    };
+    const reason = proposalReasonWords(proposal);
+    body = [
+      h(P.Text as never, { key: 'by', testID: `${base}:by`, style: styles.detail }, proposalByWords(proposal)),
+      h(P.View as never, { key: 'items', style: { gap: 4 } }, items.map(row)),
+      reason ? h(P.Text as never, { key: 'reason', testID: `${base}:reason`, style: styles.detail }, reason) : null,
+      waiting && autoApprove
+        ? h(Toggle, { key: 'ack', testID: `${base}:bed-clear-ack`, label: 'I will clear the bed after every print', checked: ack, onChange: setAck })
+        : null,
+      waiting && invalid ? h(P.Text as never, { key: 'invalid', style: styles.error }, 'Use a number.') : null,
+      waiting
+        ? h(
+            P.View as never,
+            { key: 'buttons', style: { ...styles.row, justifyContent: 'flex-end' } },
+            h(ActionButton, { testID: `${base}:dismiss`, label: 'Not now', tone: 'secondary', disabled: busy, onPress: dismiss }),
+            h(ActionButton, { testID: `${base}:save`, label: 'Save', tone: 'primary', disabled: busy || invalid || (autoApprove && !ack), onPress: save }),
+          )
+        : h(
+            P.Text as never,
+            { key: 'outcome', testID: `${base}:outcome`, style: styles.title, accessibilityLiveRegion: 'polite' },
+            PROPOSAL_OUTCOME_WORDS[proposal.state as Exclude<ProposalState, 'waiting'>],
+          ),
+    ];
+  }
+  return h(
+    P.View as never,
+    layoutProps(node, props, styles.card),
+    h(P.Text as never, { style: styles.title, role: 'header' }, data?.printerName ? `${SECTION_TITLES.proposal} · ${data.printerName}` : SECTION_TITLES.proposal),
+    mismatch ? h(P.Text as never, { style: styles.detail }, 'This suggestion is for something else.') : body,
+    runState.phase === 'failed' ? h(P.Text as never, { style: styles.error, accessibilityLiveRegion: 'polite' }, runState.message) : null,
+    loaded.error ? h(P.Text as never, { style: styles.error }, loaded.error) : null,
+  );
+};
+
+/** SettingsCard: a proposal, the profile form for `machine_profile`, else approval mode or safety limits. */
+const SettingsCardView: ViewComponent = (viewProps: ViewProps) => {
+  const section = idProp(viewProps.props, 'section');
+  if (section === 'proposal') return h(ProposalCardView as never, viewProps);
+  return section === 'machine_profile' ? h(ProfileFormView as never, viewProps) : h(LimitsSettingsView as never, viewProps);
+};
 
 /** Refab catalog views by component type. */
 export const refabViews: Readonly<Record<string, ViewComponent>> = {

@@ -3,15 +3,18 @@
 
 import type {
   ApprovalRequestView,
+  CurrentSettingsView,
   HumanOnlyApi,
   JobView,
   PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
+  ProposalView,
   SecretKind,
   SettingsPatch,
 } from '../../core/human-only.ts';
 import type { PrinterProfile } from '@refab/client/api/types';
+import type { Proposal } from '@refab/client/api/logbook';
 import type { AgentChannel, RendererToAgentMessage, TransportMetadata } from '../../core/session.ts';
 import { RefabA2uiSession } from '../../core/session.ts';
 import type { DesignKit } from '../../core/design.ts';
@@ -50,8 +53,13 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
   readonly calls: ApiCall[] = [];
   /** The profile `getPrinterProfile` answers. */
   profile: (printerId: string) => PrinterProfile = detectedProfile;
-  /** Set to refuse `saveSettings` with the server's error. */
+  /** Set to refuse `saveSettings` with the server's error (once, then cleared, when `saveErrorOnce`). */
   saveError?: Error;
+  saveErrorOnce = false;
+  /** The proposals `getProposal` answers, by ID. */
+  proposals: Record<string, Proposal> = {};
+  /** The settings `getCurrentSettings` answers. */
+  current: CurrentSettingsView = { version: 3, resolved: {} };
 
   private record(method: string, ...args: unknown[]): void {
     this.calls.push({ method, args });
@@ -118,9 +126,28 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
     this.record('getPrinterProfile', printerId);
     return { printerId, printerName: 'Workshop Mk4', profile: this.profile(printerId) };
   }
-  async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
+  async saveSettings(printerId: string | undefined, patch: SettingsPatch): Promise<void> {
     this.record('saveSettings', printerId, patch);
-    if (this.saveError) throw this.saveError;
+    if (this.saveError) {
+      const e = this.saveError;
+      if (this.saveErrorOnce) this.saveError = undefined;
+      throw e;
+    }
+    if (patch.section === 'proposal' && this.proposals[patch.proposalId]) this.proposals[patch.proposalId].state = 'saved';
+  }
+  async getProposal(proposalId: string): Promise<ProposalView> {
+    this.record('getProposal', proposalId);
+    const proposal = this.proposals[proposalId];
+    if (!proposal) throw new Error('not found');
+    return { proposal: structuredClone(proposal), printerName: proposal.scope === 'printer' ? 'Workshop Mk4' : undefined };
+  }
+  async getCurrentSettings(scope: 'printer' | 'install', printerId: string | undefined): Promise<CurrentSettingsView> {
+    this.record('getCurrentSettings', scope, printerId);
+    return structuredClone(this.current);
+  }
+  async dismissProposal(proposalId: string): Promise<void> {
+    this.record('dismissProposal', proposalId);
+    if (this.proposals[proposalId]) this.proposals[proposalId].state = 'dismissed';
   }
 }
 

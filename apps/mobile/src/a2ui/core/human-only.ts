@@ -13,6 +13,7 @@
 // learns the outcome from the Refab API, not from the renderer.
 
 import type { PrinterProfile } from '@refab/client/api/types';
+import type { Proposal } from '@refab/client/api/logbook';
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
 import { SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './design.ts';
 import type { CapturedPhoto, DesignKit, Paper } from './design.ts';
@@ -21,7 +22,7 @@ import type { ComputeKit, PinnedTier, ProjectKit } from './project.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
 export type SecretKind = 'access_code';
-export type SettingsSection = 'approval_mode' | 'safety_limits' | 'machine_profile';
+export type SettingsSection = 'approval_mode' | 'safety_limits' | 'machine_profile' | 'proposal';
 
 /** What an ApprovalCard shows, fetched from the API by approval request ID. */
 export interface ApprovalRequestView {
@@ -67,11 +68,40 @@ export interface PrinterProfileView {
   profile: PrinterProfile;
 }
 
+/** What the proposal view (SettingsCard `proposal`) shows, fetched from the API by proposal ID. */
+export interface ProposalView {
+  proposal: Proposal;
+  /** The printer's name, for a proposal on a printer's layer. */
+  printerName?: string;
+}
+
+/** A layer's settings as they are now: what a proposal card shows after the values changed. */
+export interface CurrentSettingsView {
+  version: number;
+  /** The resolved view, nested by the dotted key. */
+  resolved: Record<string, unknown>;
+}
+
 export type SettingsPatch =
   | { section: 'approval_mode'; approvalMode: ApprovalMode; standingBedClearAck: boolean }
   | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number }
   /** The profile form's one change, built by the card from the form (app-ui.md, "The profile form"). */
-  | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[] };
+  | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[] }
+  /**
+   * A proposal saved by the person: the values on the card's screen (which
+   * the person may have changed) as one change with the proposal's ID and
+   * the version the card showed (app-socket.md, "Proposals").
+   */
+  | {
+      section: 'proposal';
+      proposalId: string;
+      scope: 'printer' | 'install';
+      baseVersion: number;
+      set: Record<string, unknown>;
+      unset: string[];
+      /** The person ticked the standing bed-clear acknowledgment in the card (a proposal never carries it). */
+      standingBedClearAck: boolean;
+    };
 
 /**
  * The part of the Refab API client the human-only cards use. The app (M1-11)
@@ -90,7 +120,12 @@ export interface HumanOnlyApi {
   submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void>;
   getPrinterSettings(printerId: string): Promise<PrinterSettingsView>;
   getPrinterProfile(printerId: string): Promise<PrinterProfileView>;
-  saveSettings(printerId: string, patch: SettingsPatch): Promise<void>;
+  /** `printerId` is absent only for a proposal on the install's layer. */
+  saveSettings(printerId: string | undefined, patch: SettingsPatch): Promise<void>;
+  getProposal(proposalId: string): Promise<ProposalView>;
+  /** The layer's settings now: a printer's (by its ID) or the install's. */
+  getCurrentSettings(scope: 'printer' | 'install', printerId: string | undefined): Promise<CurrentSettingsView>;
+  dismissProposal(proposalId: string): Promise<void>;
 }
 
 /** Arguments of each human-only function, plus the values typed locally. */
@@ -101,7 +136,8 @@ export interface HumanOnlyCalls {
   stopPrinter: { printerId: string };
   engageKillSwitch: Record<string, never>;
   submitSecret: { printerId: string; secret: SecretKind; value: string };
-  saveSettings: { printerId: string; patch: SettingsPatch };
+  saveSettings: { printerId?: string; patch: SettingsPatch };
+  dismissProposal: { proposalId: string };
   // Photos → CAD (app-socket.md, "Cards"): run on the DesignKit's API.
   openScaleCard: { paper: Paper };
   /** `take` is the capture card's camera: the photo comes from the tap, never from an argument. */
@@ -238,8 +274,11 @@ export class HumanOnlyGate {
       }
       case 'saveSettings': {
         const a = args as HumanOnlyCalls['saveSettings'];
+        if (a.printerId === undefined && a.patch.section !== 'proposal') throw new Error('Which printer?');
         return api.saveSettings(a.printerId, a.patch);
       }
+      case 'dismissProposal':
+        return api.dismissProposal((args as HumanOnlyCalls['dismissProposal']).proposalId);
       case 'openScaleCard': {
         const { paper } = args as HumanOnlyCalls['openScaleCard'];
         if (paper !== 'a4' && paper !== 'letter') throw new Error('Unknown paper size.');

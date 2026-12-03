@@ -17,8 +17,10 @@ mod setup_tests;
 
 use refab_policy::Action;
 use refab_protocol::commands::{Axis, Connection, Empty, Home, PrinterAdd, SetTemperature};
-use refab_protocol::events::{Heater, PrinterStateChanged, StateSnapshot};
-use refab_protocol::{CommandBody, DeviceId, DriverName, PrinterId, Secret};
+use refab_protocol::events::{
+    Heater, PauseReason, PrinterState, PrinterStateChanged, StateSnapshot,
+};
+use refab_protocol::{CommandBody, DeviceId, DriverName, PrinterId, Secret, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -655,12 +657,67 @@ pub async fn apply_snapshot(
     Ok(())
 }
 
-/// Record a `printer.state` change in the shadow.
+/// The logbook event a state change shows (`printer-logbook.md`, "What is
+/// detected"): a runout pause (`filament_runout`), or an error while a
+/// print was under way, a print the firmware stopped itself
+/// (`firmware_stopped_print`). The same state reported again is no new
+/// event. The detail holds the job and the driver's error code, never its
+/// message.
+pub fn state_event(
+    before: Option<&PrinterState>,
+    change: &PrinterStateChanged,
+) -> Option<(&'static str, Value)> {
+    let job = change.job_id.as_ref().map(|j| j.as_str());
+    match (&change.state, before) {
+        (
+            PrinterState::Paused {
+                reason: PauseReason::Runout,
+            },
+            before,
+        ) if !matches!(
+            before,
+            Some(PrinterState::Paused {
+                reason: PauseReason::Runout
+            })
+        ) =>
+        {
+            Some(("filament_runout", json!({"job_id": job})))
+        }
+        (
+            PrinterState::Error { code, .. },
+            Some(
+                PrinterState::Preparing
+                | PrinterState::Printing
+                | PrinterState::Paused { .. }
+                | PrinterState::Finishing,
+            ),
+        ) => Some((
+            "firmware_stopped_print",
+            json!({"job_id": job, "code": code}),
+        )),
+        _ => None,
+    }
+}
+
+/// Record a `printer.state` change in the shadow, and the logbook event it
+/// shows, if any (a runout, a print the firmware stopped).
 pub async fn apply_state(
     tx: &mut Tx,
     printer: &PrinterId,
     change: &PrinterStateChanged,
+    now: Timestamp,
 ) -> Result<(), ServiceError> {
+    let before: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT state FROM printer_shadow WHERE printer_id = ?")
+            .bind(printer.as_str())
+            .fetch_optional(&mut **tx)
+            .await?;
+    let before: Option<PrinterState> = before
+        .and_then(|(s,)| s)
+        .and_then(|s| serde_json::from_str(&s).ok());
+    if let Some((event, detail)) = state_event(before.as_ref(), change) {
+        logbook::detected(tx, printer, event, detail, crate::db::ts(now)).await?;
+    }
     sqlx::query(
         "INSERT INTO printer_shadow (printer_id, state, local_settings, job_id, updated_at)
          VALUES (?, ?, '{\"allow_auto_approve\": false}', ?, unixepoch())
