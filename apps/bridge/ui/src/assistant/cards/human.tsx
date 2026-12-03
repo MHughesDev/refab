@@ -18,6 +18,7 @@ import { onPress } from "../../press";
 import { Result } from "../../ui";
 import { profileLines } from "../../words";
 import { CardFrame, Loading, idOf, readJson, useLoad, type CardProps } from "./kit";
+import { AssistantSettingsCard } from "./settings";
 
 export type Outcome = { ok: boolean; text: string } | null;
 
@@ -371,7 +372,14 @@ function MachineProfileSection({ printerId }: { printerId: string }) {
   );
 }
 
-export function SettingsCardView({ node, open }: CardProps) {
+export function SettingsCardView(props: CardProps) {
+  const section = idOf(props.node, "section");
+  // The Assistant's settings and a proposal (M1-32): settings.tsx.
+  if (section === "assistant" || section === "proposal") return <AssistantSettingsCard {...props} />;
+  return <PrinterSettingsCardView {...props} />;
+}
+
+function PrinterSettingsCardView({ node, open }: CardProps) {
   const server = useServer();
   const printerId = idOf(node, "printerId");
   const section = idOf(node, "section");
