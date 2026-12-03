@@ -39,6 +39,27 @@ test-py:
 # Run every test
 test: test-rust test-ts test-py
 
+# The workers folder of the Windows install, target/workers (P1-05): the
+# embeddable CPython (runtime.toml, checked), refab_workers and its locked
+# win_amd64 wheels; then the native-file licence check over all of it, with
+# its list in target/workers/licences-native.md. Runs on any OS (uv installs
+# the Windows wheels); tauri.conf.json bundles the folder as <install>\workers.
+# Build the workers folder (target/workers) and check its native licences
+workers-package:
+    uv run --no-project --python 3.13 python services/workers/packaging/package.py --out target/workers
+    uv run --no-project --python 3.13 python .github/license-allowlists/check_licenses.py native target/workers --out target/workers/licences-native.md
+
+# Smoke run of the no-op worker on the packaged runtime (after workers-package)
+[windows]
+workers-smoke:
+    uv run --no-project --python 3.13 python services/workers/packaging/smoke.py --python target/workers/python/python.exe
+
+# The packaged runtime is Windows only: this runs the development Python.
+# Smoke run of the no-op worker
+[unix]
+workers-smoke:
+    uv run --locked python services/workers/packaging/smoke.py
+
 # Build the Android test APK (apps/mobile; Linux or macOS, JDK 17+, ANDROID_HOME):
 # the release variant, with the JS bundle inside so it runs without Metro,
 # signed with the template's debug key (for testing, never for the Play Store)
@@ -97,7 +118,7 @@ schema:
         --use-schema-description --use-tag-as-union-variant-name
 
 # Check every dependency licence against docs/licensing.md (Rust, npm, Python)
-licenses: licenses-selftest licenses-rust licenses-npm licenses-py
+licenses: licenses-selftest licenses-rust licenses-npm licenses-py licenses-native
 
 alias licences := licenses
 
@@ -115,10 +136,18 @@ licenses-npm:
     pnpm install --frozen-lockfile
     python3 .github/license-allowlists/check_licenses.py npm -- pnpm --filter @refab/mobile --filter @refab/bridge-ui licenses list --json
 
-# Python: services/workers (cloud); GPL/LGPL only by name in workers-copyleft.txt
+# Python: services/workers (Windows install); GPL never; LGPL only for Open CASCADE
 licenses-py:
     uv sync --locked --all-packages
     python3 .github/license-allowlists/check_licenses.py python -- uvx --from pip-licenses==5.5.5 pip-licenses --python .venv/bin/python --format=json --from=all
+
+# Native files (ADR-0034): every DLL and .pyd of the workers' locked win_amd64
+# wheels against services/workers/packaging/reviewed-licences.toml. The
+# runtime's own files are checked with them in workers-package (Windows CI).
+# Native files: the workers' wheels' DLLs and .pyd against the reviewed list
+licenses-native:
+    uv run --no-project --python 3.13 python services/workers/packaging/package.py --wheels-only --out target/workers-wheels
+    python3 .github/license-allowlists/check_licenses.py native target/workers-wheels
 
 # Rebuild the architecture page (docs/architecture/page/RefabArchitecture.html)
 page:
