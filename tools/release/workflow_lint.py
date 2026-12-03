@@ -5,8 +5,9 @@
 - Permissions are minimal: `release.yml` starts from `permissions: {}`, every
   job in it declares its own, `contents: write` only in the `release` job,
   `id-token: write` and `attestations: write` only in the `attest` job, and no
-  other scope anywhere. No job in any workflow asks for more than read,
-  except those.
+  other scope anywhere, except `actions: read` for the jobs that fetch the
+  OCP wheel artifact (EXTRA_READ_ALLOWED). No job in any workflow asks for
+  more than read, except those.
 - No secret is written into a `run` script: secrets reach steps only through
   `env`.
 - The GitHub release is created as a draft, never a pre-release, and never
@@ -30,6 +31,15 @@ WRITE_ALLOWED = {
     "contents": {"release"},
     "id-token": {"attest"},
     "attestations": {"attest"},
+}
+# (workflow, job) -> the read scopes beyond `contents` it may hold. `actions:
+# read` lets the jobs that build the workers folder fetch Refab's OCP wheel,
+# an artifact of engine-pack.yml (tools/release/ocp_wheel.py, P1-19); release.yml's
+# `ci` job passes it on to ci.yml, which it calls.
+EXTRA_READ_ALLOWED = {
+    ("ci.yml", "bridge-windows"): {"actions"},
+    (RELEASE_WORKFLOW, "ci"): {"actions"},
+    (RELEASE_WORKFLOW, "windows"): {"actions"},
 }
 KNOWN_SECRETS = {
     "TAURI_SIGNING_PRIVATE_KEY",
@@ -169,7 +179,7 @@ def check_permissions(name: str, text: str) -> list[str]:
                     problems.append(f"{name}: job {job.name} must not have {scope}: write")
             elif level not in ("read", "none"):
                 problems.append(f"{name}: job {job.name}: {scope}: {level}")
-            elif level == "read" and scope not in ("contents",):
+            elif level == "read" and scope != "contents" and scope not in EXTRA_READ_ALLOWED.get((name, job.name), ()):
                 problems.append(f"{name}: job {job.name}: {scope}: read is not needed")
     return problems
 

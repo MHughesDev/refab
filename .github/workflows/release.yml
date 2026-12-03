@@ -105,6 +105,7 @@ jobs:
     if: needs.check.outputs.real == 'true'
     permissions:
       contents: read
+      actions: read # ci.yml's Windows job fetches the OCP wheel artifact
     uses: ./.github/workflows/ci.yml
 
   windows:
@@ -115,6 +116,7 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      actions: read # engine-pack.yml's OCP wheel artifact (tools/release/ocp_wheel.py)
     outputs:
       codesigned: ${{ steps.codesign.outputs.codesigned }}
     env:
@@ -140,9 +142,22 @@ jobs:
         run: |
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
+      # Refab's OCP wheel (P1-19), the newest from engine-pack.yml on main, for
+      # the CAD worker in the workers folder. A release fails without it, here
+      # and in package.py (REFAB_REQUIRE_OCP_WHEEL); a dry run warns.
+      - name: Refab's OCP wheel (engine-pack.yml's artifact from main)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          require=""
+          if [ "$REAL" = "true" ]; then require="--require"; fi
+          uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel --github-env "$GITHUB_ENV" $require
       # The same recipe as CI: tauri build, NSIS, per-user, the server sidecar.
       # No key is in this step's environment.
       - name: Installer (just tray-installer)
+        env:
+          REFAB_REQUIRE_OCP_WHEEL: ${{ needs.check.outputs.real == 'true' && '1' || '' }}
         run: just tray-installer
       - name: Collect the installer
         run: |

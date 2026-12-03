@@ -61,9 +61,15 @@ class TheRepositoryWorkflows(unittest.TestCase):
         perms = {j.name: lint._permissions_block(j.lines, 4) for j in lint.jobs(RELEASE)}
         self.assertEqual(perms["release"], {"contents": "write"})
         self.assertEqual(perms["attest"], {"contents": "read", "id-token": "write", "attestations": "write"})
+        # ci and windows also read the OCP wheel artifact (P1-19).
+        for name in ("ci", "windows"):
+            self.assertEqual(perms[name], {"contents": "read", "actions": "read"}, name)
         for name, p in perms.items():
-            if name not in ("release", "attest"):
+            if name not in ("release", "attest", "ci", "windows"):
                 self.assertEqual(p, {"contents": "read"}, name)
+        ci = {j.name: lint._permissions_block(j.lines, 4) for j in lint.jobs(CI)}
+        self.assertEqual(ci["bridge-windows"], {"contents": "read", "actions": "read"})
+        self.assertEqual([n for n, p in ci.items() if p and "actions" in p], ["bridge-windows"])
 
     def test_no_secret_echoed_or_in_a_script(self) -> None:
         self.assertEqual(lint.check_secrets("release.yml", RELEASE), [])
@@ -136,6 +142,8 @@ class TheChecksCatch(unittest.TestCase):
             "top level read": GOOD.replace("permissions: {}", "permissions:\n  contents: read"),
             "id-token outside attest": GOOD.replace("      contents: read", "      contents: read\n      id-token: write"),
             "actions read": GOOD.replace("      contents: read", "      contents: read\n      actions: read"),
+            "actions write in windows": GOOD.replace("  build:", "  windows:").replace(
+                "      contents: read", "      contents: read\n      actions: write"),
             "no job permissions": GOOD.replace("    permissions:\n      contents: read\n", ""),
         }
         for name, bad in cases.items():

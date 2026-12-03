@@ -3,12 +3,14 @@
 #
 # [[file]]: every native file (DLL, .pyd, EXE, shared object) in the workers
 # folder (target/workers, shipped as <install>\workers), with the licence a
-# person read for it. First matching pattern wins (fnmatch on the path relative
-# to the workers folder, case-insensitive; `*` crosses folders). An unmatched
+# person read for it. First matching pattern wins (a glob on the path relative
+# to the workers folder, case-insensitive; `*` stays within a folder, `**/` is
+# any number of folders). An unmatched
 # native file fails. A file a wheel installed needs `package` and `version`,
 # so an upgrade fails until the new version is reviewed. Licences are SPDX
 # expressions: permissive.txt, plus what ADR-0034 allows in native code
-# (notice-only licences, EPL-1.0, public domain), plus by file name only
+# (notice-only licences, EPL-1.0, public domain) and ADR-0041 in the workers
+# (Qhull, BSD-3-Clause-LBNL, Apache-2.0 WITH LLVM-exception), plus by file name only
 # Open CASCADE's LGPL, the GCC runtime in OpenBLAS and the Microsoft C++ runtime.
 #
 # [python.<package>]: a package whose metadata says UNKNOWN, with the licence a
@@ -157,14 +159,40 @@ version = "0.7.0"
 licence = "Apache-2.0"
 file = "ocpsvg-0.7.0.dist-info/licenses/LICENSE"
 
+# --- Refab's OCP wheel (P1-15, P1-19; ADR-0032, ADR-0034) -------------------------
+# Built by engine-pack.yml (job "OCP wheel") and checked there file by file
+# against tools/ocp-wheel/reviewed-licences.toml; the same licences here, for
+# the workers folder it goes into. Any other DLL in it fails until reviewed.
+
+[[file]]
+pattern = "**/OCP/occt/TK*.dll"
+licence = "LGPL-2.1-only WITH OCCT-exception-1.0"
+source = "Open CASCADE Technology 8.0.1 (tag V8_0_1), unmodified, in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+note = "replaceable DLLs, real names, own folder (ADR-0032); licence, exception and source in OCP/licenses"
+
+[[file]]
+pattern = "**/OCP/OCP.*.pyd"
+licence = "Apache-2.0 AND BSD-3-Clause AND MIT"
+source = "CadQuery/OCP 8.0.1.1 bindings, built with pybind11 (BSD-3-Clause) and fmt (MIT), in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+
+[[file]]
+pattern = "**/OCP/libs/freetype*.dll"
+licence = "FTL OR GPL-2.0-or-later"
+source = "FreeType 2.13.3 from vcpkg, without its optional compressors, in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+note = "taken as FTL, whose credit is in OCP/licenses"
+
 # --- The CAD worker's native files (P1-18) ----------------------------------------
 # build123d and what it needs ship only with Refab's OCP wheel (package.py
 # --ocp-wheel). Read from each win_amd64 wheel's dist-info licence files.
-# Not reviewed yet, so they fail the check until someone decides
-# (docs/licensing.md, "The CAD worker's packages"): SciPy's own modules, which
-# bundle Qhull (scipy/spatial, licence "Qhull") and xsf (BSD-3-Clause-LBNL and
-# Apache-2.0 WITH LLVM-exception), and Pillow's _avif, whose wheel names libavif
-# but not the AV1 codecs built into it.
+# Pillow's _avif, whose wheel names libavif but not the AV1 codecs built into
+# it, never ships: package.py deletes it (docs/licensing.md, "The CAD worker's
+# packages"), so it has no rule and would fail here if it came back.
 
 [[file]]
 pattern = "**/PIL/_[iw]*.pyd"
@@ -232,6 +260,30 @@ source = "OpenBLAS with netlib LAPACK and the GCC (libgfortran) runtime, bundled
 package = "scipy"
 version = "1.18.1"
 note = "SciPy's LICENSE.txt: OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, GCC runtime under the GCC Runtime Library Exception"
+
+# SciPy's own extension modules (ADR-0041). The wheel's LICENSE.txt is SciPy's
+# BSD-3-Clause and the OpenBLAS section only; what its modules build in is
+# listed in the source's LICENSES_bundled.txt and subprojects/xsf/LICENSE and
+# LICENSES_bundled.txt (scipy-1.18.1.tar.gz, SHA-256 as in uv.lock), copied to
+# packaging/notices/scipy-1.18.1 and shipped in licenses/scipy. One expression
+# for every module, the union of the compiled-in entries there: SciPy, SuperLU,
+# ARPACK, L-BFGS-B, LAPJVsp, UNU.RAN, Biasedurn, pybind11, ducc0 ("3-Clause
+# BSD") BSD-3-Clause; fast_matrix_market, getLebedevSphere BSD-2-Clause;
+# fast_float, HiGHS MIT; ryu, Boost.Math BSL-1.0 (ADR-0034); Qhull "Qhull"
+# (scipy/spatial; its COPYING_QHULL.txt is in the wheel, and package.py copies
+# it to licenses/qhull with Qhull's source location); xsf (scipy/special)
+# "BSD-3-Clause AND MIT AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception"
+# (Cephes BSD-3-Clause, Faddeeva MIT, qd BSD-3-Clause-LBNL, kokkos mdspan
+# Apache-2.0 WITH LLVM-exception). Qhull, BSD-3-Clause-LBNL and the LLVM
+# exception are allowed for the workers' native files by ADR-0041.
+
+[[file]]
+pattern = "**/scipy/**/*.pyd"
+licence = "BSD-3-Clause AND BSD-2-Clause AND MIT AND BSL-1.0 AND Qhull AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception"
+source = "SciPy (PyPI wheel, win_amd64) with the libraries its LICENSES_bundled.txt lists"
+package = "scipy"
+version = "1.18.1"
+note = "Qhull in scipy/spatial, xsf in scipy/special; the union for every module (ADR-0041)"
 
 [[file]]
 pattern = "**/sklearn/.libs/msvcp140.dll"

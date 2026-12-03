@@ -21,7 +21,11 @@ The folder ships as ``<install>\\workers`` (``tauri.conf.json`` bundles
                              the workers' dev group, the rest of which never
                              ships); never the PyPI cadquery-ocp(-novtk) wheel,
                              which bundles FreeImage and LibRaw (ADR-0032,
-                             ADR-0034, ADR-0039)
+                             ADR-0034, ADR-0039); never Pillow's _avif
+                             module (AV1 codecs; Refab reads no AVIF)
+    licenses\\               with SciPy: Qhull's COPYING.txt and where its
+                             source is, and the bundled-licence texts SciPy's
+                             wheel leaves out (ADR-0041)
 
 The server starts ``python\\python.exe -I -B -X utf8 -m refab_workers``
 (``docs/specs/worker-protocol.md``). ``--wheels-only`` builds only
@@ -32,7 +36,8 @@ The server starts ``python\\python.exe -I -B -X utf8 -m refab_workers``
 Our OCP wheel comes from ``.github/workflows/engine-pack.yml`` (job "OCP
 wheel"): ``--ocp-wheel`` or ``REFAB_OCP_WHEEL``. Without it the CAD worker's
 packages are left out too, so it cannot build a part; the build says so
-(``--require-ocp-wheel`` makes it fail instead).
+(``--require-ocp-wheel``, or ``REFAB_REQUIRE_OCP_WHEEL=1``, makes it fail
+instead: the release build).
 
 Needs ``uv`` on PATH; standard library otherwise. Runs on Linux and Windows.
 """
@@ -71,6 +76,27 @@ OCP_WHEEL_NAME = re.compile(
 # What our wheel must hold, and what it never may (FreeImage, LibRaw).
 OCP_REQUIRED = "OCP/occt/TKernel.dll"
 OCP_FORBIDDEN = re.compile(r"freeimage|libraw", re.I)
+
+# Pillow's AVIF module statically holds libavif and AV1 codecs its wheel's
+# licence does not name. Refab never reads or writes AVIF, so it never ships;
+# Pillow's AvifImagePlugin runs without it (docs/licensing.md, "The CAD
+# worker's packages"). Pillow 13's wheel has no .libs DLL that only it uses.
+PILLOW_AVIF = ("PIL/_avif.*.pyd", "PIL/_avif.pyd", "PIL/_avif.*.so", "PIL/_avif.so")
+
+# Notices SciPy carries only in its source (ADR-0041), copied into licenses/.
+# Reviewed for this version; another version fails until they are read again.
+SCIPY_NOTICES_VERSION = "1.18.1"
+SCIPY_NOTICES = HERE / "notices" / f"scipy-{SCIPY_NOTICES_VERSION}"
+QHULL_COPYING = "scipy/spatial/qhull_src/COPYING_QHULL.txt"
+QHULL_SOURCE = """\
+Qhull, Copyright (c) 1993-2020 C.B. Barber and The Geometry Center (University
+of Minnesota), is built into SciPy {version}'s scipy.spatial modules, unmodified,
+as SciPy builds it. Its licence is COPYING.txt in this folder.
+
+Qhull's original source code may be obtained from www.qhull.org
+(http://www.qhull.org). The copy SciPy builds is in SciPy's source,
+https://github.com/scipy/scipy/releases/tag/v{version} (subprojects/qhull_r).
+"""
 
 
 class PackagingError(Exception):
@@ -258,8 +284,55 @@ def add_wheels(out: Path, minor: str, ocp_wheel: Path | None = None) -> None:
         uv("pip", "install", *target, str(wheel))
     shutil.rmtree(site / "bin", ignore_errors=True)  # console scripts: not used
     (site / ".lock").unlink(missing_ok=True)  # uv's own lock file
+    prune_pillow_avif(site)
+    add_notices(out, site)
     if not (site / "refab_workers" / "__main__.py").is_file():
         raise PackagingError("refab_workers is missing from site-packages")
+
+
+def prune_pillow_avif(site: Path) -> list[str]:
+    """Delete Pillow's _avif module and its RECORD lines; returns the paths
+    removed, relative to site-packages."""
+    removed = sorted({p.relative_to(site).as_posix() for pattern in PILLOW_AVIF for p in site.glob(pattern)})
+    for rel in removed:
+        (site / rel).unlink()
+    if removed:
+        for record in site.glob("pillow-*.dist-info/RECORD"):
+            lines = record.read_text(encoding="utf-8").splitlines(keepends=True)
+            kept = [line for line in lines if line.split(",", 1)[0] not in removed]
+            record.write_text("".join(kept), encoding="utf-8", newline="")
+        print(f"package: left out Pillow's AVIF module ({', '.join(removed)})", file=sys.stderr)
+    return removed
+
+
+def installed_version(site: Path, name: str) -> str | None:
+    """The version of an installed distribution, from its dist-info folder."""
+    found = sorted(site.glob(f"{name}-*.dist-info"))
+    return found[0].name[len(name) + 1 : -len(".dist-info")] if found else None
+
+
+def add_notices(out: Path, site: Path) -> None:
+    """``licenses/`` next to ``python/``: with SciPy, Qhull's COPYING.txt (from
+    SciPy's wheel) and where Qhull's source is, and the bundled-licence texts
+    SciPy's wheel leaves out (ADR-0041)."""
+    version = installed_version(site, "scipy")
+    if version is None:
+        return
+    if version != SCIPY_NOTICES_VERSION:
+        raise PackagingError(f"SciPy {version}: its bundled licences were reviewed for {SCIPY_NOTICES_VERSION}; "
+                             "read its LICENSES_bundled.txt and xsf's licence again, then update "
+                             "packaging/notices and reviewed-licences.toml (ADR-0041)")
+    copying = site / QHULL_COPYING
+    if not copying.is_file():
+        raise PackagingError(f"SciPy {version} lacks {QHULL_COPYING}: Qhull's licence must ship with it (ADR-0041)")
+    qhull = out / "licenses" / "qhull"
+    qhull.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(copying, qhull / "COPYING.txt")
+    (qhull / "SOURCE.txt").write_text(QHULL_SOURCE.format(version=version), encoding="utf-8")
+    scipy = out / "licenses" / "scipy"
+    scipy.mkdir(parents=True, exist_ok=True)
+    for text in sorted(SCIPY_NOTICES.iterdir()):
+        shutil.copyfile(text, scipy / text.name)
 
 
 def build(out: Path, cache: Path, wheels_only: bool, ocp_wheel: Path | None = None,
@@ -289,7 +362,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wheels-only", action="store_true", help="only Lib/site-packages, no runtime download")
     ap.add_argument("--ocp-wheel", default=os.environ.get("REFAB_OCP_WHEEL") or None,
                     help="Refab's OCP wheel (engine-pack.yml, job OCP wheel); default $REFAB_OCP_WHEEL")
-    ap.add_argument("--require-ocp-wheel", action="store_true", help="fail without the OCP wheel")
+    ap.add_argument("--require-ocp-wheel", action="store_true",
+                    default=os.environ.get("REFAB_REQUIRE_OCP_WHEEL", "") not in ("", "0"),
+                    help="fail without the OCP wheel; default on when $REFAB_REQUIRE_OCP_WHEEL is set (not 0)")
     args = ap.parse_args(argv)
     try:
         ocp = Path(args.ocp_wheel).resolve() if args.ocp_wheel else None
