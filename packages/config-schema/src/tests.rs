@@ -281,6 +281,7 @@ fn defaults_match_spec() {
         ("auto_approve.max_bed_c", json!(null)),
         ("auto_approve.max_duration_s", json!(null)),
         ("auto_approve.allowed_hours", json!(null)),
+        ("auto_approve.max_jobs_per_day", json!(5)),
         ("auto_approve.bed_clear_ack", json!(null)),
         // Local, on the bridge
         ("allow_auto_approve", json!(false)),
@@ -419,6 +420,7 @@ fn approval_mode_and_limits_are_user_owned() {
         "auto_approve.max_bed_c",
         "auto_approve.max_duration_s",
         "auto_approve.allowed_hours",
+        "auto_approve.max_jobs_per_day",
         "auto_approve.bed_clear_ack",
         "default_approval_mode",
     ];

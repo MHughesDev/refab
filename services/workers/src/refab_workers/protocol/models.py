@@ -843,18 +843,6 @@ class KeyId(RootModel[str]):
     """
 
 
-class LocalSettings(BaseModel):
-    """
-    `printer.local_settings`: the read-only report of `local`-owned settings
-    (ADR-0023). Set only in the bridge tray; never written by `config.sync`.
-    """
-
-    allow_auto_approve: bool
-    """
-    The local "Allow auto-approve" tick for this printer (default off).
-    """
-
-
 class LogLevel(StrEnum):
     """
     Log level of a `log` message.
@@ -2383,31 +2371,6 @@ class BridgeMessagePrinterState(BaseModel):
     type: Literal['printer.state']
 
 
-class BridgeMessagePrinterLocalSettings(BaseModel):
-    """
-    Read-only report of `local`-owned settings.
-    """
-
-    id: MessageId
-    """
-    Message ID (`evt_…`).
-    """
-    printer_id: PrinterId | None = None
-    """
-    Required on printer-scoped types, absent on device-scoped ones, optional on `ack`, `result`, `log`.
-    """
-    ts: Timestamp
-    """
-    When the bridge created it.
-    """
-    v: Literal[0]
-    """
-    Protocol major version, `0`.
-    """
-    payload: LocalSettings
-    type: Literal['printer.local_settings']
-
-
 class BridgeMessageJobProgress(BaseModel):
     """
     Job progress.
@@ -3203,6 +3166,26 @@ class JobPrepare(BaseModel):
     size_bytes: Annotated[int, Field(ge=0)]
     """
     Expected size of the file.
+    """
+
+
+class LocalSettings(BaseModel):
+    """
+    `printer.local_settings`: the read-only report of `local`-owned settings
+    (ADR-0023). Set only in the bridge tray; never written by `config.sync`.
+    """
+
+    allow_auto_approve: bool
+    """
+    The local "Allow auto-approve" tick for this printer (default off).
+    """
+    interrupted_at: Timestamp | None = None
+    """
+    M2 (ADR-0047): the bridge's own record of the last interruption on
+    this printer (a fault pause, an error during a job, a failed job, an
+    emergency stop, a cancel of a started print, a connection lost during
+    a print or changed), in hub time. Not a setting: the server ends
+    auto-approve when it is newer than the acknowledgment.
     """
 
 
@@ -4079,6 +4062,31 @@ class BridgeMessagePrinterDiscovered(BaseModel):
     """
     payload: PrinterDiscovered
     type: Literal['printer.discovered']
+
+
+class BridgeMessagePrinterLocalSettings(BaseModel):
+    """
+    Read-only report of `local`-owned settings.
+    """
+
+    id: MessageId
+    """
+    Message ID (`evt_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones, optional on `ack`, `result`, `log`.
+    """
+    ts: Timestamp
+    """
+    When the bridge created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: LocalSettings
+    type: Literal['printer.local_settings']
 
 
 class BridgeMessagePrinterCapabilities(BaseModel):

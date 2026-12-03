@@ -535,6 +535,17 @@
         "allow_auto_approve": {
           "description": "The local \"Allow auto-approve\" tick for this printer (default off).",
           "type": "boolean"
+        },
+        "interrupted_at": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "M2 (ADR-0047): the bridge's own record of the last interruption on\nthis printer (a fault pause, an error during a job, a failed job, an\nemergency stop, a cancel of a started print, a connection lost during\na print or changed), in hub time. Not a setting: the server ends\nauto-approve when it is newer than the acknowledgment."
         }
       },
       "required": [

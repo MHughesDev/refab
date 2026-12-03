@@ -426,6 +426,7 @@ pub fn snapshot_of(printers: &[PrinterId], state: PrinterState) -> StateSnapshot
                 state: state.clone(),
                 local_settings: LocalSettings {
                     allow_auto_approve: false,
+                    interrupted_at: None,
                 },
                 job_id: None,
                 telemetry: None,

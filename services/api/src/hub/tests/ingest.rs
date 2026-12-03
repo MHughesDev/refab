@@ -129,6 +129,7 @@ async fn snapshot_replaces_shadow() {
     let mut both = snapshot_of(&[p1.clone(), p2.clone()], PrinterState::Printing);
     both.printers[0].local_settings = LocalSettings {
         allow_auto_approve: true,
+        interrupted_at: None,
     };
     client.send(None, BridgeBody::StateSnapshot(both)).await;
     let _sync = client.command().await;

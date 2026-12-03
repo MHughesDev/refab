@@ -25,6 +25,9 @@ use proptest_derive::Arbitrary;
 /// Longest allowed token life, in seconds (10 minutes).
 pub const MAX_TOKEN_LIFETIME_SECS: i64 = 600;
 
+/// Longest life of a `standing` token, in seconds (M2, ADR-0047).
+pub const MAX_STANDING_LIFETIME_SECS: i64 = 120;
+
 /// Domain tag, the first field of the canonical encoding.
 pub const CANONICAL_TAG: &str = "refab.approval_token.v0";
 
@@ -219,6 +222,8 @@ pub enum TokenError {
     UnknownKey,
     /// The signature does not verify.
     BadSignature,
+    /// A `standing` token's `expires_at − issued_at` is over 120 s (M2).
+    StandingLifetimeTooLong,
 }
 
 impl fmt::Display for TokenError {
@@ -231,6 +236,7 @@ impl fmt::Display for TokenError {
             }
             TokenError::UnknownKey => "token signed with a key that is not pinned",
             TokenError::BadSignature => "token signature does not verify",
+            TokenError::StandingLifetimeTooLong => "standing token lifetime over 120 seconds",
         })
     }
 }
@@ -358,10 +364,15 @@ impl fmt::Debug for ApprovalToken {
 
 impl ApprovalToken {
     /// Mint (sign) a token. Refuses a lifetime over 10 minutes or not
-    /// positive, and a `standing_ack` bed-clear that does not match a
+    /// positive, a `standing` token living over 120 s (ADR-0047), and a `standing_ack` bed-clear that does not match a
     /// `standing` approval.
     pub fn mint(claims: ApprovalClaims, signer: &TokenSigner) -> Result<Self, TokenError> {
         claims.check_lifetime()?;
+        if matches!(claims.approval, Approval::Standing { .. })
+            && claims.lifetime_secs() > MAX_STANDING_LIFETIME_SECS
+        {
+            return Err(TokenError::StandingLifetimeTooLong);
+        }
         if let Some(BedClear::StandingAck { by_user, at }) = &claims.bed_clear {
             match &claims.approval {
                 Approval::Standing {

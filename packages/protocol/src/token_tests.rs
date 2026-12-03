@@ -35,7 +35,21 @@ fn standing_claims() -> Value {
     });
     c["bed_clear"] =
         json!({"kind": "standing_ack", "by_user": id("usr"), "at": "2026-11-30T20:00:00Z"});
+    // A standing token lives at most 120 s (ADR-0047).
+    c["expires_at"] = json!("2026-12-02T15:33:00Z");
     c
+}
+
+#[test]
+fn standing_token_lifetime_over_120s_refused_at_mint() {
+    let mut c = standing_claims();
+    c["expires_at"] = json!("2026-12-02T15:33:01Z");
+    assert_eq!(
+        ApprovalToken::mint(claims(c), &signer_a()),
+        Err(TokenError::StandingLifetimeTooLong)
+    );
+    // A human token may live up to 600 s.
+    assert!(ApprovalToken::mint(claims(human_claims()), &signer_a()).is_ok());
 }
 
 fn without_bed_clear() -> Value {

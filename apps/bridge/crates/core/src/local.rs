@@ -84,6 +84,8 @@ impl LocalSettingsStore {
     pub fn report(&self, printer: &PrinterId) -> LocalSettings {
         LocalSettings {
             allow_auto_approve: self.get(printer).allow_auto_approve,
+            // Filled in by the core from its standing records.
+            interrupted_at: None,
         }
     }
 

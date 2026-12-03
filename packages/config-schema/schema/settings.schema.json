@@ -170,6 +170,13 @@
             "null"
           ]
         },
+        "max_jobs_per_day": {
+          "default": 5,
+          "description": "Most standing starts on this printer in any 24 hours (M2,\nADR-0047): 1–100, never `null`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "max_nozzle_c": {
           "description": "Max nozzle temperature, °C; `null` = up to the cap.",
           "format": "uint16",
@@ -3229,6 +3236,16 @@
       "class": "safety",
       "default": null,
       "key": "auto_approve.allowed_hours",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": 5,
+      "key": "auto_approve.max_jobs_per_day",
       "owner": "user",
       "scopes": [
         "printer"
