@@ -24,7 +24,7 @@ export {
   REFAB_CATALOG_DOCUMENT,
   MACHINE_PROFILES,
 } from './catalogs/refab-catalog.ts';
-export { MODEL_MAX_BYTES, SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './core/design.ts';
+export { DesignProgressHub, MODEL_MAX_BYTES, SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './core/design.ts';
 export type {
   CameraHandle,
   CameraProps,
@@ -33,6 +33,8 @@ export type {
   DesignApi,
   DesignInfo,
   DesignKit,
+  DesignProgressFeed,
+  DesignProgressUpdate,
   DesignVersionInfo,
   ModelSource,
   ModelViewProps,
@@ -43,6 +45,19 @@ export type {
   RenderRef,
   Size,
 } from './core/design.ts';
+export { EXPORT_MAX_BYTES, exportFileName, NOTE_MAX, PROJECT_NAME_MAX } from './core/project.ts';
+export type {
+  ComputeApi,
+  ComputeKit,
+  ComputeStatus,
+  ExportedFile,
+  PinnedTier,
+  Project,
+  ProjectApi,
+  ProjectKit,
+  UploadedFileInfo,
+} from './core/project.ts';
+export { ProjectControlsPart, ProjectNotesPart, deleteQuestion, projectFailureWords } from './native/project-views.ts';
 export { HumanOnlyGate, HumanOnlyActivationError, userActivationFromPress } from './core/human-only.ts';
 export type {
   ApprovalMode,

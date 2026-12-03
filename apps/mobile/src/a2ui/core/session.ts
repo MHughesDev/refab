@@ -18,6 +18,7 @@ import { checkAgentMessage } from './guard.ts';
 import { HumanOnlyGate } from './human-only.ts';
 import type { HumanOnlyApi } from './human-only.ts';
 import type { DesignKit } from './design.ts';
+import type { ComputeKit, ProjectKit } from './project.ts';
 import { A2uiOutbound } from './outbound.ts';
 import type { RendererToAgentMessage } from './outbound.ts';
 
@@ -45,6 +46,10 @@ export interface RefabA2uiSessionOptions {
   now?: () => number;
   /** The design cards' API and device parts (P1); without them those cards say they are not available. */
   design?: DesignKit;
+  /** The project cards' API and the share sheet (P1); without them those cards say they are not available. */
+  projects?: ProjectKit;
+  /** The scan tier card's API (P1); without it the card says it is not available. */
+  compute?: ComputeKit;
 }
 
 function surfaceIdOf(body: unknown): string | undefined {
@@ -77,7 +82,7 @@ export class RefabA2uiSession {
 
   constructor(options: RefabA2uiSessionOptions) {
     this.agent = options.agent;
-    this.humanOnly = new HumanOnlyGate(options.humanOnlyApi, options.now, options.design);
+    this.humanOnly = new HumanOnlyGate(options.humanOnlyApi, options.now, options.design, { projects: options.projects, compute: options.compute });
     this.catalogs = [
       createBasicCatalog({ openUrl: options.openUrl, locale: options.locale }),
       createRefabCatalog(),
