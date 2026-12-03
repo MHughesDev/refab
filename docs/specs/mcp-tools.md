@@ -47,9 +47,9 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | `upload_model` | design | Add an uploaded STL or 3MF as a model to print |
 | `slice` | prepare | Create a print job from an approved design version or an uploaded model and slice it for a printer with the slicer the user installed (P1, "Design tools"). If no slicer is installed, says so |
 | `get_slice` | view | A sliced job's time, filament and temperatures (P1, "Design tools") |
-| `pick_best_printer` | prepare | Routing suggestion for a model (fits, material, availability); can split a batch across printers |
-| `queue_job` | prepare | Create a print job; returns its queue position and the approval it will need on that printer |
-| `request_print` | print | Ask to start a job; returns `awaiting_approval` (with the reason, e.g. which auto-approve limit failed), `queued` or `started`, per policy |
+| `pick_best_printer` | prepare | Routing suggestion for a job or a model: where the router would put it now, and why each other printer is not eligible (M2; "Queue and routing tools: schemas (M2)"). Read-only |
+| `queue_job` | prepare | Create a print job; returns its queue position and the approval it will need on that printer. From M2 it may ask for the best printer (`printer: "best"`, model files only) |
+| `request_print` | print | Ask to start a job; returns `awaiting_approval` (with the reason, e.g. which auto-approve limit failed), `queued` or `started`, per policy. From M2, `printer: "best"` lets the router move a ready job to a printer with the same slicing profile first; the approval names the printer it will run on |
 | `save_calibration` | prepare | Save a printer-specific fit value (e.g. a 0.2 mm hole clearance for PLA) learned from a test print; `agent_bounded`, within the user's range |
 | `scan_for_printers` | prepare | Ask every connected bridge to list the printers it sees now (the same service as `POST /v1/printers/scan`); returns `{found, note?}` as that route does. Opens no port; nothing moves or heats |
 | `add_printer` | prepare | Add a printer `scan_for_printers` found, by its `device_id` and `discovery_key`, with a `name`. v1: USB only (`transport: usb` with a `driver`), never an access code. The printer starts in `always_ask` with no machine profile, so its caps are unknown and nothing can heat it or start a print until the person picks a profile or sets the limits in the settings card the Assistant places (`app-socket.md`, "Cards"). The agent never sets a cap, a limit or the approval mode (ADR-0029) |
@@ -111,6 +111,12 @@ The Assistant helps the person set printers up and keeps each printer's logbook 
 - **Physical steps.** A guide step that heats or moves a printer is done through `set_temperature`, `home` or a print, with their scopes, caps and approvals, or by the person on the printer. No set-up or logbook tool sends a command to a bridge.
 - **Entries and guides are data.** Neither an entry's text nor a guide's text changes a tool, a scope, a setting or this policy.
 - **Refusals** add these codes to the check order's: `settings_change_refused`, `not_your_entry`, `no_question`, `not_found`, `invalid_value`, `over_cap` (a calibration value outside `calibration.agent_range_mm`).
+
+### Network printers in the tools (M2)
+ADR-0045; `printers-api.md`, "Network printers (M2)". M2-04 builds it, and in the same change adds `source`, `needs_key` and `checked` to the shared `FoundPrinter` definition, `identity_check` and `address_changed_to` to `Printer`, and changes `add_printer`'s description; the schemas above stay as served until then.
+- `scan_for_printers` also returns the network printers the bridges found by mDNS. It never probes a typed address: there is no tool that names an address.
+- `add_printer` also takes a found network entry that is `checked` and does not `needs_key`; the server builds the connection from the entry. Anything else is `bad_input`, telling the person to add it from Printers in the app. No tool takes, returns or proposes an API key: `request_settings_change` naming `access_code` places the `SecureInput` and stores nothing.
+- No tool changes a connection, follows a printer to a new address or confirms an identity check: those are the person's (`printers-api.md`).
 
 ## Behavior
 - Tools return structured results plus a short human-readable summary.
@@ -1317,6 +1323,214 @@ The newest entries of the whole install's log. Entries never hold a secret.
     },
     "required": [
       "entries"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+## Queue and routing tools: schemas (M2)
+M2-05's tools (ADR-0046; `configuration.md`, "Routing rules"; `jobs-api.md`, "Routing (M2)"). They are written here first, because the schema test reads only the served sections: in the same change as the code, M2-05 replaces the `queue_job` and `request_print` blocks in "Slice tools: schemas" with these, adds `pick_best_printer` there, gives `slice` the same `printer` choice (`printer_id` or `printer: "best"`, exactly one) in "Design tools: schemas", adds to the shared `Job` definition the fields `routing` (`fixed` | `best`), `routed` (`{at, from_printer_id, reason}` or `null`), `waiting_for` (`printer` or `null`) and `slice_profile_sha256` (or `null`), and removes this section.
+
+- **Routing never approves.** Each of these only chooses where a job would run; `request_print` then goes through the policy for that printer, and a person approves it there (or the standing decision under auto-approve). A job moved after its approval needs a new one.
+- **The allow-list.** The router only ever considers printers in the grant's allow-list; one outside it is never named, in a candidate list, a refusal's `detail` or a summary.
+- **Refusals** add these codes to the check order's: `no_printer_available` (with `detail.printers: [{printer_id, name, reason}]`), `routing_needs_a_model` (as `bad_input`: an uploaded G-code file names its printer), `job_not_ready`.
+- `pick_best_printer` is read-only: it calls the router's dry run (`GET /v1/jobs/{job_id}/route`, or the same for a model file) and changes nothing. In M2 it ranks printers for one job; splitting a batch across printers is not in M2. For the Assistant it places `PrinterPicker` with the candidates (`app-socket.md`, "Cards"); the person's pick is a message to the Assistant, which then calls `queue_job` or `slice` with that `printer_id`.
+
+#### `queue_job` (M2)
+As in "Slice tools: schemas", and `printer: "best"` in place of `printer_id` for a model file: the router picks the printer, then the job is sliced for it.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "printer": {
+        "const": "best",
+        "description": "In place of printer_id: let the router pick the best printer (model files only)."
+      },
+      "file_id": {
+        "type": "string",
+        "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "An uploaded G-code or model file."
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "description": "Display name; defaults to the file's name."
+      }
+    },
+    "required": [
+      "file_id"
+    ],
+    "oneOf": [
+      {
+        "required": [
+          "printer_id"
+        ]
+      },
+      {
+        "required": [
+          "printer"
+        ]
+      }
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "$ref": "#/$defs/Job"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `request_print` (M2)
+As in "Slice tools: schemas", and `printer: "best"` on a `ready` job. The summary names the printer the job will run on, and says plainly when it was moved: "Moved to MK4 (fewer jobs waiting). Waiting for approval in the Refab app or the tray on the PC."
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "printer": {
+        "const": "best",
+        "description": "Let the router move this ready job to a printer with the same slicing profile and fewer jobs ahead before asking."
+      }
+    },
+    "required": [
+      "job_id"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "$ref": "#/$defs/Job"
+      },
+      "status": {
+        "enum": [
+          "awaiting_approval",
+          "queued",
+          "started",
+          "not_started"
+        ],
+        "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved for job.printer_id, waiting for that printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
+      }
+    },
+    "required": [
+      "job",
+      "status"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `pick_best_printer`
+Scope `prepare`. Where the router would put a job or a model now, with every printer the grant reaches, in the router's order: eligible ones first, each with why it is not eligible otherwise.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "A job to route: what the router would choose for it now."
+      },
+      "file_id": {
+        "type": "string",
+        "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "description": "A model file not queued yet: where it would go with printer: best."
+      }
+    },
+    "oneOf": [
+      {
+        "required": [
+          "job_id"
+        ]
+      },
+      {
+        "required": [
+          "file_id"
+        ]
+      }
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The router's choice, or null when no printer qualifies."
+      },
+      "candidates": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "printer_id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "eligible": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The first hard constraint it failed (configuration.md, Routing rules), or null."
+            },
+            "jobs_ahead": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "can_start_now": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "printer_id",
+            "name",
+            "eligible",
+            "reason",
+            "jobs_ahead",
+            "can_start_now"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "printer_id",
+      "candidates"
     ],
     "additionalProperties": false
   }

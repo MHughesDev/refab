@@ -24,6 +24,10 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `approval` | `{code, message}`? | Why it needs (needed) a person's approval: the policy's reason. |
 | `approval_request_id` | string? | The open approval request (`apr_…`), while `awaiting_approval`. |
 | `queued_by` | `{kind, id}` | Who created it: `person` (`tray`, `phone:<id>`) or `agent` (`agt_…`). |
+| `routing` | `fixed` \| `best` | M2: whether it named its printer or asked for the best one ("Routing (M2)"). |
+| `routed` | `{at, from_printer_id?, reason}`? | M2: the last time the router placed or moved it; `reason` `picked` or a re-route reason (`printer_removed`, `printer_disabled`, `printer_offline`, `printer_error`, `needs_person`, `not_accepting`). |
+| `waiting_for` | `printer`? | M2: a job to re-route that found no other printer. |
+| `slice_profile_sha256` | sha256? | M2: the slicer profile its G-code was made with, for a job Refab sliced; `null` for uploaded G-code. |
 | `created_at`, `updated_at` | timestamp | |
 
 **Approval request** (`{approval_request}`): everything an approval card shows comes from here, never from an agent (ADR-0022).
@@ -40,17 +44,20 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `requested_by` | `{kind: agent \| person, name}` | The agent grant's name, or `Tray` / the phone's name. |
 | `reason` | `{code, message}` | Why a person must approve (the policy's reason, e.g. `always_ask`). |
 | `bed_clear_required` | bool | The printer's `safety.require_bed_clear`, resolved. |
+| `gcode_sha256` | sha256 | M2: the G-code this request approves; with `printer_id`, what the approval is bound to. |
+| `routed` | bool | M2: the router chose the printer (`routing: best`); the card says `Picked for you`. |
 | `created_at` | timestamp | |
 
-**Event** (`AppEvent`): `{event_id, at, kind, title, detail?, job_id?, printer_id?, approval_request_id?, design_id?, project_id?}` (`design_id` and `project_id` on the `design.*` kinds). `kind` is one of `job.awaiting_approval`, `job.awaiting_bed_clear`, `job.started`, `job.completed`, `job.failed` (also not delivered), `job.cancelled`, `job.needs_attention` (a fault pause, with the reason), `printer.changed`, `settings.changed` (also the kill switch released), `kill_switch.engaged`. Design events (`design.*`, P1) are listed in "Designs". Events never carry a secret, and never tell an agent what a person did.
+**Event** (`AppEvent`): `{event_id, at, kind, title, detail?, job_id?, printer_id?, approval_request_id?, design_id?, project_id?}` (`design_id` and `project_id` on the `design.*` kinds). `kind` is one of `job.awaiting_approval`, `job.awaiting_bed_clear`, `job.rerouted` (M2), `auto_approve.off` (M2: auto-approve was turned off on a printer, with the reason), `job.started`, `job.completed`, `job.failed` (also not delivered), `job.cancelled`, `job.needs_attention` (a fault pause, with the reason), `printer.changed`, `settings.changed` (also the kill switch released), `kill_switch.engaged`. Design events (`design.*`, P1) are listed in "Designs". Events never carry a secret, and never tell an agent what a person did.
 
 ## Jobs
 | Route | Who | Body | Answer |
 |---|---|---|---|
 | `GET /v1/jobs?printer_id=&active_only=&limit=` | `view` | | `200 {jobs: [job]}`, newest first; `limit` 1–200, default 50 |
 | `GET /v1/jobs/{job_id}` | `view` | | `200 {job}` |
-| `POST /v1/jobs` | `prepare` | `{printer_id, file_id, name?}` | `201 {job}`: `ready` for G-code; a `mesh` or `cad` file is sliced (`slicing`, then `ready` or `failed`; `job-lifecycle.md`, "Slicing"). Refused with nothing made: `409 slicer_missing`, `409 profile_incomplete`, `409 model_too_large`, `409 model_not_sliceable` (a file of another kind), `409 design_not_approved` |
-| `POST /v1/jobs/{job_id}/request-print` | `print` | `{}` | `200 {job}`: `awaiting_approval` (with `approval`), `queued`, or later; a refusal is `403` with the policy's code (`suspended_by_kill_switch`, `over_cap`, …) and the job stays `ready` |
+| `POST /v1/jobs` | `prepare` | `{printer_id, file_id, name?}`; from M2 `{printer: "best", file_id, name?}` in place of `printer_id` ("Routing (M2)") | `201 {job}`: `ready` for G-code; a `mesh` or `cad` file is sliced (`slicing`, then `ready` or `failed`; `job-lifecycle.md`, "Slicing"). Refused with nothing made: `409 slicer_missing`, `409 profile_incomplete`, `409 model_too_large`, `409 model_not_sliceable` (a file of another kind), `409 design_not_approved` |
+| `POST /v1/jobs/{job_id}/request-print` | `print` | `{}`; from M2 `{printer: "best"}` | `200 {job}`: `awaiting_approval` (with `approval`), `queued`, or later; a refusal is `403` with the policy's code (`suspended_by_kill_switch`, `over_cap`, …) and the job stays `ready` |
+| `GET /v1/jobs/{job_id}/route` | `view` | | M2: `200 {route}`, what the router would choose now, changing nothing ("Routing (M2)") |
 | `POST /v1/jobs/{job_id}/approve` | human-only | `{approval_request_id, bed_clear_confirmed}` | `200 {job}` (`queued`); `409 approval_not_pending` if that request is not the job's pending one |
 | `POST /v1/jobs/{job_id}/deny` | human-only | `{approval_request_id}` | `200 {job}` (`cancelled`, reason "denied") |
 | `POST /v1/jobs/{job_id}/bed-clear` | human-only | `{confirmed: true}` | `200 {job}`; `409 not_awaiting_bed_clear` unless the job is `awaiting_bed_clear` |
@@ -60,9 +67,25 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 
 `queue_job` and `request_print` (agent tools) and these routes call the same services. Who approves and when is recorded with the person's activity ID (`tray` or `phone:<id>`) and, in the token, the person's `usr_…` ID (the tray's fixed one, or the phone's own).
 
-**Bed-clear at start time (ADR-0015).** If the printer requires bed-clear, a person's confirmation is needed for each start. A tick on the approval card (`bed_clear_confirmed: true`) counts only if the job's token is minted within **120 s** of it; otherwise, and for every retry, the job waits in `awaiting_bed_clear`, the app and the PC are told (`job.awaiting_bed_clear`), and a person confirms with `bed-clear`. A confirmation is used by one start only. No rule, setting or agent ever supplies it.
+**Bed-clear at start time (ADR-0015, ADR-0023).** If the printer requires bed-clear, a person's confirmation is needed for each start, except a start under auto-approve, where the person's standing acknowledgment stands in for it ("Auto-approve (M2)"). A tick on the approval card (`bed_clear_confirmed: true`) counts only if the job's token is minted within **120 s** of it; otherwise, and for every retry, the job waits in `awaiting_bed_clear`, the app and the PC are told (`job.awaiting_bed_clear`), and a person confirms with `bed-clear`. A confirmation is used by one start only. No rule, setting or agent ever supplies a per-print confirmation; the standing acknowledgment is a person's too, given in human-only UI.
 
-**Auto-approve (M1).** Standing tokens are minted from M2. Until then a start the policy would auto-approve asks a person instead (`approval.code` `auto_approve_not_available`).
+**Auto-approve (M1).** Standing tokens are minted from M2. Until then a start the policy would auto-approve asks a person instead (`approval.code` `auto_approve_not_available`). M2 replaces this with "Auto-approve (M2)" below; M2-06 removes `auto_approve_not_available`.
+
+**Auto-approve (M2).** ADR-0023, ADR-0047; the rules are `safety-policy.md`, "Approval modes"; M2-06 builds them.
+- `request_print` by an agent on a printer in `auto_approve`: the policy decides with the list in "When a start needs no person". `allow` (a `standing` approval) moves the job to `queued` with no approval request; `needs_human` moves it to `awaiting_approval` with `approval.code` naming the rule that failed (`agent_not_auto_approved`, `over_auto_approve_limit`, `daily_limit_reached`, `auto_approve_off_on_pc`, `unconfirmed_setup_value`, …) and its message ("PETG needs an 80 °C bed, over the 70 °C auto-approve limit").
+- When the job is next on an idle printer with its file in the bridge's cache, the server checks the policy again and mints the standing token (at most 120 s, for this job and printer) and sends `job.start` at once. If the check fails now, no token is minted and the job moves to `awaiting_approval` with the reason: auto-approve never starts a job on terms that no longer hold.
+- No `awaiting_bed_clear` for a standing start: the token carries `bed_clear: standing_ack`. A job a person approved by tap, or queued themselves, keeps a `human` approval, and where the printer requires bed-clear a person confirms it for that start as under `always_ask` (the protocol pairs `standing_ack` only with a `standing` approval).
+- **Ending it.** The events in `safety-policy.md` ("What ends it") turn `auto_approve` off on the printer as a settings version by `system` (`approval_mode: always_ask`, the acknowledgment unset), with the reason in the version and the activity log (`auto_approve.turned_off`, `detail.reason`: `fault_pause`, `printer_error`, `job_failed`, `job_cancelled`, `stopped`, `bridge_interruption`, `kill_switch`, `connection_changed`, `identity_check`, `ack_expired`, `printer_removed`), the bridge gets `config.sync`, and the app and the PC get `auto_approve.off` ("Auto-approve is off on Ender 3: the print was stopped"). Jobs already `queued` on it under a standing approval go to `awaiting_approval`.
+- **Turning it on and renewing** is a person's settings change (`PATCH /v1/settings/printer/{printer_id}`, human-only) that sets `approval_mode: auto_approve` with `auto_approve.bed_clear_ack` `{user, printer, at}` in the same change (`422 bed_clear_ack_required` otherwise; the server fills `user` from the credential and `at` from its clock, and refuses a value that names another person, printer or time). Renewing writes a new acknowledgment the same way while the mode is on.
+- A rejected standing start (`auto_approve_not_allowed_locally`) fails the job, as every final reason does; the agent and the person are told the bridge refused it on the PC.
+
+## Routing (M2)
+ADR-0046; the router is `configuration.md`, "Routing rules"; the transitions are `job-lifecycle.md`, "Routing (M2)". M2-05 builds it.
+- **Asking for the best printer.** `POST /v1/jobs` (and `queue_job`, `slice`) takes `printer: "best"` in place of `printer_id`, for a model file or a design version only. Exactly one of the two: both or neither is `400 bad_request`. An uploaded G-code file with `best` is `400 bad_request` (`routing_needs_a_model`). The router picks the printer before the job is made; with no candidate, `409 no_printer_available` with `detail.printers` (each printer the caller may see, with the first constraint it failed), and nothing is made. The job then has `routing: best` and `routed.reason: picked`.
+- **At request time.** `POST /v1/jobs/{job_id}/request-print` with `{printer: "best"}` on a `ready` job may first move it to a printer with the same slicing profile and fewer jobs ahead, and marks it `routing: best`; the policy then decides for the printer it is on. A job that is not `ready` is `409 job_not_ready`.
+- **What the router would do.** `GET /v1/jobs/{job_id}/route` → `{route: {printer_id?, candidates: [{printer_id, name, eligible, reason?, jobs_ahead, can_start_now}]}}`, in the router's order, eligible ones first, `printer_id` the choice or `null`; only printers the caller may see. It changes nothing. `pick_best_printer` (`mcp-tools.md`) reads the same.
+- **Approvals name the printer.** The approval request carries `printer_id` and `gcode_sha256`, and the card shows the printer (`Picked for you` when the router chose it). Approving is approving that print on that printer. A job moved after its approval asks again (`approval.code` `approval_printer_changed`), and the token is minted only for the printer and G-code of the approval. Under auto-approve a moved job is decided again for the new printer.
+- **Re-routing** is the system's (`job-lifecycle.md`): `job.rerouted` tells the app and the PC (`title` "<job> moved to <printer>: <old printer> is offline"), `job.routed` is in the activity log. A held job is never re-routed.
 
 ## Approval requests
 | Route | Who | Answer |

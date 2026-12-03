@@ -114,7 +114,8 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | S → B | `printer.gcode` | Raw G-code (off by default) |
 | S → B | `camera.request_snapshot` / `camera.stream_start` | Camera |
 | S → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
-| S → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool) |
+| S → B | `discovery.scan` | Run discovery now (from the `scan_for_printers` tool): USB ports and, from M2, mDNS on the private local network |
+| S → B | `discovery.probe` | M2: identify the printer at one address a person typed (`POST /v1/printers/probe`) |
 | S → B | `bridge.update_available` | Prompt an update of the install (never applied mid-print) |
 
 ## Common types
@@ -142,8 +143,8 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `state.snapshot` | D | `printers` [printer snapshot]. Printer snapshot: `printer_id` · `state` printer state · `local_settings` local settings · `job_id`? · `telemetry`? telemetry |
 | `printer.state` | P | `state` printer state · `job_id`? |
 | `printer.telemetry` | P | `temps` [`{heater, index?, actual_c, target_c?}`] · `progress_pct`? number 0–100 · `layer`? integer · `eta_s`? integer · `job_id`? |
-| `printer.discovered` | D | `discovery_key` string (stable per physical printer on this bridge) · `transport` `usb` \| `network` · `driver`? string · `name`? · `model`? · `address`? (COM port or host:port) |
-| `printer.local_settings` | P | local settings: `allow_auto_approve` boolean (owner `local`, default `false`) |
+| `printer.discovered` | D | `discovery_key` string (stable per physical printer on this bridge) · `transport` `usb` \| `network` · `driver`? string · `name`? · `model`? · `address`? (COM port or host:port) · M2, network only: `source` `mdns` \| `typed` · `needs_key` boolean · `checked` boolean · `command_id`? (the `discovery.probe` it answers) |
+| `printer.local_settings` | P | local settings: `allow_auto_approve` boolean (owner `local`, default `false`) · M2: `interrupted_at`? timestamp, the bridge's own record of the last interruption on this printer ("Auto-approve at the bridge (M2)"); not a setting |
 | `printer.capabilities` | P | capabilities report (see "Printer capabilities") |
 | `job.progress` | P | `job_id` · `progress_pct` number 0–100 · `layer`? · `eta_s`? |
 | `job.finished` | P | `job_id` |
@@ -179,8 +180,8 @@ The bridge detects a printer only through read-only queries, only while it is id
 | Type | Scope | Payload |
 |---|---|---|
 | `pong` | D | `server_time` timestamp · `ping_id` (the `ping` it answers). Not a command: no `expires_at`, no ack. |
-| `printer.add` | P | `name` string · `driver` string (`[a-z0-9_]{1,32}`, e.g. `marlin_usb`) · `connection` · `access_code`? secret · `discovery_key`? string. `connection` is tagged by `kind`: `usb` with `port` string and `baud`? integer, or `network` with `host` string and `port`? integer. The access code travels only here, once; the bridge stores it with DPAPI |
-| `printer.update` | P | `name`? · `connection`? |
+| `printer.add` | P | `name` string · `driver` string (`[a-z0-9_]{1,32}`, e.g. `marlin_usb`) · `connection` · `access_code`? secret · `discovery_key`? string. `connection` is tagged by `kind`: `usb` with `port` string and `baud`? integer, or `network` with `host` string, `port`? integer and, from M2, `tls`? boolean (default `false`). The access code travels only here, once; the bridge stores it with DPAPI |
+| `printer.update` | P | `name`? · `connection`? · M2: `access_code`? secret (a network printer's new API key, relayed once, stored with DPAPI) |
 | `printer.remove` | P | `{}` |
 | `job.prepare` | P | `job_id` · `gcode_url` secret (a URL on the server's loopback address, signed with HMAC and valid 15 minutes; the server serves it only to a loopback peer and checks the file's sha256 again before serving, `409 file_corrupt` on a mismatch) · `gcode_sha256` sha256 · `size_bytes` integer |
 | `job.start` | P | `job_id` · `token` approval token |
@@ -196,7 +197,23 @@ The bridge detects a printer only through read-only queries, only while it is id
 | `camera.stream_start` | P | `ingest_url` secret (on the server's loopback address) · `max_duration_s` integer |
 | `config.sync` | D | `config_version` integer · `bridge` object · `printers` [`{printer_id, settings` object`}`]. The settings objects are defined by `refab-config` (configuration spec). Fields owned `local` (`allow_auto_approve`) are removed, at any depth, when this payload is built and when it is parsed, so they are never sent and never read |
 | `discovery.scan` | D | `{}` |
+| `discovery.probe` | D | M2: `host` string · `port`? integer · `tls`? boolean · `driver`? string |
 | `bridge.update_available` | D | `version` string · `channel` `stable` \| `beta` · `notes_url`? string |
+
+## Network printers (M2)
+How the bridge reaches printers over the private local network (ADR-0045). M2-02 and M2-03 build the drivers and their transports, M2-04 the bridge core's part. The routes and the person's side are in `printers-api.md`, "Network printers (M2)".
+
+**Addresses.** Before any connection to a network printer (each driver connection, upload, request batch and probe), the bridge core and the transports call one function (`refab-driver`'s address check, M2-02): the bridge resolves the host itself (mDNS for a `.local` name, the system resolver otherwise), checks every address it got, refuses the whole name when any is outside IPv4 10/8, 172.16/12, 192.168/16 or IPv6 fc00::/7 (an IPv4-mapped IPv6 address is checked as IPv4) or is one of the server's listeners (the loopback listener, and the local-network listener's address and port, which the tray that sets it hands to the bridge core), and connects only to an address it checked, with no second lookup. HTTP redirects are never followed (a `3xx` is an error, `redirect`); no proxy is used (system or environment) and no cookie is kept. Connect timeout 5 s, request timeout 15 s, an upload's progress at least every 30 s. A refused or failed connection is the printer's state `error` with the code (`address_not_allowed`, `redirect`, `unreachable`, `key_refused`, `different_printer`); nothing is sent to a refused address.
+
+**The bridge never listens.** Discovery and probes open no listening TCP socket. mDNS (`discovery.scan`, and while a network printer is offline, once a minute for its own service type) uses one-shot queries (RFC 6762 §5.1): a UDP socket bound to an ephemeral port, never 5353, on each interface whose address is private (and inside `bridge.discovery.networks` when set), sending PTR queries for `_moonraker._tcp.local` and `_octoprint._tcp.local` (then SRV, TXT, A and AAAA as needed) and reading only the unicast answers sent to that port (§6.7), for at most 2.5 s, then closed. It never answers a query or advertises anything, and ignores answers that are not for those types or whose addresses are not private. TXT records are hints only: a service is identified by the driver's read-only request before it is reported.
+
+**`discovery.scan`** (from M2): the USB part as before, then the network part when `bridge.discovery.enabled` is on. Each service found is identified (no key, at most 8 at once, 2 s each) and reported as `printer.discovered` with `source: mdns`, `checked`, `needs_key`; one that does not answer in time is reported `checked: false`. The scan's `result` follows the last report, within 6 s of the command. `hello`'s capabilities include `network` when the bridge has the network drivers.
+
+**`discovery.probe`** (`{host, port?, tls?, driver?}`): the bridge checks the address, tries the named driver (else `moonraker`, then `octoprint`) on the port (else each driver's default) with its read-only identification and nothing else, and answers with one `printer.discovered` (`source: typed`, `command_id`) and `result: ok`, or `result: error` with `code` `address_not_allowed`, `unreachable`, `timeout`, `redirect` or `not_a_printer`. It is Prepare class: the gate lets it through like `discovery.scan` (rules 1–2 only).
+
+**Discovery keys.** `usb:<port>` for USB. For a network printer, `net:moonraker:<id>` where `<id>` is the SHA-256 (hex) of the identity the `moonraker` driver reports, so the key follows the printer to a new address; `net:octoprint:<host>:<port>` (host lower-case) for OctoPrint, which has no identity.
+
+**Adding and the key.** `printer.add` for a network printer: the bridge stores the access code (the API key) with DPAPI under the printer's ID, connects, checks the key is accepted and, for `moonraker`, that the identity is the one in `discovery_key`, then runs detection, and answers `result: ok`; or `result: error` (`key_required`, `key_refused`, `unreachable`, `timeout`, `address_not_allowed`, `different_printer`), after which it forgets the printer and deletes the key. `printer.update` with `access_code` replaces the key and answers `ok`, or `error` `key_refused` / `unreachable` (the new key is kept: the person typed it). `printer.update` with a `connection` switches only when the printer there passes the same check (`different_printer` otherwise, and the old connection stays). `printer.remove` deletes the key. A key is a `secret` (see "Common types"): redacted in every `Debug`, display and log output, sent by the driver only in `X-Api-Key` to the checked address, never in a report, a `log` message, a support bundle or a `result`. At its stored address, a Moonraker whose identity differs is never driven: state `error` `different_printer`, and every command but stop-direction ones is refused `not_allowed`.
 
 ## Ack reasons
 `reason` on `ack {status: "rejected"}`. Each reason is either **retryable** (the server may send the job again later as a new command with a new ID, expiry and token, after re-checking the policy) or **final** (the job fails and the agent and the user are told). `refab-protocol` exposes this split as a method on the reason.
@@ -234,7 +251,7 @@ Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Server policy (l
 | `issued_at` | timestamp |
 | `expires_at` | timestamp; `0 < expires_at − issued_at ≤ 600` s |
 
-**Minting** refuses: a lifetime over 600 s or not positive; `bed_clear: standing_ack` unless `approval` is `standing` with the same user and time.
+**Minting** refuses: a lifetime over 600 s or not positive; `bed_clear: standing_ack` unless `approval` is `standing` with the same user and time; from M2 a `standing` token with a lifetime over 120 s (ADR-0047). The claims and their encoding are unchanged by M2.
 
 **Canonical encoding** (the exact bytes that are signed). Built from three primitives, all big-endian:
 - `str(s)` = `u32(len(utf8(s)))` ‖ `utf8(s)`
@@ -263,6 +280,12 @@ IDs and hashes are encoded as their JSON strings. Test vectors (with test-only k
 **Verifying** (in `refab-protocol`): `kid` is in the pinned key set, the signature verifies (strict Ed25519 verification) over `canonical(claims)`, and the lifetime is within the bound. The bridge gate then checks the bindings, expiry, `token_id` reuse, bed-clear and the approval kind (safety policy, gate rules 6–8).
 
 **Key set** (delivered at pairing and pinned): `{"keys": [{"kid": "…", "alg": "Ed25519", "public_key": "<64 lower-case hex>"}]}`. Private keys never enter this repository; tests use keys generated in the test or fixed keys named test-only.
+
+### Auto-approve at the bridge (M2)
+ADR-0047; the checks are gate rule 7 in `safety-policy.md`. M2-06 builds them in `refab-gate` (the rules, pure) and the bridge core (the records).
+- **Interruptions.** The bridge core records, per printer, the time of each interruption it sees: a fault pause, the printer reporting an error while a job is on it, a job it reported failed, `printer.emergency_stop` or the tray's Stop, a `job.cancel` of a print that had started, the printer's connection lost during a print, and a `printer.update` of its connection. The latest is kept on disk beside the dedupe store and sent as `interrupted_at` in `printer.local_settings` (and in `state.snapshot`'s local settings) whenever it changes. A record that cannot be read counts as an interruption at the bridge's start.
+- **Standing starts.** The bridge keeps on disk the time of each `job.start` with a `standing` token it acked `accepted`, per printer, for 24 hours, and counts them for the daily limit. A count that cannot be read refuses standing tokens until it can.
+- The gate reads the acknowledgment, the mode, the allowed agents, the daily limit and the auto-approve temperature limits only from the last `config.sync`, and the tick only from the tray. A rejection is `auto_approve_not_allowed_locally` (final), or `token_invalid` for a standing token living over 120 s.
 
 ## Exports
 `just schema` writes, from the Rust types, the JSON Schema files in `packages/protocol/schema/`, the TypeScript types in `packages/protocol/ts/src/generated.ts` and the pydantic models in `services/workers/src/refab_workers/protocol/`. Running it twice produces no diff.

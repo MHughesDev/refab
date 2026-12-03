@@ -58,12 +58,12 @@ v0 types: `location.name`, `location.icon` text or `null`; `quiet_hours` `null` 
 
 The bridge is part of the one install on the PC (ADR-0028). It always pairs with the server on the same PC, over 127.0.0.1. Its pairing is bridge state, not a settings field: it is never in a layer or in `config.sync`, and no agent can change it.
 
-v0 keys and types: `bridge.name` (`null` = show the PC name), `bridge.start_with_windows`, `bridge.keep_awake` `never` | `during_usb_prints` | `always`, `bridge.discovery.enabled`, `bridge.discovery.networks` (IPv4 CIDR list; empty = the PC's local networks), `bridge.job_cache.path` (`null` = the app's data folder), `bridge.job_cache.max_size_gb` (1–1000, default 5), `bridge.update_channel` `stable` | `beta`, `bridge.auto_update` (true; never applied mid-print; one update covers the tray app, the bridge and the server), `bridge.on_server_disconnect` `continue` | `pause`, `bridge.diagnostics` `minimal` | `normal` | `verbose`; detected `bridge.version`, `bridge.os`, `bridge.connectivity` (text, `null` until reported).
+v0 keys and types: `bridge.name` (`null` = show the PC name), `bridge.start_with_windows`, `bridge.keep_awake` `never` | `during_usb_prints` | `always`, `bridge.discovery.enabled`, `bridge.discovery.networks` (IPv4 CIDR list; empty = the PC's local networks; from M2 each entry must lie inside 10/8, 172.16/12 or 192.168/16 and be at most a /16, else `422 invalid_value`; it limits where the bridge sends mDNS queries and which found addresses it reports, never where a person's typed address may be: that follows the address rules alone), `bridge.job_cache.path` (`null` = the app's data folder), `bridge.job_cache.max_size_gb` (1–1000, default 5), `bridge.update_channel` `stable` | `beta`, `bridge.auto_update` (true; never applied mid-print; one update covers the tray app, the bridge and the server), `bridge.on_server_disconnect` `continue` | `pause`, `bridge.diagnostics` `minimal` | `normal` | `verbose`; detected `bridge.version`, `bridge.os`, `bridge.connectivity` (text, `null` until reported).
 
 ## Printer
 **Identity:** name, photo, location, tags, enabled, make/model (from template database). Owner: user.
 
-**Connection:** USB (COM port, baud) or Wi-Fi (driver, host, port, credential stored encrypted on the bridge), send mode (stream / SD upload if supported). Owner: user; port/baud auto-detected.
+**Connection:** USB (COM port, baud) or Wi-Fi (driver, host, port, credential stored encrypted on the bridge), send mode (stream / SD upload if supported). Owner: user; port/baud auto-detected. From M2 a network connection is `moonraker` or `octoprint` at a private-network host and port, `connection.tls` (false) for `https`; the API key is the printer's access code, a secret on the bridge (`printers-api.md`, "Network printers (M2)").
 
 **Capabilities:** firmware, machine type, build volume, heaters and max temps, SD upload, auto temp report, filament sensor, ABL, camera, multi-material slots, bed levelling and saved mesh, probe offset, maximum feed rates and accelerations. Owner: detected (written only by the bridge's `printer.capabilities` reports; ADR-0033).
 
@@ -79,7 +79,7 @@ v0 keys: `calibration.fit_clearances_mm` (per material: `{press_mm, snug_mm, sli
 | Field | Default |
 |---|---|
 | temperature caps | printer max |
-| require bed-clear confirmation for remote start (confirmed by a person at start time, never by an auto-approve rule; ADR-0015) | true |
+| require bed-clear confirmation for remote start (confirmed by a person at start time; under auto-approve, the person's standing acknowledgment stands in for it, ADR-0023; never an agent or a rule) | true |
 | allowed remote actions | all except raw G-code |
 | after print | cool down + motors off |
 | on error / disconnect | pause + notify |
@@ -88,7 +88,7 @@ v0 keys: `calibration.fit_clearances_mm` (per material: `{press_mm, snug_mm, sli
 | raw G-code allowed | false |
 | command expiry (`command_expiry_s`; may be set for the install and overridden per printer) | 60 s; at most 600 s (ADR-0016) |
 
-v0 keys and types: `safety.max_nozzle_c`, `safety.max_bed_c` (°C, nozzle 0–500, bed 0–200; `null` = the printer's max, the lower of `machine.max_*_c` and the detected `capabilities.max_*_c` where known). A cap above the printer's known max is refused. If neither the cap nor the printer's max is known, the effective cap is unknown and the bridge refuses heating. `safety.require_bed_clear` (true). `safety.allowed_remote_actions` is a list from `start`, `resume`, `heat` (set temperature), `move` (home and move), `camera`; default all of them. Pause, cancel and emergency stop are stop-direction and always allowed, so they are not in the list; raw G-code is governed by `safety.raw_gcode_allowed` alone. `safety.after_print.cool_down`, `safety.after_print.motors_off` (both true). `safety.on_error` and `safety.on_filament_runout` `pause_and_notify` (default) | `notify`. `safety.max_job_duration_s` (60 s–7 days, default 28 800). `command_expiry_s` (1–600 s): a write over 600 s is refused, and a stored value outside 1–600 resolves clamped into it.
+v0 keys and types: `safety.max_nozzle_c`, `safety.max_bed_c` (°C, nozzle 0–500, bed 0–200; `null` = the printer's max, the lower of `machine.max_*_c` and the detected `capabilities.max_*_c` where known). A cap above the printer's known max is refused. If neither the cap nor the printer's max is known, the effective cap is unknown and the bridge refuses heating. From M2 (ADR-0045) a detected maximum only lowers a cap: the effective cap is the lower of the person's values (`safety.max_*_c`, else `machine.max_*_c`) and the detected `capabilities.max_*_c`, and with no person's value it is unknown, whatever the printer reports (Klipper's `max_temp` is a firmware shutdown limit, not a printing cap). Marlin reports no maximum, so nothing changes for USB printers. `safety.require_bed_clear` (true). `safety.allowed_remote_actions` is a list from `start`, `resume`, `heat` (set temperature), `move` (home and move), `camera`; default all of them. Pause, cancel and emergency stop are stop-direction and always allowed, so they are not in the list; raw G-code is governed by `safety.raw_gcode_allowed` alone. `safety.after_print.cool_down`, `safety.after_print.motors_off` (both true). `safety.on_error` and `safety.on_filament_runout` `pause_and_notify` (default) | `notify`. `safety.max_job_duration_s` (60 s–7 days, default 28 800). `command_expiry_s` (1–600 s): a write over 600 s is refused, and a stored value outside 1–600 resolves clamped into it.
 
 **Approval mode (user only, ADR-0023):**
 | Field | Default |
@@ -99,9 +99,10 @@ v0 keys and types: `safety.max_nozzle_c`, `safety.max_bed_c` (°C, nozzle 0–50
 | auto_approve.max_nozzle_c / max_bed_c (never above the temperature caps) | — |
 | auto_approve.max_duration | — |
 | auto_approve.allowed_hours (e.g. overnight yes/no) | — |
-| auto_approve.bed_clear_ack {user, printer, at} (required to turn it on; cleared when it is turned off) | — |
+| auto_approve.max_jobs_per_day (standing starts in any 24 hours; M2) | 5 |
+| auto_approve.bed_clear_ack {user, printer, at} (required to turn it on; lasts 7 days; cleared when it is turned off or ended, `safety-policy.md`) | — |
 
-v0 types: `auto_approve.allowed_agents` agent grant IDs (`agt_…`); `auto_approve.materials` material names, empty = no material is auto-approved. `auto_approve.max_nozzle_c` / `max_bed_c` `null` = up to the effective temperature cap; a value above the effective cap is refused, and so is a cap change that would leave an existing limit above it. `auto_approve.max_duration_s` `null` = up to `safety.max_job_duration_s`, never above it. `auto_approve.allowed_hours` `null` = any time, or `{start, end}` in local `HH:MM`. `auto_approve.bed_clear_ack` is `{user, printer, at}`: written by a person in the same change that turns `approval_mode` to `auto_approve`, with that person's ID (the tray, or the paired phone), this printer and the time of the change; turning the mode off (by a person or the kill switch) clears it. If no effective temperature cap is known, nothing is auto-approved.
+v0 types: `auto_approve.allowed_agents` agent grant IDs (`agt_…`); `auto_approve.materials` material names, empty = no material is auto-approved. `auto_approve.max_nozzle_c` / `max_bed_c` `null` = up to the effective temperature cap; a value above the effective cap is refused, and so is a cap change that would leave an existing limit above it. `auto_approve.max_duration_s` `null` = up to `safety.max_job_duration_s`, never above it. `auto_approve.allowed_hours` `null` = any time, or `{start, end}` in local `HH:MM`. `auto_approve.bed_clear_ack` is `{user, printer, at}`: written by a person in the same change that turns `approval_mode` to `auto_approve`, with that person's ID (the tray, or the paired phone), this printer and the time of the change; turning the mode off (by a person or the kill switch) clears it. If no effective temperature cap is known, nothing is auto-approved. From M2 (ADR-0047): `auto_approve.max_jobs_per_day` an integer 1–100 (default 5), counted over the last 24 hours, never `null`; the acknowledgment holds for 7 days from its `at`, after which the system turns `auto_approve` off; a person renews it by writing a new acknowledgment while the mode is on; the events that end it early, and what they write, are in `safety-policy.md` ("What ends it"). When `system` writes `approval_mode` and the acknowledgment (here, and when a back-up is restored, `jobs-api.md`), it only ever turns them off.
 
 **Local, on the bridge (owner `local`):** `allow_auto_approve` per printer, default **off**. Ticked only in the tray on the PC; the app shows it read-only. Auto-approve works only when both this and `approval_mode = auto_approve` are on.
 
@@ -122,10 +123,34 @@ Quality tiers per printer × material, passed to the slicer the user installed (
 ## Job
 target (printer or routing), material, color, quality, quantity, priority, deadline, timelapse, notify. Owner: user or agent_bounded. Never overrides safety fields.
 
-v0 keys (all `agent_bounded`, set only in the job layer): `job.target` (`prn_…`, `null` = routing), `job.material` (inherits `default_material`), `job.color`, `job.quality` (inherits `default_quality`), `job.quantity` (1–1000, default 1), `job.priority` `low` | `normal` (default) | `high`, `job.deadline` (timestamp or `null`), `job.timelapse` (inherits `camera.timelapse`), `job.notify` (true).
+v0 keys (all `agent_bounded`, set only in the job layer): `job.target` (`prn_…`, `null` = routing: the job asked for the best printer, "Routing rules"), `job.material` (inherits `default_material`), `job.color`, `job.quality` (inherits `default_quality`), `job.quantity` (1–1000, default 1), `job.priority` `low` | `normal` (default) | `high`, `job.deadline` (timestamp or `null`), `job.timelapse` (inherits `camera.timelapse`), `job.notify` (true).
 
 ## Routing rules
-Hard constraints: fits bed, material loaded, nozzle matches, printer idle/enabled, schedule allows. Preferences (ordered): soonest finish, same location, least used, cheapest. If none qualifies: wait or ask.
+M2 (ADR-0046; M2-05 builds it). A job names its printer, or asks for the **best** one (`job.target` `null`; `printer: "best"` in the API and the tools, `jobs-api.md` "Routing (M2)"). The router is a pure function of the job's facts, each printer's resolved settings and last reported state, the queue and `now`; the same inputs always give the same printer.
+
+**When it runs.** Once when the job is made (`POST /v1/jobs`, `queue_job`, `slice`) or when `request_print` asks for `best` on a `ready` job, and again only to re-route ("Re-routing" in `job-lifecycle.md`). For a model (an uploaded model or a design version) it runs before slicing, and the job is sliced for the printer it picked. An uploaded G-code file is never routed: Refab cannot know which machine it was made for, so it names its printer (`routing_needs_a_model`).
+
+**Hard constraints** (a printer failing any is not a candidate; the first it fails is its `reason`):
+1. on this install and not removed; in the agent's printer allow-list (a printer outside it is left out silently, never named);
+2. `identity.enabled` (`disabled`);
+3. its bridge connected and the printer reporting a state other than `offline` (`offline`) or `error` (`error`);
+4. not held for a person: not in a fault pause, not under an identity check (`needs_person`);
+5. accepts the job: `queue.accept` is `yes`, or `only_mine` and a person queued it (`not_accepting`);
+6. the kill switch is not engaged (then nothing is routed at all: `suspended_by_kill_switch`);
+7. the job fits it, as the policy's check 5 would decide (`safety-policy.md`): its nozzle diameter is known (`nozzle_unknown`) and equals the job's within 0.01 mm (`nozzle_mismatch`); the job's material is in `materials_loaded` (compared without case; `material_not_loaded`); its build volume is known (`size_unknown`) and the model fits it as it is or turned by multiples of 90° about Z, or the G-code's extents fit (`too_large`); its caps are known (`caps_unknown`) and, for G-code, its temperatures within them (`over_cap`);
+8. for a job already sliced (re-routing, or `request_print` with `best` on a `ready` job): the same slicing profile, `slice_profile_sha256` (`not_same_profile`). A G-code file made by Refab carries the SHA-256 of the slicer profile Refab made for its printer (the run folder's profile file with the printer's name and ID left out); a printer's current profile hash is computed the same way. An uploaded G-code file has none, so its only candidate is its own printer.
+
+**Order** among the candidates, first difference wins:
+1. fewest **jobs ahead**: the printer's jobs that are not final and are past `ready` (`awaiting_approval`, `queued`, `delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), plus those `slicing` for it (the job being routed is never counted);
+2. can start now: the local time is inside `queue.schedule` (if set) and outside quiet hours with `no_starts` (a printer that must wait comes after);
+3. least recently used: the oldest time a job last finished on it (`completed`, `failed`, `cancelled`), a printer never used first;
+4. the printer ID, ascending (ULIDs sort by when the printer was added).
+
+The approval mode is **not** a criterion: routing neither seeks nor avoids a printer because of how it approves. `queue.auto_start_next`, location, cost and materials left are not criteria in M2.
+
+**None qualifies.** At creation the call is refused and nothing is made: `409 no_printer_available` with `detail.printers: [{printer_id, name, reason}]` (only printers the caller may see). When re-routing, the job stays where it is and waits (`job.waiting_for: printer`).
+
+**Never around approval.** Routing only chooses where a job would run. The job is then approved for that printer like any other (`always_ask`: a person's tap that names the printer; `auto_approve`: the standing decision for that printer), and a job that moves after its approval needs a new one (`job-lifecycle.md`, "Routing (M2)"; ADR-0046).
 
 ## Agent grants
 scopes, printer allow-list, activity log, revoke, suspended (by the kill switch). Owner: user only, and only in the tray on the PC: grants are created, edited and revoked there and nowhere else. The app shows them read-only. The install has one grant for the **Refab Assistant**, created at install (default scopes `view, design, prepare, print, control`), managed like any other. Whether an agent is auto-approved on a printer is set on the printer (`auto_approve.allowed_agents`), not on the grant.
@@ -248,3 +273,11 @@ The install's, the location's and the bridge's set-up keys stay owned by `user` 
 - **Confirming** (a person only): marks an agent's value confirmed by this person, without changing it (`printers-api.md`, "Confirming a value"). Approving a start whose approval card showed an agent's value confirms that value too. A later agent change to the key clears the confirmation.
 - **Policy-relied set-up keys:** `machine.nozzle_diameter_mm` and `materials_loaded`, the set-up keys the policy reads to decide a start (`safety-policy.md`, check 5). Under `auto_approve`, an agent's value of one of them that no person has confirmed makes a start `needs_human` (`safety-policy.md`, "Setting classes"). A set-up key the policy starts to read joins this list in the same change.
 - **Names on approval cards.** An agent may not give a printer a name another printer of the install has (compared without case and spaces): `422 invalid_value`. Where an approval card or a bed-clear confirmation shows a printer whose name an agent set and no person confirmed, it shows the mark `Named by the Assistant` and the printer's connection (`USB · COM3`), so a renamed printer is not mistaken for another.
+
+### Keys M2 adds
+New keys the M2 packages add to `refab-config`. Each is listed here, with its class, until the package that adds it moves its row into the tables above **in the same change as the code** (a test holds those tables equal to `refab-config`'s fields, so a row may not appear there before its field exists). Until then a key missing from the tables is `safety` anyway ("When in doubt, a key is safety").
+
+| Key | Owner | Class | Why | Package |
+|---|---|---|---|---|
+| `connection.tls` | user | safety | How the bridge reaches the printer (`https` with a checked certificate) | M2-04 |
+| `auto_approve.max_jobs_per_day` | user | safety | A limit on agents | M2-06 |

@@ -76,7 +76,27 @@ draft
 - **Pause on server disconnect** is not a fault: a pause the bridge makes because of `bridge.on_server_disconnect: pause` is reported with the bridge pause reason `command` (the user chose the setting and nothing happened at the printer), so resuming it needs no human token.
 - **After a bridge reconnect**, jobs still `queued` get fresh commands, and are re-checked against the current policy. A USB print interrupted by a bridge restart or sleep is reported as a fault pause, or failed if it cannot resume.
 - **Kill switch:** every running job → `cancelled`; every `queued` job is held (`held: true`) until the user releases the queue.
-- **One job per printer at a time**, in queue order, whichever agent queued it. Each job carries its actor.
+- **One job per printer at a time**, in queue order, whichever agent queued it. Each job carries its actor. From M2 a job may ask for the best printer ("Routing (M2)").
+
+## Routing (M2)
+ADR-0046; the router's constraints and order are in `configuration.md`, "Routing rules"; M2-05 builds it. A job carries `routing`: `fixed` (it named its printer) or `best` (it asked for the best one). `printer_id` is always the printer it is assigned to now.
+
+**Approval is bound to a printer.** An approval, a person's or the standing decision, names the job's printer and G-code SHA-256 at that moment. The approval token is minted only when the job's `printer_id` and G-code hash are the approval's; otherwise no token is minted and the job goes back to `awaiting_approval` with a new approval request naming the printer it is on now (`approval.code` `approval_printer_changed`). Routing never mints, carries or reuses an approval.
+
+**Transitions it adds** (each stored with its actor and time, and written to the activity log as `job.routed`, with the old and new printer and the reason):
+
+| From | To | Actor | When |
+|---|---|---|---|
+| — | `draft` or `ready` | agent or person | Made with `printer: "best"`: the router picked the printer (for a model, before slicing) |
+| `ready` | `awaiting_approval` or `queued` | agent or person | `request_print` with `printer: "best"`: the router may first move the job to a printer with the same slicing profile and fewer jobs ahead; then the policy decides for the printer it is on |
+| `awaiting_approval` | `awaiting_approval` | system | Re-routed: the pending approval request is `expired` (reason `rerouted`) and a new one names the new printer |
+| `queued` | `awaiting_approval` | system | Re-routed under `always_ask`, or under `auto_approve` when the standing decision for the new printer is `needs_human` |
+| `queued` | `queued` | system | Re-routed under `auto_approve` when the standing decision for the new printer is `allow` (it joins that printer's queue at its end) |
+| `queued` | `awaiting_approval` | system | At mint time the policy, checked again, no longer allows the standing start (a limit tightened, the daily count reached, the acknowledgment ended, the tick off, an agent's unconfirmed set-up value): the job asks a person instead (`jobs-api.md`, "Auto-approve (M2)") |
+
+**Re-routing.** Only a job with `routing: best`, not held, while `awaiting_approval` or `queued`, and only when its printer can no longer run it: removed, disabled, its bridge or the printer offline for 5 minutes, in `error`, held for a person (a fault pause, an identity check), or no longer accepting it (`queue.accept`). The router then picks among printers with the same slicing profile (`configuration.md`, constraint 8), excluding the old one. With none, the job stays and waits (`waiting_for: printer`) and is re-routed when one qualifies, or goes on when its own printer can run it again. A job is never moved once it is `delivering` or later, never re-sliced by a re-route, and never moved because another printer became free earlier. The app and the PC are told (`job.rerouted`), and the agent sees it in `get_job`.
+
+**Queue order** per printer: the time the job entered that printer's `queued` (ties by job ID). `job.priority` is not used in M2.
 
 ## Slicing
 P1-10. How a job made from a model reaches `ready`. The services are `slice` (`mcp-tools.md`) and the job service's `queue` given a `mesh` or `cad` file (`POST /v1/jobs`, `queue_job`), which slices with the printer's loaded material (else the install's `default_material`) and the install's `default_quality`; P1-09's design service calls the same slicing service for an approved version.
