@@ -30,23 +30,39 @@ import type {
   SettingsSection,
 } from '../core/human-only.ts';
 import { asNumber, asString, controlProps, h, hostProps, layoutProps, testIdOf, unwrap, useKit, writable } from './kit.ts';
+import { pressable, RADIUS, useTheme } from '../../theme/index.ts';
 import type { ViewComponent, ViewProps } from './kit.ts';
 
-const styles = {
-  card: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#D0D5DD', backgroundColor: '#FFFFFF', gap: 8 },
-  title: { fontSize: 16, fontWeight: '600' },
-  detail: { fontSize: 13, color: '#475467' },
-  error: { fontSize: 13, color: '#B42318' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  option: { padding: 10, borderRadius: 8, borderWidth: 1, borderColor: '#D0D5DD' },
-  optionOn: { padding: 10, borderRadius: 8, borderWidth: 2, borderColor: '#1D4ED8' },
-  primary: { padding: 12, borderRadius: 8, backgroundColor: '#1D4ED8', alignItems: 'center' },
-  secondary: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#D0D5DD', alignItems: 'center' },
-  danger: { padding: 12, borderRadius: 8, backgroundColor: '#B42318', alignItems: 'center' },
-  buttonText: { color: '#FFFFFF', fontWeight: '600' },
-  track: { height: 8, borderRadius: 4, backgroundColor: '#EAECF0', overflow: 'hidden' },
-  input: { borderWidth: 1, borderColor: '#D0D5DD', borderRadius: 8, padding: 8, fontSize: 16 },
-};
+/**
+ * The cards' shapes, from the app's one theme (app-ui.md, "Design"): no colour
+ * is written here. Outside the app the theme is the light one.
+ */
+function useCardStyles() {
+  const { styles: s } = useTheme();
+  return {
+    card: s.card,
+    title: s.strong,
+    detail: s.secondary,
+    error: s.error,
+    text: s.body,
+    label: s.label,
+    row: { ...s.inline, flexWrap: 'wrap' },
+    option: s.option,
+    optionOn: s.optionOn,
+    primary: s.compactPrimary,
+    secondary: s.outlined,
+    danger: s.compactDanger,
+    primaryText: s.primaryText,
+    secondaryText: s.secondaryText,
+    dangerText: s.dangerText,
+    track: s.track,
+    fill: s.fill,
+    input: s.input,
+    box: s.box,
+    boxOn: s.boxOn,
+    iconButton: s.iconButton,
+  };
+}
 
 function noop(): void {}
 
@@ -70,6 +86,7 @@ interface PrinterOption {
 
 const PrinterPickerView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   const binding = writable<string>(props.value);
   const selected = asString(props.value);
   const label = asString(props.label);
@@ -100,7 +117,7 @@ const PrinterPickerView: ViewComponent = ({ node, props }: ViewProps) => {
             role: 'radio',
             accessibilityLabel: [p.name, p.status].filter(Boolean).join(', '),
             accessibilityState: { checked: on },
-            style: on ? styles.optionOn : styles.option,
+            style: pressable(on ? styles.optionOn : styles.option),
             onPress: () => pick(p.printerId),
           },
           h(P.Text as never, { style: styles.title }, p.name),
@@ -115,6 +132,7 @@ const PrinterPickerView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const SliceSummaryView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   const lines = [
     asString(props.printerName),
     asString(props.material),
@@ -135,10 +153,10 @@ const SliceSummaryView: ViewComponent = ({ node, props }: ViewProps) => {
           {
             testID: `${testIdOf(node)}:action`,
             role: 'button',
-            style: styles.primary,
+            style: pressable(styles.primary),
             onPress: () => void invokeNodeAction(node, 'action', { userActivation: true }).catch(noop),
           },
-          h(P.Text as never, { style: styles.buttonText }, actionLabel ?? 'Continue'),
+          h(P.Text as never, { style: styles.primaryText }, actionLabel ?? 'Continue'),
         )
       : null,
   );
@@ -146,6 +164,7 @@ const SliceSummaryView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const PrintProgressView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   const raw = asNumber(props.progress) ?? 0;
   const progress = Math.max(0, Math.min(1, raw));
   const percent = Math.round(progress * 100);
@@ -164,7 +183,7 @@ const PrintProgressView: ViewComponent = ({ node, props }: ViewProps) => {
         accessibilityValue: { min: 0, max: 100, now: percent },
         style: styles.track,
       },
-      h(P.View as never, { style: { width: `${percent}%`, height: 8, backgroundColor: '#1D4ED8' } }),
+      h(P.View as never, { style: { ...styles.fill, width: `${percent}%` } }),
     ),
     h(
       P.Text as never,
@@ -245,11 +264,13 @@ function useHumanOnlyRun(): {
 
 function Unavailable({ node, props, what }: { node: ComponentNode; props: Record<string, unknown>; what: string }): unknown {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   return h(P.View as never, layoutProps(node, props, styles.card), h(P.Text as never, { style: styles.detail }, `${what} is not available here.`));
 }
 
 function Status({ state, error }: { state: RunState; error?: string }): unknown {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   const text = error ?? (state.phase === 'done' || state.phase === 'failed' ? state.message : undefined);
   if (!text) return null;
   return h(
@@ -273,6 +294,7 @@ function ActionButton({
   onPress: (event: PressEventLike) => void;
 }): unknown {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   return h(
     P.Pressable as never,
     {
@@ -281,20 +303,21 @@ function ActionButton({
       accessibilityLabel: label,
       accessibilityState: { disabled: !!disabled },
       disabled: !!disabled,
-      style: styles[tone],
+      style: pressable(styles[tone]),
       onPress,
     },
-    h(P.Text as never, { style: tone === 'secondary' ? undefined : styles.buttonText }, label),
+    h(P.Text as never, { style: tone === 'primary' ? styles.primaryText : tone === 'danger' ? styles.dangerText : styles.secondaryText }, label),
   );
 }
 
 function Toggle({ testID, label, checked, onChange }: { testID: string; label: string; checked: boolean; onChange: (v: boolean) => void }): unknown {
   const { primitives: P } = useKit();
+  const styles = useCardStyles();
   return h(
     P.Pressable as never,
-    { testID, role: 'checkbox', accessibilityLabel: label, accessibilityState: { checked }, style: styles.row, onPress: () => onChange(!checked) },
-    h(P.Text as never, { accessible: false }, checked ? '☑' : '☐'),
-    h(P.Text as never, { accessible: false }, label),
+    { testID, role: 'checkbox', accessibilityLabel: label, accessibilityState: { checked }, style: pressable({ ...styles.row, minHeight: 44 }), onPress: () => onChange(!checked) },
+    h(P.View as never, { style: checked ? styles.boxOn : styles.box }, checked ? h(P.Text as never, { accessible: false, style: { ...styles.primaryText, fontSize: 14, lineHeight: 16 } }, '✓') : null),
+    h(P.Text as never, { accessible: false, style: { ...styles.text, flex: 1 } }, label),
   );
 }
 
@@ -305,6 +328,8 @@ function idProp(props: Record<string, unknown>, key: string): string | undefined
 
 const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
+  const { color } = useTheme();
   const id = idProp(props, 'approvalRequestId');
   const request = useApiData<ApprovalRequestView>(id ? api => api.getApprovalRequest(id) : undefined, id ?? '');
   const { state, run } = useHumanOnlyRun();
@@ -315,45 +340,39 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const pending = r?.status === 'pending' && state.phase !== 'done';
   return h(
     P.View as never,
-    layoutProps(node, props, styles.card),
-    h(P.Text as never, { style: styles.title, role: 'header' }, r ? `Start “${r.jobName}”?` : 'Print approval'),
+    layoutProps(node, props, { ...styles.card, borderWidth: 2, borderColor: color.accent, borderRadius: RADIUS.tile + 2 }),
+    h(P.Text as never, { style: styles.label }, 'Needs your OK'),
+    h(P.Text as never, { style: { ...styles.title, fontSize: 18, lineHeight: 24 }, role: 'header' }, r ? `${r.jobName} on ${r.printerName}` : 'Print approval'),
     r
       ? h(
           P.Text as never,
           { style: styles.detail },
-          [
-            r.printerName,
-            r.material,
-            `nozzle ${r.nozzleTempC} °C, bed ${r.bedTempC} °C`,
-            formatDuration(r.estimatedSeconds),
-            `asked by ${r.requestedBy}`,
-          ]
-            .filter(Boolean)
-            .join(' · '),
+          [formatDuration(r.estimatedSeconds), r.material, `nozzle ${r.nozzleTempC} °C, bed ${r.bedTempC} °C`].filter(Boolean).join(' · '),
         )
       : null,
+    r ? h(P.Text as never, { style: styles.detail }, `Asked by ${r.requestedBy}`) : null,
     r && r.status !== 'pending' ? h(P.Text as never, { style: styles.detail }, `This request is ${r.status}.`) : null,
     r && pending && r.bedClearRequired
-      ? h(Toggle, { testID: `${base}:bed-clear`, label: 'The print bed is clear', checked: bedClear, onChange: setBedClear })
+      ? h(Toggle, { testID: `${base}:bed-clear`, label: 'The bed is clear', checked: bedClear, onChange: setBedClear })
       : null,
     r && pending
       ? h(
           P.View as never,
-          { style: styles.row },
+          { style: { ...styles.row, justifyContent: 'flex-end' } },
+          h(ActionButton, {
+            testID: `${base}:deny`,
+            label: 'Not now',
+            tone: 'secondary',
+            disabled: state.phase === 'busy',
+            onPress: event => run(event, 'denyJob', { approvalRequestId: id }, 'Denied.', request.reload),
+          }),
           h(ActionButton, {
             testID: `${base}:approve`,
-            label: 'Approve and start',
+            label: 'Approve',
             tone: 'primary',
             disabled: state.phase === 'busy' || (r.bedClearRequired && !bedClear),
             onPress: event =>
               run(event, 'approveJob', { approvalRequestId: id, bedClearConfirmed: r.bedClearRequired ? bedClear : false }, 'Approved.', request.reload),
-          }),
-          h(ActionButton, {
-            testID: `${base}:deny`,
-            label: 'Deny',
-            tone: 'secondary',
-            disabled: state.phase === 'busy',
-            onPress: event => run(event, 'denyJob', { approvalRequestId: id }, 'Denied.', request.reload),
           }),
         )
       : null,
@@ -362,21 +381,38 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
 };
 
 /** The human-only Cancel for one job; also pinned to PrintProgress cards. */
-export function CancelJobControl({ jobId, testID }: { jobId: string; testID: string }): unknown {
+export function CancelJobControl({ jobId, testID, variant = 'button' }: { jobId: string; testID: string; variant?: 'button' | 'icon' }): unknown {
   const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
   const job = useApiData<JobView>(humanOnly ? api => api.getJob(jobId) : undefined, jobId);
   const { state, run } = useHumanOnlyRun();
   if (!humanOnly) return null;
   const name = job.data?.name;
+  const label = name ? `Cancel “${name}”` : 'Cancel print';
+  const disabled = state.phase === 'busy' || state.phase === 'done';
+  const onPress = (event: PressEventLike): void => run(event, 'cancelJob', { jobId }, 'Cancelled.');
+  if (variant === 'icon') {
+    // An × at the end of a job's row: 44 round, said in full to a screen reader.
+    return h(
+      P.View as never,
+      { style: { alignItems: 'flex-end', gap: 2 } },
+      h(
+        P.Pressable as never,
+        { testID, role: 'button', accessibilityLabel: label, accessibilityState: { disabled }, disabled, style: pressable({ ...styles.iconButton, ...styles.secondary, paddingHorizontal: 0 }), onPress },
+        h(P.Text as never, { accessible: false, style: { ...styles.secondaryText, fontSize: 20, lineHeight: 22 } }, '×'),
+      ),
+      state.phase === 'done' || state.phase === 'failed' || job.error ? h(Status, { state, error: job.error }) : null,
+    );
+  }
   return h(
     P.View as never,
     { style: { gap: 4 } },
     h(ActionButton, {
       testID,
-      label: name ? `Cancel “${name}”` : 'Cancel print',
-      tone: 'danger',
-      disabled: state.phase === 'busy' || state.phase === 'done',
-      onPress: event => run(event, 'cancelJob', { jobId }, 'Cancelled.'),
+      label,
+      tone: 'secondary',
+      disabled,
+      onPress,
     }),
     h(Status, { state, error: job.error }),
   );
@@ -412,6 +448,7 @@ const StopPrinterButtonView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const KillSwitchView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
   const { state, run } = useHumanOnlyRun();
   if (!humanOnly) return h(Unavailable, { node, props, what: 'The kill switch' });
   return h(
@@ -433,6 +470,7 @@ const SECRET_LABELS: Record<SecretKind, string> = { access_code: 'Access code' }
 
 const SecureInputView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
   const printerId = idProp(props, 'printerId');
   const secret = idProp(props, 'secret') as SecretKind | undefined;
   const printer = useApiData<PrinterView>(printerId ? api => api.getPrinter(printerId) : undefined, printerId ?? '');
@@ -484,6 +522,7 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
 
 const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
   const printerId = idProp(props, 'printerId');
   const section = idProp(props, 'section') as SettingsSection | undefined;
   const settings = useApiData<PrinterSettingsView>(
@@ -515,10 +554,10 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
           role: 'radio',
           accessibilityLabel: label,
           accessibilityState: { checked: profile === value },
-          style: profile === value ? styles.optionOn : styles.option,
+          style: pressable(profile === value ? styles.optionOn : styles.option),
           onPress: () => setProfile(value),
         },
-        h(P.Text as never, null, label),
+        h(P.Text as never, { style: styles.text }, label),
       );
     const picked = MACHINE_PROFILES.find(p => p.id === profile);
     body = [
@@ -549,10 +588,10 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
           role: 'radio',
           accessibilityLabel: label,
           accessibilityState: { checked: current === value },
-          style: current === value ? styles.optionOn : styles.option,
+          style: pressable(current === value ? styles.optionOn : styles.option),
           onPress: () => setMode(value),
         },
-        h(P.Text as never, null, label),
+        h(P.Text as never, { style: styles.text }, label),
       );
     body = [
       h(P.View as never, { key: 'modes', ...controlProps(node, props, { role: 'radiogroup', label: 'Approval mode' }), style: { gap: 6 } }, [

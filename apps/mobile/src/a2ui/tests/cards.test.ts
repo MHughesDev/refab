@@ -148,7 +148,7 @@ test('unknown_component_rejected: nothing is drawn for it and the agent is told'
 test('human_only_actions_require_user_activation: approval runs from a tap with bed-clear, never via the agent', async () => {
   const { view, agent, api } = await render([{ id: 'root', component: 'ApprovalCard', ...REFAB, approvalRequestId: 'apr_42' }]);
   // Everything shown comes from the API, by ID.
-  assert.match(textOf(view.find('a2ui:root')), /Start “Bracket v2”\?.*Workshop Mk4.*PETG.*240 °C/);
+  assert.match(textOf(view.find('a2ui:root')), /Bracket v2 on Workshop Mk4.*PETG.*240 °C/);
   assert.deepEqual(api.calls, [{ method: 'getApprovalRequest', args: ['apr_42'] }]);
   agent.clear();
 

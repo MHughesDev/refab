@@ -26,6 +26,7 @@ import {
 } from './kit.ts';
 import type { ViewComponent, ViewProps } from './kit.ts';
 import { renderChild } from './node-view.ts';
+import { RADIUS, useTheme } from '../../theme/index.ts';
 
 /** Set by a Modal around its trigger: opens the modal. */
 export const ModalTriggerContext = createContext<(() => void) | null>(null);
@@ -41,24 +42,34 @@ const JUSTIFY: Record<string, string> = {
 };
 const ALIGN: Record<string, string> = { start: 'flex-start', center: 'center', end: 'flex-end', stretch: 'stretch' };
 
-const styles = {
-  card: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#D0D5DD', backgroundColor: '#FFFFFF' },
-  label: { fontSize: 14, fontWeight: '600', marginBottom: 4 },
-  caption: { fontSize: 12, color: '#667085' },
-  body: { fontSize: 16 },
-  error: { fontSize: 12, color: '#B42318' },
-  hint: { fontSize: 12, color: '#667085' },
-  input: { borderWidth: 1, borderColor: '#D0D5DD', borderRadius: 8, padding: 8, fontSize: 16 },
-  button: {
-    default: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#D0D5DD', alignItems: 'center' },
-    primary: { padding: 12, borderRadius: 8, backgroundColor: '#1D4ED8', alignItems: 'center' },
-    borderless: { padding: 12, alignItems: 'center' },
-  } as Record<string, Record<string, unknown>>,
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  modal: { margin: 24, padding: 16, borderRadius: 12, backgroundColor: '#FFFFFF' },
-  tab: { paddingVertical: 8, paddingHorizontal: 12 },
-  tabActive: { paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: 2, borderColor: '#1D4ED8' },
-};
+/**
+ * The basic views' shapes, from the app's one theme (app-ui.md, "Design"):
+ * no colour is written here. Outside the app the theme is the light one.
+ */
+function useBasicStyles() {
+  const { styles: s, color } = useTheme();
+  return {
+    card: s.card,
+    label: { ...s.label, marginBottom: 4 },
+    caption: s.meta,
+    body: s.body,
+    error: s.error,
+    hint: s.meta,
+    input: s.input,
+    // A basic Button's label is a child view in the body colour, so the
+    // primary one is outlined in the accent rather than filled.
+    button: {
+      default: s.outlined,
+      primary: { ...s.outlined, borderWidth: 2, borderColor: color.accent },
+      borderless: { ...s.outlined, borderWidth: 0, backgroundColor: 'transparent' },
+    } as Record<string, Record<string, unknown>>,
+    row: { ...s.inline, minHeight: 44 },
+    modal: { margin: 24, padding: 16, borderRadius: RADIUS.tile, backgroundColor: color.surface },
+    tab: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+    tabActive: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderBottomWidth: 2, borderColor: color.accent },
+    divider: color.hairline,
+  };
+}
 
 const IMAGE_SIZE: Record<string, Record<string, unknown>> = {
   icon: { width: 24, height: 24 },
@@ -104,6 +115,7 @@ function noop(): void {}
 
 function Messages({ errors, hints }: { errors: string[]; hints: string[] }): unknown {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   return [
     ...errors.map((m, i) => h(P.Text as never, { key: `e${i}`, style: styles.error, accessibilityLiveRegion: 'polite' }, m)),
     ...hints.map((m, i) => h(P.Text as never, { key: `h${i}`, style: styles.hint }, m)),
@@ -112,11 +124,13 @@ function Messages({ errors, hints }: { errors: string[]; hints: string[] }): unk
 
 function Label({ text }: { text: string | undefined }): unknown {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   return text ? h(P.Text as never, { style: styles.label }, text) : null;
 }
 
 const TextView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const variant = asString(props.variant) === 'caption' ? styles.caption : styles.body;
   return h(P.Text as never, hostProps(node, props, { style: variant }), asString(props.text) ?? '');
 };
@@ -148,6 +162,7 @@ const IconView: ViewComponent = ({ node, props }: ViewProps) => {
 function mediaView(kind: string): ViewComponent {
   return ({ node, props }: ViewProps) => {
     const { primitives: P, openUrl } = useKit();
+    const styles = useBasicStyles();
     const url = sanitizeMediaUrl(unwrap(props.url));
     const description = asString(props.description) ?? kind;
     const playable = !!url && /^https?:/i.test(url) && !!openUrl;
@@ -168,7 +183,7 @@ function mediaView(kind: string): ViewComponent {
 function containerView(direction: 'row' | 'column'): ViewComponent {
   return ({ node, props }: ViewProps) => {
     const { primitives: P } = useKit();
-    const style = {
+      const style = {
       flexDirection: direction,
       justifyContent: JUSTIFY[asString(props.justify) ?? 'start'] ?? 'flex-start',
       alignItems: ALIGN[asString(props.align) ?? 'stretch'] ?? 'stretch',
@@ -195,6 +210,7 @@ const ListView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const CardView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   return h(P.View as never, hostProps(node, props, { style: styles.card }), renderChild(asNode(props.child)));
 };
 
@@ -205,6 +221,7 @@ interface TabItem {
 
 const TabsView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const tabs = Array.isArray(props.tabs) ? (props.tabs as TabItem[]) : [];
   const [active, setActive] = useState(0);
   const index = Math.max(0, Math.min(active, tabs.length - 1));
@@ -231,6 +248,7 @@ const TabsView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const ModalView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const [open, setOpen] = useState(false);
   const show = useCallback(() => setOpen(true), []);
   const hide = useCallback(() => setOpen(false), []);
@@ -271,15 +289,17 @@ const ModalView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const DividerView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const vertical = asString(props.axis) === 'vertical';
   const style = vertical
-    ? { width: 1, alignSelf: 'stretch', backgroundColor: '#D0D5DD' }
-    : { height: 1, alignSelf: 'stretch', backgroundColor: '#D0D5DD' };
+    ? { width: 1, alignSelf: 'stretch', backgroundColor: styles.divider }
+    : { height: 1, alignSelf: 'stretch', backgroundColor: styles.divider };
   return h(P.View as never, { ...hostProps(node, props, { style }), accessible: false });
 };
 
 const ButtonView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const openModal = useContext(ModalTriggerContext);
   const { isValid } = validationOf(props);
   const variant = asString(props.variant) ?? 'default';
@@ -312,6 +332,7 @@ function toNumberOrText(text: string): number | string {
 
 const TextFieldView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const binding = writable<unknown>(props.value);
   const value = unwrap(props.value);
   const variant = asString(props.variant) ?? 'shortText';
@@ -338,6 +359,7 @@ const TextFieldView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const CheckBoxView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const binding = writable<boolean>(props.value);
   const checked = unwrap(props.value) === true;
   const label = asString(props.label);
@@ -352,8 +374,8 @@ const CheckBoxView: ViewComponent = ({ node, props }: ViewProps) => {
         disabled: !binding,
         onPress: () => binding?.set(!checked),
       },
-      h(P.Text as never, { accessible: false }, checked ? '☑' : '☐'),
-      h(P.Text as never, { accessible: false }, label ?? ''),
+      h(P.Text as never, { accessible: false, style: styles.body }, checked ? '☑' : '☐'),
+      h(P.Text as never, { accessible: false, style: styles.body }, label ?? ''),
     ),
     h(Messages, { errors, hints }),
   );
@@ -366,6 +388,7 @@ interface ChoiceOption {
 
 const ChoicePickerView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const binding = writable<string[]>(props.value);
   const raw = unwrap(props.value);
   const selected = Array.isArray(raw) ? raw.map(String) : typeof raw === 'string' ? [raw] : [];
@@ -420,8 +443,8 @@ const ChoicePickerView: ViewComponent = ({ node, props }: ViewProps) => {
             style: styles.row,
             onPress: () => choose(o.value),
           },
-          h(P.Text as never, { accessible: false }, multiple ? (isOn ? '☑' : '☐') : isOn ? '◉' : '○'),
-          h(P.Text as never, { accessible: false }, o.label),
+          h(P.Text as never, { accessible: false, style: styles.body }, multiple ? (isOn ? '☑' : '☐') : isOn ? '◉' : '○'),
+          h(P.Text as never, { accessible: false, style: styles.body }, o.label),
         );
       }),
     ),
@@ -431,6 +454,7 @@ const ChoicePickerView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const SliderView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const binding = writable<number>(props.value);
   const value = asNumber(props.value) ?? 0;
   const min = asNumber(props.min) ?? 0;
@@ -463,6 +487,7 @@ const SliderView: ViewComponent = ({ node, props }: ViewProps) => {
 
 const DateTimeInputView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P } = useKit();
+  const styles = useBasicStyles();
   const binding = writable<string>(props.value);
   const value = asString(props.value) ?? '';
   const enableDate = unwrap(props.enableDate) === true;
