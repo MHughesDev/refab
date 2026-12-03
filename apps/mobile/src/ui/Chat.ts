@@ -207,7 +207,7 @@ export function Chat({
   const { styles: s, color } = useTheme();
   const [upload, setUpload] = useState<{ phase: 'idle' | 'busy' | 'failed'; text?: string }>({ phase: 'idle' });
   // The PC's reason may be one this app's link types do not list (ADR-0038's `turned_off`, `tools_unsupported`).
-  const reason = snapshot.assistant.reason as string | undefined;
+  const reason = snapshot.assistant.reason;
   const off = snapshot.assistant.available === false && reason === 'turned_off';
   const own = degradedNotice(snapshot);
   const said = snapshot.assistant.available === false ? snapshot.assistant.message?.trim() : undefined;
