@@ -24,6 +24,7 @@ use crate::principal::Principal;
 use crate::projects::manifest::Note;
 use crate::projects::{self, ListProjects, NewProject, PersonAction, Project, Summary};
 use crate::state::AppState;
+use crate::tools::guides::{self, GuideSearch, GuideSummary, GuideText};
 
 /// What an agent asked to change, and where.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +155,19 @@ pub(crate) trait Backend: Send + Sync {
         action: PersonAction,
         project_id: Option<&str>,
     ) -> (ServiceError, Value);
+    /// `guides::search`.
+    async fn search_setup_guides(
+        &self,
+        who: &Principal,
+        req: GuideSearch,
+    ) -> Result<Vec<GuideSummary>, ServiceError>;
+    /// `guides::read`.
+    async fn read_setup_guide(
+        &self,
+        who: &Principal,
+        guide_id: &str,
+        section: Option<&str>,
+    ) -> Result<GuideText, ServiceError>;
 }
 
 /// The real services.
@@ -388,6 +402,23 @@ impl Backend for AppBackend<'_> {
         project_id: Option<&str>,
     ) -> (ServiceError, Value) {
         projects::request_change(action, project_id)
+    }
+
+    async fn search_setup_guides(
+        &self,
+        who: &Principal,
+        req: GuideSearch,
+    ) -> Result<Vec<GuideSummary>, ServiceError> {
+        guides::search(self.0, who, req).await
+    }
+
+    async fn read_setup_guide(
+        &self,
+        _who: &Principal,
+        guide_id: &str,
+        section: Option<&str>,
+    ) -> Result<GuideText, ServiceError> {
+        guides::read(guide_id, section)
     }
 }
 
