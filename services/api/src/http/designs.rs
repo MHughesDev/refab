@@ -48,6 +48,59 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/v1/designs/{design_id}/abandon", post(abandon))
         .route("/v1/design-versions/{version_id}/approve", post(approve))
+        .route("/v1/scale-card.pdf", get(scale_card))
+}
+
+/// The scale card's PDFs (`photos-to-cad.md`, "The scale card"), as P1-06
+/// generated and committed them beside the photogrammetry worker.
+const SCALE_CARD_A4: &[u8] = include_bytes!(
+    "../../../workers/src/refab_workers/photogrammetry/scale_card/scale-card-v1-a4.pdf"
+);
+const SCALE_CARD_LETTER: &[u8] = include_bytes!(
+    "../../../workers/src/refab_workers/photogrammetry/scale_card/scale-card-v1-letter.pdf"
+);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScaleCardQuery {
+    #[serde(default)]
+    paper: Option<String>,
+}
+
+/// `GET /v1/scale-card.pdf?paper=a4|letter` (`view`; `a4` by default).
+async fn scale_card(principal: Principal, Query(q): Query<ScaleCardQuery>) -> ApiResult<Response> {
+    if !principal.may(refab_config::GrantScope::View) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "scope_missing",
+            "the agent grant lacks the View scope",
+        ));
+    }
+    let (pdf, name) = match q.paper.as_deref().unwrap_or("a4") {
+        "a4" => (SCALE_CARD_A4, "refab-scale-card-v1-a4.pdf"),
+        "letter" => (SCALE_CARD_LETTER, "refab-scale-card-v1-letter.pdf"),
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "paper must be a4 or letter",
+            ));
+        }
+    };
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "application/pdf".to_owned(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("inline; filename=\"{name}\""),
+            ),
+        ],
+        pdf,
+    )
+        .into_response())
 }
 
 /// A design service error as a response: `too_large` is `413`, `bad_photo`
