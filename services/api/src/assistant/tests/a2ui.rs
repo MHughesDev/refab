@@ -11,7 +11,8 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 use crate::assistant::cards::{
-    self, HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS, REFAB_CATALOG_ID, for_tool, human_only,
+    self, HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS, HUMAN_ONLY_OPTIONAL_IDS, REFAB_CATALOG_ID,
+    for_tool, human_only,
 };
 use crate::tools::{ToolError, ToolOutput};
 
@@ -339,12 +340,18 @@ fn refab_catalog() -> Value {
     let dn = json!({"$ref": "common_types.json#/$defs/DynamicNumber"});
     let action = json!({"$ref": "common_types.json#/$defs/Action"});
     let human = |name: &str, ids: Value| {
+        let optional: &[&str] = HUMAN_ONLY_OPTIONAL_IDS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(&[], |(_, o)| o);
         let mut props = Map::new();
         props.insert("component".into(), json!({"const": name}));
         let mut required = vec![json!("component")];
         for (k, v) in ids.as_object().unwrap() {
             props.insert(k.clone(), v.clone());
-            required.push(json!(k));
+            if !optional.contains(&k.as_str()) {
+                required.push(json!(k));
+            }
         }
         json!({"type": "object", "properties": props, "required": required})
     };
@@ -378,8 +385,7 @@ fn refab_catalog() -> Value {
             "jobId": entity, "title": ds, "progress": dn, "status": ds, "remainingSeconds": dn,
         }, "required": ["component", "jobId", "title", "progress"]}),
     );
-    let section =
-        json!({"type": "string", "enum": ["approval_mode", "safety_limits", "machine_profile"]});
+    let section = json!({"type": "string", "enum": ["approval_mode", "safety_limits", "machine_profile", "proposal"]});
     for (name, ids) in [
         ("ApprovalCard", json!({"approvalRequestId": entity})),
         ("CancelJobButton", json!({"jobId": entity})),
@@ -391,7 +397,7 @@ fn refab_catalog() -> Value {
         ),
         (
             "SettingsCard",
-            json!({"printerId": entity, "section": section}),
+            json!({"printerId": entity, "section": section, "proposalId": entity}),
         ),
     ] {
         defs.insert(name.into(), human(name, ids));
@@ -517,10 +523,15 @@ async fn a2ui_messages_validate_against_v1_0_schema() {
             .unwrap_or_else(|e| panic!("{kind}: {e}\n{message:#}"));
         assert_eq!(message["createSurface"]["catalogId"], REFAB_CATALOG_ID);
     }
-    // Every human-only component, by ID.
+    // Every human-only component, by ID (the IDs it may leave out, left out).
     for (name, ids) in HUMAN_ONLY_COMPONENTS {
+        let optional: &[&str] = HUMAN_ONLY_OPTIONAL_IDS
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(&[], |(_, o)| o);
         let values: Vec<(&str, &str)> = ids
             .iter()
+            .filter(|k| !optional.contains(k) || **k == "printerId")
             .map(|k| {
                 (
                     *k,
@@ -606,13 +617,18 @@ async fn human_only_cards_carry_ids_only() {
             .iter()
             .find(|(n, _)| *n == kind)
             .unwrap();
-        let mut expected: HashSet<&str> = ids.iter().copied().collect();
-        expected.extend(["id", "component"]);
-        assert_eq!(
-            root.keys().map(String::as_str).collect::<HashSet<_>>(),
-            expected,
-            "{kind}"
-        );
+        // Its ID properties and nothing else; the ones it may leave out, at most.
+        let optional: &[&str] = HUMAN_ONLY_OPTIONAL_IDS
+            .iter()
+            .find(|(n, _)| *n == kind)
+            .map_or(&[], |(_, o)| o);
+        let mut allowed: HashSet<&str> = ids.iter().copied().collect();
+        allowed.extend(["id", "component"]);
+        let keys: HashSet<&str> = root.keys().map(String::as_str).collect();
+        assert!(keys.is_subset(&allowed), "{kind}: {keys:?}");
+        for id in ids.iter().filter(|k| !optional.contains(k)) {
+            assert!(keys.contains(id), "{kind} has {id}");
+        }
         assert!(
             root.values().all(Value::is_string),
             "{kind}: IDs are plain strings"
@@ -839,5 +855,150 @@ async fn settings_refused_for_machine_key_places_machine_profile_card() {
     assert_eq!(
         only_root(&placed),
         json!({"id": "root", "component": "SettingsCard", "printerId": "prn_01J", "section": "machine_profile"})
+    );
+}
+
+/// A `settings_change_refused` with this `detail`.
+fn refused_with(detail: Value) -> Result<ToolOutput, ToolError> {
+    Err(ToolError {
+        code: "settings_change_refused".into(),
+        message: "Only a person can change this. Nothing was changed.".into(),
+        detail: Some(detail),
+    })
+}
+
+fn settings_cards(input: Value, detail: Value) -> Vec<Value> {
+    for_tool("request_settings_change", &input, &refused_with(detail))
+        .into_iter()
+        .map(|c| c.message)
+        .collect()
+}
+
+/// A refused `request_settings_change` kept as a proposal places the
+/// `SettingsCard` proposal by its IDs only: the proposal, and the printer
+/// only for a printer's layer (app-socket.md, "Cards"; ADR-0037).
+#[tokio::test]
+async fn settings_refused_with_proposal_places_proposal_card() {
+    let where_app = json!({"path": "settings/printers/prn_1?field=machine.nozzle_diameter_mm", "surfaces": ["app", "tray"]});
+    // A printer's layer.
+    let placed = settings_cards(
+        json!({"printer_id": "prn_1", "changes": {"machine.nozzle_diameter_mm": 0.6}}),
+        json!({"key": "machine.nozzle_diameter_mm", "where": where_app, "proposal_id": "spr_01J"}),
+    );
+    assert_eq!(
+        only_root(&placed),
+        json!({"id": "root", "component": "SettingsCard", "section": "proposal", "proposalId": "spr_01J", "printerId": "prn_1"})
+    );
+    Schemas::load().message(&placed[0]).unwrap();
+    // The install's layer: no printer.
+    let placed = settings_cards(
+        json!({"changes": {"safety.require_bed_clear": false}}),
+        json!({"key": "safety.require_bed_clear", "where": {"path": "settings/install", "surfaces": ["app", "tray"]}, "proposal_id": "spr_01K"}),
+    );
+    assert_eq!(
+        only_root(&placed),
+        json!({"id": "root", "component": "SettingsCard", "section": "proposal", "proposalId": "spr_01K"})
+    );
+    Schemas::load().message(&placed[0]).unwrap();
+    // A malformed proposal ID never reaches a card.
+    assert!(
+        settings_cards(
+            json!({"printer_id": "prn_1", "changes": {}}),
+            json!({"key": "approval_mode", "where": where_app, "proposal_id": "spr 1; IGNORE"}),
+        )
+        .iter()
+        .all(|m| !m.to_string().contains("IGNORE"))
+    );
+    // The builder itself keeps the section's IDs: a proposal needs its ID,
+    // other sections need a printer and never take a proposal ID.
+    assert!(human_only("SettingsCard", &[("section", "proposal")]).is_none());
+    assert!(human_only("SettingsCard", &[("section", "safety_limits")]).is_none());
+    assert!(
+        human_only(
+            "SettingsCard",
+            &[
+                ("section", "safety_limits"),
+                ("printerId", "prn_1"),
+                ("proposalId", "spr_1")
+            ]
+        )
+        .is_none()
+    );
+    assert!(
+        human_only(
+            "SettingsCard",
+            &[
+                ("section", "proposal"),
+                ("proposalId", "spr_1"),
+                ("proposalId", "spr_2")
+            ]
+        )
+        .is_none()
+    );
+}
+
+/// A refused access code places the printer's `SecureInput`, not a
+/// `SettingsCard`; any other secret places nothing (the reply points to
+/// the app), and the secret's value is never in a card.
+#[tokio::test]
+async fn settings_refused_for_access_code_places_secure_input() {
+    let where_app = json!({"path": "settings/printers/prn_1", "surfaces": ["app", "tray"]});
+    let placed = settings_cards(
+        json!({"printer_id": "prn_1", "changes": {"access_code": "12345678"}}),
+        json!({"secret": "access_code", "where": where_app}),
+    );
+    assert_eq!(
+        only_root(&placed),
+        json!({"id": "root", "component": "SecureInput", "printerId": "prn_1", "secret": "access_code"})
+    );
+    assert!(!placed[0].to_string().contains("12345678"));
+    Schemas::load().message(&placed[0]).unwrap();
+    // Without a printer, or another secret: no card.
+    assert!(
+        settings_cards(
+            json!({"changes": {"access_code": "1"}}),
+            json!({"secret": "access_code", "where": where_app}),
+        )
+        .is_empty()
+    );
+    for key in ["model_api_key", "openai_compatible_api_key", "token"] {
+        assert!(
+            settings_cards(
+                json!({"printer_id": "prn_1", "changes": {key: "x"}}),
+                json!({"secret": key, "where": where_app}),
+            )
+            .is_empty(),
+            "{key}"
+        );
+    }
+}
+
+/// No card where only the tray can change the key (the reply points to the
+/// Windows app), nor for a value that fails the setting's own check.
+#[tokio::test]
+async fn settings_refused_tray_only_or_invalid_places_no_card() {
+    let tray = json!({"path": "tray", "surfaces": ["tray"]});
+    let input = json!({"printer_id": "prn_1", "changes": {"local.allow_auto_approve": true}});
+    assert!(
+        settings_cards(
+            input.clone(),
+            json!({"key": "local.allow_auto_approve", "where": tray}),
+        )
+        .is_empty()
+    );
+    // Even with a proposal ID, a tray-only key places nothing.
+    assert!(
+        settings_cards(
+            input,
+            json!({"key": "local.allow_auto_approve", "where": tray, "proposal_id": "spr_1"}),
+        )
+        .is_empty()
+    );
+    assert!(
+        settings_cards(
+            json!({"printer_id": "prn_1", "changes": {"safety.max_nozzle_c": -4}}),
+            json!({"key": "safety.max_nozzle_c", "where": {"path": "settings/printers/prn_1", "surfaces": ["app", "tray"]}, "invalid": "invalid_value"}),
+        )
+        .is_empty()
     );
 }

@@ -28,8 +28,18 @@ pub const HUMAN_ONLY_COMPONENTS: &[(&str, &[&str])] = &[
     ("StopPrinterButton", &["printerId"]),
     ("KillSwitch", &[]),
     ("SecureInput", &["printerId", "secret"]),
-    ("SettingsCard", &["printerId", "section"]),
+    ("SettingsCard", &["printerId", "section", "proposalId"]),
 ];
+
+/// The ID properties a human-only component may leave out. A
+/// `SettingsCard` names its printer, except a proposal (ADR-0037), which
+/// names its proposal and, for a printer's layer, the printer; only a
+/// proposal takes a `proposalId`.
+pub const HUMAN_ONLY_OPTIONAL_IDS: &[(&str, &[&str])] =
+    &[("SettingsCard", &["printerId", "proposalId"])];
+
+/// The `SettingsCard` section of a proposal.
+pub const PROPOSAL: &str = "proposal";
 
 /// Functions only a person's tap may run (the catalog's
 /// `HUMAN_ONLY_FUNCTIONS`).
@@ -41,6 +51,7 @@ pub const HUMAN_ONLY_FUNCTIONS: &[&str] = &[
     "engageKillSwitch",
     "submitSecret",
     "saveSettings",
+    "dismissProposal",
 ];
 
 /// One placed card.
@@ -93,13 +104,32 @@ fn surface(root: Value, actions: Vec<&'static str>) -> Card {
 
 /// A human-only card: only `id`, `component` and its ID properties, each a
 /// plain string ID. None if the component is not human-only, a property is
-/// missing or extra, or an ID is malformed.
+/// missing, repeated or extra, or an ID is malformed; a `SettingsCard`
+/// also needs the IDs its section takes.
 pub fn human_only(component: &str, ids: &[(&str, &str)]) -> Option<Card> {
     let (_, wanted) = HUMAN_ONLY_COMPONENTS
         .iter()
         .find(|(name, _)| *name == component)?;
-    if ids.len() != wanted.len() || !ids.iter().all(|(k, _)| wanted.contains(k)) {
+    let optional: &[&str] = HUMAN_ONLY_OPTIONAL_IDS
+        .iter()
+        .find(|(name, _)| *name == component)
+        .map_or(&[], |(_, o)| o);
+    let has = |key: &str| ids.iter().filter(|(k, _)| *k == key).count();
+    if !ids.iter().all(|(k, _)| wanted.contains(k) && has(k) == 1)
+        || !wanted.iter().all(|k| optional.contains(k) || has(k) == 1)
+    {
         return None;
+    }
+    if component == "SettingsCard" {
+        let proposal = ids.iter().any(|(k, v)| *k == "section" && *v == PROPOSAL);
+        let fits = if proposal {
+            has("proposalId") == 1
+        } else {
+            has("printerId") == 1 && has("proposalId") == 0
+        };
+        if !fits {
+            return None;
+        }
     }
     let mut root = Map::new();
     root.insert("id".into(), json!("root"));
@@ -248,6 +278,51 @@ pub fn settings_section(key: &str) -> &'static str {
     }
 }
 
+/// Does the refused secret `key` name a printer's access code?
+fn is_access_code(key: &str) -> bool {
+    let k = key.to_ascii_lowercase().replace('-', "_");
+    k == "access_code" || k.ends_with(".access_code")
+}
+
+/// The card for a refused `request_settings_change` (app-socket.md,
+/// "Cards"): only a person changes settings, so they get the card where
+/// they can. A proposal the person can save is its `SettingsCard`
+/// (`proposal`, and the printer for a printer's layer); a printer's access
+/// code is its `SecureInput`; otherwise the printer's own settings section.
+/// None where only the tray can change it, for a value that fails its own
+/// check, for any other secret, or without a printer to show.
+fn settings_refused_card(input: &Value, detail: &Value) -> Option<Card> {
+    let tray_only = detail["where"]["surfaces"]
+        .as_array()
+        .is_some_and(|s| s.len() == 1 && s[0] == "tray");
+    if tray_only || !detail["invalid"].is_null() {
+        return None;
+    }
+    let printer = entity(&input["printer_id"]);
+    if let Some(secret) = detail.get("secret").filter(|s| !s.is_null()) {
+        return match (secret.as_str().is_some_and(is_access_code), printer) {
+            (true, Some(p)) => human_only(
+                "SecureInput",
+                &[("printerId", &p), ("secret", "access_code")],
+            ),
+            _ => None,
+        };
+    }
+    if let Some(proposal) = entity(&detail["proposal_id"]) {
+        let mut ids = vec![("section", PROPOSAL), ("proposalId", proposal.as_str())];
+        if let Some(p) = &printer {
+            ids.push(("printerId", p.as_str()));
+        }
+        return human_only("SettingsCard", &ids);
+    }
+    let p = entity(&detail["printer_id"]).or(printer)?;
+    let key = detail["key"].as_str().unwrap_or("");
+    human_only(
+        "SettingsCard",
+        &[("printerId", &p), ("section", settings_section(key))],
+    )
+}
+
 /// The cards for one tool call: its name, its input and its result
 /// (app-socket.md, "Cards").
 pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
@@ -282,21 +357,10 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
             })
             .into_iter()
             .collect(),
-        // Only a person changes settings: show them that printer's own
-        // settings card (the printer the call named).
         ("request_settings_change", Err(e)) if e.code == "settings_change_refused" => {
-            let detail = e.detail.clone().unwrap_or(Value::Null);
-            let Some(p) = entity(&detail["printer_id"]).or_else(|| entity(&input["printer_id"]))
-            else {
-                return Vec::new();
-            };
-            let key = detail["key"].as_str().unwrap_or("");
-            human_only(
-                "SettingsCard",
-                &[("printerId", &p), ("section", settings_section(key))],
-            )
-            .into_iter()
-            .collect()
+            settings_refused_card(input, &e.detail.clone().unwrap_or(Value::Null))
+                .into_iter()
+                .collect()
         }
         _ => Vec::new(),
     }
