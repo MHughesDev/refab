@@ -81,7 +81,8 @@ class Stage(unittest.TestCase):
                 "stage", "--pyd", str(self.pyd), "--occt-bin", str(self.occt), "--vcpkg-installed", str(self.installed),
                 "--triplet", TRIPLET, "--notice", f"OCCT/LICENSE_LGPL_21.txt={self.lgpl}",
                 "--notice", f"fmt.txt={self.installed / TRIPLET / 'share' / 'fmt' / 'copyright'}",
-                "--occt-version", "8.0.1", "--occt-tag", "V8_0_1", "--ocp-version", "8.0.1.1", "--out", str(self.stage_dir),
+                "--occt-version", "8.0.1", "--occt-tag", "V8_0_1", "--occt-commit", "b8f597c677811d1f9f4d8a97f5ae2825c0353a42",
+                "--ocp-version", "8.0.1.1", "--out", str(self.stage_dir),
             ],
         )
 
@@ -108,7 +109,11 @@ class Stage(unittest.TestCase):
         )
         readme = (self.stage_dir / "OCP" / "licenses" / "README.txt").read_text()
         self.assertIn("Open CASCADE Technology 8.0.1", readme)
-        self.assertIn("tag V8_0_1", readme)
+        self.assertIn("tag V8_0_1 (commit b8f597c677811d1f9f4d8a97f5ae2825c0353a42)", readme)
+        # Where the exact source is (ADR-0043), and no file the wheel lacks.
+        self.assertIn("occt-8.0.1-source.tar.gz: a file on each Refab release", readme)
+        self.assertNotIn("on request", readme)
+        self.assertNotIn("licences.md lists", readme)
         init = (self.stage_dir / "OCP" / "__init__.py").read_text()
         self.assertIn('("occt", "libs")', init)
         self.assertIn("from OCP.OCP import *", init)

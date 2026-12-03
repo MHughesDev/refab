@@ -44,6 +44,7 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "importProject",
     "showInFolder",
     "installInfo",
+    "thirdPartyNotices",
     "printFile",
     "printAgain",
     "exportActivity",

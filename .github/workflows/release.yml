@@ -1,8 +1,10 @@
 # Refab releases (docs/specs/releases.md, ADR-0036).
 #
-# A pushed tag vX.Y.Z is a RELEASE: check, the whole CI, build the Windows
-# installer and the Android APK and AAB, sign them, write the notices,
-# latest.json and SHA256SUMS, attest them, and create a DRAFT GitHub release.
+# A pushed tag vX.Y.Z is a RELEASE: check, the whole CI, take the engine pack
+# and Open CASCADE's source from engine-pack.yml's artifacts (ADR-0043), build
+# the Windows installer (with the notices inside) and the Android APK and AAB,
+# sign them, write latest.json and SHA256SUMS, attest them, and create a DRAFT
+# GitHub release.
 # The AAB goes to Play internal testing (as a draft) when the Play secret is
 # set. Nothing is ever published or promoted here: the owner does that by
 # hand, after docs/release-checklist.md.
@@ -108,17 +110,61 @@ jobs:
       actions: read # ci.yml's Windows job fetches the OCP wheel artifact
     uses: ./.github/workflows/ci.yml
 
+  # The photogrammetry engine pack as a release file (ADR-0043): the newest
+  # engine-pack.yml artifact from main, checked (Refab's build, no licence
+  # problems, only pack.toml's programs) and zipped. Its file, size and SHA-256
+  # go to the Windows build, which builds them into the tray. A release fails
+  # without a pack; a dry run warns and has none.
+  engine-pack:
+    name: Engine pack (engine-pack.yml's artifact from main)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # engine-pack.yml's engine pack artifact (tools/release/engine_pack.py)
+    outputs:
+      file: ${{ steps.pack.outputs.file }}
+      size: ${{ steps.pack.outputs.size }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REAL: ${{ needs.check.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch, check and zip the engine pack (release.py engine-pack)
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          require=""
+          if [ "$REAL" = "true" ]; then require="--require"; fi
+          python3 tools/release/release.py engine-pack --version "$VERSION" \
+            --fetch "$RUNNER_TEMP/engine-pack" --out out --github-output "$GITHUB_OUTPUT" $require
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pack.outputs.file != ''
+        with:
+          name: release-engine-pack
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
   windows:
     name: Build Windows (installer, update signature)
-    needs: [check, ci]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.check.outputs.real != 'true')) }}
+    needs: [check, ci, engine-pack]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.engine-pack.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.check.outputs.real != 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 120
     permissions:
       contents: read
-      actions: read # engine-pack.yml's OCP wheel artifact (tools/release/ocp_wheel.py)
+      actions: read # engine-pack.yml's OCP wheel and Open CASCADE source artifacts (tools/release/ocp_wheel.py)
     outputs:
       codesigned: ${{ steps.codesign.outputs.codesigned }}
+      occt_source: ${{ steps.occt.outputs.present }}
     env:
       VERSION: ${{ needs.check.outputs.version }}
       REAL: ${{ needs.check.outputs.real }}
@@ -143,38 +189,54 @@ jobs:
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
       # Refab's OCP wheel (P1-19), the newest from engine-pack.yml on main, for
-      # the CAD worker in the workers folder. A release fails without it, here
-      # and in package.py (REFAB_REQUIRE_OCP_WHEEL); a dry run warns.
-      - name: Refab's OCP wheel (engine-pack.yml's artifact from main)
+      # the CAD worker in the workers folder, and Open CASCADE's exact source
+      # from the same run, checked against its pins (ADR-0043). A release fails
+      # without either, here and in package.py (REFAB_REQUIRE_OCP_WHEEL); a dry
+      # run warns.
+      - name: Refab's OCP wheel and Open CASCADE's source (engine-pack.yml's artifacts from main)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           require=""
           if [ "$REAL" = "true" ]; then require="--require"; fi
-          uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel --github-env "$GITHUB_ENV" $require
-      # The same recipe as CI: tauri build, NSIS, per-user, the server sidecar.
-      # No key is in this step's environment.
+          uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel \
+            --source-dest target/occt-source --github-env "$GITHUB_ENV" $require
+      - name: Is Open CASCADE's source here
+        id: occt
+        run: echo "present=$([ -n "${REFAB_OCCT_SOURCE:-}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.occt.outputs.present == 'true'
+        with:
+          name: release-occt-source
+          path: ${{ env.REFAB_OCCT_SOURCE }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      # The same recipe as CI: the workers folder, THIRD-PARTY-NOTICES.txt from
+      # it (release.py install-notices: a package with no licence fails, and a
+      # release fails without the OCP wheel), then tauri build: NSIS, per-user,
+      # the server sidecar and the notices from tauri.installer.conf.json. The
+      # engine pack's file, size and SHA-256 are what the tray trusts when it
+      # adds the pack (ADR-0043). No key is in this step's environment.
       - name: Installer (just tray-installer)
         env:
           REFAB_REQUIRE_OCP_WHEEL: ${{ needs.check.outputs.real == 'true' && '1' || '' }}
+          REFAB_ENGINE_PACK_FILE: ${{ needs.engine-pack.outputs.file }}
+          REFAB_ENGINE_PACK_SIZE: ${{ needs.engine-pack.outputs.size }}
+          REFAB_ENGINE_PACK_SHA256: ${{ needs.engine-pack.outputs.sha256 }}
         run: just tray-installer
-      # The workers folder's notices, read from the folder that went into the
-      # installer (the OCP wheel's files are known only here) and checked
-      # against the uv.lock export package.py installed from; the notices job
-      # renders them into THIRD-PARTY-NOTICES.txt. A package with no licence
-      # fails here; a release also fails without the OCP wheel.
-      - name: Workers notices (release.py workers-notices)
+      # The notices are inside the installer (<install>\THIRD-PARTY-NOTICES.txt,
+      # shown in Settings > About) and the same file goes on the release.
+      - name: The installer holds THIRD-PARTY-NOTICES.txt
         run: |
           set -euo pipefail
-          require=""
-          if [ "$REAL" = "true" ]; then require="--require-ocp"; fi
-          uv run --no-project python tools/release/release.py workers-notices \
-            --workers target/workers --out workers-notices/workers-notices.json $require
+          test -s target/notices/THIRD-PARTY-NOTICES.txt
+          7z l "target/release/bundle/nsis/Refab_${VERSION}_x64-setup.exe" | grep -q "THIRD-PARTY-NOTICES.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-workers-notices
-          path: workers-notices/workers-notices.json
+          name: release-notices
+          path: target/notices/THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
           retention-days: 7
       - name: Collect the installer
@@ -396,61 +458,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  notices:
-    name: Third-party notices
-    # The workers' part comes from the Windows build (release-workers-notices).
-    needs: [check, windows]
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Rust toolchain from rust-toolchain.toml
-        run: rustup toolchain install && rustup show active-toolchain
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          standalone: true
-      - name: Node from .nvmrc
-        run: |
-          pnpm env use --global "$(cat .nvmrc)"
-          node --version | grep "^v$(cat .nvmrc)\."
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: release-workers-notices
-          path: in/workers
-      # The engine pack is not in the installer (tauri.conf.json bundles only
-      # the workers folder), so the file points to the notices inside the pack;
-      # release.py fails if the installer bundles one and --engine-pack is not given.
-      - name: THIRD-PARTY-NOTICES.txt
-        run: |
-          set -euo pipefail
-          cargo fetch --locked
-          pnpm install --frozen-lockfile
-          mkdir -p out
-          python3 tools/release/release.py notices --version "$VERSION" \
-            --workers-notices in/workers/workers-notices.json --out out/THIRD-PARTY-NOTICES.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-notices
-          path: out/THIRD-PARTY-NOTICES.txt
-          if-no-files-found: error
-          retention-days: 7
-
   assemble:
     name: Manifest, checksums, verification
-    needs: [check, windows, android, notices]
-    if: ${{ !cancelled() && needs.windows.result == 'success' && needs.android.result == 'success' && needs.notices.result == 'success' }}
+    needs: [check, engine-pack, windows, android]
+    if: ${{ !cancelled() && needs.engine-pack.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       VERSION: ${{ needs.check.outputs.version }}
       REAL: ${{ needs.check.outputs.real }}
+      HAS_PACK: ${{ needs.engine-pack.outputs.file != '' }}
+      HAS_OCCT_SOURCE: ${{ needs.windows.outputs.occt_source == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -459,6 +478,16 @@ jobs:
         with:
           name: release-windows
           path: in/windows
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.engine-pack.outputs.file != ''
+        with:
+          name: release-engine-pack
+          path: in/engine-pack
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.windows.outputs.occt_source == 'true'
+        with:
+          name: release-occt-source
+          path: in/occt-source
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-android
@@ -474,19 +503,28 @@ jobs:
           exe="Refab_${VERSION}_x64-setup.exe"
           cp "in/windows/$exe" "in/windows/$exe.sig" "in/android/Refab_${VERSION}.apk" \
             in/notices/THIRD-PARTY-NOTICES.txt dist/
+          pack=()
+          if [ "$HAS_PACK" = "true" ]; then
+            cp "in/engine-pack/Refab_${VERSION}_engine-pack.zip" dist/
+            pack=(--engine-pack-json in/engine-pack/engine-pack.json)
+          fi
+          if [ "$HAS_OCCT_SOURCE" = "true" ]; then
+            cp in/occt-source/occt-*-source.tar.gz dist/
+          fi
           if [ "$REAL" = "true" ]; then
             python3 tools/release/release.py notes "$VERSION" --out notes/changelog.md
           else
             python3 tools/release/release.py notes "$VERSION" --out notes/changelog.md --dry-run
           fi
           python3 tools/release/release.py manifest --dir dist --version "$VERSION" \
-            --repo "$GITHUB_REPOSITORY" --notes-file notes/changelog.md
+            --repo "$GITHUB_REPOSITORY" --notes-file notes/changelog.md "${pack[@]}"
           python3 tools/release/release.py sums --dir dist
       - name: Verify the manifest, the signature and the checksums
         run: |
           set -euo pipefail
+          # A release also needs the engine pack and Open CASCADE's source (ADR-0043).
           if [ "$REAL" = "true" ]; then
-            key=(--pubkey-from-config)
+            key=(--pubkey-from-config --release)
           else
             key=(--pubkey-file in/windows/updater-throwaway.pub)
           fi

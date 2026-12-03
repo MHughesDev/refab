@@ -43,6 +43,10 @@ env:
   # The OCP wheel.
   OCCT_VERSION: "8.0.1"   # LGPL-2.1-only WITH OCCT-exception-1.0 (ADR-0032)
   OCCT_TAG: "V8_0_1"
+  OCCT_COMMIT: "b8f597c677811d1f9f4d8a97f5ae2825c0353a42"   # what V8_0_1 must point at
+  # The exact source Refab publishes beside each installer (ADR-0043): the SHA-256
+  # of the uncompressed tar tools/ocp-wheel/occt_source.py makes from OCCT_COMMIT.
+  OCCT_SRC_TAR_SHA256: "fcd13ebea1f74d2c3a0906b20417a1bb92ebaa0439df251e369a58f1ef5a1fcc"
   OCP_VERSION: "8.0.1.1"  # CadQuery/OCP, Apache-2.0: release asset OCP_src_stubs_Windows.zip
   OCP_SRC_SHA256: "8dffbda32e5c99478360867c1278b20f51931a1075ae3145d7c0db8dbf9200db"
   PYBIND11_VERSION: "2.13.6"  # BSD-3-Clause, build only
@@ -252,6 +256,17 @@ jobs:
           uv run --no-project --python $env:PYTHON_VERSION python services/workers/packaging/package.py --wheels-only --out C:\ow\workers --ocp-wheel $wheel --require-ocp-wheel
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python .github/license-allowlists/check_licenses.py native C:\ow\workers
+      # Open CASCADE's exact source, made by build-ocp.ps1 from the pinned commit
+      # (ADR-0043). Uploaded before the wheel, so a run with a wheel has its
+      # source; the release takes both from the same run (tools/release/ocp_wheel.py).
+      - name: Upload Open CASCADE's source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-occt-source-${{ env.OCCT_VERSION }}
+          path: C:\ow\occt-source
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
       - name: Upload the wheel and its licence list
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

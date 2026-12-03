@@ -150,11 +150,13 @@ impl WindowControl for Shell {
     }
 }
 
-fn data_dir() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Refab")
+/// The data folder (`%LOCALAPPDATA%\Refab Data`; ADR-0044), after moving an
+/// earlier install's data out of the install folder.
+fn data_dir() -> crate::data_folder::Chosen {
+    crate::data_folder::choose(
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        std::env::var_os("REFAB_DATA_DIR").map(PathBuf::from),
+    )
 }
 
 /// The `refab-api` sidecar, installed next to the tray's executable
@@ -229,11 +231,17 @@ pub fn run() {
         // (`crate::updater`); the window has no updater permission.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let data = data_dir();
+            // The data folder, beside the install folder (ADR-0044): an
+            // earlier install's data moves there before the log opens.
+            let chosen = data_dir();
+            let data = chosen.dir;
             if let Err(e) = crate::logging::init(&data.join("logs")) {
                 eprintln!("cannot open the log file: {e}");
             }
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "Refab tray starting");
+            for note in &chosen.notes {
+                tracing::info!(folder = %data.display(), "data folder: {note}");
+            }
             let clicks = app.handle().clone();
             app.notification()
                 .on_action(move |action| on_notification_click(&clicks, action))?;
@@ -381,6 +389,7 @@ pub fn run() {
             install_update_when_idle,
             cancel_update_wait,
             install_info,
+            third_party_notices,
             print_file,
             print_again,
             export_activity,
@@ -851,6 +860,19 @@ async fn cancel_update_wait(
 #[tauri::command]
 async fn install_info(host: State<'_, Host>) -> UiResult<desk::InstallInfo> {
     Ok(desk::install_info(&host))
+}
+
+/// The install's THIRD-PARTY-NOTICES.txt (Settings › About; P1-23): read
+/// from Tauri's resource folder, the install folder. No argument.
+#[tauri::command]
+async fn third_party_notices(app: AppHandle) -> UiResult<desk::Notices> {
+    let dir = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || desk::third_party_notices(dir.as_deref()))
+        .await
+        .map_err(|_| UiError {
+            code: "not_found".into(),
+            message: "The licence list cannot be read.".into(),
+        })?
 }
 
 /// The open or save dialog with one filter; `None` when cancelled.

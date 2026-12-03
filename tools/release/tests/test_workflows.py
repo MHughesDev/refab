@@ -3,6 +3,7 @@ draft releases only, and dry runs that release nothing (docs/specs/releases.md).
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 
@@ -13,6 +14,7 @@ import workflow_lint as lint
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
 CI = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+JUSTFILE = (ROOT / "justfile").read_text(encoding="utf-8")
 
 GOOD = """name: X
 on: push
@@ -61,11 +63,11 @@ class TheRepositoryWorkflows(unittest.TestCase):
         perms = {j.name: lint._permissions_block(j.lines, 4) for j in lint.jobs(RELEASE)}
         self.assertEqual(perms["release"], {"contents": "write"})
         self.assertEqual(perms["attest"], {"contents": "read", "id-token": "write", "attestations": "write"})
-        # ci and windows also read the OCP wheel artifact (P1-19).
-        for name in ("ci", "windows"):
+        # ci and windows also read the OCP wheel artifact (P1-19), engine-pack the pack (ADR-0043).
+        for name in ("ci", "windows", "engine-pack"):
             self.assertEqual(perms[name], {"contents": "read", "actions": "read"}, name)
         for name, p in perms.items():
-            if name not in ("release", "attest", "ci", "windows"):
+            if name not in ("release", "attest", "ci", "windows", "engine-pack"):
                 self.assertEqual(p, {"contents": "read"}, name)
         ci = {j.name: lint._permissions_block(j.lines, 4) for j in lint.jobs(CI)}
         self.assertEqual(ci["bridge-windows"], {"contents": "read", "actions": "read"})
@@ -114,16 +116,40 @@ class TheRepositoryWorkflows(unittest.TestCase):
         # A release without the updater key fails in the check job.
         self.assertIn("TAURI_SIGNING_PRIVATE_KEY is not set", job(RELEASE, "check"))
 
-    def test_the_notices_cover_the_workers_folder_the_windows_build_ships(self) -> None:
-        windows, notices_job = job(RELEASE, "windows"), job(RELEASE, "notices")
-        # Read on Windows from the folder that went into the installer, after it.
-        self.assertLess(windows.index("just tray-installer"), windows.index("release.py workers-notices"))
-        self.assertIn("--workers target/workers", windows)
-        self.assertIn('if [ "$REAL" = "true" ]; then require="--require-ocp"; fi', windows)
-        self.assertIn("name: release-workers-notices", windows)
-        self.assertIn("needs: [check, windows]", notices_job)
-        self.assertIn("name: release-workers-notices", notices_job)
-        self.assertIn("--workers-notices in/workers/workers-notices.json", notices_job)
+    def test_the_notices_are_written_into_the_installer_the_windows_build_ships(self) -> None:
+        windows = job(RELEASE, "windows")
+        # install-notices runs inside `just tray-installer`, from the workers folder it
+        # just made and before tauri build, which bundles the file (ADR-0043).
+        recipe = JUSTFILE[JUSTFILE.index("[windows]\ntray-installer:"):]
+        recipe = recipe[: recipe.index("\n\n")]
+        self.assertLess(recipe.index("workers-package"), recipe.index("release.py install-notices"))
+        self.assertLess(recipe.index("pnpm install"), recipe.index("release.py install-notices"))
+        self.assertLess(recipe.index("release.py install-notices"), recipe.index("tauri.js build"))
+        self.assertIn("--workers target/workers --out target/notices/THIRD-PARTY-NOTICES.txt", recipe)
+        conf = json.loads((ROOT / "apps/bridge/src-tauri/tauri.installer.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(conf["bundle"]["resources"],
+                         {"../../../target/notices/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"})
+        self.assertIn("REFAB_REQUIRE_OCP_WHEEL", windows)
+        self.assertLess(windows.index("just tray-installer"), windows.index("7z l "))
+        self.assertIn("name: release-notices", windows)
+        self.assertIn("path: target/notices/THIRD-PARTY-NOTICES.txt", windows)
+        self.assertNotIn("\n  notices:", RELEASE)
+        self.assertNotIn("release-workers-notices", RELEASE)
+
+    def test_the_engine_pack_and_open_cascades_source_reach_the_release(self) -> None:
+        pack, windows, assemble = job(RELEASE, "engine-pack"), job(RELEASE, "windows"), job(RELEASE, "assemble")
+        self.assertIn("release.py engine-pack", pack)
+        self.assertIn('if [ "$REAL" = "true" ]; then require="--require"; fi', pack)
+        self.assertIn("name: release-engine-pack", pack)
+        self.assertIn("needs: [check, ci, engine-pack]", windows)
+        for var in ("FILE", "SIZE", "SHA256"):
+            self.assertIn(f"REFAB_ENGINE_PACK_{var}: ${{{{ needs.engine-pack.outputs.{var.lower()} }}}}", windows)
+        self.assertIn("--source-dest target/occt-source", windows)
+        self.assertIn("name: release-occt-source", windows)
+        self.assertIn("name: release-engine-pack", assemble)
+        self.assertIn("name: release-occt-source", assemble)
+        self.assertIn("--engine-pack-json in/engine-pack/engine-pack.json", assemble)
+        self.assertIn("key=(--pubkey-from-config --release)", assemble)
 
     def test_ci_is_reusable(self) -> None:
         self.assertRegex(CI, r"(?m)^  workflow_call:")

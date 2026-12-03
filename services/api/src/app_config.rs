@@ -3,7 +3,8 @@
 //! override them for development:
 //!
 //! - `REFAB_DATA_DIR`: the data folder holding `refab.db`, `files\` and
-//!   `secrets\` (default `%LOCALAPPDATA%\Refab` on Windows).
+//!   `secrets\` (default `%LOCALAPPDATA%\Refab Data` on Windows: beside
+//!   the install folder `%LOCALAPPDATA%\Refab`, never inside it; ADR-0044).
 //! - `REFAB_LISTEN_ADDR`: the address to listen on (default
 //!   `127.0.0.1:47100`). Only a loopback or private-network address is
 //!   accepted: never `0.0.0.0`, `::` or a public address (CLAUDE.md rule 4).
@@ -52,12 +53,22 @@ pub fn check_listen_addr(addr: SocketAddr) -> Result<SocketAddr, String> {
     }
 }
 
+/// The data folder's name under `%LOCALAPPDATA%` on Windows (ADR-0044);
+/// the tray uses the same (`apps/bridge/src-tauri/src/data_folder.rs`).
+pub const WINDOWS_DATA_FOLDER: &str = "Refab Data";
+
 fn default_data_dir(lookup: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    if cfg!(windows)
-        && let Some(local) = lookup("LOCALAPPDATA")
-    {
-        return PathBuf::from(local).join("Refab");
+    windows_data_dir(cfg!(windows), lookup).unwrap_or_else(|| other_data_dir(lookup))
+}
+
+fn windows_data_dir(windows: bool, lookup: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if !windows {
+        return None;
     }
+    lookup("LOCALAPPDATA").map(|local| PathBuf::from(local).join(WINDOWS_DATA_FOLDER))
+}
+
+fn other_data_dir(lookup: &dyn Fn(&str) -> Option<String>) -> PathBuf {
     if let Some(xdg) = lookup("XDG_DATA_HOME") {
         return PathBuf::from(xdg).join("refab");
     }
@@ -125,6 +136,30 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-0044: on Windows the data folder is beside the install folder
+    /// (`%LOCALAPPDATA%\Refab`), never the same folder.
+    #[test]
+    fn windows_data_folder_is_beside_the_install_folder() {
+        let local =
+            |name: &str| (name == "LOCALAPPDATA").then(|| "C:/Users/a/AppData/Local".to_string());
+        let dir = windows_data_dir(true, &local).unwrap();
+        assert_eq!(
+            dir,
+            PathBuf::from("C:/Users/a/AppData/Local").join("Refab Data")
+        );
+        assert_ne!(dir, PathBuf::from("C:/Users/a/AppData/Local").join("Refab"));
+        assert_eq!(windows_data_dir(false, &local), None);
+        assert_eq!(windows_data_dir(true, &|_| None), None);
+        // REFAB_DATA_DIR still wins.
+        let cfg = AppConfig::from_lookup(&|name| match name {
+            "REFAB_DATA_DIR" => Some("/tmp/refab-dev".into()),
+            "LOCALAPPDATA" => Some("C:/Users/a/AppData/Local".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(cfg.data_dir, PathBuf::from("/tmp/refab-dev"));
+    }
 
     #[test]
     fn private_and_loopback_only() {

@@ -83,8 +83,9 @@ class Fetch(unittest.TestCase):
     def test_downloads_the_picked_run(self) -> None:
         run, calls = self.fake_gh({"artifacts": [art(42, "2026-11-01T00:00:00Z")]}, [WHEEL])
         with tempfile.TemporaryDirectory() as d:
-            wheel = ocp_wheel.fetch(Path(d) / "w", "o/r", NAME, run=run)
+            wheel, run_id = ocp_wheel.fetch(Path(d) / "w", "o/r", NAME, run=run)
             self.assertEqual(wheel.name, WHEEL)
+            self.assertEqual(run_id, 42)
         self.assertEqual(calls[1][:3], ("run", "download", "42"))
         self.assertIn(NAME, calls[1])
 
@@ -110,10 +111,109 @@ class Fetch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             wheel = Path(d) / WHEEL
             env = Path(d) / "env"
-            with mock.patch.object(ocp_wheel, "fetch", return_value=wheel), redirect_stdout(io.StringIO()):
+            with mock.patch.object(ocp_wheel, "fetch", return_value=(wheel, 42)), redirect_stdout(io.StringIO()):
                 self.assertEqual(ocp_wheel.main(["fetch", "--dest", d, "--repo", "o/r", "--require",
                                                  "--github-env", str(env)]), 0)
             self.assertEqual(env.read_text(encoding="utf-8"), f"REFAB_OCP_WHEEL={wheel}\n")
+
+
+class OcctSource(unittest.TestCase):
+    """Open CASCADE's exact source comes from the wheel's own run (ADR-0043)."""
+
+    def make_source(self, folder: Path) -> dict:
+        import tarfile
+
+        occt_source = ocp_wheel._occt_source()
+
+        folder.mkdir(parents=True, exist_ok=True)
+        archive = folder / occt_source.file_name(self.version)
+        with tarfile.open(archive, "w:gz") as tar:
+            data = b"source"
+            info = tarfile.TarInfo("OCCT-V8_0_1/README.txt")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        record = {"format": occt_source.FORMAT, "version": self.version, "tag": "V8_0_1", "commit": "b" * 40,
+                  "repository": occt_source.REPOSITORY, "file": archive.name,
+                  "sha256": occt_source.sha256_file(archive), "tar_sha256": occt_source.tar_sha256(archive),
+                  "files": 1}
+        (folder / occt_source.JSON_NAME).write_text(json.dumps(record), encoding="utf-8")
+        return record
+
+    def setUp(self) -> None:
+        import ci_artifacts
+
+        self.version = ci_artifacts.workflow_env("OCCT_VERSION")
+        self.source_name = ci_artifacts.artifact_name(ocp_wheel.SOURCE_TEMPLATE)
+
+    def fake_gh(self, artifacts: list[dict], pin_ok: bool = True):
+        calls = []
+
+        def run(*args: str) -> str:
+            calls.append(args)
+            if args[0] == "api":
+                return json.dumps({"artifacts": artifacts})
+            record = self.make_source(Path(args[args.index("--dir") + 1]))
+            self.tar = record["tar_sha256"] if pin_ok else "0" * 64
+            return ""
+        return run, calls
+
+    def source_art(self, run_id: int, created: str) -> dict:
+        return {**art(run_id, created), "name": self.source_name}
+
+    def test_artifact_name_comes_from_engine_pack_yml(self) -> None:
+        self.assertEqual(self.source_name, f"refab-occt-source-{self.version}")
+
+    def test_taken_from_the_wheels_run_and_checked_against_the_pin(self) -> None:
+        # A newer source from another run is not taken: only the wheel's run.
+        run, calls = self.fake_gh([self.source_art(41, "2026-11-01T00:00:00Z"),
+                                   self.source_art(43, "2026-11-30T00:00:00Z")])
+        with tempfile.TemporaryDirectory() as d:
+            real = ocp_wheel.ci_artifacts.workflow_env
+            with mock.patch.object(ocp_wheel.ci_artifacts, "workflow_env",
+                                   side_effect=lambda n, w=ocp_wheel.ENGINE_PACK:
+                                   self.tar if n == "OCCT_SRC_TAR_SHA256" else real(n, w)):
+                got = ocp_wheel.fetch_source(Path(d) / "s", "o/r", 41, run=run)
+            self.assertEqual(got.name, f"occt-{self.version}-source.tar.gz")
+        self.assertEqual(calls[1][:3], ("run", "download", "41"))
+
+    def test_none_when_the_run_has_no_source(self) -> None:
+        run, _ = self.fake_gh([self.source_art(43, "2026-11-30T00:00:00Z")])
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(ocp_wheel.fetch_source(Path(d) / "s", "o/r", 41, run=run))
+
+    def test_a_source_that_does_not_match_the_pin_fails(self) -> None:
+        run, _ = self.fake_gh([self.source_art(41, "2026-11-01T00:00:00Z")])
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(ocp_wheel.FetchError):
+            ocp_wheel.fetch_source(Path(d) / "s", "o/r", 41, run=run)
+
+    def test_a_release_fails_without_the_source(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            wheel = Path(d) / WHEEL
+            env = Path(d) / "env"
+            with mock.patch.object(ocp_wheel, "fetch", return_value=(wheel, 42)), \
+                    mock.patch.object(ocp_wheel, "fetch_source", return_value=None):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(ocp_wheel.main(["fetch", "--dest", d, "--source-dest", d, "--repo", "o/r",
+                                                     "--require", "--github-env", str(env)]), 1)
+                self.assertIn("::error::", out.getvalue())
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(ocp_wheel.main(["fetch", "--dest", d, "--source-dest", d, "--repo", "o/r",
+                                                     "--github-env", str(env)]), 0)
+                self.assertEqual(env.read_text(encoding="utf-8"), f"REFAB_OCP_WHEEL={wheel}\n")
+
+    def test_the_source_goes_to_github_env(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            wheel, source = Path(d) / WHEEL, Path(d) / "occt-8.0.1-source.tar.gz"
+            env = Path(d) / "env"
+            with mock.patch.object(ocp_wheel, "fetch", return_value=(wheel, 42)), \
+                    mock.patch.object(ocp_wheel, "fetch_source", return_value=source) as fs, \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(ocp_wheel.main(["fetch", "--dest", d, "--source-dest", d, "--repo", "o/r",
+                                                 "--require", "--github-env", str(env)]), 0)
+            self.assertEqual(fs.call_args.args[2], 42)
+            self.assertEqual(env.read_text(encoding="utf-8"),
+                             f"REFAB_OCP_WHEEL={wheel}\nREFAB_OCCT_SOURCE={source}\n")
 
 
 if __name__ == "__main__":

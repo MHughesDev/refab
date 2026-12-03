@@ -107,8 +107,8 @@ pub fn printing(snapshot: &StateSnapshot) -> bool {
 /// Where everything lives.
 #[derive(Clone, Debug)]
 pub struct HostConfig {
-    /// The data folder (`%LOCALAPPDATA%\Refab`): the server's
-    /// `REFAB_DATA_DIR`.
+    /// The data folder (`%LOCALAPPDATA%\Refab Data`, beside the install
+    /// folder; ADR-0044): the server's `REFAB_DATA_DIR`.
     pub data_dir: PathBuf,
     /// The bridge core's folder (`<data>\bridge`).
     pub bridge_dir: PathBuf,

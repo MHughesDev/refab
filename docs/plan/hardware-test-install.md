@@ -80,12 +80,12 @@ Where things are on the phone:
 - While the kill switch is on, the header shows **Kill switch on** in place of Stop; tap it and choose **Release kill switch** to turn things back on.
 - A print waiting for you shows its approval card (**Needs your OK**) just above the message box, with **Not now** and **Approve**. With more than one, **+1 more waiting** opens the others under **☰ → Jobs**.
 
-The checklist asks for "the bridge log". It is `%LOCALAPPDATA%\Refab\logs\tray.log` (paste that path into the File Explorer address bar). Secrets are removed before anything is written to it, so you can send it as it is.
+The checklist asks for "the bridge log". It is `%LOCALAPPDATA%\Refab Data\logs\tray.log` (paste that path into the File Explorer address bar). Secrets are removed before anything is written to it, so you can send it as it is.
 
 Go to the [hardware checklist](hardware-checklist-ender3.md) and start at step 1. Steps 1 and 2 are already partly done: you plugged the printer in during step 6 above. Note the COM port and capture the `M115` reply exactly as step 2 says (quit Refab first).
 
 If something in this guide does not match what you see, stop there and send back what you saw, with a screenshot if it helps. Never include the API key.
 
 ## Removing it afterwards
-- **On the PC:** *Settings → Apps → Installed apps → Refab → Uninstall*. Your data stays in `%LOCALAPPDATA%\Refab` until you delete that folder.
+- **On the PC:** *Settings → Apps → Installed apps → Refab → Uninstall*. Your data stays in `%LOCALAPPDATA%\Refab Data` until you delete that folder (an install from before ADR-0044 moves it there from `%LOCALAPPDATA%\Refab` at its first start).
 - **On the phone:** uninstall Refab as any app.

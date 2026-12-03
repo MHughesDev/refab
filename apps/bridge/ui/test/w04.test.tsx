@@ -271,4 +271,38 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Keep what is here" }));
     expect(restoreBackup).not.toHaveBeenCalled();
   });
+
+  test("about_shows_the_notices", async () => {
+    const NOTICES = "Refab 0.1.0: third-party notices\n\nRust crates\n  serde 1.0.228: MIT OR Apache-2.0\n";
+    const thirdPartyNotices = vi.fn(() => Promise.resolve({ text: NOTICES }));
+    const { show } = await setUp(world(), { installInfo: () => Promise.resolve(INFO), thirdPartyNotices, updateStatus: () => Promise.reject({ code: "x", message: "x" }) });
+    show(<SettingsPage start="about" />);
+    expect(screen.getByText(/THIRD-PARTY-NOTICES\.txt, in the folder Refab is installed in/)).toBeTruthy();
+    expect(thirdPartyNotices).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    const box = await screen.findByLabelText("Open-source licences");
+    expect(box.tagName).toBe("PRE");
+    expect(box.textContent).toBe(NOTICES);
+    expect(box.querySelector("input,textarea,[contenteditable]")).toBeNull();
+    // Hide, then Show again: read once.
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByLabelText("Open-source licences")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect((await screen.findByLabelText("Open-source licences")).textContent).toBe(NOTICES);
+    expect(thirdPartyNotices).toHaveBeenCalledTimes(1);
+    expect(thirdPartyNotices.mock.calls[0]).toEqual([]);
+  });
+
+  test("about_says_where_the_notices_are_without_the_file", async () => {
+    const missing = "The licence list is not in this build. Each release has it as THIRD-PARTY-NOTICES.txt.";
+    const { show } = await setUp(world(), {
+      installInfo: () => Promise.resolve(INFO),
+      thirdPartyNotices: () => Promise.reject({ code: "not_found", message: missing }),
+      updateStatus: () => Promise.reject({ code: "x", message: "x" }),
+    });
+    show(<SettingsPage start="about" />);
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(await screen.findByText(missing)).toBeTruthy();
+    expect(screen.queryByLabelText("Open-source licences")).toBeNull();
+  });
 });
