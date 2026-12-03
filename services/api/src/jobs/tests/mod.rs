@@ -409,7 +409,8 @@ impl T {
     /// Wait until the job is in `state`.
     pub async fn wait(&self, job: &JobId, state: JobState) {
         let mut last = None;
-        for _ in 0..300 {
+        // 10 s: Windows CI runners can be slow (a slice restart took over 3 s).
+        for _ in 0..1000 {
             let s = self.state(job).await;
             if s == state {
                 return;

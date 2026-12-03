@@ -1320,7 +1320,19 @@ async fn slicing_restarts_after_server_restart() {
     }
     // The old task saw a cancel of a job still `slicing`: it closes its
     // slice; put it back as a restart leaves it.
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Wait for it to have closed the slice (a fixed sleep raced on slow
+    // Windows runners), then put the row back as a restart leaves it.
+    for _ in 0..500 {
+        let (state,): (String,) = sqlx::query_as("SELECT state FROM slices WHERE job_id = ?")
+            .bind(job.as_str())
+            .fetch_one(t.app.db.pool())
+            .await
+            .unwrap();
+        if state != "slicing" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     sqlx::query("UPDATE slices SET state = 'slicing', error_code = NULL WHERE job_id = ?")
         .bind(job.as_str())
         .execute(t.app.db.pool())
