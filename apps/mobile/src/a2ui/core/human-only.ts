@@ -110,7 +110,8 @@ export type SettingsPatch =
     }
   | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number }
   /** The profile form's one change, built by the card from the form (app-ui.md, "The profile form"). */
-  | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[] }
+  /** `baseVersion`: the profile's `version` the form was filled from (G-04; a moved layer is `409 version_conflict`). */
+  | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[]; baseVersion: number }
   /**
    * A proposal saved by the person: the values on the card's screen (which
    * the person may have changed) as one change with the proposal's ID and

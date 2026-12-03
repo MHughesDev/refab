@@ -12,7 +12,8 @@
 // 2. `Is this right?`: the new printer's profile as the printer reported it
 //    (read again until it has), prefilled from the matching catalog profile,
 //    each value with its source, and its name, editable. `Looks right` saves
-//    them as one settings change by the person; `Change something` opens the
+//    them as one settings change by the person, against the profile's
+//    version (a version conflict shows the values now, G-04); `Change something` opens the
 //    profile form (the SettingsCard `machine_profile` section) in place.
 //    Either way the printer page opens next.
 //
@@ -26,7 +27,17 @@ import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import { networkConnection, parseTyped } from '@refab/client/api/address';
 import type { ChangeRequest, FoundPrinter, PrinterProfile, PrinterRecord } from '../api/types.ts';
-import { catalogHints, hasDetected, isEmptyChange, matchCatalog, prefillProfileForm, profileChange, readProfileForm } from '../status/profile.ts';
+import {
+  catalogHints,
+  hasDetected,
+  isEmptyChange,
+  isVersionConflict,
+  matchCatalog,
+  prefillProfileForm,
+  PROFILE_CHANGED_WORDS,
+  profileChange,
+  readProfileForm,
+} from '../status/profile.ts';
 import { pressable, SPACE, useTheme } from '../theme/index.ts';
 import { Button, GroupLabel, h, Notice, Screen, usePlatform } from './kit.ts';
 import type { PressEvent } from './kit.ts';
@@ -104,6 +115,8 @@ export function confirmChange(profile: PrinterProfile, printer: PrinterRecord, n
   const change = profileChange(form, profile, MACHINE_PROFILES);
   const trimmed = name.trim();
   if (trimmed !== printer.name) change.set = { ...(change.set ?? {}), 'identity.name': trimmed };
+  // Against the version shown (G-04), the name too when it is all that changed.
+  if (!isEmptyChange(change)) change.base_version = profile.version;
   return change;
 }
 
@@ -210,6 +223,22 @@ function Confirm({
     client.changePrinterSettings(printer.printer_id, change).then(
       () => onDone(printer.printer_id),
       (e: unknown) => {
+        if (isVersionConflict(e)) {
+          // The profile moved on since (the printer reported, or the other
+          // app saved): show the values now; the next press sends their version.
+          client.getPrinterProfile(printer.printer_id).then(
+            p => {
+              setProfile(p);
+              setSaving(false);
+              setError(PROFILE_CHANGED_WORDS);
+            },
+            (again: unknown) => {
+              setSaving(false);
+              setError(messageOf(again));
+            },
+          );
+          return;
+        }
         setSaving(false);
         setError(messageOf(e));
       },

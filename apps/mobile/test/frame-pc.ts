@@ -35,6 +35,7 @@ const NONE: Sourced<never> = { value: null, source: null };
 export function profileOf(printerId: string, values: Partial<PrinterProfile['values']> = {}, extra: Partial<PrinterProfile> = {}): PrinterProfile {
   return {
     printer_id: printerId,
+    version: 4,
     catalog_profile: null,
     values: {
       build_volume_mm: NONE,
@@ -107,6 +108,8 @@ export const ENDER3_CHANGE = {
     'machine.max_nozzle_c': 260,
     'machine.max_bed_c': 110,
   },
+  // The version of the profile it was filled from (G-04): every fake profile is at 4.
+  base_version: 4,
 };
 
 const ROUTES: readonly [string, RegExp][] = [

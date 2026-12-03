@@ -20,6 +20,7 @@ const NOW_S = 1_800_000_000;
 export function profile(): PrinterProfile {
   return {
     printer_id: PRINTER_ID,
+    version: 3,
     catalog_profile: { id: "creality_ender_3", name: "Creality Ender 3" },
     values: {
       build_volume_mm: { value: { x: 220, y: 220, z: 250 }, source: "catalog" },
@@ -53,6 +54,8 @@ export interface World {
   renameError?: { status: number; code: string; message: string };
   /** The profile `GET …/profile` answers, in place of `profile()`. */
   profile?: PrinterProfile;
+  /** A refusal of `PATCH /v1/settings/printer/{printer_id}` (G-04: `409 version_conflict`). */
+  settingsError?: { status: number; code: string; message: string };
   /** The approval request's `routed` (M2-05): the router chose the printer. */
   approvalRouted?: boolean;
 }
@@ -114,6 +117,7 @@ export function answer(w: World, r: WindowRequest): WindowAnswer {
     if (w.renameError) return fail(w.renameError);
     return ok({ printer: { ...printer, name: (JSON.parse(r.body ?? "{}") as { name: string }).name } });
   }
+  if (r.method === "PATCH" && path === `/v1/settings/printer/${PRINTER_ID}` && w.settingsError) return fail(w.settingsError);
   if (r.method === "POST" && path === "/v1/printers") {
     return ok({ printer: { ...printer, name: (JSON.parse(r.body ?? "{}") as { name: string }).name } });
   }

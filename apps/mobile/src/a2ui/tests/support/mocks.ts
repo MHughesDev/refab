@@ -31,6 +31,7 @@ export function detectedProfile(printerId: string): PrinterProfile {
   const none = { value: null, source: null };
   return {
     printer_id: printerId,
+    version: 6,
     catalog_profile: null,
     values: {
       build_volume_mm: { value: { x: 235, y: 235, z: 250 }, source: 'detected' },

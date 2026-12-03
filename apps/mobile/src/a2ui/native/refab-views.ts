@@ -19,8 +19,10 @@ import {
   editField,
   EXTRUDER_WORDS,
   isEmptyChange,
+  isVersionConflict,
   LEVELING_WORDS,
   prefillProfileForm,
+  PROFILE_CHANGED_WORDS,
   profileChange,
   SOURCE_WORDS,
 } from '@refab/client/status/profile';
@@ -852,7 +854,7 @@ const ProfileFormView: ViewComponent = ({ node, props }: ViewProps) => {
   const styles = useCardStyles();
   const printerId = idProp(props, 'printerId');
   const loaded = useApiData<PrinterProfileView>(printerId ? api => api.getPrinterProfile(printerId) : undefined, printerId ?? '');
-  const { state, run } = useHumanOnlyRun();
+  const [state, setState] = useState<RunState>({ phase: 'idle' });
   const [edited, setEdited] = useState<ProfileForm | undefined>(undefined);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [note, setNote] = useState<string | undefined>(undefined);
@@ -966,21 +968,42 @@ const ProfileFormView: ViewComponent = ({ node, props }: ViewProps) => {
         tone: 'primary',
         disabled: busy || invalid,
         onPress: event => {
+          if (busy) return;
           if (isEmptyChange(change)) {
             setNote('Nothing to change.');
             return;
           }
-          run(
-            event,
-            'saveSettings',
-            { printerId, patch: { section: 'machine_profile', set: change.set ?? {}, unset: change.unset ?? [] } },
-            'Saved.',
+          let activation;
+          try {
+            activation = userActivationFromPress(event);
+          } catch {
+            setState({ phase: 'failed', message: 'Tap the button to do this.' });
+            return;
+          }
+          setState({ phase: 'busy' });
+          // Against the version the form was filled from (G-04).
+          const patch = { section: 'machine_profile' as const, set: change.set ?? {}, unset: change.unset ?? [], baseVersion: data.profile.version };
+          humanOnly.run('saveSettings', { printerId, patch }, activation).then(
             () => {
+              setState({ phase: 'done', message: 'Saved.' });
               setEdited(undefined);
               setDrafts({});
               loaded.reload();
             },
-            true,
+            (e: unknown) => {
+              if (isVersionConflict(e)) {
+                // The profile moved on since: read it again and show the
+                // values now; the next Save sends their version.
+                setEdited(undefined);
+                setDrafts({});
+                loaded.reload();
+                setState({ phase: 'failed', message: PROFILE_CHANGED_WORDS });
+                return;
+              }
+              // A refused settings change says why, in the server's words (they never hold a secret).
+              const code = e instanceof Error ? (e as { code?: unknown }).code : undefined;
+              setState({ phase: 'failed', message: typeof code === 'string' && e instanceof Error && e.message ? e.message : 'That did not go through. Try again.' });
+            },
           );
         },
       }),
