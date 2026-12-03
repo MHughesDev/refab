@@ -45,3 +45,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0039 | [Notice-only licences are allowed for the workers' Python packages too](0039-notice-only-licences-for-worker-python-packages.md) | Accepted |
 | 0040 | [The MCP server uses the tray's local grant tokens, not OAuth](0040-mcp-server-uses-local-grant-tokens-not-oauth.md) | Accepted |
 | 0041 | [SciPy's bundled licences are allowed in the workers' native files](0041-scipy-bundled-licences-in-the-workers-native-files.md) | Accepted |
+| 0042 | [One administrator prompt at install, for the workers' firewall rules](0042-one-administrator-prompt-for-the-workers-firewall-rules.md) | Accepted |

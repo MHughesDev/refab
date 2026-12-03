@@ -4,7 +4,7 @@ How a Refab version is built, published on GitHub and Google Play, and updated o
 
 ## For the user
 1. Open the repository on GitHub and choose **Releases** (the README's **Download for Windows** link opens the latest).
-2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user, then opens. Windows asks once for an administrator's permission, to add the firewall rules that keep Refab's workers off the network (`worker-protocol.md`, "The firewall rules"); everything else needs none. Without them Refab still installs and runs printers, but designs and scans stay off until the installer is run again and the prompt allowed.
+2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user, then opens. Windows asks once for an administrator's permission (ADR-0042), to add the firewall rules that keep Refab's workers off the network (`worker-protocol.md`, "The firewall rules"); everything else needs none. Without them Refab still installs and runs printers, but designs and scans stay off until the installer is run again and the prompt allowed.
 3. On the phone, install **Refab** from Google Play, or `Refab_X.Y.Z.apk` from the same release.
 4. In the Refab window on the PC, choose **Phones & agents → Turn on phone access**, then scan the QR code with the phone.
 5. Add a printer, on the phone or the PC.
