@@ -1922,7 +1922,7 @@ What an agent needs to write a design document: the JSON Schema of `design-docum
 ```
 
 #### `answer_intake`
-Records what the person said, merged into the design's answers (a key given again replaces the earlier answer). Refused once the design is final (`design_final`). It changes no state; once every required question is answered, `intake.complete` is true.
+Records what the person said, merged into the design's answers (a key given again replaces the earlier answer). Refused once the design is final (`design_final`). It changes no state; once every required question is answered, `intake.complete` is true. `design.intake_answered` is logged with the agent and the keys answered, never the answers' text.
 
 ```json
 {
