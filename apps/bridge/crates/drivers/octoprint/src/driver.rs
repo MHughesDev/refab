@@ -1,6 +1,7 @@
 //! [`OctoPrintDriver`]: the `PrinterDriver` for printers run by OctoPrint
 //! (spec: printer-driver-interface › `octoprint` specifics).
 
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -222,9 +223,11 @@ impl OctoPrintDriver {
         config: OctoPrintConfig,
     ) -> std::result::Result<Self, AddressError> {
         let base = BaseUrl::parse(base_url)?;
-        let http =
-            HttpTransport::new(base.clone()).map_err(|e| AddressError::Invalid(e.to_string()))?;
-        let push = PushSocketTransport::new(base, config.request_timeout);
+        base.check_not_refused(&config.refused_addresses)?;
+        let http = HttpTransport::with_refused(base.clone(), config.refused_addresses.clone())
+            .map_err(|e| AddressError::Invalid(e.to_string()))?;
+        let push = PushSocketTransport::new(base, config.request_timeout)
+            .with_refused(config.refused_addresses.clone());
         Ok(OctoPrintDriver::new(
             Arc::new(http),
             Some(Box::new(push)),
@@ -253,11 +256,24 @@ impl OctoPrintDriver {
         clock: SharedClock,
         timeout: Duration,
     ) -> Result<Identification> {
-        let base = BaseUrl::parse(base_url).map_err(|e| DriverError::Printer {
+        Self::identify_address_with(base_url, clock, timeout, Vec::new()).await
+    }
+
+    /// [`Self::identify_address`], refusing Refab's own listeners in
+    /// `refused` (the bridge core's probe; ADR-0045).
+    pub async fn identify_address_with(
+        base_url: &str,
+        clock: SharedClock,
+        timeout: Duration,
+        refused: Vec<SocketAddr>,
+    ) -> Result<Identification> {
+        let refused_address = |e: AddressError| DriverError::Printer {
             code: crate::address::ERROR_ADDRESS_NOT_ALLOWED.into(),
             message: e.to_string(),
-        })?;
-        let http = HttpTransport::new(base)?;
+        };
+        let base = BaseUrl::parse(base_url).map_err(refused_address)?;
+        base.check_not_refused(&refused).map_err(refused_address)?;
+        let http = HttpTransport::with_refused(base, refused)?;
         identify(Arc::new(http), clock, timeout).await
     }
 

@@ -8,6 +8,7 @@
 //! nothing is followed.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +35,7 @@ pub struct PushSocketTransport {
     base: BaseUrl,
     connect_timeout: Duration,
     current: Option<(Arc<DisconnectTrigger>, JoinHandle<()>)>,
+    refused: Vec<SocketAddr>,
 }
 
 impl fmt::Debug for PushSocketTransport {
@@ -51,7 +53,14 @@ impl PushSocketTransport {
             base,
             connect_timeout,
             current: None,
+            refused: Vec::new(),
         }
+    }
+
+    /// Refuses Refab's own listeners in `refused` (ADR-0045).
+    pub fn with_refused(mut self, refused: Vec<SocketAddr>) -> Self {
+        self.refused = refused;
+        self
     }
 
     fn end_current(&mut self) {
@@ -87,7 +96,7 @@ async fn connect_tcp(
 impl MessageTransport for PushSocketTransport {
     async fn open(&mut self) -> Result<MessageConnection, TransportError> {
         self.end_current();
-        let addrs = resolve_checked(&self.base.host(), self.base.port())
+        let addrs = resolve_checked(&self.base.host(), self.base.port(), &self.refused)
             .await
             .map_err(|e| TransportError::Unavailable(e.to_string()))?;
         let tcp = connect_tcp(&addrs, self.connect_timeout).await?;

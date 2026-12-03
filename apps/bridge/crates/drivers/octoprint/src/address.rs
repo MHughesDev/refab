@@ -4,7 +4,10 @@
 //! Only `http` to a private-network address (ADR-0045): IPv4 10/8,
 //! 172.16/12, 192.168/16 and IPv6 fc00::/7. Loopback, link-local, shared
 //! (100.64/10), multicast, broadcast, unspecified and public addresses are
-//! refused. An IP address is checked when the base URL is parsed; a name is
+//! refused. The rule itself is `refab-driver`'s one address function
+//! ([`check_printer_ip`]), shared with every network transport and the
+//! bridge core; this module only applies it to OctoPrint's URLs, and refuses
+//! the addresses the bridge core names as Refab's own listeners. An IP address is checked when the base URL is parsed; a name is
 //! resolved by the driver itself at each connection and refused whole if
 //! any address it resolves to is outside the ranges, and the connection
 //! goes only to an address that was checked (no second lookup).
@@ -16,8 +19,9 @@
 //! can be tested on real sockets on 127.0.0.1.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 
+use refab_driver::transport::address::check_printer_ip;
 use url::Url;
 
 /// Why a base URL or a resolved address was refused.
@@ -33,6 +37,8 @@ pub enum AddressError {
     NotLocal(IpAddr),
     /// The name resolved to no address.
     NoAddress(String),
+    /// The address and port of one of Refab's own server listeners.
+    OwnServer(SocketAddr),
 }
 
 impl fmt::Display for AddressError {
@@ -49,6 +55,10 @@ impl fmt::Display for AddressError {
                 "{ERROR_ADDRESS_NOT_ALLOWED}: {ip} is not a private-network address; printers are reached only on the private local network"
             ),
             AddressError::NoAddress(host) => write!(f, "{host} resolved to no address"),
+            AddressError::OwnServer(addr) => write!(
+                f,
+                "{ERROR_ADDRESS_NOT_ALLOWED}: {addr} is Refab's own server, not a printer"
+            ),
         }
     }
 }
@@ -58,27 +68,31 @@ impl std::error::Error for AddressError {}
 /// The error code of a refused address.
 pub const ERROR_ADDRESS_NOT_ALLOWED: &str = "address_not_allowed";
 
-/// Is `ip` private-network (10/8, 172.16/12, 192.168/16, fc00::/7)? An
-/// IPv4-mapped IPv6 address is checked as IPv4. Loopback, link-local,
-/// shared (100.64/10), multicast, broadcast, unspecified and public
-/// addresses are not (ADR-0045).
+/// Is `ip` private-network (10/8, 172.16/12, 192.168/16, fc00::/7)? The
+/// shared rule of ADR-0045, [`check_printer_ip`]; there is no other.
 pub fn is_allowed(ip: IpAddr) -> bool {
+    check_printer_ip(ip).is_ok()
+}
+
+/// An IPv4-mapped IPv6 address as its IPv4 address.
+fn canonical(ip: IpAddr) -> IpAddr {
     match ip {
-        IpAddr::V4(v4) => allowed_v4(v4),
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => allowed_v4(v4),
-            None => allowed_v6(v6),
-        },
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
     }
 }
 
-fn allowed_v4(ip: Ipv4Addr) -> bool {
-    ip.is_private()
-}
-
-fn allowed_v6(ip: Ipv6Addr) -> bool {
-    // fc00::/7: unique local addresses.
-    (ip.segments()[0] & 0xfe00) == 0xfc00
+/// Refuses an address that is one of `refused` (Refab's own listeners, as
+/// the bridge core names them), compared with IPv4-mapped addresses as IPv4.
+pub fn check_not_refused(addr: SocketAddr, refused: &[SocketAddr]) -> Result<(), AddressError> {
+    let ip = canonical(addr.ip());
+    if refused
+        .iter()
+        .any(|r| canonical(r.ip()) == ip && r.port() == addr.port())
+    {
+        return Err(AddressError::OwnServer(addr));
+    }
+    Ok(())
 }
 
 /// [`is_allowed`], plus loopback in this crate's unit tests only.
@@ -98,20 +112,29 @@ pub fn check_resolved(host: &str, addrs: &[SocketAddr]) -> Result<(), AddressErr
 }
 
 /// Resolves `host:port` and checks every address (names only; an IP address
-/// needs no lookup).
-pub async fn resolve_checked(host: &str, port: u16) -> Result<Vec<SocketAddr>, ResolveError> {
+/// needs no lookup), refusing Refab's own listeners in `refused`.
+pub async fn resolve_checked(
+    host: &str,
+    port: u16,
+    refused: &[SocketAddr],
+) -> Result<Vec<SocketAddr>, ResolveError> {
     let host_only = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host_only.parse::<IpAddr>() {
         if !permitted(ip) {
             return Err(ResolveError::Refused(AddressError::NotLocal(ip)));
         }
-        return Ok(vec![SocketAddr::new(ip, port)]);
+        let addr = SocketAddr::new(ip, port);
+        check_not_refused(addr, refused).map_err(ResolveError::Refused)?;
+        return Ok(vec![addr]);
     }
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host_only, port))
         .await
         .map_err(ResolveError::Lookup)?
         .collect();
     check_resolved(host_only, &addrs).map_err(ResolveError::Refused)?;
+    for a in &addrs {
+        check_not_refused(*a, refused).map_err(ResolveError::Refused)?;
+    }
     Ok(addrs)
 }
 
@@ -200,6 +223,15 @@ impl BaseUrl {
 
     pub fn port(&self) -> u16 {
         self.url.port_or_known_default().unwrap_or(80)
+    }
+
+    /// Refuses a base URL whose IP address and port are one of Refab's own
+    /// listeners (a name is checked when it is resolved).
+    pub fn check_not_refused(&self, refused: &[SocketAddr]) -> Result<(), AddressError> {
+        if let Ok(ip) = self.host().parse::<IpAddr>() {
+            check_not_refused(SocketAddr::new(ip, self.port()), refused)?;
+        }
+        Ok(())
     }
 
     /// The full URL of an API `path` (starting with `/`).
@@ -318,16 +350,39 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_checked_literals_and_localhost() {
-        assert!(resolve_checked("127.0.0.1", 80).await.is_ok());
+        assert!(resolve_checked("127.0.0.1", 80, &[]).await.is_ok());
         assert!(matches!(
-            resolve_checked("8.8.8.8", 80).await,
+            resolve_checked("8.8.8.8", 80, &[]).await,
             Err(ResolveError::Refused(_))
         ));
         assert!(matches!(
-            resolve_checked("[2001:db8::1]", 80).await,
+            resolve_checked("[2001:db8::1]", 80, &[]).await,
             Err(ResolveError::Refused(_))
         ));
-        let addrs = resolve_checked("localhost", 80).await.unwrap();
+        let addrs = resolve_checked("localhost", 80, &[]).await.unwrap();
         assert!(addrs.iter().all(|a| a.ip().is_loopback()));
+    }
+
+    #[tokio::test]
+    async fn own_server_listener_is_refused() {
+        let own: SocketAddr = "192.168.1.20:47101".parse().unwrap();
+        assert!(matches!(
+            resolve_checked("192.168.1.20", 47101, &[own]).await,
+            Err(ResolveError::Refused(AddressError::OwnServer(_)))
+        ));
+        assert!(matches!(
+            resolve_checked("::ffff:192.168.1.20", 47101, &[own]).await,
+            Err(ResolveError::Refused(AddressError::OwnServer(_)))
+        ));
+        // Another port on the same PC is not the listener.
+        assert!(resolve_checked("192.168.1.20", 80, &[own]).await.is_ok());
+        let base = BaseUrl::parse("http://192.168.1.20:47101").unwrap();
+        assert!(base.check_not_refused(&[own]).is_err());
+        assert!(
+            BaseUrl::parse("http://192.168.1.20")
+                .unwrap()
+                .check_not_refused(&[own])
+                .is_ok()
+        );
     }
 }

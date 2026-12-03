@@ -11,6 +11,7 @@
 //! - A file upload is sent as `multipart/form-data` with one part, `file`.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,15 +24,21 @@ use crate::address::{BaseUrl, resolve_checked};
 /// How long a TCP connection may take to open.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Resolves names for reqwest, refusing any that is not entirely local.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CheckedResolver;
+/// Resolves names for reqwest, refusing any that is not entirely local or
+/// that is one of Refab's own listeners (`refused`, on the base URL's port).
+#[derive(Clone, Debug, Default)]
+pub struct CheckedResolver {
+    port: u16,
+    refused: Arc<Vec<SocketAddr>>,
+}
 
 impl Resolve for CheckedResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
+        let port = self.port;
+        let refused = self.refused.clone();
         Box::pin(async move {
-            let addrs = resolve_checked(&host, 0)
+            let addrs = resolve_checked(&host, port, &refused)
                 .await
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
             Ok(Box::new(addrs.into_iter()) as Addrs)
@@ -56,6 +63,18 @@ impl fmt::Debug for HttpTransport {
 
 impl HttpTransport {
     pub fn new(base: BaseUrl) -> Result<Self, TransportError> {
+        Self::with_refused(base, Vec::new())
+    }
+
+    /// [`Self::new`], refusing Refab's own listeners in `refused` (the
+    /// bridge core passes the server's local-network listener; ADR-0045).
+    pub fn with_refused(base: BaseUrl, refused: Vec<SocketAddr>) -> Result<Self, TransportError> {
+        base.check_not_refused(&refused)
+            .map_err(|e| TransportError::Unavailable(e.to_string()))?;
+        let resolver = CheckedResolver {
+            port: base.port(),
+            refused: Arc::new(refused),
+        };
         // TLS is never used (only `http` is accepted), but reqwest needs a
         // crypto provider once any crate turns its rustls on: `ring`, and an
         // empty trust store, so no certificate would ever be accepted.
@@ -73,7 +92,7 @@ impl HttpTransport {
             .referer(false)
             .http1_only()
             .connect_timeout(CONNECT_TIMEOUT)
-            .dns_resolver(Arc::new(CheckedResolver))
+            .dns_resolver(Arc::new(resolver))
             .build()
             .map_err(|e| TransportError::Protocol(format!("HTTP client: {e}")))?;
         Ok(HttpTransport { base, client })
