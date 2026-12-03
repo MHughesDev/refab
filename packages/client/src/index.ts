@@ -15,3 +15,4 @@ export * from './status/frame.ts';
 export * from './status/profile.ts';
 export * from './theme/tokens.ts';
 export * from './theme/icons.ts';
+export * from './assistant/chat.ts';
