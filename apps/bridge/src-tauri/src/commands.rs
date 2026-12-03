@@ -91,6 +91,8 @@ pub struct TrayStatus {
     pub printing: bool,
     /// An update waits for the printers, if any.
     pub update_waiting: Option<String>,
+    /// The app's version.
+    pub version: &'static str,
 }
 
 /// The status.
@@ -120,6 +122,7 @@ pub fn status(host: &Host) -> TrayStatus {
         },
         printing: printing(&core.snapshot_now()),
         update_waiting,
+        version: env!("CARGO_PKG_VERSION"),
     }
 }
 
@@ -380,4 +383,27 @@ pub async fn pair_bridge(host: &Host) -> UiResult<BridgeStatus> {
     host.pair_bridge_now()
         .await
         .map_err(|e| UiError::new("pairing_failed", e))
+}
+
+/// The window's own settings (`desktop-app.md`, Settings › General).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WindowSettings {
+    /// Closing the window hides it and Refab keeps running.
+    pub keep_running_when_closed: bool,
+}
+
+/// The window's own settings.
+pub fn window_settings(host: &Host) -> WindowSettings {
+    WindowSettings {
+        keep_running_when_closed: host.inner.settings.get().keep_running_when_closed,
+    }
+}
+
+/// `Keep running when closed`.
+pub fn set_keep_running(host: &Host, on: bool) -> UiResult<WindowSettings> {
+    host.inner
+        .settings
+        .update(|s| s.keep_running_when_closed = on)
+        .map_err(|e| UiError::new("not_saved", e.to_string()))?;
+    Ok(window_settings(host))
 }

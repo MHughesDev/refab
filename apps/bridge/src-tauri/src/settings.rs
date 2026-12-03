@@ -1,6 +1,8 @@
 //! The tray's own settings, in `<bridge folder>\tray.json`: the phones'
-//! listener address a person chose, and whether start-with-Windows was set
-//! up. No secret is ever stored here.
+//! listener address a person chose, whether start-with-Windows was set up,
+//! and whether closing the window keeps Refab running
+//! (`desktop-app.md`, "Running in the background"). No secret is ever
+//! stored here.
 
 use std::fs;
 use std::io;
@@ -11,7 +13,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// What is stored.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TraySettings {
     /// The phones' listener (`REFAB_LAN_ADDR`), once a person turned phone
     /// access on.
@@ -20,6 +22,24 @@ pub struct TraySettings {
     /// Start with Windows was turned on at the first start.
     #[serde(default)]
     pub autostart_initialized: bool,
+    /// Closing the window hides it and Refab keeps running
+    /// (`keep_running_when_closed`, on by default).
+    #[serde(default = "on")]
+    pub keep_running_when_closed: bool,
+}
+
+fn on() -> bool {
+    true
+}
+
+impl Default for TraySettings {
+    fn default() -> Self {
+        TraySettings {
+            lan_addr: None,
+            autostart_initialized: false,
+            keep_running_when_closed: true,
+        }
+    }
 }
 
 /// The settings file.
@@ -89,6 +109,9 @@ mod tests {
             again.get().lan_addr.unwrap().to_string(),
             "192.168.1.20:47101"
         );
+        // A file from before the setting existed keeps running when closed.
+        fs::write(&path, br#"{"autostart_initialized": true}"#).unwrap();
+        assert!(SettingsStore::open(&path).get().keep_running_when_closed);
         fs::write(&path, b"garbage").unwrap();
         assert_eq!(SettingsStore::open(&path).get(), TraySettings::default());
     }

@@ -1,0 +1,666 @@
+//! The Windows app's window (W-03; `desktop-app.md`, ADR-0035): the
+//! commands it may call, the press behind the ones that act, its one way to
+//! the server, the content security policy, and what closing and quitting
+//! do.
+
+mod support;
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use refab_bridge::channel::Ready;
+use refab_bridge::http::TrayClient;
+use refab_bridge::supervisor::Supervisor;
+use refab_bridge::window::activation::{Activation, ActivationGuard};
+use refab_bridge::window::gateway::{WindowRequest, forward};
+use refab_bridge::window::lifecycle::{
+    self, Closed, QuitAsked, QuitQuestion, WindowControl, active_names, is_active,
+};
+use refab_bridge::window::routes::{Access, ROUTES};
+use refab_bridge::window::{COMMANDS, PRESS_COMMANDS};
+use refab_bridge::{Host, HostConfig, host::NoNotifier};
+use refab_bridge_core::protocol::events::{
+    Heater, LocalSettings, PauseReason, PrinterSnapshot, PrinterState, StateSnapshot, Telemetry,
+    TempReading,
+};
+use refab_bridge_core::protocol::{PrinterId, Secret, TokenKeySet};
+use serde_json::Value;
+use support::*;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const CREDENTIAL: &str = "rft.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn repo_root() -> PathBuf {
+    manifest_dir().join("../../..")
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+static NONCES: AtomicUsize = AtomicUsize::new(0);
+
+/// A fresh press of a control, as the window sends it.
+fn press() -> Activation {
+    Activation {
+        trusted: true,
+        at_ms: now_ms(),
+        nonce: format!("test-press-{:08}", NONCES.fetch_add(1, Ordering::SeqCst)),
+    }
+}
+
+/// A tiny stand-in for the server: records every request line and its
+/// `Authorization`, answers `/v1/echo-auth`-like paths with the header it
+/// got (a server that leaks), and everything else with `{"ok": true}`.
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Seen>>>);
+
+/// A request line and its `Authorization`.
+type Seen = (String, Option<String>);
+
+impl Recorder {
+    fn requests(&self) -> Vec<Seen> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+async fn test_server(leak_on: &'static str) -> (SocketAddr, Recorder) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rec = Recorder::default();
+    let seen = rec.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut byte = [0u8; 1];
+                while !buf.ends_with(b"\r\n\r\n") {
+                    if socket.read(&mut byte).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    buf.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&buf).into_owned();
+                let mut lines = head.split("\r\n");
+                let line = lines.next().unwrap_or_default().to_owned();
+                let mut auth = None;
+                let mut length = 0usize;
+                for l in lines {
+                    if let Some((n, v)) = l.split_once(':') {
+                        match n.trim().to_ascii_lowercase().as_str() {
+                            "authorization" => auth = Some(v.trim().to_owned()),
+                            "content-length" => length = v.trim().parse().unwrap_or(0),
+                            _ => {}
+                        }
+                    }
+                }
+                let mut body = vec![0u8; length];
+                let _ = socket.read_exact(&mut body).await;
+                seen.0.lock().unwrap().push((line.clone(), auth.clone()));
+                let answer = if line.contains(leak_on) {
+                    serde_json::json!({ "printers": [], "debug": auth })
+                } else {
+                    serde_json::json!({ "ok": true })
+                }
+                .to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (addr, rec)
+}
+
+fn client_for(addr: SocketAddr) -> TrayClient {
+    TrayClient::new(&Ready {
+        loopback: addr,
+        lan: None,
+        cert_fingerprint: "0".repeat(64),
+        tray_credential: Secret::new(CREDENTIAL.to_owned()),
+        token_keys: TokenKeySet { keys: vec![] },
+    })
+}
+
+fn request(method: &str, path: &str, body: Option<&str>) -> WindowRequest {
+    WindowRequest {
+        method: method.into(),
+        path: path.into(),
+        body: body.map(str::to_owned),
+    }
+}
+
+/// A concrete path for a route pattern.
+fn concrete(pattern: &str) -> String {
+    pattern
+        .split('/')
+        .map(|s| {
+            if s.starts_with('{') {
+                "prn_01JD7X8K3M5N6P7Q8R9S0T1V2W"
+            } else {
+                s
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+// --- The credential stays in Rust --------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tray_credential_never_reaches_webview() {
+    // 1. The gateway: the credential goes to the server on every request,
+    //    and never comes back to the window, even from a server that
+    //    echoes it.
+    let (addr, rec) = test_server("/v1/printers ").await;
+    let client = client_for(addr);
+    let guard = ActivationGuard::new();
+    let mut payloads = Vec::new();
+    for route in ROUTES {
+        let path = concrete(route.pattern);
+        let body = (route.access == Access::Press).then_some("{}");
+        let act = (route.access == Access::Press).then(press);
+        match forward(
+            Some(&client),
+            &guard,
+            &request(route.method, &path, body),
+            act.as_ref(),
+        )
+        .await
+        {
+            Ok(answer) => payloads.push(serde_json::to_string(&answer).unwrap()),
+            Err(e) => {
+                assert_eq!(route.pattern, "/v1/printers", "{e:?}");
+                assert_eq!(e.code, "bad_answer");
+                payloads.push(serde_json::to_string(&e).unwrap());
+            }
+        }
+    }
+    let requests = rec.requests();
+    assert_eq!(requests.len(), ROUTES.len());
+    for (line, auth) in &requests {
+        assert_eq!(
+            auth.as_deref(),
+            Some(format!("Bearer {CREDENTIAL}").as_str()),
+            "{line}"
+        );
+    }
+    let random = CREDENTIAL.trim_start_matches("rft.");
+    for p in &payloads {
+        assert!(
+            !p.contains(random),
+            "the credential reached the window: {p}"
+        );
+    }
+
+    // 2. The window cannot name a header, an address or a credential: the
+    //    request has a method, a path and a body, nothing else.
+    let with_header = serde_json::json!({
+        "method": "GET", "path": "/v1/printers",
+        "headers": {"Authorization": "Bearer something"}
+    });
+    assert!(serde_json::from_value::<WindowRequest>(with_header).is_err());
+    let elsewhere = request("GET", "http://203.0.113.5/v1/printers", None);
+    let refused = forward(Some(&client), &guard, &elsewhere, None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "not_allowed");
+
+    // 3. An IPC payload scan of the tray's own commands on a running
+    //    install: every answer the window can read, serialized as Tauri
+    //    sends it, holds neither the credential nor its random part.
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = HostConfig::for_install(dir.path(), fake_server());
+    config.listen_addr = SocketAddr::from(([127, 0, 0, 1], 0));
+    config.timing = fast();
+    let host = Host::start(config, Arc::new(NoNotifier)).await.unwrap();
+    let session = generation(host.supervisor(), 1).await;
+    let credential = session.ready.tray_credential.expose().to_owned();
+    let secret_part = credential.rsplit('.').next().unwrap().to_owned();
+    let mut ipc: Vec<String> = vec![
+        serde_json::to_string(&refab_bridge::commands::status(&host)).unwrap(),
+        serde_json::to_string(&refab_bridge::commands::printers(&host).await).unwrap(),
+        serde_json::to_string(
+            &refab_bridge::commands::phones(&host)
+                .await
+                .map_err(|e| e.code),
+        )
+        .unwrap(),
+        serde_json::to_string(
+            &refab_bridge::commands::grants(&host)
+                .await
+                .map_err(|e| e.code),
+        )
+        .unwrap(),
+        serde_json::to_string(&refab_bridge::commands::window_settings(&host)).unwrap(),
+        serde_json::to_string(&refab_bridge::commands::logs(&host, 2000)).unwrap(),
+    ];
+    let client = host.client();
+    for route in ROUTES {
+        let path = concrete(route.pattern);
+        let body = (route.access == Access::Press).then_some("{}");
+        let act = (route.access == Access::Press).then(press);
+        let answer = forward(
+            client.as_ref(),
+            &guard,
+            &request(route.method, &path, body),
+            act.as_ref(),
+        )
+        .await;
+        ipc.push(match answer {
+            Ok(a) => serde_json::to_string(&a).unwrap(),
+            Err(e) => serde_json::to_string(&e).unwrap(),
+        });
+    }
+    for p in &ipc {
+        assert!(
+            !p.contains(&secret_part),
+            "the credential reached the window: {p}"
+        );
+    }
+    host.shutdown().await;
+}
+
+// --- The press behind every command that acts -------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_only_commands_refuse_without_activation() {
+    // The commands the done-when names, each a command or a route that
+    // needs its own press.
+    for c in ["stop_printer", "set_allow_auto_approve", "remove_phone"] {
+        assert!(PRESS_COMMANDS.contains(&c), "{c}");
+    }
+    for (method, pattern) in [
+        ("POST", "/v1/kill-switch"),
+        ("POST", "/v1/kill-switch/release"),
+        ("POST", "/v1/jobs/{job_id}/approve"),
+        ("POST", "/v1/jobs/{job_id}/deny"),
+        ("POST", "/v1/jobs/{job_id}/cancel"),
+        ("POST", "/v1/jobs/{job_id}/bed-clear"),
+        ("POST", "/v1/jobs/{job_id}/resume"),
+        ("DELETE", "/v1/printers/{printer_id}"),
+        ("PATCH", "/v1/settings/printer/{printer_id}"),
+    ] {
+        let r = ROUTES
+            .iter()
+            .find(|r| r.method == method && r.pattern == pattern)
+            .unwrap_or_else(|| panic!("{method} {pattern} is not a window route"));
+        assert_eq!(r.access, Access::Press, "{pattern}");
+        assert!(r.human_only, "{pattern}");
+    }
+
+    // Each command that acts checks the press first, in the shell.
+    let shell = read(&manifest_dir().join("src/shell/mod.rs"));
+    for c in PRESS_COMMANDS {
+        let start = shell
+            .find(&format!("async fn {c}("))
+            .unwrap_or_else(|| panic!("no command {c} in the shell"));
+        let body = &shell[start..];
+        let end = body[1..]
+            .find("#[tauri::command]")
+            .map_or(body.len(), |e| e + 1);
+        let body = &body[..end];
+        let check = body
+            .find(&format!("pressed(&guard, \"{c}\", activation.as_ref())?"))
+            .unwrap_or_else(|| panic!("{c} does not check the press"));
+        let call = body.find("commands::").unwrap_or(body.len());
+        let quit = body.find(".quit()").unwrap_or(body.len());
+        let launcher = body.find("autolaunch()").unwrap_or(body.len());
+        assert!(
+            check < call.min(quit).min(launcher),
+            "{c} acts before checking the press"
+        );
+    }
+    // No command outside the list takes a press it ignores, and every
+    // command that acts is in the list.
+    for c in COMMANDS {
+        let takes = shell.contains(&format!("pressed(&guard, \"{c}\""));
+        assert_eq!(takes, PRESS_COMMANDS.contains(c), "{c}");
+    }
+
+    // Through the gateway: without a press, with an untrusted one, a stale
+    // one or one used before, nothing reaches the server.
+    let (addr, rec) = test_server("never").await;
+    let client = client_for(addr);
+    let guard = ActivationGuard::new();
+    let mut untrusted = press();
+    untrusted.trusted = false;
+    let mut stale = press();
+    stale.at_ms -= 10_000;
+    for route in ROUTES.iter().filter(|r| r.access == Access::Press) {
+        let req = request(route.method, &concrete(route.pattern), Some("{}"));
+        for bad in [None, Some(&untrusted), Some(&stale)] {
+            let e = forward(Some(&client), &guard, &req, bad).await.unwrap_err();
+            assert_eq!(e.code, "not_user_activated", "{}", route.pattern);
+        }
+    }
+    assert!(
+        rec.requests().is_empty(),
+        "a request without a press got through"
+    );
+    // One press, one request.
+    let one = press();
+    let req = request("POST", "/v1/kill-switch", Some("{}"));
+    assert_eq!(
+        forward(Some(&client), &guard, &req, Some(&one))
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+    let again = forward(Some(&client), &guard, &req, Some(&one))
+        .await
+        .unwrap_err();
+    assert_eq!(again.code, "not_user_activated");
+    assert_eq!(rec.requests().len(), 1);
+    // Reads need no press.
+    let read_req = request("GET", "/v1/kill-switch", None);
+    assert_eq!(
+        forward(Some(&client), &guard, &read_req, None)
+            .await
+            .unwrap()
+            .status,
+        200
+    );
+}
+
+// --- The content security policy and the capability file --------------------
+
+#[test]
+fn csp_and_capabilities_allow_only_bundle_and_listed_commands() {
+    let conf: Value = serde_json::from_str(&read(&manifest_dir().join("tauri.conf.json"))).unwrap();
+    // The bundled app only.
+    assert_eq!(conf["build"]["frontendDist"], "../ui/dist");
+    assert!(
+        conf["build"]["devUrl"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:")
+    );
+    assert_eq!(conf["app"]["withGlobalTauri"], false);
+    let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+    let directives: Vec<(&str, Vec<&str>)> = csp
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| {
+            let mut parts = d.split_whitespace();
+            (parts.next().unwrap(), parts.collect())
+        })
+        .collect();
+    let get = |name: &str| {
+        directives
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("CSP has no {name}"))
+    };
+    assert_eq!(get("default-src"), vec!["'self'"]);
+    assert_eq!(get("script-src"), vec!["'self'"]);
+    assert_eq!(get("connect-src"), vec!["ipc:", "http://ipc.localhost"]);
+    assert_eq!(get("img-src"), vec!["'self'", "data:"]);
+    assert_eq!(get("font-src"), vec!["'self'"]);
+    assert_eq!(get("object-src"), vec!["'none'"]);
+    assert_eq!(get("frame-src"), vec!["'none'"]);
+    assert_eq!(get("base-uri"), vec!["'none'"]);
+    assert!(!csp.contains("unsafe-eval"));
+    assert!(!csp.contains("https:") && !csp.contains('*'));
+    for (name, sources) in &directives {
+        for s in sources {
+            let allowed = s.starts_with('\'')
+                || *s == "data:"
+                || *s == "ipc:"
+                || *s == "http://ipc.localhost";
+            assert!(allowed, "{name} allows {s}");
+        }
+    }
+
+    // One capability, for the one window, with exactly the listed commands.
+    assert_eq!(
+        conf["app"]["security"]["capabilities"],
+        serde_json::json!(["default"])
+    );
+    let caps: Vec<_> = std::fs::read_dir(manifest_dir().join("capabilities"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(caps, vec!["default.json"]);
+    let cap: Value =
+        serde_json::from_str(&read(&manifest_dir().join("capabilities/default.json"))).unwrap();
+    assert_eq!(cap["windows"], serde_json::json!(["main"]));
+    assert!(
+        cap.get("remote").is_none(),
+        "no remote URL may call a command"
+    );
+    let mut granted: Vec<String> = cap["permissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_str().expect("plain permission names").to_owned())
+        .collect();
+    granted.sort();
+    let mut wanted: Vec<String> = COMMANDS
+        .iter()
+        .map(|c| format!("allow-{}", c.replace('_', "-")))
+        .chain([
+            "core:event:allow-listen".into(),
+            "core:event:allow-unlisten".into(),
+        ])
+        .collect();
+    wanted.sort();
+    assert_eq!(granted, wanted);
+
+    // The shell registers exactly the listed commands.
+    let shell = read(&manifest_dir().join("src/shell/mod.rs"));
+    let start = shell.find("generate_handler![").unwrap() + "generate_handler![".len();
+    let end = start + shell[start..].find(']').unwrap();
+    let mut registered: Vec<&str> = shell[start..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    registered.sort_unstable();
+    let mut listed = COMMANDS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(registered, listed);
+    // And the build step gives Tauri the same list.
+    let build = read(&manifest_dir().join("build.rs"));
+    assert!(build.contains("include!(\"src/window/command_list.rs\")"));
+    assert!(build.contains("AppManifest::new().commands("));
+
+    // The page loads nothing from elsewhere.
+    let index = read(&manifest_dir().join("../ui/index.html"));
+    assert!(!index.contains("http://") && !index.contains("https://") && !index.contains("//"));
+}
+
+#[test]
+fn every_window_route_is_in_a_spec() {
+    for r in ROUTES {
+        let (file, text) = r.spec;
+        let spec = read(&repo_root().join("docs/specs").join(file));
+        assert!(
+            spec.contains(text),
+            "{} {}: `{text}` is not in {file}",
+            r.method,
+            r.pattern
+        );
+    }
+}
+
+// --- Closing and quitting -----------------------------------------------------
+
+#[derive(Default)]
+struct FakeWindow {
+    hidden: Mutex<bool>,
+    asked: Mutex<Option<QuitQuestion>>,
+    notes: Mutex<Vec<String>>,
+    quit: Mutex<bool>,
+}
+
+impl WindowControl for FakeWindow {
+    fn hide(&self) {
+        *self.hidden.lock().unwrap() = true;
+    }
+    fn ask_to_quit(&self, q: &QuitQuestion) {
+        *self.asked.lock().unwrap() = Some(q.clone());
+    }
+    fn notify(&self, title: &str, body: &str) {
+        self.notes.lock().unwrap().push(format!("{title}: {body}"));
+    }
+    fn quit(&self) {
+        *self.quit.lock().unwrap() = true;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn close_hides_and_server_keeps_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let sup = Supervisor::start(config(dir.path()), fast(), idle());
+    let session = generation(&sup, 1).await;
+
+    // On by default: closing hides, nothing stops.
+    let w = FakeWindow::default();
+    assert_eq!(lifecycle::on_close(&w, true, &[]), Closed::Hidden);
+    assert!(*w.hidden.lock().unwrap());
+    assert!(!*w.quit.lock().unwrap());
+    assert!(w.asked.lock().unwrap().is_none());
+
+    // The same server run answers afterwards: it was never stopped.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let now = sup.session().expect("the server still runs");
+    assert_eq!(now.generation, session.generation);
+    TrayClient::new(&now.ready).health().await.unwrap();
+    assert_eq!(starts(dir.path()).len(), 1);
+
+    // With the setting off, a close while a printer is active still only
+    // hides, and says why.
+    let w = FakeWindow::default();
+    assert_eq!(
+        lifecycle::on_close(&w, false, &["Ender 3".into()]),
+        Closed::HiddenWhileActive
+    );
+    assert!(*w.hidden.lock().unwrap());
+    assert!(!*w.quit.lock().unwrap());
+    assert!(w.notes.lock().unwrap()[0].contains("Ender 3 is active"));
+
+    // With the setting off and nothing active, it asks; it never quits by
+    // itself.
+    let w = FakeWindow::default();
+    assert_eq!(lifecycle::on_close(&w, false, &[]), Closed::Asked);
+    assert!(!*w.quit.lock().unwrap());
+    assert_eq!(
+        w.asked.lock().unwrap().as_ref().unwrap().title,
+        "Quit Refab?"
+    );
+
+    assert!(sup.session().is_some());
+    sup.shutdown().await;
+}
+
+fn printer(id: &str, state: PrinterState, target: Option<f64>) -> PrinterSnapshot {
+    PrinterSnapshot {
+        printer_id: PrinterId::parse(id).unwrap(),
+        state,
+        local_settings: LocalSettings::default(),
+        job_id: None,
+        telemetry: Some(Telemetry {
+            temps: vec![TempReading {
+                heater: Heater::Nozzle,
+                index: 0,
+                actual_c: 24.0,
+                target_c: target,
+            }],
+            progress_pct: None,
+            layer: None,
+            eta_s: None,
+            job_id: None,
+        }),
+    }
+}
+
+#[test]
+fn quit_asks_while_a_printer_is_active() {
+    let ender = "prn_01JD7X8K3M5N6P7Q8R9S0T1V2W";
+    let mk4 = "prn_01JD7X8K3M5N6P7Q8R9S0T1V2X";
+    let voron = "prn_01JD7X8K3M5N6P7Q8R9S0T1V2Y";
+    let names = |id: &str| {
+        Some(
+            match id {
+                "prn_01JD7X8K3M5N6P7Q8R9S0T1V2W" => "Ender 3",
+                "prn_01JD7X8K3M5N6P7Q8R9S0T1V2X" => "MK4",
+                _ => "Voron",
+            }
+            .to_owned(),
+        )
+    };
+
+    // Ready and cold: nothing active, Quit quits at once.
+    let idle = StateSnapshot {
+        printers: vec![
+            printer(ender, PrinterState::Idle, None),
+            printer(mk4, PrinterState::Idle, Some(0.0)),
+        ],
+    };
+    assert!(active_names(&idle, &names).is_empty());
+    let w = FakeWindow::default();
+    assert_eq!(
+        lifecycle::on_quit(&w, &active_names(&idle, &names)),
+        QuitAsked::Quit
+    );
+    assert!(*w.quit.lock().unwrap());
+
+    // Printing, paused for a fault, or heating: each is active, and Quit
+    // asks first, naming them.
+    let busy = StateSnapshot {
+        printers: vec![
+            printer(ender, PrinterState::Printing, None),
+            printer(
+                mk4,
+                PrinterState::Paused {
+                    reason: PauseReason::Runout,
+                },
+                None,
+            ),
+            printer(voron, PrinterState::Idle, Some(60.0)),
+        ],
+    };
+    assert!(busy.printers.iter().all(is_active));
+    let active = active_names(&busy, &names);
+    assert_eq!(active, vec!["Ender 3", "MK4", "Voron"]);
+    let w = FakeWindow::default();
+    assert_eq!(lifecycle::on_quit(&w, &active), QuitAsked::Asked);
+    assert!(!*w.quit.lock().unwrap(), "Quit must ask first");
+    let q = w.asked.lock().unwrap().clone().unwrap();
+    assert_eq!(q.title, "Quit Refab?");
+    assert_eq!(q.printers, active);
+    assert!(q.body.starts_with("Ender 3, MK4 and Voron are active."));
+    assert!(
+        q.body
+            .contains("nothing watches them or can stop them from Refab")
+    );
+
+    // The answer is the person's own click: `quit_app` needs a press.
+    assert!(PRESS_COMMANDS.contains(&"quit_app"));
+}
