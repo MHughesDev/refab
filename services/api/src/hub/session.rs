@@ -501,7 +501,7 @@ impl Hub {
                 if conn.stale(ts) {
                     vec![]
                 } else {
-                    fleet::apply_state(tx, &p, &change).await?;
+                    fleet::apply_state(tx, &p, &change, self.clock.now()).await?;
                     vec![live(BridgeBody::PrinterState(change), printer)]
                 }
             }

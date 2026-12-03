@@ -237,3 +237,74 @@ async fn capabilities_report_stored_and_synced() {
         .await;
     assert!(client.quiet_for(300).await, "nothing changed: no sync");
 }
+
+/// The detected entries of `printer`'s logbook, oldest first: event, kind, question.
+async fn detected_entries(h: &H, printer: &PrinterId) -> Vec<(String, String, Option<String>)> {
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT json_extract(detected, '$.event'), kind, json_extract(question, '$.text')
+         FROM printer_log WHERE printer_id = ? AND source = 'detected' ORDER BY at, entry_id",
+    )
+    .bind(printer.as_str())
+    .fetch_all(h.db.pool())
+    .await
+    .unwrap();
+    rows
+}
+
+/// A runout pause in a state report is a detected `problem` asking `Did
+/// you load new filament?`; the same pause reported again adds nothing. An
+/// error while printing is a print the firmware stopped (`problem`, no
+/// question), with the driver's code and never its message; an error while
+/// idle is not (printer-logbook.md, "What is detected").
+#[tokio::test]
+async fn state_reports_detect_runout_and_firmware_stop() {
+    let h = H::new().await;
+    let a = h.pair().await;
+    let p = h.add_printer(&a.device_id).await;
+    let mut client = h.online(&a, std::slice::from_ref(&p)).await;
+    let mut live = h.hub.subscribe();
+    let runout = || {
+        state(PrinterState::Paused {
+            reason: PauseReason::Runout,
+        })
+    };
+    for body in [
+        state(PrinterState::Printing),
+        runout(),
+        runout(),
+        state(PrinterState::Printing),
+        state(PrinterState::Error {
+            code: "E_THERMAL_RUNAWAY".into(),
+            message: "Thermal runaway, PRINTER HALTED".into(),
+        }),
+        state(PrinterState::Idle),
+        state(PrinterState::Error {
+            code: "E_DISCONNECTED".into(),
+            message: "x".into(),
+        }),
+    ] {
+        client.send(Some(p.clone()), body).await;
+    }
+    assert_eq!(states_seen(&mut live, &p).await.len(), 7);
+    assert_eq!(
+        detected_entries(&h, &p).await,
+        vec![
+            (
+                "filament_runout".into(),
+                "problem".into(),
+                Some("Did you load new filament?".into())
+            ),
+            ("firmware_stopped_print".into(), "problem".into(), None),
+        ]
+    );
+    let (detail,): (String,) = sqlx::query_as(
+        "SELECT detected FROM printer_log WHERE printer_id = ?
+         AND json_extract(detected, '$.event') = 'firmware_stopped_print'",
+    )
+    .bind(p.as_str())
+    .fetch_one(h.db.pool())
+    .await
+    .unwrap();
+    assert!(detail.contains("E_THERMAL_RUNAWAY"), "{detail}");
+    assert!(!detail.contains("HALTED"), "never the driver's message");
+}
