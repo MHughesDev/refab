@@ -402,7 +402,7 @@ fn is_name(value: &str) -> bool {
 }
 
 /// A command the person allowed by name: its temperature-like parameters
-/// are still checked.
+/// are still checked (ADR-0050 point 4; a `TARGET` by ADR-0053).
 fn check_macro(
     name: &str,
     params: &[(String, String)],
@@ -424,6 +424,14 @@ fn check_macro(
             .any(|w| key.contains(w))
         {
             heaters.push(Heater::Nozzle);
+        }
+        // A bare target (`TARGET`, `MY_TARGET`) is the heater its `HEATER=`
+        // names, or the nozzle when it names none (ADR-0053).
+        if heaters.is_empty() && key.contains("TARGET") {
+            heaters.extend(values(params, "HEATER").map(heater_of));
+            if heaters.is_empty() {
+                heaters.push(Heater::Nozzle);
+            }
         }
         if heaters.is_empty() || is_name(value) {
             continue;

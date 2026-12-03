@@ -189,6 +189,10 @@ fn klipper_allowed_macro_temperatures_checked() {
         "START_PRINT PRINT_MIN=10,10 PRINT_MAX=200,200",
         "END_PRINT",
         "PID_CALIBRATE HEATER=extruder TARGET=220",
+        // A bare TARGET (ADR-0053): the heater HEATER= names, else the nozzle.
+        "START_PRINT TARGET=215",
+        "START_PRINT HEATER=heater_bed TARGET=100",
+        "START_PRINT TARGET=extruder",
     ] {
         passes(&mut w, ok);
     }
@@ -215,6 +219,11 @@ fn klipper_allowed_macro_temperatures_checked() {
         "START_PRINT FIR\u{fb05}_TEMP=300",
         "PID_CALIBRATE HEATER=extruder TARGET=300",
         "PID_CALIBRATE HEATER=chamber TARGET=40",
+        "START_PRINT TARGET=260",
+        "START_PRINT PREHEAT_TARGET=300",
+        "START_PRINT HEATER=heater_bed TARGET=110",
+        "START_PRINT HEATER=chamber TARGET=40",
+        "START_PRINT TARGET=2.6e2",
     ] {
         refused(&mut w, hot, true);
     }
