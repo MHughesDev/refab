@@ -1941,3 +1941,32 @@ async fn scan_for_printers_needs_prepare_scope() {
     schema::validate(&def("scan_for_printers").output_schema, &out.result).unwrap();
     assert!(out.summary.contains("not connected"), "{}", out.summary);
 }
+
+/// An agent cannot fill a machine profile either: `machine.max_*_c` are
+/// the printer's temperature caps (ADR-0029, CLAUDE.md rule 6). The real
+/// refusal names the key, and from it the Assistant places the
+/// `machine_profile` settings card for that printer.
+#[tokio::test]
+async fn agent_cannot_set_machine_profile() {
+    let (w, p, agent) = s10_world().await;
+    for (key, value) in [
+        ("machine.max_nozzle_c", json!(300)),
+        ("machine.max_bed_c", json!(120)),
+        ("identity.model", json!("Ender 3")),
+    ] {
+        for who in [&agent, &w.assistant] {
+            s10(&w, who, &p, key, value.clone()).await;
+        }
+        let input = json!({"printer_id": p, "changes": {key: value}});
+        let res = w
+            .real(&w.assistant, "request_settings_change", input.clone())
+            .await;
+        let cards = crate::assistant::cards::for_tool("request_settings_change", &input, &res);
+        assert_eq!(cards.len(), 1, "{key}");
+        assert_eq!(
+            cards[0].message["createSurface"]["components"][0],
+            json!({"id": "root", "component": "SettingsCard", "printerId": p, "section": "machine_profile"}),
+            "{key}"
+        );
+    }
+}
