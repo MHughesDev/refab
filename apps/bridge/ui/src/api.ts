@@ -40,10 +40,32 @@ export interface PhoneAccess {
   choices: string[];
 }
 
+/** A firewall rule's state, or a group's (ADR-0045). */
+export type FirewallRuleState = "in_place" | "missing" | "wrong" | "unchecked";
+
+/** Refab's Windows Firewall rules (ADR-0045): Home › This PC and the pairing panel. */
+export interface FirewallView {
+  /** Read at least once. */
+  checked: boolean;
+  /** The server's rule that lets paired phones in (Private networks only). */
+  phones: FirewallRuleState;
+  /** The rules that keep the workers off the network. */
+  workers: FirewallRuleState;
+  /** `Fix` can run on this PC (Windows). */
+  can_fix: boolean;
+  /** Windows' administrator prompt is up. */
+  fixing: boolean;
+  /** What the last `Fix` did, in words. */
+  message: string | null;
+  rules: { name: string; group: "workers" | "phones"; state: FirewallRuleState; problem: string | null }[];
+}
+
 export interface TrayStatus {
   server: ServerStatus;
   bridge: BridgeStatus;
   phone_access: PhoneAccess;
+  /** Absent from an older tray. */
+  firewall?: FirewallView;
   printing: boolean;
   update_waiting: string | null;
   /** The app's version (`0.1.0`). */
@@ -315,6 +337,8 @@ export interface TrayApi {
   updateScanEngine(): Promise<EngineStatus>;
   /** `Remove the scan engine`. */
   removeScanEngine(): Promise<EngineStatus>;
+  /** `Fix` (Home › This PC): Refab's firewall rules through Windows' administrator prompt. */
+  fixFirewall(): Promise<FirewallView>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -380,6 +404,7 @@ export const PRESS_COMMANDS = [
   "add_scan_engine",
   "update_scan_engine",
   "remove_scan_engine",
+  "fix_firewall",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -456,6 +481,7 @@ export const tauriApi: TrayApi = {
   addScanEngine: () => acting("add_scan_engine"),
   updateScanEngine: () => acting("update_scan_engine"),
   removeScanEngine: () => acting("remove_scan_engine"),
+  fixFirewall: () => acting("fix_firewall"),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

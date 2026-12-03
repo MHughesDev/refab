@@ -38,7 +38,9 @@ export function ConnectionsPage() {
     <>
       <PageHeader title="Phones & agents" />
       {!up && <p className="muted">These show once the Refab server on this PC is running.</p>}
-      {up && live.status && <Phones access={live.status.phone_access} onChanged={live.refresh} />}
+      {up && live.status && (
+        <Phones access={live.status.phone_access} firewall={live.status.firewall} onChanged={live.refresh} />
+      )}
       {up && <Grants />}
     </>
   );
