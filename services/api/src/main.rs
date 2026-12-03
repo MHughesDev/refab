@@ -66,7 +66,7 @@ async fn run(supervised: bool) -> Result<(), String> {
         }),
     };
     tracing::info!(data = %config.data_dir.display(), supervised, "refab-api starting");
-    let install_id = state.install.install_id.to_string();
+    let workers = state.workers.clone();
     let result = listen::run(
         &config,
         state,
@@ -80,7 +80,7 @@ async fn run(supervised: bool) -> Result<(), String> {
     )
     .await;
     // Workers get `cancel` (`shutdown`) and 5 s; the next start retries them.
-    if let Some(workers) = refab_api::workers::registered(&install_id) {
+    if let Some(workers) = workers.get() {
         workers.shutdown().await;
     }
     result

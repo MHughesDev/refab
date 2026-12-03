@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::activity::{self, Record};
 use crate::config::{self, SettingsDoc, Target};
+use crate::designs;
 use crate::error::ServiceError;
 use crate::files::{self, NewFile, UploadUrl};
 use crate::fleet::discovery::{self, AddFound, ScanResult};
@@ -210,6 +211,61 @@ pub(crate) trait Backend: Send + Sync {
         guide_id: &str,
         section: Option<&str>,
     ) -> Result<GuideText, ServiceError>;
+    /// `designs::create`.
+    async fn create_design(
+        &self,
+        who: &Principal,
+        req: designs::NewDesign,
+    ) -> Result<designs::Shown, ServiceError>;
+    /// `designs::list`.
+    async fn list_designs(
+        &self,
+        who: &Principal,
+        q: designs::ListDesigns,
+    ) -> Result<Vec<Value>, ServiceError>;
+    /// `designs::get`.
+    async fn get_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<designs::Shown, ServiceError>;
+    /// `designs::schema`.
+    async fn design_schema(&self, who: &Principal) -> Result<Value, ServiceError>;
+    /// `designs::answer_intake`.
+    async fn answer_intake(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        answers: Map<String, Value>,
+    ) -> Result<designs::Shown, ServiceError>;
+    /// `designs::update`.
+    async fn update_design(
+        &self,
+        who: &Principal,
+        req: designs::Revision,
+    ) -> Result<designs::Shown, designs::Error>;
+    /// `designs::measure`.
+    async fn measure_model(
+        &self,
+        who: &Principal,
+        req: designs::Measure,
+    ) -> Result<Value, ServiceError>;
+    /// `designs::preview`.
+    async fn render_preview(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<Value, ServiceError>;
+    /// `designs::abandon`.
+    async fn abandon_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+    ) -> Result<designs::Shown, ServiceError>;
+    /// `designs::compute`.
+    async fn compute_status(&self, who: &Principal) -> Result<Value, ServiceError>;
 }
 
 /// The real services.
@@ -479,6 +535,81 @@ impl Backend for AppBackend<'_> {
         section: Option<&str>,
     ) -> Result<GuideText, ServiceError> {
         guides::read(guide_id, section)
+    }
+
+    async fn create_design(
+        &self,
+        who: &Principal,
+        req: designs::NewDesign,
+    ) -> Result<designs::Shown, ServiceError> {
+        designs::create(self.0, who, req).await
+    }
+
+    async fn list_designs(
+        &self,
+        who: &Principal,
+        q: designs::ListDesigns,
+    ) -> Result<Vec<Value>, ServiceError> {
+        designs::list(self.0, who, q).await
+    }
+
+    async fn get_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<designs::Shown, ServiceError> {
+        designs::get(self.0, who, design_id, version).await
+    }
+
+    async fn design_schema(&self, who: &Principal) -> Result<Value, ServiceError> {
+        designs::schema(who)
+    }
+
+    async fn answer_intake(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        answers: Map<String, Value>,
+    ) -> Result<designs::Shown, ServiceError> {
+        designs::answer_intake(self.0, who, design_id, answers).await
+    }
+
+    async fn update_design(
+        &self,
+        who: &Principal,
+        req: designs::Revision,
+    ) -> Result<designs::Shown, designs::Error> {
+        designs::update(self.0, who, req).await
+    }
+
+    async fn measure_model(
+        &self,
+        who: &Principal,
+        req: designs::Measure,
+    ) -> Result<Value, ServiceError> {
+        designs::measure(self.0, who, req).await
+    }
+
+    async fn render_preview(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<Value, ServiceError> {
+        designs::preview(self.0, who, design_id, version).await
+    }
+
+    async fn abandon_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+    ) -> Result<designs::Shown, ServiceError> {
+        designs::abandon(self.0, who, design_id).await
+    }
+
+    async fn compute_status(&self, who: &Principal) -> Result<Value, ServiceError> {
+        designs::compute(self.0, who)
     }
 }
 

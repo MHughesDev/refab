@@ -400,6 +400,13 @@ fn refab_catalog() -> Value {
         }
         defs.insert((*name).into(), human(name, Value::Object(props)));
     }
+    defs.insert(
+        "DesignPreview".into(),
+        json!({"type": "object", "properties": {
+            "component": {"const": "DesignPreview"},
+            "designId": entity, "designVersionId": entity,
+        }, "required": ["component", "designId"]}),
+    );
     let any: Vec<Value> = defs
         .keys()
         .map(|k| json!({"$ref": format!("#/$defs/{k}")}))
@@ -448,6 +455,14 @@ fn every_card() -> Vec<(String, Value)> {
             ]})),
         ),
         ("add_printer", ok(json!({"printer_id": "prn_1"}))),
+        (
+            "create_design",
+            ok(json!({"design": {"design_id": "dsn_1", "source": "photos", "state": "capturing"}})),
+        ),
+        (
+            "render_preview",
+            ok(json!({"design_id": "dsn_1", "version": 1, "version_id": "dsv_1"})),
+        ),
         // The tool layer's refusal names the key and where to change it;
         // the printer is the one the call named.
         (

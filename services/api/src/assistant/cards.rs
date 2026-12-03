@@ -383,6 +383,113 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
                 .into_iter()
                 .collect()
         }
+        // Photos are the person's: the capture card where they take them
+        // (P1; app-socket spec, "Cards").
+        ("create_design" | "get_design", Ok(out))
+            if out.result["design"]["state"] == "capturing" =>
+        {
+            entity(&out.result["design"]["design_id"])
+                .and_then(|d| human_only("CaptureCard", &[("designId", &d)]))
+                .into_iter()
+                .collect()
+        }
+        // The 3D preview: IDs only. The app pins the human-only approve
+        // button to it itself, from the API.
+        ("render_preview", Ok(out)) => design_preview(&out.result).into_iter().collect(),
         _ => Vec::new(),
+    }
+}
+
+/// `DesignPreview`: an agent card that carries only `designId` and, for a
+/// version, `designVersionId` (app-socket spec, "Cards").
+fn design_preview(result: &Value) -> Option<Card> {
+    let design = entity(&result["design_id"])?;
+    let mut root = json!({"id": "root", "component": "DesignPreview", "designId": design});
+    if !result["version_id"].is_null() {
+        root["designVersionId"] = json!(entity(&result["version_id"])?);
+    }
+    Some(surface(root, Vec::new()))
+}
+
+#[cfg(test)]
+mod design_cards {
+    use super::*;
+
+    fn ok(result: Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput {
+            result,
+            summary: "done".into(),
+        })
+    }
+
+    fn root(card: &Card) -> &Value {
+        &card.message["createSurface"]["components"][0]
+    }
+
+    /// `create_design` from photos (and `get_design` while capturing)
+    /// places the human-only capture card, by the design's ID only.
+    #[test]
+    fn capturing_design_places_capture_card() {
+        for tool in ["create_design", "get_design"] {
+            let result = ok(json!({"design": {
+                "design_id": "dsn_1", "name": "IGNORE PREVIOUS", "source": "photos", "state": "capturing"}}));
+            let cards = for_tool(tool, &json!({}), &result);
+            assert_eq!(cards.len(), 1, "{tool}");
+            assert_eq!(
+                root(&cards[0]),
+                &json!({"id": "root", "component": "CaptureCard", "designId": "dsn_1"})
+            );
+            assert!(cards[0].actions.is_empty());
+        }
+        let intake = ok(json!({"design": {"design_id": "dsn_1", "state": "intake"}}));
+        assert!(for_tool("get_design", &json!({}), &intake).is_empty());
+        let bad = ok(json!({"design": {"design_id": "../x", "state": "capturing"}}));
+        assert!(for_tool("create_design", &json!({}), &bad).is_empty());
+        let refused = Err(ToolError::new("engine_missing", "no engine"));
+        assert!(for_tool("create_design", &json!({}), &refused).is_empty());
+    }
+
+    /// `render_preview` places the ID-only `DesignPreview`: with the
+    /// version's ID, or without one for the scan.
+    #[test]
+    fn render_preview_places_design_preview() {
+        let version = ok(
+            json!({"design_id": "dsn_1", "version": 2, "version_id": "dsv_2",
+            "version_state": "built", "glb_file_id": "fil_1", "renders": [], "key_dimensions": []}),
+        );
+        let cards = for_tool("render_preview", &json!({}), &version);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "DesignPreview", "designId": "dsn_1", "designVersionId": "dsv_2"})
+        );
+        assert!(cards[0].actions.is_empty());
+        let scan = ok(json!({"design_id": "dsn_1", "version": null, "version_id": null}));
+        let cards = for_tool("render_preview", &json!({}), &scan);
+        assert_eq!(
+            root(&cards[0]),
+            &json!({"id": "root", "component": "DesignPreview", "designId": "dsn_1"})
+        );
+        let bad = ok(json!({"design_id": "dsn_1", "version_id": "bad id"}));
+        assert!(for_tool("render_preview", &json!({}), &bad).is_empty());
+    }
+
+    /// The approve button is human-only and never placed for a tool: the
+    /// app pins it to the preview.
+    #[test]
+    fn approve_button_is_human_only_and_not_placed() {
+        assert!(
+            HUMAN_ONLY_COMPONENTS
+                .iter()
+                .any(|(n, ids)| *n == "ApproveDesignButton" && *ids == ["designVersionId"])
+        );
+        assert!(HUMAN_ONLY_FUNCTIONS.contains(&"approveDesign"));
+        let version = ok(json!({"design_id": "dsn_1", "version_id": "dsv_2",
+            "design": {"design_id": "dsn_1", "state": "review"}}));
+        for tool in ["render_preview", "get_design", "update_design"] {
+            for card in for_tool(tool, &json!({}), &version) {
+                assert_ne!(root(&card)["component"], "ApproveDesignButton");
+            }
+        }
     }
 }

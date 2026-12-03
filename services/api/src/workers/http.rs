@@ -29,7 +29,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 fn host(app: &AppState) -> ApiResult<std::sync::Arc<super::WorkerHost>> {
-    super::registered(&app.install.install_id.to_string()).ok_or_else(|| {
+    app.workers.get().cloned().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",

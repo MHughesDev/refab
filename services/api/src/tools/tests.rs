@@ -718,6 +718,222 @@ impl Backend for Fake {
         )?;
         guides::read(guide_id, section)
     }
+
+    async fn create_design(
+        &self,
+        who: &Principal,
+        req: designs::NewDesign,
+    ) -> Result<designs::Shown, ServiceError> {
+        self.record(
+            "create_design",
+            json!({
+                "who": agent_of(who), "name": req.name, "source": designs::machine::source_str(req.source),
+                "printer_id": req.printer_id, "project_id": req.project_id,
+            }),
+        )?;
+        Ok(fake_design(None))
+    }
+
+    async fn list_designs(
+        &self,
+        who: &Principal,
+        q: designs::ListDesigns,
+    ) -> Result<Vec<Value>, ServiceError> {
+        self.record(
+            "list_designs",
+            json!({"who": agent_of(who), "active_only": q.active_only, "limit": q.limit}),
+        )?;
+        Ok(vec![fake_design(None).design])
+    }
+
+    async fn get_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<designs::Shown, ServiceError> {
+        self.record(
+            "get_design",
+            json!({"who": agent_of(who), "design_id": design_id, "version": version}),
+        )?;
+        Ok(fake_design(None))
+    }
+
+    async fn design_schema(&self, who: &Principal) -> Result<Value, ServiceError> {
+        self.record("design_schema", json!({"who": agent_of(who)}))?;
+        Ok(designs::guide::schema_answer().clone())
+    }
+
+    async fn answer_intake(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        answers: Map<String, Value>,
+    ) -> Result<designs::Shown, ServiceError> {
+        self.record(
+            "answer_intake",
+            json!({"who": agent_of(who), "design_id": design_id, "answers": answers}),
+        )?;
+        Ok(fake_design(None))
+    }
+
+    async fn update_design(
+        &self,
+        who: &Principal,
+        req: designs::Revision,
+    ) -> Result<designs::Shown, designs::Error> {
+        self.record(
+            "update_design",
+            json!({
+                "who": agent_of(who), "design_id": req.design_id, "base_version": req.base_version,
+                "parameters": req.parameters,
+            }),
+        )?;
+        Ok(fake_design(Some(1)))
+    }
+
+    async fn measure_model(
+        &self,
+        who: &Principal,
+        req: designs::Measure,
+    ) -> Result<Value, ServiceError> {
+        self.record(
+            "measure_model",
+            json!({"who": agent_of(who), "design_id": req.design_id, "target": req.target}),
+        )?;
+        Ok(json!({
+            "target": req.target,
+            "version": null,
+            "results": [{"kind": "bounding_box", "min": [0.0, 0.0, 0.0], "max": [40.0, 20.0, 5.0], "size": [40.0, 20.0, 5.0]}],
+        }))
+    }
+
+    async fn render_preview(
+        &self,
+        who: &Principal,
+        design_id: &str,
+        version: Option<u32>,
+    ) -> Result<Value, ServiceError> {
+        self.record(
+            "render_preview",
+            json!({"who": agent_of(who), "design_id": design_id, "version": version}),
+        )?;
+        Ok(json!({
+            "design_id": design_id,
+            "version": 1,
+            "version_id": ids::new_id("dsv"),
+            "version_state": "built",
+            "glb_file_id": ids::new_id("fil"),
+            "renders": [],
+            "key_dimensions": [],
+            "bounding_box_mm": {"x": 40.0, "y": 20.0, "z": 5.0},
+            "target_printer_id": null,
+            "fits_target": null,
+            "pieces": 0,
+        }))
+    }
+
+    async fn abandon_design(
+        &self,
+        who: &Principal,
+        design_id: &str,
+    ) -> Result<designs::Shown, ServiceError> {
+        self.record(
+            "abandon_design",
+            json!({"who": agent_of(who), "design_id": design_id}),
+        )?;
+        Ok(fake_design(None))
+    }
+
+    async fn compute_status(&self, who: &Principal) -> Result<Value, ServiceError> {
+        self.record("compute_status", json!({"who": agent_of(who)}))?;
+        let status = crate::workers::compute::status(
+            false,
+            &crate::workers::compute::Detection::default(),
+            None,
+            None,
+            crate::workers::compute::WorkersView {
+                running: 0,
+                queued: 0,
+            },
+        );
+        Ok(serde_json::to_value(status).unwrap())
+    }
+}
+
+/// A design in intake, made from a description, as the service shows it;
+/// with `version`, a first version being built too.
+fn fake_design(version: Option<u32>) -> designs::Shown {
+    use designs::machine::{ActorKind, Source, State, VersionState};
+    use designs::store::{Actor, DesignData, DesignRow, VersionData, VersionRow};
+    let actor = Actor {
+        kind: ActorKind::Agent,
+        id: Some(ids::new_id("agt")),
+    };
+    let row = DesignRow {
+        design_id: ids::new_id("dsn"),
+        project_id: ids::new_id("prj"),
+        state: if version.is_some() {
+            State::Modeling
+        } else {
+            State::Intake
+        },
+        d: DesignData {
+            name: "Shelf bracket".into(),
+            source: Source::Description,
+            description: Some("An L-bracket for a 20 mm shelf".into()),
+            model_file_id: None,
+            state_reason: None,
+            prior_state: None,
+            answers: Map::new(),
+            scale_bar_mm: None,
+            scan: None,
+            scan_cad_mesh: None,
+            scan_tier: None,
+            scan_pipeline: None,
+            fell_back: false,
+            run: None,
+            created_by: actor.clone(),
+        },
+        created_at: 1_800_000_000,
+        updated_at: 1_800_000_000,
+    };
+    let versions: Vec<VersionRow> = version
+        .map(|n| VersionRow {
+            version_id: ids::new_id("dsv"),
+            design_id: row.design_id.clone(),
+            version: n,
+            state: VersionState::Building,
+            v: VersionData {
+                parent_version: None,
+                change_kind: "document".into(),
+                change_summary: "First version".into(),
+                document: json!({}),
+                document_sha256: "0".repeat(64),
+                document_file_id: ids::new_id("fil"),
+                files: Default::default(),
+                renders: Vec::new(),
+                key_dimensions: Vec::new(),
+                bounding_box_mm: None,
+                volume_mm3: None,
+                target: None,
+                fits_target: None,
+                pieces: Vec::new(),
+                warnings: Vec::new(),
+                errors: Vec::new(),
+                approved: None,
+                run_id: None,
+                created_by: actor.clone(),
+            },
+            created_at: 1_800_000_000,
+        })
+        .into_iter()
+        .collect();
+    designs::Shown {
+        design: designs::view::design(&row, &versions, 0, None),
+        version: versions.last().map(designs::view::version),
+        summary: designs::view::summary(&row),
+    }
 }
 
 fn fake_note(agent: &AgentId) -> Note {
@@ -825,6 +1041,16 @@ fn tool_registry_is_stable() {
         ("request_project_change", json!("view")),
         ("search_setup_guides", json!("view")),
         ("read_setup_guide", json!("view")),
+        ("create_design", json!("design")),
+        ("list_designs", json!("view")),
+        ("get_design", json!("view")),
+        ("get_design_schema", json!("view")),
+        ("answer_intake", json!("design")),
+        ("update_design", json!("design")),
+        ("measure_model", json!("design")),
+        ("render_preview", json!("design")),
+        ("abandon_design", json!("design")),
+        ("get_compute_status", json!("view")),
     ];
     assert_eq!(got, want);
     for d in registry() {
@@ -914,6 +1140,17 @@ fn registry_has_no_human_only_tool() {
         ("get_activity_log", GrantScope::View),
         ("get_settings", GrantScope::View),
         ("request_settings_change", GrantScope::View),
+        // The design tools (mcp-tools spec, "Design tools").
+        ("create_design", GrantScope::Design),
+        ("list_designs", GrantScope::View),
+        ("get_design", GrantScope::View),
+        ("get_design_schema", GrantScope::View),
+        ("answer_intake", GrantScope::Design),
+        ("update_design", GrantScope::Design),
+        ("measure_model", GrantScope::Design),
+        ("render_preview", GrantScope::Design),
+        ("abandon_design", GrantScope::Design),
+        ("get_compute_status", GrantScope::View),
         // The project tools (mcp-tools spec, "Design tools").
         ("list_projects", GrantScope::View),
         ("get_project", GrantScope::View),
@@ -1078,23 +1315,10 @@ fn spec_blocks(spec: &str, section: &str) -> std::collections::BTreeMap<String, 
     blocks
 }
 
-/// The design tools the spec defines that later packages serve (P1-09 the
-/// design tools, P1-10 `slice` and `get_slice`); the project tools are
-/// served now (P1-13).
-const NOT_SERVED_YET: &[&str] = &[
-    "create_design",
-    "list_designs",
-    "get_design",
-    "get_design_schema",
-    "answer_intake",
-    "update_design",
-    "measure_model",
-    "render_preview",
-    "abandon_design",
-    "get_compute_status",
-    "slice",
-    "get_slice",
-];
+/// The design tools the spec defines that a later package serves (P1-10
+/// `slice` and `get_slice`); the other design tools (P1-09) and the project
+/// tools (P1-13) are served now.
+const NOT_SERVED_YET: &[&str] = &["slice", "get_slice"];
 
 /// The schemas are the spec's, word for word (mcp-tools spec, "Slice
 /// tools: schemas", "Design tools: schemas" and "Set-up and logbook tools:
@@ -1186,6 +1410,7 @@ struct Case {
 fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
     let device = ids::device();
     let project = ids::new_id("prj");
+    let design = ids::new_id("dsn");
     vec![
         Case {
             tool: "list_printers",
@@ -1383,6 +1608,76 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             method: "read_setup_guide",
             args: json!({"who": agent, "guide_id": "marlin-manual-levelling", "section": "Level"}),
         },
+        Case {
+            tool: "create_design",
+            input: json!({"name": "Shelf bracket", "source": "description", "description": "An L-bracket", "printer_id": p, "project_id": project}),
+            required: &["name", "source"],
+            method: "create_design",
+            args: json!({"who": agent, "name": "Shelf bracket", "source": "description", "printer_id": p, "project_id": project}),
+        },
+        Case {
+            tool: "list_designs",
+            input: json!({"active_only": true, "limit": 10}),
+            required: &[],
+            method: "list_designs",
+            args: json!({"who": agent, "active_only": true, "limit": 10}),
+        },
+        Case {
+            tool: "get_design",
+            input: json!({"design_id": design, "version": 2}),
+            required: &["design_id"],
+            method: "get_design",
+            args: json!({"who": agent, "design_id": design, "version": 2}),
+        },
+        Case {
+            tool: "get_design_schema",
+            input: json!({}),
+            required: &[],
+            method: "design_schema",
+            args: json!({"who": agent}),
+        },
+        Case {
+            tool: "answer_intake",
+            input: json!({"design_id": design, "answers": {"purpose": "hold a shelf", "material": "PLA"}}),
+            required: &["design_id", "answers"],
+            method: "answer_intake",
+            args: json!({"who": agent, "design_id": design, "answers": {"purpose": "hold a shelf", "material": "PLA"}}),
+        },
+        Case {
+            tool: "update_design",
+            input: json!({"design_id": design, "base_version": 1, "change_summary": "Wider", "parameters": {"width": 40}}),
+            required: &["design_id", "base_version", "change_summary"],
+            method: "update_design",
+            args: json!({"who": agent, "design_id": design, "base_version": 1, "parameters": {"width": 40}}),
+        },
+        Case {
+            tool: "measure_model",
+            input: json!({"design_id": design, "target": "scan", "measurements": [{"kind": "bounding_box"}]}),
+            required: &["design_id", "target", "measurements"],
+            method: "measure_model",
+            args: json!({"who": agent, "design_id": design, "target": "scan"}),
+        },
+        Case {
+            tool: "render_preview",
+            input: json!({"design_id": design, "version": 1}),
+            required: &["design_id"],
+            method: "render_preview",
+            args: json!({"who": agent, "design_id": design, "version": 1}),
+        },
+        Case {
+            tool: "abandon_design",
+            input: json!({"design_id": design}),
+            required: &["design_id"],
+            method: "abandon_design",
+            args: json!({"who": agent, "design_id": design}),
+        },
+        Case {
+            tool: "get_compute_status",
+            input: json!({}),
+            required: &[],
+            method: "compute_status",
+            args: json!({"who": agent}),
+        },
     ]
 }
 
@@ -1535,6 +1830,16 @@ per_tool!(
     request_project_change,
     search_setup_guides,
     read_setup_guide,
+    create_design,
+    list_designs,
+    get_design,
+    get_design_schema,
+    answer_intake,
+    update_design,
+    measure_model,
+    render_preview,
+    abandon_design,
+    get_compute_status,
 );
 
 /// Each tool body is one service call (`tools_hold_no_business_logic`):
@@ -1626,6 +1931,12 @@ async fn tool_without_scope_refused() {
         "add_project_note",
         "update_printer_setup",
         "log_printer_event",
+        "create_design",
+        "answer_intake",
+        "update_design",
+        "measure_model",
+        "render_preview",
+        "abandon_design",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -1644,7 +1955,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 14);
+    assert_eq!(not_view, 20);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without

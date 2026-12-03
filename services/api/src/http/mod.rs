@@ -16,6 +16,7 @@
 //! (its access code) and secrets. An agent credential gets `403 human_only`.
 //! So do the app socket and the Assistant's routes (`crate::assistant::http`).
 
+pub mod designs;
 pub mod error;
 pub mod extract;
 pub mod logbook;
@@ -139,6 +140,11 @@ pub fn router(state: AppState) -> Router {
         // The printer logbook, Undo, confirming and proposals (M1-26,
         // printers-api spec): reading with `view`, writing a person's.
         .merge(logbook::routes())
+        // The compute routes (P1-04): the tier, the pin, detection.
+        .merge(crate::workers::http::routes())
+        // Designs (P1-09, jobs-api spec "Designs"): reading with `view`;
+        // photos, capture, abandon and approval are a person's own.
+        .merge(designs::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

@@ -24,6 +24,7 @@ pub mod auth;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod designs;
 pub mod error;
 pub mod files;
 pub mod fleet;
@@ -96,6 +97,8 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
         relay: Arc::new(NoHub),
         notifier: Default::default(),
         jobs: Default::default(),
+        workers: Default::default(),
+        designs: Default::default(),
         secrets: platform_secret_store(config)?,
         clock: Arc::new(SystemClock),
     };
@@ -118,7 +121,8 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
 }
 
 /// Start the worker host (P1-04) for the install's workers and engine pack,
-/// next to the server's program, and register it for the compute routes.
+/// next to the server's program, keep it in the state for the compute
+/// routes, and start the design service's runtime on it.
 /// GPU detection runs in the background and never fails the start.
 pub async fn start_workers(
     state: &AppState,
@@ -140,7 +144,11 @@ pub async fn start_workers(
         host_config,
     )
     .await?;
-    workers::register(&state.install.install_id.to_string(), &host);
+    let _ = state.workers.set(host.clone());
+    // The design service (P1-09) follows the host's runs.
+    designs::Runtime::start(state, Arc::new(designs::HostRunner(host.clone())))
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(host)
 }
 
@@ -150,8 +158,6 @@ pub async fn start_workers(
 pub fn router_with_hub(state: AppState, hub: Arc<hub::Hub>) -> axum::Router {
     http::router(state.clone())
         .merge(hub::routes(hub))
-        // The compute routes (P1-04): the tier, the pin, detection.
-        .merge(workers::http::routes().with_state(state.clone()))
         .merge(http::mcp_routes(state))
 }
 

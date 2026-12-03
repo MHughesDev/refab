@@ -174,6 +174,8 @@ impl Harness {
             clock,
             notifier: Default::default(),
             jobs: Default::default(),
+            workers: Default::default(),
+            designs: Default::default(),
         };
         tokio::spawn(refab_api::serve(
             listener,

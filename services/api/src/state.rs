@@ -32,4 +32,11 @@ pub struct AppState {
     /// The job runtime (M1-10), set once the Device Hub has started. Until
     /// then, and in builds without a hub, jobs are queued but none is sent.
     pub jobs: Arc<std::sync::OnceLock<Arc<crate::jobs::Runtime>>>,
+    /// The worker host of Photos → CAD (P1-04), set once it has started.
+    /// Until then, and in builds without one, the compute routes answer
+    /// `unavailable` and no worker run starts.
+    pub workers: Arc<std::sync::OnceLock<Arc<crate::workers::WorkerHost>>>,
+    /// The design service's runtime (P1-09): the runs it follows and the
+    /// progress it passes on. Set once the worker host has started.
+    pub designs: Arc<std::sync::OnceLock<Arc<crate::designs::Runtime>>>,
 }
