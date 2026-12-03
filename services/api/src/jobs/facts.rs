@@ -153,16 +153,31 @@ pub(crate) fn utc_offset_s(tz: Option<&str>, now: Timestamp) -> Option<i32> {
     Some(tz.to_offset(at).seconds())
 }
 
+/// The install facts at `now`: the kill switch as given, and the UTC
+/// offset of the install's time zone `tz` at `now`, worked out here so the
+/// policy keeps receiving a plain offset (ADR-0045).
+pub(crate) fn install_facts_at(
+    kill_switch: bool,
+    tz: Option<&str>,
+    now: Timestamp,
+) -> InstallFacts {
+    InstallFacts {
+        kill_switch,
+        utc_offset_s: utc_offset_s(tz, now),
+    }
+}
+
 /// The install facts at `now`.
 pub(crate) async fn install_facts(
     tx: &mut Tx,
     now: Timestamp,
 ) -> Result<InstallFacts, ServiceError> {
     let settings = install_settings(tx).await?;
-    Ok(InstallFacts {
-        kill_switch: crate::kill_switch::engaged(tx).await?,
-        utc_offset_s: utc_offset_s(settings.time_zone.as_deref(), now),
-    })
+    Ok(install_facts_at(
+        crate::kill_switch::engaged(tx).await?,
+        settings.time_zone.as_deref(),
+        now,
+    ))
 }
 
 /// A paired phone's person ID, or `None` if it is not paired (removed).
@@ -300,5 +315,240 @@ mod tests {
         assert_eq!(utc_offset_s(Some("Etc/GMT+99"), winter), None);
         assert_eq!(utc_offset_s(Some(""), winter), None);
         assert_eq!(utc_offset_s(None, winter), None);
+    }
+
+    // From the install's zone name to the policy's decision, through the
+    // same conversion the server uses: auto-approve's allowed hours and a
+    // printer's schedule are read in the install's local time.
+    mod policy_in_a_zone {
+        use refab_config::{
+            AgentGrant, ApprovalMode, BedClearAck, BuildVolume, ClockTime, LoadedMaterial,
+            LocalPrinterSettings, ResolvedPrinter, TimeWindow,
+        };
+        use refab_policy::{
+            Action, Actor, Decision, JobFacts, PrinterFacts, PrinterRef, Request, StartRequest,
+        };
+        use refab_protocol::events::PrinterState;
+        use refab_protocol::{AgentId, JobId, PrinterId, Timestamp, UserId};
+
+        use super::super::install_facts_at;
+
+        fn hm(h: u16, m: u16) -> ClockTime {
+            ClockTime::new(h, m).unwrap()
+        }
+
+        fn window(start: ClockTime, end: ClockTime) -> TimeWindow {
+            TimeWindow { start, end }
+        }
+
+        fn at(s: &str) -> Timestamp {
+            s.parse().unwrap()
+        }
+
+        fn printer_id() -> PrinterId {
+            PrinterId::parse("prn_01JD7X8K3M5N6P7Q8R9S0T0001").unwrap()
+        }
+
+        fn person_id() -> UserId {
+            UserId::parse("usr_01JD7X8K3M5N6P7Q8R9S0T0001").unwrap()
+        }
+
+        fn grant() -> AgentGrant {
+            AgentGrant::refab_assistant(AgentId::parse("agt_01JD7X8K3M5N6P7Q8R9S0T0003").unwrap())
+        }
+
+        /// An Ender 3 in `auto_approve` for the Assistant: PLA, 250/70 °C,
+        /// 8 h, inside `hours`; acknowledged and (below) ticked on the PC.
+        fn auto_printer(hours: TimeWindow) -> ResolvedPrinter {
+            let mut p = ResolvedPrinter::default();
+            p.identity.name = Some("Ender 3".into());
+            p.machine.build_volume_mm = Some(BuildVolume {
+                x: 220.0,
+                y: 220.0,
+                z: 250.0,
+            });
+            p.machine.nozzle_diameter_mm = Some(0.4);
+            p.machine.max_nozzle_c = Some(260);
+            p.machine.max_bed_c = Some(110);
+            p.materials_loaded = vec![LoadedMaterial {
+                slot: 0,
+                material: "PLA".into(),
+                color: None,
+                brand: None,
+                remaining_g: None,
+            }];
+            p.approval_mode = ApprovalMode::AutoApprove;
+            let a = &mut p.auto_approve;
+            a.allowed_agents = vec![grant().agent_id];
+            a.materials = vec!["PLA".into()];
+            a.max_nozzle_c = Some(250);
+            a.max_bed_c = Some(70);
+            a.max_duration_s = Some(8 * 3600);
+            a.allowed_hours = Some(hours);
+            a.bed_clear_ack = Some(BedClearAck {
+                user: person_id(),
+                printer: printer_id(),
+                at: at("2026-01-01T09:00:00Z"),
+            });
+            p
+        }
+
+        fn start() -> Action {
+            Action::Start(StartRequest {
+                job: JobFacts {
+                    job_id: JobId::parse("job_01JD7X8K3M5N6P7Q8R9S0T0001").unwrap(),
+                    material: "PLA".into(),
+                    nozzle_c: 210,
+                    bed_c: 60,
+                    duration_s: 2 * 3600,
+                    extents_mm: Some(BuildVolume {
+                        x: 100.0,
+                        y: 100.0,
+                        z: 50.0,
+                    }),
+                    nozzle_diameter_mm: Some(0.4),
+                },
+                human_approval: None,
+            })
+        }
+
+        /// `actor` asks to start on `settings` at `now`, the install on `tz`
+        /// (converted as the server does).
+        fn decide_as(
+            actor: &Actor,
+            settings: &ResolvedPrinter,
+            tz: Option<&str>,
+            now: &str,
+        ) -> Decision {
+            let now = at(now);
+            let install = install_facts_at(false, tz, now);
+            let local = LocalPrinterSettings {
+                allow_auto_approve: true,
+            };
+            let id = printer_id();
+            refab_policy::decide(&Request {
+                actor,
+                install: &install,
+                printer: PrinterRef::OnInstall(PrinterFacts {
+                    printer_id: &id,
+                    settings,
+                    local: &local,
+                    state: &PrinterState::Idle,
+                }),
+                action: &start(),
+                now,
+            })
+        }
+
+        /// The Assistant asks.
+        fn decide(settings: &ResolvedPrinter, tz: Option<&str>, now: &str) -> Decision {
+            decide_as(&Actor::Agent(grant()), settings, tz, now)
+        }
+
+        /// Outside auto-approve's allowed hours: a person must approve.
+        fn outside_hours(d: &Decision) -> bool {
+            d.is_needs_human()
+                && d.reason().map(refab_policy::Reason::code) == Some("auto_approve_limit")
+                && d.reason().and_then(refab_policy::Reason::limit)
+                    == Some("auto_approve.allowed_hours")
+        }
+
+        /// Allowed hours 08:00–20:00 in Europe/London: GMT in winter, BST
+        /// (UTC+1) from the last Sunday of March to the last of October.
+        #[test]
+        fn allowed_hours_in_europe_london_across_the_dst_change() {
+            let p = auto_printer(window(hm(8, 0), hm(20, 0)));
+            let tz = Some("Europe/London");
+            // Spring: the clocks go forward at 01:00 UTC on 2027-03-28.
+            // 07:30 UTC the day before is 07:30 GMT: outside.
+            let d = decide(&p, tz, "2027-03-27T07:30:00Z");
+            assert!(outside_hours(&d), "{d:?}");
+            assert!(d.reason().unwrap().to_string().contains("07:30"), "{d:?}");
+            // The same UTC time the day after is 08:30 BST: inside.
+            let d = decide(&p, tz, "2027-03-29T07:30:00Z");
+            assert!(d.is_allow(), "{d:?}");
+            // On the day itself, before and after the change: 19:30 UTC is
+            // 19:30 GMT on the 27th (inside) and 20:30 BST on the 28th.
+            assert!(decide(&p, tz, "2027-03-27T19:30:00Z").is_allow());
+            assert!(outside_hours(&decide(&p, tz, "2027-03-28T19:30:00Z")));
+            // Autumn: back to GMT at 01:00 UTC on 2026-10-25. 19:30 UTC is
+            // 20:30 BST the day before (outside) and 19:30 GMT the day after.
+            let d = decide(&p, tz, "2026-10-24T19:30:00Z");
+            assert!(outside_hours(&d), "{d:?}");
+            assert!(d.reason().unwrap().to_string().contains("20:30"), "{d:?}");
+            assert!(decide(&p, tz, "2026-10-26T19:30:00Z").is_allow());
+            // A fixed UTC offset would have read the summer day wrong.
+            assert!(decide(&p, Some("UTC"), "2026-10-24T19:30:00Z").is_allow());
+        }
+
+        /// Overnight allowed hours 22:00–06:00 in America/Los_Angeles: PST
+        /// (UTC−8) in winter, PDT (UTC−7) in summer.
+        #[test]
+        fn allowed_hours_in_america_los_angeles() {
+            let p = auto_printer(window(hm(22, 0), hm(6, 0)));
+            let tz = Some("America/Los_Angeles");
+            // Winter: 07:00 UTC is 23:00 PST, inside; 22:30 UTC is 14:30.
+            let d = decide(&p, tz, "2026-12-03T07:00:00Z");
+            assert!(d.is_allow(), "{d:?}");
+            let d = decide(&p, tz, "2026-12-02T22:30:00Z");
+            assert!(outside_hours(&d), "{d:?}");
+            assert!(d.reason().unwrap().to_string().contains("14:30"), "{d:?}");
+            // Summer: 13:30 UTC is 06:30 PDT, outside (it would be 05:30
+            // PST, inside: daylight saving decides); 12:30 UTC is 05:30 PDT.
+            let d = decide(&p, tz, "2026-07-15T13:30:00Z");
+            assert!(outside_hours(&d), "{d:?}");
+            assert!(d.reason().unwrap().to_string().contains("06:30"), "{d:?}");
+            assert!(decide(&p, tz, "2026-07-15T12:30:00Z").is_allow());
+            // Read in UTC the same instant is 07:00: the zone matters.
+            assert!(outside_hours(&decide(
+                &p,
+                Some("UTC"),
+                "2026-12-03T07:00:00Z"
+            )));
+        }
+
+        /// A zone the database does not know is no time zone: allowed hours
+        /// cannot hold, and a printer's schedule refuses every start, even
+        /// a person's.
+        #[test]
+        fn unknown_zone_still_fails_closed() {
+            let all_day = window(hm(0, 0), hm(23, 59));
+            let p = auto_printer(all_day);
+            let now = "2026-12-02T12:00:00Z";
+            for tz in [
+                Some("Mars/Olympus_Mons"),
+                Some("Europe/Londn"),
+                Some("Etc/GMT+99"),
+                Some(""),
+                None,
+            ] {
+                let d = decide(&p, tz, now);
+                assert!(d.is_needs_human(), "{tz:?}: {d:?}");
+                assert_eq!(
+                    d.reason().map(refab_policy::Reason::code),
+                    Some("time_zone_unknown"),
+                    "{tz:?}"
+                );
+                assert_eq!(
+                    d.reason().and_then(refab_policy::Reason::limit),
+                    Some("time_zone"),
+                    "{tz:?}"
+                );
+            }
+            assert!(decide(&p, Some("Europe/London"), now).is_allow());
+
+            // A schedule set and the zone unknown: refused, for a person too.
+            let mut s = auto_printer(all_day);
+            s.approval_mode = ApprovalMode::AlwaysAsk;
+            s.queue.schedule = Some(all_day);
+            let person = Actor::tray(person_id());
+            let d = decide_as(&person, &s, Some("Not/A_Zone"), now);
+            assert!(d.is_refuse(), "{d:?}");
+            assert_eq!(
+                d.reason().map(refab_policy::Reason::code),
+                Some("time_zone_unknown")
+            );
+            assert!(decide_as(&person, &s, Some("Europe/London"), now).is_allow());
+        }
     }
 }
