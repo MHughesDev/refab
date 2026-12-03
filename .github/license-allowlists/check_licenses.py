@@ -352,11 +352,15 @@ def workspace_python_names() -> set[str]:
 
 def check_python(report: list[dict], permissive: list[str], copyleft, ours: set[str],
                  reviewed: dict[str, dict] | None = None) -> list[str]:
-    """Every package's licence in `permissive`. A package named in
+    """Every package's licence in `permissive` or a notice-only licence
+    (ADR-0039). A package named in
     workers-copyleft.txt may also be LGPL; GPL and AGPL never, named or not.
     A package whose metadata says UNKNOWN takes the licence reviewed for its
     exact version, if there is one (still checked like any other)."""
-    plain = permissive_predicate(permissive)
+    # ADR-0039: the notice-only licences ADR-0034 allows in native code are
+    # allowed for the workers' Python packages too (NumPy's 0BSD, Pillow's
+    # MIT-CMU); their notices ship with the install.
+    plain = permissive_predicate(list(permissive) + list(NOTICE_ONLY))
     named = {normalize_name(n) for n in copyleft}
     reviewed = reviewed or {}
     problems = []
@@ -386,8 +390,9 @@ NATIVE_SUFFIXES = (".dll", ".pyd", ".exe", ".so", ".dylib")
 
 # Licences ADR-0034 allows in native code inside the Windows install, on top of
 # permissive.txt; the same list as tools/engine-pack/licences.py.
-NATIVE_ALLOWED = (
-    "BSL-1.0", "IJG", "libpng-2.0", "libtiff", "bzip2-1.0.6", "0BSD", "FTL", "MIT-CMU",  # notice-only
+NOTICE_ONLY = ("BSL-1.0", "IJG", "libpng-2.0", "libtiff", "bzip2-1.0.6", "0BSD", "FTL", "MIT-CMU")
+
+NATIVE_ALLOWED = NOTICE_ONLY + (
     "EPL-1.0",  # like MPL-2.0: unmodified, changes published
     # netlib LAPACK inside OpenBLAS (NumPy, SciPy): BSD-3-Clause with Open MPI's
     # header lines. No ADR names it yet; allowed pending confirmation, as in the
@@ -744,6 +749,15 @@ class Python(unittest.TestCase):
         problems = self.check([ocp, sneaky], copyleft=["cadquery-ocp-novtk"])
         self.assertEqual(len(problems), 1)
         self.assertIn("sneaky", problems[0])
+
+    def test_notice_only_licences_pass_for_python_packages(self):
+        """ADR-0039: NumPy's 0BSD part and Pillow's MIT-CMU pass; an unknown
+        or non-commercial licence still fails."""
+        numpy = py_pkg("numpy", expression="BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0")
+        pillow = py_pkg("pillow", expression="MIT-CMU")
+        self.assertEqual(self.check([numpy, pillow]), [])
+        self.assertEqual(len(self.check([py_pkg("nc", expression="CC-BY-NC-4.0")])), 1)
+        self.assertEqual(len(self.check([py_pkg("gpl", expression="GPL-3.0-only AND 0BSD")])), 1)
 
     def test_agpl_fails_even_when_named(self):
         pkgs = [py_pkg("cadquery-ocp", expression="AGPL-3.0-or-later"),

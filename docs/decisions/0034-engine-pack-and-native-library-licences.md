@@ -1,7 +1,7 @@
 # Our own engine pack, and the licences allowed in native libraries
 
 ## Status
-Accepted (2026-12-03). Amends ADR-0032 (how the engine pack and the CAD kernel reach the PC; the "other GPU" tier) and ADR-0013 (licences allowed in shipped native code). Follows the P1 audit, `docs/research/photos-to-cad-licences.md` and `docs/research/gpu-tiers.md`.
+Accepted (2026-12-03). Amends ADR-0032 (how the engine pack and the CAD kernel reach the PC; the "other GPU" tier) and ADR-0013 (licences allowed in shipped native code). Follows the P1 audit, `docs/research/photos-to-cad-licences.md` and `docs/research/gpu-tiers.md`. Extended by ADR-0039 (the notice-only licences also apply to the workers' Python packages).
 
 ## Context and Problem Statement
 The P1 audit found that the packages we planned to ship, as published, carry code our policy forbids:
