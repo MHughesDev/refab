@@ -12,9 +12,11 @@ import {
   MACHINE_PROFILES,
   catalogChange,
   catalogHints,
+  isVersionConflict,
   matchCatalog,
   networkConnection,
   parseTyped,
+  PROFILE_CHANGED_WORDS,
   type AddPrinterRequest,
   type CatalogProfile,
   type FoundPrinter,
@@ -199,6 +201,23 @@ export function AddPrinter({
   const offered = matched ?? FALLBACK;
   const ticked = withProfile ?? matched !== undefined;
 
+  /**
+   * A save refused `409 version_conflict` (G-04): the profile changed since
+   * (the printer reported, or the phone saved). Read it again and show the
+   * values now; the next `Looks right` sends their version. `false` for any
+   * other refusal.
+   */
+  const showValuesNow = async (err: unknown): Promise<boolean> => {
+    if (!added || !isVersionConflict(err)) return false;
+    try {
+      setProfile(await server.getPrinterProfile(added.printer_id));
+      setResult({ ok: false, text: PROFILE_CHANGED_WORDS });
+    } catch (again) {
+      setResult({ ok: false, text: messageOf(again) });
+    }
+    return true;
+  };
+
   const confirm = async () => {
     if (!added) return;
     if (added.connection?.kind === "network") {
@@ -219,9 +238,11 @@ export function AddPrinter({
       setBusy(true);
       setResult(null);
       try {
-        if (Object.keys(set).length > 0) await server.changePrinterSettings(added.printer_id as never, { set });
+        // Against the version of the profile shown (G-04).
+        if (Object.keys(set).length > 0) await server.changePrinterSettings(added.printer_id as never, { set, base_version: profile?.version ?? 0 });
         onDone(added.printer_id, false);
       } catch (err) {
+        if (await showValuesNow(err)) return;
         setResult({ ok: false, text: `The limits were not saved: ${messageOf(err)}` });
       } finally {
         setBusy(false);
@@ -238,6 +259,7 @@ export function AddPrinter({
       await server.changePrinterSettings(added.printer_id as never, catalogChange(offered, MACHINE_PROFILES, profile ?? undefined, added.printer_id));
       onDone(added.printer_id, false);
     } catch (err) {
+      if (await showValuesNow(err)) return;
       setResult({ ok: false, text: `The profile was not saved: ${messageOf(err)}` });
     } finally {
       setBusy(false);

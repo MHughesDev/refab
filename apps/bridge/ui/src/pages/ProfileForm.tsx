@@ -1,9 +1,13 @@
 // `Edit` on `This printer` (desktop-app.md, "A printer"): the profile's
 // main values as a form, saved as one settings change on the printer's
 // layer (`PATCH /v1/settings/printer/{printer_id}`), a human-only change
-// from the `Save` click. Only the values the person changed are sent.
+// from the `Save` click. Only the values the person changed are sent, with
+// the version of the profile the form was filled from (G-04): if the
+// printer's layer moved on since, the form refills with the values now and
+// the next `Save` sends their version.
 
 import { useState, type FormEvent } from "react";
+import { isVersionConflict, PROFILE_CHANGED_WORDS } from "@refab/client";
 import { useServer } from "../context";
 import { onPress } from "../press";
 import type { PrinterProfile } from "../server";
@@ -69,7 +73,9 @@ export function profileChange(before: Fields, after: Fields): { set: Record<stri
 
 export function ProfileForm({ printerId, profile, onClose, onSaved }: { printerId: string; profile: PrinterProfile; onClose: () => void; onSaved: () => void }) {
   const server = useServer();
-  const [before] = useState(() => fieldsOf(profile));
+  /** The profile the form was filled from: its values and its version. */
+  const [seen, setSeen] = useState(profile);
+  const [before, setBefore] = useState(() => fieldsOf(profile));
   const [f, setF] = useState(before);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -88,9 +94,22 @@ export function ProfileForm({ printerId, profile, onClose, onSaved }: { printerI
     setBusy(true);
     setResult(null);
     try {
-      await server.changePrinterSettings(printerId as never, change as never);
+      await server.changePrinterSettings(printerId as never, { ...change, base_version: seen.version } as never);
       onSaved();
     } catch (err) {
+      if (isVersionConflict(err)) {
+        // The profile changed since: show the values now; the next Save sends their version.
+        try {
+          const now = await server.getPrinterProfile(printerId as never);
+          setSeen(now);
+          setBefore(fieldsOf(now));
+          setF(fieldsOf(now));
+          setResult({ ok: false, text: PROFILE_CHANGED_WORDS });
+        } catch (again) {
+          setResult({ ok: false, text: again instanceof Error ? again.message : "That did not go through. Try again." });
+        }
+        return;
+      }
       setResult({ ok: false, text: err instanceof Error ? err.message : "That did not go through. Try again." });
     } finally {
       setBusy(false);
