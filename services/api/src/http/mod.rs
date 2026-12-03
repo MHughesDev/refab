@@ -153,6 +153,9 @@ pub fn router(state: AppState) -> Router {
         // The slicer (G-01, jobs-api spec "Slicer"): a person reads it;
         // searching and choosing are tray only.
         .merge(crate::slicing::http::routes())
+        // Support diagnostics (M4-01, desktop-app spec "Save diagnostics"):
+        // tray only; the document is redacted, nothing is stored or sent.
+        .merge(crate::diagnostics::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

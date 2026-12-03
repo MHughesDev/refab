@@ -26,6 +26,7 @@ pub mod clock;
 pub mod config;
 pub mod db;
 pub mod designs;
+pub mod diagnostics;
 pub mod error;
 pub mod files;
 pub mod fleet;
