@@ -122,10 +122,34 @@ Quality tiers per printer × material, passed to the slicer the user installed (
 ## Job
 target (printer or routing), material, color, quality, quantity, priority, deadline, timelapse, notify. Owner: user or agent_bounded. Never overrides safety fields.
 
-v0 keys (all `agent_bounded`, set only in the job layer): `job.target` (`prn_…`, `null` = routing), `job.material` (inherits `default_material`), `job.color`, `job.quality` (inherits `default_quality`), `job.quantity` (1–1000, default 1), `job.priority` `low` | `normal` (default) | `high`, `job.deadline` (timestamp or `null`), `job.timelapse` (inherits `camera.timelapse`), `job.notify` (true).
+v0 keys (all `agent_bounded`, set only in the job layer): `job.target` (`prn_…`, `null` = routing: the job asked for the best printer, "Routing rules"), `job.material` (inherits `default_material`), `job.color`, `job.quality` (inherits `default_quality`), `job.quantity` (1–1000, default 1), `job.priority` `low` | `normal` (default) | `high`, `job.deadline` (timestamp or `null`), `job.timelapse` (inherits `camera.timelapse`), `job.notify` (true).
 
 ## Routing rules
-Hard constraints: fits bed, material loaded, nozzle matches, printer idle/enabled, schedule allows. Preferences (ordered): soonest finish, same location, least used, cheapest. If none qualifies: wait or ask.
+M2 (ADR-0046; M2-05 builds it). A job names its printer, or asks for the **best** one (`job.target` `null`; `printer: "best"` in the API and the tools, `jobs-api.md` "Routing (M2)"). The router is a pure function of the job's facts, each printer's resolved settings and last reported state, the queue and `now`; the same inputs always give the same printer.
+
+**When it runs.** Once when the job is made (`POST /v1/jobs`, `queue_job`, `slice`) or when `request_print` asks for `best` on a `ready` job, and again only to re-route ("Re-routing" in `job-lifecycle.md`). For a model (an uploaded model or a design version) it runs before slicing, and the job is sliced for the printer it picked. An uploaded G-code file is never routed: Refab cannot know which machine it was made for, so it names its printer (`routing_needs_a_model`).
+
+**Hard constraints** (a printer failing any is not a candidate; the first it fails is its `reason`):
+1. on this install and not removed; in the agent's printer allow-list (a printer outside it is left out silently, never named);
+2. `identity.enabled` (`disabled`);
+3. its bridge connected and the printer reporting a state other than `offline` (`offline`) or `error` (`error`);
+4. not held for a person: not in a fault pause, not under an identity check (`needs_person`);
+5. accepts the job: `queue.accept` is `yes`, or `only_mine` and a person queued it (`not_accepting`);
+6. the kill switch is not engaged (then nothing is routed at all: `suspended_by_kill_switch`);
+7. the job fits it, as the policy's check 5 would decide (`safety-policy.md`): its nozzle diameter is known (`nozzle_unknown`) and equals the job's within 0.01 mm (`nozzle_mismatch`); the job's material is in `materials_loaded` (compared without case; `material_not_loaded`); its build volume is known (`size_unknown`) and the model fits it as it is or turned by multiples of 90° about Z, or the G-code's extents fit (`too_large`); its caps are known (`caps_unknown`) and, for G-code, its temperatures within them (`over_cap`);
+8. for a job already sliced (re-routing, or `request_print` with `best` on a `ready` job): the same slicing profile, `slice_profile_sha256` (`not_same_profile`). A G-code file made by Refab carries the SHA-256 of the slicer profile Refab made for its printer (the run folder's profile file with the printer's name and ID left out); a printer's current profile hash is computed the same way. An uploaded G-code file has none, so its only candidate is its own printer.
+
+**Order** among the candidates, first difference wins:
+1. fewest **jobs ahead**: the printer's jobs that are not final and are past `ready` (`awaiting_approval`, `queued`, `delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), plus those `slicing` for it (the job being routed is never counted);
+2. can start now: the local time is inside `queue.schedule` (if set) and outside quiet hours with `no_starts` (a printer that must wait comes after);
+3. least recently used: the oldest time a job last finished on it (`completed`, `failed`, `cancelled`), a printer never used first;
+4. the printer ID, ascending (ULIDs sort by when the printer was added).
+
+The approval mode is **not** a criterion: routing neither seeks nor avoids a printer because of how it approves. `queue.auto_start_next`, location, cost and materials left are not criteria in M2.
+
+**None qualifies.** At creation the call is refused and nothing is made: `409 no_printer_available` with `detail.printers: [{printer_id, name, reason}]` (only printers the caller may see). When re-routing, the job stays where it is and waits (`job.waiting_for: printer`).
+
+**Never around approval.** Routing only chooses where a job would run. The job is then approved for that printer like any other (`always_ask`: a person's tap that names the printer; `auto_approve`: the standing decision for that printer), and a job that moves after its approval needs a new one (`job-lifecycle.md`, "Routing (M2)"; ADR-0046).
 
 ## Agent grants
 scopes, printer allow-list, activity log, revoke, suspended (by the kill switch). Owner: user only, and only in the tray on the PC: grants are created, edited and revoked there and nowhere else. The app shows them read-only. The install has one grant for the **Refab Assistant**, created at install (default scopes `view, design, prepare, print, control`), managed like any other. Whether an agent is auto-approved on a printer is set on the printer (`auto_approve.allowed_agents`), not on the grant.
