@@ -1,5 +1,5 @@
 // RefabPinnedHttp: every call from the app to the paired PC (REST, file
-// upload, the app socket) goes through here, over a client that trusts only
+// upload, binary download, the app socket) goes through here, over a client that trusts only
 // the pinned certificate (PinnedTls.kt). The JS side is
 // modules/refab-pinned-http/index.ts and src/api/native-transport.ts.
 //
@@ -9,6 +9,7 @@
 package app.refab.pinnedhttp
 
 import android.net.Uri
+import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
@@ -95,6 +96,48 @@ class RefabPinnedHttpModule : Module() {
         throw coded(PinnedErrors.FAILED)
       }
       enqueue(client, request, promise)
+    }
+
+    // A binary GET (the 3D preview, a render, the scale card's PDF), at most
+    // maxBytes, answered as base64. A non-2xx answer carries its (JSON) body
+    // as text instead, for the error code.
+    AsyncFunction("download") { url: String, headers: Map<String, String>, fingerprint: String, maxBytes: Double, promise: Promise ->
+      val client = clientFor(fingerprint)
+      val request = try {
+        PinnedTls.request("GET", url, headers, null)
+      } catch (e: IllegalArgumentException) {
+        throw coded(PinnedErrors.FAILED)
+      }
+      client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          promise.reject(coded(PinnedErrors.codeOf(e)))
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          try {
+            response.use {
+              val body = it.body
+              if (it.code !in 200..299) {
+                promise.resolve(mapOf("status" to it.code, "body" to (body?.string() ?: ""), "base64" to null, "contentType" to null))
+              } else {
+                val bytes = body?.byteStream()?.use { input -> PinnedTls.readLimited(input, maxBytes.toLong()) } ?: ByteArray(0)
+                promise.resolve(
+                  mapOf(
+                    "status" to it.code,
+                    "body" to "",
+                    "base64" to Base64.encodeToString(bytes, Base64.NO_WRAP),
+                    "contentType" to body?.contentType()?.toString(),
+                  ),
+                )
+              }
+            }
+          } catch (e: IOException) {
+            promise.reject(coded(PinnedErrors.codeOf(e)))
+          } catch (e: IllegalArgumentException) {
+            promise.reject(coded(PinnedErrors.FAILED))
+          }
+        }
+      })
     }
 
     Function("openSocket") { socketId: String, url: String, headers: Map<String, String>, fingerprint: String ->
