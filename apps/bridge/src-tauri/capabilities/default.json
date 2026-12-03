@@ -17,6 +17,8 @@
     "allow-window-settings",
     "allow-pairing-qr",
     "allow-api",
+    "allow-assistant-connect",
+    "allow-assistant-send",
     "allow-stop-printer",
     "allow-set-access-code",
     "allow-set-allow-auto-approve",

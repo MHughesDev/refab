@@ -59,6 +59,11 @@ impl ApiError {
     }
 }
 
+/// The app socket to the server (`GET /v1/app/socket`), plain WebSocket on
+/// 127.0.0.1.
+pub type AppSocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
 /// The QR code for pairing a phone.
 pub struct PairingQr {
     /// `refab://pair?v=1&a=…&c=…&f=…`: holds a one-time code, a secret.
@@ -249,6 +254,42 @@ impl TrayClient {
         let status = response.status().as_u16();
         let bytes = response.bytes().await.map_err(ApiError::network)?;
         Ok((status, bytes.to_vec()))
+    }
+
+    /// Open the app socket at `path` (`app-socket.md`, "Endpoint") on the
+    /// loopback listener, plain `ws://`, with the tray credential in
+    /// `Authorization` (marked sensitive; never logged). The window's
+    /// Assistant uses it through [`crate::window::assistant`]; the socket
+    /// never leaves Rust.
+    pub async fn open_socket(&self, path: &str) -> Result<AppSocket, ApiError> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::http::HeaderValue as WsHeaderValue;
+        let address = self.base.strip_prefix("http://").unwrap_or(&self.base);
+        let mut request = format!("ws://{address}{path}")
+            .into_client_request()
+            .map_err(|_| ApiError::bad_answer())?;
+        let text = Zeroizing::new(format!("Bearer {}", self.credential.expose()));
+        let mut value = WsHeaderValue::from_str(&text)
+            .unwrap_or_else(|_| WsHeaderValue::from_static("Bearer invalid"));
+        value.set_sensitive(true);
+        request.headers_mut().insert("authorization", value);
+        let connect = tokio_tungstenite::connect_async(request);
+        match tokio::time::timeout(REQUEST_TIMEOUT, connect).await {
+            Ok(Ok((socket, _))) => Ok(socket),
+            Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response))) => {
+                let status = response.status().as_u16();
+                Err(ApiError {
+                    status: Some(status),
+                    code: default_code(response.status()).to_owned(),
+                    message: format!("the server refused the app socket ({status})"),
+                })
+            }
+            Ok(Err(_)) | Err(_) => Err(ApiError {
+                status: None,
+                code: "unreachable".into(),
+                message: "the server did not open the app socket".into(),
+            }),
+        }
     }
 
     /// Whether `bytes` hold this client's credential (the window's

@@ -57,6 +57,13 @@ tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
 zeroize = "1.9.2"
+# The Assistant's app socket (W-06), plain `ws://` to 127.0.0.1 only: no TLS
+# feature. The same versions the bridge's link already uses (tokio-tungstenite
+# MIT, futures-util MIT OR Apache-2.0); `log` stays capped at DEBUG through
+# the link's `max_level_debug`, so tungstenite never logs the upgrade request
+# that carries the tray credential.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 
 # The Tauri shell (Windows). Tauri 2 (ADR-0019) and three official plugins,
 # all MIT OR Apache-2.0, pinned exactly so they move together.

@@ -63,6 +63,7 @@ const fn act(
 const PRINTERS: &str = "printers-api.md";
 const JOBS: &str = "jobs-api.md";
 const DESKTOP: &str = "desktop-app.md";
+const SOCKET: &str = "app-socket.md";
 
 /// Every route the window reaches.
 pub const ROUTES: &[Route] = &[
@@ -94,6 +95,24 @@ pub const ROUTES: &[Route] = &[
     read("/v1/kill-switch", (JOBS, "`GET /v1/kill-switch`")),
     read("/v1/notifications", (JOBS, "`GET /v1/notifications?")),
     read("/v1/activity", (DESKTOP, "`GET /v1/activity?limit=`")),
+    // The Assistant page (W-06): its status and the conversation so far.
+    read(
+        "/v1/assistant",
+        (SOCKET, "`GET /v1/assistant` (a person only)"),
+    ),
+    read(
+        "/v1/assistant/conversation",
+        (SOCKET, "`GET /v1/assistant/conversation?limit=N`"),
+    ),
+    // A design the Assistant's cards show (W-06).
+    read(
+        "/v1/designs/{design_id}",
+        (JOBS, "`GET /v1/designs/{design_id}`"),
+    ),
+    read(
+        "/v1/design-versions/{version_id}",
+        (JOBS, "`GET /v1/design-versions/{version_id}`"),
+    ),
     // Printers (human-only).
     act(
         "POST",
@@ -168,6 +187,13 @@ pub const ROUTES: &[Route] = &[
         "/v1/printers/{printer_id}/home",
         false,
         (JOBS, "`POST /v1/printers/{printer_id}/home`"),
+    ),
+    // Approving a design version for printing (human-only; W-06's card).
+    act(
+        "POST",
+        "/v1/design-versions/{version_id}/approve",
+        true,
+        (JOBS, "`POST /v1/design-versions/{version_id}/approve`"),
     ),
     // The kill switch (human-only).
     act(

@@ -9,8 +9,10 @@
 //!   ([`activation`]); the shell checks it before anything else.
 //! - [`gateway`]: the `api` command, over [`routes`].
 //! - [`lifecycle`]: close hides, quit asks while a printer is active.
+//! - [`assistant`]: the Assistant's app socket, held in Rust (W-06).
 
 pub mod activation;
+pub mod assistant;
 pub mod gateway;
 pub mod lifecycle;
 pub mod routes;
@@ -25,6 +27,7 @@ include!("command_list.rs");
 /// control (`not_user_activated`). `api` checks the press per route
 /// ([`routes::Access::Press`]).
 pub const PRESS_COMMANDS: &[&str] = &[
+    "assistant_send",
     "stop_printer",
     "set_access_code",
     "set_allow_auto_approve",
