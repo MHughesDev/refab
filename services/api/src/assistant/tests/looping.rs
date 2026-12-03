@@ -225,15 +225,19 @@ async fn assistant_suspended_by_kill_switch() {
 #[tokio::test]
 async fn secret_never_in_model_context() {
     let model = FakeModel::new(vec![
-        tool("tu_1", "add_printer", json!({"printer_id": "prn_1"})),
-        text("Enter the access code in the card."),
+        tool(
+            "tu_1",
+            "add_printer",
+            json!({"device_id": "dev_1", "discovery_key": "usb:COM3", "name": "Ender 3"}),
+        ),
+        text("Pick its machine profile in the card."),
     ]);
     let tools = FakeTools::new();
     tools.answer(
         "add_printer",
         Ok(ToolOutput {
-            result: json!({"printer_id": "prn_1", "name": "X1"}),
-            summary: "Added X1; it needs its access code.".into(),
+            result: json!({"printer_id": "prn_1", "in_allow_list": true}),
+            summary: "Added Ender 3; pick its machine profile.".into(),
         }),
     );
     let (world, a) = setup(model.clone(), tools, Limits::default()).await;
@@ -257,7 +261,7 @@ async fn secret_never_in_model_context() {
         .unwrap();
     let (_, phone) = world.pair_phone("Pixel").await;
     let mut rx = a.subscribe();
-    say(&a, "Add my X1 printer").await;
+    say(&a, "Add my Ender 3").await;
     a.add_note("settings.changed: something changed")
         .await
         .unwrap();
@@ -271,10 +275,10 @@ async fn secret_never_in_model_context() {
         !world.on_disk(KEY),
         "the key is not in the conversation store"
     );
-    // The secure input card carries no value, only which secret.
+    // The settings card carries no value, only the printer and section.
     let frames = drain(&mut rx);
     let all = serde_json::to_string(&cards(&frames)).unwrap();
-    assert!(all.contains("SecureInput"));
+    assert!(all.contains("SettingsCard") && all.contains("machine_profile"));
     for secret in [KEY, signing, access] {
         assert!(!all.contains(secret));
     }

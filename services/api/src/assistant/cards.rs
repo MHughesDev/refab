@@ -230,6 +230,24 @@ pub fn awaiting_approval(tool: &str, result: &Result<ToolOutput, ToolError>) -> 
     }
 }
 
+/// The `SettingsCard` section for a machine profile (a printer's
+/// `machine.*` and `identity.*` fields; app-ui.md, "The `machine_profile`
+/// settings section").
+pub const MACHINE_PROFILE: &str = "machine_profile";
+
+/// The `SettingsCard` section that holds settings field `key`: the
+/// approval mode and its `auto_approve.*` limits, the machine profile
+/// (`machine.*`, `identity.*`), or else the safety limits.
+pub fn settings_section(key: &str) -> &'static str {
+    if key.contains("approval_mode") || key.starts_with("auto_approve") {
+        "approval_mode"
+    } else if key.starts_with("machine.") || key.starts_with("identity.") {
+        MACHINE_PROFILE
+    } else {
+        "safety_limits"
+    }
+}
+
 /// The cards for one tool call: its name, its input and its result
 /// (app-socket.md, "Cards").
 pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError>) -> Vec<Card> {
@@ -252,22 +270,18 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
         }
         ("slice", Ok(out)) => slice_card(&out.result).into_iter().collect(),
         ("pick_best_printer", Ok(out)) => picker_card(&out.result).into_iter().collect(),
-        ("add_printer", Ok(out)) => match entity(&out.result["printer_id"]) {
-            Some(p) => [
-                human_only(
-                    "SecureInput",
-                    &[("printerId", &p), ("secret", "access_code")],
-                ),
+        // A printer an agent added has no machine profile, so its caps are
+        // unknown: the person picks the profile (M1-20; ADR-0029). An agent
+        // adds USB printers only, which take no access code.
+        ("add_printer", Ok(out)) => entity(&out.result["printer_id"])
+            .and_then(|p| {
                 human_only(
                     "SettingsCard",
-                    &[("printerId", &p), ("section", "safety_limits")],
-                ),
-            ]
+                    &[("printerId", &p), ("section", MACHINE_PROFILE)],
+                )
+            })
             .into_iter()
-            .flatten()
             .collect(),
-            None => Vec::new(),
-        },
         // Only a person changes settings: show them that printer's own
         // settings card (the printer the call named).
         ("request_settings_change", Err(e)) if e.code == "settings_change_refused" => {
@@ -277,14 +291,12 @@ pub fn for_tool(tool: &str, input: &Value, result: &Result<ToolOutput, ToolError
                 return Vec::new();
             };
             let key = detail["key"].as_str().unwrap_or("");
-            let section = if key.contains("approval_mode") || key.starts_with("auto_approve") {
-                "approval_mode"
-            } else {
-                "safety_limits"
-            };
-            human_only("SettingsCard", &[("printerId", &p), ("section", section)])
-                .into_iter()
-                .collect()
+            human_only(
+                "SettingsCard",
+                &[("printerId", &p), ("section", settings_section(key))],
+            )
+            .into_iter()
+            .collect()
         }
         _ => Vec::new(),
     }
