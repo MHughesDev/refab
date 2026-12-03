@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from 'react';
 import type { ComponentNode } from '@a2ui/web_core';
+import { MACHINE_PROFILES } from '../catalogs/refab-catalog.ts';
 import { invokeNodeAction } from '../core/actions.ts';
 import { userActivationFromPress } from '../core/human-only.ts';
 import type {
@@ -475,6 +476,12 @@ const SecureInputView: ViewComponent = ({ node, props }: ViewProps) => {
   );
 };
 
+const SECTION_TITLES: Record<SettingsSection, string> = {
+  approval_mode: 'Approval',
+  safety_limits: 'Safety limits',
+  machine_profile: 'Machine profile',
+};
+
 const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
   const printerId = idProp(props, 'printerId');
@@ -488,14 +495,50 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const [ack, setAck] = useState(false);
   const [nozzle, setNozzle] = useState<string | undefined>(undefined);
   const [bed, setBed] = useState<string | undefined>(undefined);
-  if (!humanOnly || !printerId || (section !== 'approval_mode' && section !== 'safety_limits')) {
+  // machine_profile: the profile picked, or 'none' ("None of these" opens the safety limits).
+  const [profile, setProfile] = useState<string | undefined>(undefined);
+  if (!humanOnly || !printerId || (section !== 'approval_mode' && section !== 'safety_limits' && section !== 'machine_profile')) {
     return h(Unavailable, { node, props, what: 'Settings' });
   }
   const s = settings.data;
   const base = testIdOf(node);
   const busy = state.phase === 'busy';
+  const shown: SettingsSection = section === 'machine_profile' && profile === 'none' ? 'safety_limits' : section;
   let body: unknown = null;
-  if (s && section === 'approval_mode') {
+  if (s && shown === 'machine_profile') {
+    const option = (value: string, label: string): unknown =>
+      h(
+        P.Pressable as never,
+        {
+          key: value,
+          testID: `${base}:profile:${value}`,
+          role: 'radio',
+          accessibilityLabel: label,
+          accessibilityState: { checked: profile === value },
+          style: profile === value ? styles.optionOn : styles.option,
+          onPress: () => setProfile(value),
+        },
+        h(P.Text as never, null, label),
+      );
+    const picked = MACHINE_PROFILES.find(p => p.id === profile);
+    body = [
+      h(P.View as never, { key: 'profiles', ...controlProps(node, props, { role: 'radiogroup', label: 'Machine profile' }), style: { gap: 6 } }, [
+        ...MACHINE_PROFILES.map(p => option(p.id, p.label)),
+        option('none', 'None of these'),
+      ]),
+      h(ActionButton, {
+        key: 'save',
+        testID: `${base}:save`,
+        label: 'Save',
+        tone: 'primary',
+        disabled: busy || !picked,
+        onPress: event => {
+          if (!picked) return;
+          run(event, 'saveSettings', { printerId, patch: { section: 'machine_profile', profileId: picked.id } }, 'Saved.', settings.reload);
+        },
+      }),
+    ];
+  } else if (s && shown === 'approval_mode') {
     const current = mode ?? s.approvalMode;
     const option = (value: ApprovalMode, label: string): unknown =>
       h(
@@ -544,7 +587,7 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
           ),
       }),
     ];
-  } else if (s && section === 'safety_limits') {
+  } else if (s && shown === 'safety_limits') {
     const nozzleText = nozzle ?? String(s.maxNozzleTempC);
     const bedText = bed ?? String(s.maxBedTempC);
     const nozzleValue = Number(nozzleText);
@@ -588,7 +631,7 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
     h(
       P.Text as never,
       { style: styles.title, role: 'header' },
-      s ? `${section === 'approval_mode' ? 'Approval' : 'Safety limits'} · ${s.printerName}` : 'Printer settings',
+      s ? `${SECTION_TITLES[shown]} · ${s.printerName}` : 'Printer settings',
     ),
     body,
     h(Status, { state, error: settings.error }),

@@ -8,7 +8,7 @@
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { userActivationFromPress } from '#a2ui';
+import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { FoundPrinter, PrinterRecord } from '../api/types.ts';
 import { Button, colors, h, Notice, styles, usePlatform } from './kit.ts';
@@ -20,26 +20,8 @@ export const USB_BAUD = 115200;
 /** The name a new printer starts with; the person can change it. */
 export const DEFAULT_PRINTER_NAME = 'Ender 3';
 
-/**
- * Machine profiles: printer settings the app fills in right after adding,
- * as one ordinary settings change by the person, so the temperature caps
- * and the facts the policy checks are known. The server knows nothing of
- * profiles. One entry in v0.
- */
-export const MACHINE_PROFILES = [
-  {
-    id: 'creality_ender3_stock',
-    label: 'Creality Ender 3 (stock firmware)',
-    settings: {
-      'machine.build_volume_mm': { x: 220, y: 220, z: 250 },
-      'machine.nozzle_diameter_mm': 0.4,
-      'machine.max_nozzle_c': 260,
-      'machine.max_bed_c': 110,
-      'identity.make': 'Creality',
-      'identity.model': 'Ender 3',
-    },
-  },
-] as const satisfies readonly { id: string; label: string; settings: Record<string, unknown> }[];
+/** The machine profiles: one table, shared with the SettingsCard (refab-catalog.ts). */
+export { MACHINE_PROFILES };
 
 export type MachineProfile = (typeof MACHINE_PROFILES)[number];
 

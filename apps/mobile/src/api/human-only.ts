@@ -3,6 +3,7 @@
 // the ID the agent gave; every action is an HTTP request to the PC with the
 // phone's credential. Nothing here talks to the Assistant.
 
+import { MACHINE_PROFILES } from '#a2ui';
 import type {
   ApprovalRequestView,
   HumanOnlyApi,
@@ -119,6 +120,14 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
   }
 
   async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
+    if (patch.section === 'machine_profile') {
+      // One settings change by the person with the profile's settings, as
+      // Add printer applies it (printers-api.md, "Machine profiles").
+      const profile = MACHINE_PROFILES.find(p => p.id === patch.profileId);
+      if (!profile) throw new Error('Unknown machine profile.');
+      await this.client.changePrinterSettings(printerId, { set: { ...profile.settings } });
+      return;
+    }
     const doc = await this.client.getPrinterSettings(printerId);
     let change: ChangeRequest;
     if (patch.section === 'approval_mode') {

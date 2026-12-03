@@ -16,7 +16,7 @@ import type { RefabA2uiSession } from './core/session.ts';
 export { RefabA2uiSession, A2UI_VERSION } from './core/session.ts';
 export type { AgentChannel, RefabA2uiSessionOptions, RendererToAgentMessage, TransportMetadata } from './core/session.ts';
 export { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from './core/catalogs.ts';
-export { HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS, AGENT_CARD_COMPONENTS, REFAB_CATALOG_DOCUMENT } from './catalogs/refab-catalog.ts';
+export { HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS, AGENT_CARD_COMPONENTS, REFAB_CATALOG_DOCUMENT, MACHINE_PROFILES } from './catalogs/refab-catalog.ts';
 export { HumanOnlyGate, HumanOnlyActivationError, userActivationFromPress } from './core/human-only.ts';
 export type {
   ApprovalMode,

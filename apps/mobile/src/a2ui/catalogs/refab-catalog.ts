@@ -18,6 +18,30 @@
 
 export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog.json';
 
+/**
+ * Machine profiles (printers-api.md, "Machine profiles", the source of truth
+ * for these values): printer settings the app applies as one ordinary
+ * settings change by the person, so the temperature caps and the facts the
+ * policy checks are known. The server knows nothing of profiles. The one
+ * table for Add printer and the SettingsCard's `machine_profile` section.
+ */
+export const MACHINE_PROFILES = [
+  {
+    id: 'creality_ender3_stock',
+    label: 'Creality Ender 3 (stock firmware)',
+    settings: {
+      'machine.build_volume_mm': { x: 220, y: 220, z: 250 },
+      'machine.nozzle_diameter_mm': 0.4,
+      'machine.max_nozzle_c': 260,
+      'machine.max_bed_c': 110,
+      'identity.make': 'Creality',
+      'identity.model': 'Ender 3',
+    },
+  },
+] as const satisfies readonly { id: string; label: string; settings: Record<string, unknown> }[];
+
+export type MachineProfile = (typeof MACHINE_PROFILES)[number];
+
 const ENTITY_ID = {
   type: 'string',
   pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$',
@@ -143,7 +167,7 @@ const components: Record<string, Record<string, unknown>> = {
   }),
   SettingsCard: humanOnlyComponent('SettingsCard', "A printer's safety settings section.", {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
-    section: { type: 'string', enum: ['approval_mode', 'safety_limits'], description: 'Which settings section to show.' },
+    section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'], description: 'Which settings section to show.' },
   }),
 };
 
@@ -162,7 +186,7 @@ const functions: Record<string, Record<string, unknown>> = {
   }),
   saveSettings: humanOnlyFunction('saveSettings', 'Saves a SettingsCard section.', {
     printerId: ENTITY_ID,
-    section: { type: 'string', enum: ['approval_mode', 'safety_limits'] },
+    section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'] },
   }),
 };
 
