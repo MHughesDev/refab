@@ -728,3 +728,74 @@ async fn lan_handshakes_are_capped() {
     assert!(more.is_ok(), "{:?}", more.err());
     drop(b);
 }
+
+/// Reads the socket until it ends (closed, failed or a close frame).
+async fn socket_end(
+    ws: &mut tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>,
+) {
+    use futures_util::StreamExt;
+    loop {
+        match ws.next().await {
+            Some(Ok(m)) if !m.is_close() => continue,
+            _ => return,
+        }
+    }
+}
+
+/// Removing a phone closes its open app socket at once (safety policy,
+/// "Pairing a phone"): the WebSocket on the local-network listener ends,
+/// and the phone's credential opens no new one.
+#[tokio::test]
+async fn removing_a_phone_closes_its_app_socket() {
+    use tokio_tungstenite::client_async;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let s = Running::start().await;
+    let fingerprint = s.ready["cert_fingerprint"].as_str().unwrap().to_owned();
+    let (status, qr) = s.loopback("POST", "/v1/pairing/qr", None).await;
+    assert_eq!(status, 200, "{qr}");
+    let (addr, code, _) = crate::pairing::parse_payload(qr["payload"].as_str().unwrap()).unwrap();
+    let mut tls = tls_connect(addr, &fingerprint).await.unwrap();
+    let (status, res) = http(
+        &mut tls,
+        "POST",
+        "/v1/pairing/claim",
+        None,
+        Some(json!({"code": code, "name": "Pixel 8"})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, 201, "{res}");
+    let phone_id = res["phone_id"].as_str().unwrap().to_owned();
+    let cred = res["credential"].as_str().unwrap().to_owned();
+
+    let open = async |cred: &str| {
+        let mut req = "ws://refab-server/v1/app/socket"
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {cred}").parse().unwrap());
+        let stream = tls_connect(addr, &fingerprint).await.unwrap();
+        client_async(req, stream).await.map(|(ws, _)| ws)
+    };
+    let mut ws = open(&cred)
+        .await
+        .expect("the paired phone opens its socket");
+    // The socket is open: nothing ends it on its own.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), socket_end(&mut ws))
+            .await
+            .is_err(),
+        "the socket stays open while the phone is paired"
+    );
+
+    let (status, _) = s
+        .loopback("DELETE", &format!("/v1/phones/{phone_id}"), None)
+        .await;
+    assert_eq!(status, 204);
+    tokio::time::timeout(Duration::from_secs(5), socket_end(&mut ws))
+        .await
+        .expect("the app socket is closed when its phone is removed");
+    // The removed phone's credential opens no new socket.
+    assert!(open(&cred).await.is_err());
+}
