@@ -3,7 +3,7 @@
 **Milestone:** M1 · **Status:** planned · **Depends on:** [M1-30](m1-30-server-model-providers-openai-compatible-none.md), [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md), [W-02](w-02-packages-client-one-api-client-status.md)
 
 ## Goal
-On the phone (ADR-0038): Settings → Assistant gains the provider choice (Anthropic, Your own endpoint, Off), the address and model fields, the key in a secure input (optional for your own endpoint), `Check connection` with its result in plain words, and the chat's notice when the Assistant is off or cannot call tools. The platform-neutral reader and the settings shape go in packages/client.
+On the phone (ADR-0038): Settings → Assistant gains the provider choice (Anthropic, OpenAI-compatible, Off, as the spec words them), the address and model fields, the key in a secure input (optional for your own endpoint), `Check connection` with its result in plain words, and the chat's notice when the Assistant is off or cannot call tools. The platform-neutral reader and the settings shape go in packages/client.
 
 ## Owns (may create and change)
 - apps/mobile/src/ui/** (Settings → Assistant; the chat's off notice)
