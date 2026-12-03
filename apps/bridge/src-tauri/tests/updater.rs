@@ -523,7 +523,7 @@ async fn no_check_when_daily_check_off() {
 
     // Off again: no more.
     u.set_check_daily(false).unwrap();
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let n = source.checks.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(source.checks.load(Ordering::SeqCst), n);
@@ -567,10 +567,15 @@ impl Machine for IdleHost {
 async fn server_stopped_cleanly_before_install() {
     let dir = tempfile::tempdir().unwrap();
     let host = start_host(dir.path()).await;
-    assert!(matches!(
-        host.server_status().state,
-        ServerState::Running { .. }
-    ));
+    // The run is published just before its status says so: wait for both.
+    let mut status = host.supervisor().status();
+    tokio::time::timeout(
+        WAIT,
+        status.wait_for(|s| matches!(s.state, ServerState::Running { .. })),
+    )
+    .await
+    .expect("the server runs")
+    .unwrap();
 
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
