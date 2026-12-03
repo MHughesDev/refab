@@ -7704,7 +7704,7 @@
    "name": "Projects (Windows)",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "Projects with a 3D view of models and design versions, photos, files, notes and prints; import and export of .refab files.",
    "specs": [
     "specs/desktop-app.md#Pages",
