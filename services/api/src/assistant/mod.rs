@@ -373,6 +373,11 @@ fn note_for(event: &AppEvent) -> Option<String> {
             | EventKind::JobNeedsAttention
             | EventKind::SettingsChanged
             | EventKind::KillSwitchEngaged
+            | EventKind::DesignNeedsPhotos
+            | EventKind::DesignReadyForIntake
+            | EventKind::DesignVersionBuilt
+            | EventKind::DesignApproved
+            | EventKind::DesignFailed
     );
     if !relevant {
         return None;
@@ -388,6 +393,9 @@ fn note_for(event: &AppEvent) -> Option<String> {
     }
     if let Some(printer) = &event.printer_id {
         note.push_str(&format!(" (printer {printer})"));
+    }
+    if let Some(design) = &event.design_id {
+        note.push_str(&format!(" (design {design})"));
     }
     Some(note)
 }
@@ -1087,5 +1095,32 @@ impl Assistant {
             self.limits.max_steps
         ))
         .await
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn design_events_become_notes_with_their_design() {
+        let mut e = AppEvent {
+            event_id: "evt_1".into(),
+            at: refab_protocol::Timestamp::from_unix_seconds(1_790_000_000).unwrap(),
+            kind: EventKind::DesignVersionBuilt,
+            title: "Bracket: version 2 is ready for review".into(),
+            detail: None,
+            job_id: None,
+            printer_id: None,
+            approval_request_id: None,
+            design_id: Some("dsn_1".into()),
+            project_id: Some("prj_1".into()),
+        };
+        assert_eq!(
+            note_for(&e).as_deref(),
+            Some("design.version_built: Bracket: version 2 is ready for review (design dsn_1)")
+        );
+        e.kind = EventKind::PrinterChanged;
+        assert_eq!(note_for(&e), None);
     }
 }

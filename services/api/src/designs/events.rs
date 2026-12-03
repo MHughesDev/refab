@@ -62,6 +62,7 @@ pub(crate) fn event_for(from: State, row: &DesignRow, versions: &[VersionRow]) -
         State::Failed => NewEvent::new(EventKind::DesignFailed, format!("{name} failed")),
         _ => return None,
     };
+    let event = event.design(&row.design_id, &row.project_id);
     Some(match reason {
         Some(r) if !r.message.is_empty() => event.detail(r.message.clone()),
         _ => event,

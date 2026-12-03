@@ -1613,11 +1613,26 @@ async fn design_events_reach_the_app_socket_paced() {
     w.host.end(o);
     let e = next_event(&mut events, "design.failed").await;
     assert_eq!(e["title"], "Lid failed");
+    assert!(
+        e["design_id"]
+            .as_str()
+            .is_some_and(|d| d.starts_with("dsn_"))
+    );
+    assert!(
+        e["project_id"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("prj_"))
+    );
     assert!(e["detail"].as_str().is_some_and(|d| !d.is_empty()));
     let kept: Vec<String> = crate::notifications::recent(&w.app, None)
         .await
         .unwrap()
         .into_iter()
+        .inspect(|e| {
+            if e.kind.name().starts_with("design.") {
+                assert!(e.design_id.is_some() && e.project_id.is_some(), "{e:?}");
+            }
+        })
         .map(|e| e.kind.name().to_owned())
         .collect();
     for kind in [
@@ -1662,6 +1677,8 @@ fn ready_for_intake_and_quiet_changes() {
         crate::notifications::EventKind::DesignReadyForIntake
     );
     assert_eq!(e.title, "Knob: the scan is ready");
+    assert_eq!(e.design_id.as_deref(), Some("dsn_x"));
+    assert_eq!(e.project_id.as_deref(), Some("prj_x"));
     let e = events::event_for(State::Cleaning, &row(State::Intake, Source::Model), &[]).unwrap();
     assert_eq!(e.title, "Knob: the model is ready");
     // Created straight into intake, a build that returned, an abandon: no event.

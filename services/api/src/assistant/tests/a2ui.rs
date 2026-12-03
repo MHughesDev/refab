@@ -678,6 +678,8 @@ async fn human_only_cards_carry_ids_only() {
             job_id: Some(refab_protocol::JobId::parse(&job).unwrap()),
             printer_id: None,
             approval_request_id: Some(approval.clone()),
+            design_id: None,
+            project_id: None,
         };
         if event_first {
             world.app.notifier.publish(event.clone());

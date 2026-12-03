@@ -170,6 +170,8 @@ async fn socket_forwards_app_events() {
         job_id: None,
         printer_id: None,
         approval_request_id: None,
+        design_id: None,
+        project_id: None,
     };
     world.app.notifier.publish(event.clone());
     for socket in [&mut ws, &mut other] {

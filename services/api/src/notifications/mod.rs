@@ -103,6 +103,12 @@ pub struct AppEvent {
     /// The approval request, for `job.awaiting_approval`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval_request_id: Option<String>,
+    /// The design (`dsn_…`), for the `design.*` kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub design_id: Option<String>,
+    /// The design's project (`prj_…`), for the `design.*` kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// The server's one event stream. Publishing never blocks and never fails:
@@ -300,6 +306,10 @@ pub struct NewEvent {
     pub printer_id: Option<PrinterId>,
     /// The approval request.
     pub approval_request_id: Option<String>,
+    /// The design.
+    pub design_id: Option<String>,
+    /// The design's project.
+    pub project_id: Option<String>,
 }
 
 impl NewEvent {
@@ -312,6 +322,8 @@ impl NewEvent {
             job_id: None,
             printer_id: None,
             approval_request_id: None,
+            design_id: None,
+            project_id: None,
         }
     }
 
@@ -331,6 +343,13 @@ impl NewEvent {
     /// Add the approval request.
     pub fn approval(mut self, id: impl Into<String>) -> Self {
         self.approval_request_id = Some(id.into());
+        self
+    }
+
+    /// Add the design and its project.
+    pub fn design(mut self, design: impl Into<String>, project: impl Into<String>) -> Self {
+        self.design_id = Some(design.into());
+        self.project_id = Some(project.into());
         self
     }
 }
@@ -390,13 +409,15 @@ pub async fn notify(app: &AppState, new: NewEvent) -> AppEvent {
         job_id: new.job_id,
         printer_id: new.printer_id,
         approval_request_id: new.approval_request_id,
+        design_id: new.design_id,
+        project_id: new.project_id,
     };
     let kept = async {
         let mut tx = app.db.write().await?;
         sqlx::query(
             "INSERT INTO notifications (event_id, at, kind, title, detail, job_id, printer_id,
-                                        approval_request_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                        approval_request_id, design_id, project_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&event.event_id)
         .bind(event.at.unix_seconds())
@@ -406,6 +427,8 @@ pub async fn notify(app: &AppState, new: NewEvent) -> AppEvent {
         .bind(event.job_id.as_ref().map(|j| j.as_str()))
         .bind(event.printer_id.as_ref().map(PrinterId::as_str))
         .bind(event.approval_request_id.as_deref())
+        .bind(event.design_id.as_deref())
+        .bind(event.project_id.as_deref())
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -445,6 +468,8 @@ type EventRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 /// The newest [`RECENT`] events, oldest first; with `after`, only the ones
@@ -460,7 +485,8 @@ pub async fn recent(app: &AppState, after: Option<&str>) -> Result<Vec<AppEvent>
         None => None,
     };
     let rows: Vec<EventRow> = sqlx::query_as(
-        "SELECT event_id, at, kind, title, detail, job_id, printer_id, approval_request_id
+        "SELECT event_id, at, kind, title, detail, job_id, printer_id, approval_request_id,
+                design_id, project_id
          FROM notifications WHERE seq > ? ORDER BY seq DESC LIMIT ?",
     )
     .bind(after_seq.unwrap_or(0))
@@ -472,7 +498,18 @@ pub async fn recent(app: &AppState, after: Option<&str>) -> Result<Vec<AppEvent>
         .into_iter()
         .rev()
         .filter_map(
-            |(event_id, at, kind, title, detail, job_id, printer_id, approval_request_id)| {
+            |(
+                event_id,
+                at,
+                kind,
+                title,
+                detail,
+                job_id,
+                printer_id,
+                approval_request_id,
+                design_id,
+                project_id,
+            )| {
                 Some(AppEvent {
                     event_id,
                     at: from_epoch(at),
@@ -482,6 +519,8 @@ pub async fn recent(app: &AppState, after: Option<&str>) -> Result<Vec<AppEvent>
                     job_id: job_id.and_then(|j| JobId::parse(&j).ok()),
                     printer_id: printer_id.and_then(|p| PrinterId::parse(&p).ok()),
                     approval_request_id,
+                    design_id,
+                    project_id,
                 })
             },
         )
@@ -502,6 +541,8 @@ mod tests {
             job_id: None,
             printer_id: None,
             approval_request_id: None,
+            design_id: None,
+            project_id: None,
         }
     }
 

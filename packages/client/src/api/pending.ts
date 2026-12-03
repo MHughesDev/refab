@@ -161,12 +161,21 @@ export interface AppEvent {
     | 'job.needs_attention'
     | 'printer.changed'
     | 'settings.changed'
-    | 'kill_switch.engaged';
+    | 'kill_switch.engaged'
+    | 'design.needs_photos'
+    | 'design.ready_for_intake'
+    | 'design.version_built'
+    | 'design.approved'
+    | 'design.failed';
   title: string;
   detail?: string;
   job_id?: JobId;
   printer_id?: PrinterId;
   approval_request_id?: string;
+  /** `dsn_…`, for the `design.*` kinds. */
+  design_id?: string;
+  /** The design's project, `prj_…`, for the `design.*` kinds. */
+  project_id?: string;
 }
 
 /** Server → app frames. */
