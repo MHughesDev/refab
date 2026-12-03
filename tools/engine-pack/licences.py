@@ -99,7 +99,7 @@ COPYLEFT = re.compile(r"^(A?GPL|LGPL)-", re.I)
 COPYLEFT_TEXT = re.compile(r"GNU (?:Library |Lesser |Affero )?General Public Licen[cs]e|\b[AL]?GPL(?:v?\d|\b)", re.I)
 
 # Files a pack may carry without a licence rule: the notices and our own lists.
-UNLISTED_OK = ("licences.md", "licences.json", "manifest.json")
+UNLISTED_OK = ("licences.md", "licences.json", "manifest.json", "engine.json")
 
 
 class BadExpression(ValueError):

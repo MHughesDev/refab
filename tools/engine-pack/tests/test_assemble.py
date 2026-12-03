@@ -25,7 +25,25 @@ SPEC = """
 programs = ["aliceVision_cameraInit", "aliceVision_hardwareResources"]
 data = ["share/aliceVision/cameraSensors.db"]
 alicevision_notices = ["COPYING.md"]
+
+[engine]
+name = "alicevision"
+licences_dir = "licenses"
+min_compute_capability = "5.0"
 """
+
+# What the server (services/api/src/workers/engine.rs) and the worker
+# (refab_workers/photogrammetry/engine.py) read: worker-protocol.md's shape.
+ENGINE_JSON = {
+    "name": "alicevision",
+    "version": "3.3.7",
+    "build": "refab",
+    "build_id": "https://ci.example/runs/1",
+    "programs_dir": "bin",
+    "pipelines": {"full": {"tiers": ["cuda"]}, "draft": {"tiers": ["cpu"]}},
+    "cuda": {"min_compute_capability": "5.0", "min_driver_cuda": "12.9"},
+    "licences_dir": "licenses",
+}
 
 
 class Assemble(unittest.TestCase):
@@ -67,7 +85,8 @@ class Assemble(unittest.TestCase):
         argv = [
             "--pack-spec", str(self.spec), "--alicevision", str(self.av), "--alicevision-src", str(self.src),
             "--vcpkg-installed", str(self.installed), "--triplet", TRIPLET, "--cuda", str(self.cuda),
-            "--system-dir", str(self.win), "--out", str(self.out), "--meta", "alicevision=v3.3.7", *extra,
+            "--system-dir", str(self.win), "--out", str(self.out), "--meta", "alicevision=v3.3.7",
+            "--meta", "cuda=12.9.1", "--meta", "built_by=https://ci.example/runs/1", *extra,
         ]
         err = io.StringIO()
         with redirect_stdout(io.StringIO()), redirect_stderr(err):
@@ -86,6 +105,7 @@ class Assemble(unittest.TestCase):
                 "bin/ceres.dll",
                 "bin/cudart64_12.dll",
                 "bin/zstd.dll",
+                "engine.json",
                 "licenses/aliceVision/COPYING.md",
                 "licenses/ceres.txt",
                 "licenses/cuda/EULA.txt",
@@ -105,6 +125,50 @@ class Assemble(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
             self.assertEqual(licences.main(argv), 0, out.getvalue())
+
+    def test_engine_json_written_and_read_the_same(self):
+        """The pack's engine.json is exactly worker-protocol.md's manifest, the
+        fields the server's and the worker's readers take (the server's test
+        engine_json_written_and_read_the_same reads it with both)."""
+        code, err = self.run_assemble()
+        self.assertEqual(code, 0, err)
+        engine = json.loads((self.out / "engine.json").read_text())
+        self.assertEqual(engine, ENGINE_JSON)
+        self.assertTrue((self.out / engine["programs_dir"]).is_dir())
+        self.assertTrue((self.out / engine["licences_dir"]).is_dir())
+        # engine-json alone writes the same file.
+        only = Path(self.tmp.name) / "only"
+        argv = ["engine-json", "--pack-spec", str(self.spec), "--out", str(only), "--meta", "alicevision=v3.3.7",
+                "--meta", "cuda=12.9.1", "--meta", "built_by=https://ci.example/runs/1"]
+        self.assertEqual(assemble.main(argv), 0)
+        self.assertEqual((only / "engine.json").read_bytes(), (self.out / "engine.json").read_bytes())
+
+    def test_engine_json_without_cuda_has_only_the_draft_pipeline(self):
+        spec = assemble.load_spec(self.spec)
+        engine = assemble.engine_manifest(spec, {"alicevision": "v3.3.7"})
+        self.assertEqual(engine["pipelines"], {"draft": {"tiers": ["cpu"]}})
+        self.assertNotIn("cuda", engine)
+        self.assertEqual(engine["build_id"], "local")
+        with self.assertRaisesRegex(ValueError, "vX.Y.Z"):
+            assemble.engine_manifest(spec, {"alicevision": "develop"})
+
+    def test_cuda_dll_without_cuda_meta_fails(self):
+        code, err = self.run_assemble_meta(["alicevision=v3.3.7"])
+        self.assertEqual(code, 1)
+        self.assertIn("CUDA DLL ships exactly when", err)
+
+    def run_assemble_meta(self, meta):
+        argv = [
+            "--pack-spec", str(self.spec), "--alicevision", str(self.av), "--alicevision-src", str(self.src),
+            "--vcpkg-installed", str(self.installed), "--triplet", TRIPLET, "--cuda", str(self.cuda),
+            "--system-dir", str(self.win), "--out", str(self.out),
+        ]
+        for m in meta:
+            argv += ["--meta", m]
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = assemble.main(argv)
+        return code, err.getvalue()
 
     def test_missing_dll_fails(self):
         (self.installed / TRIPLET / "bin" / "zstd.dll").unlink()
