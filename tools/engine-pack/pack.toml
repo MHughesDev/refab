@@ -1,0 +1,47 @@
+# What the engine pack holds (P1-15, ADR-0034): only the AliceVision programs our
+# pipelines run, the DLLs they import (found by assemble.py from their import
+# tables), the data files they read, and the notices. No Meshroom, Qt, Python,
+# models, vocabulary tree or git.
+#
+# Programs: the nodes of AliceVision v3.3.7's photogrammetry.mg (CUDA tier) and
+# photogrammetryDraft.mg (CPU tier), by their command lines in meshroom/aliceVision/*.py,
+# plus hardwareResources, the CUDA probe (docs/research/gpu-tiers.md, step 3).
+programs = [
+  "aliceVision_cameraInit",
+  "aliceVision_featureExtraction",
+  "aliceVision_imageMatching",
+  "aliceVision_featureMatching",
+  # Structure from motion: photogrammetry.mg (3.3.7) uses the split nodes,
+  # photogrammetryDraft.mg the incremental one.
+  "aliceVision_tracksBuilding",
+  "aliceVision_relativePoseEstimating",
+  "aliceVision_sfmBootstrapping",
+  "aliceVision_sfmExpanding",
+  "aliceVision_incrementalSfM",
+  "aliceVision_sfmColorizing",
+  "aliceVision_sfmTransform",
+  "aliceVision_intrinsicsTransforming",
+  "aliceVision_exportImages",
+  "aliceVision_prepareDenseScene",
+  # Depth maps (CUDA tier only; the programs exit without a CUDA GPU).
+  "aliceVision_depthMapEstimation",
+  "aliceVision_depthMapFiltering",
+  "aliceVision_meshing",
+  "aliceVision_meshFiltering",
+  "aliceVision_texturing",
+  "aliceVision_hardwareResources",
+]
+
+# Data the programs read at run time, relative to the AliceVision install prefix.
+# cameraSensors.db: the camera sensor database (cameraInit). config.ocio and luts:
+# the colour configuration every image read and write loads (aliceVision/image).
+# Not shipped: the vocabulary tree (licence unknown, P1 audit open question 6),
+# so image matching runs "Exhaustive" on our photo sets.
+data = [
+  "share/aliceVision/cameraSensors.db",
+  "share/aliceVision/config.ocio",
+  "share/aliceVision/luts",
+]
+
+# Notices from the AliceVision source tree (MPL-2.0 and its MIT and BSD parts).
+alicevision_notices = ["COPYING.md", "LICENSE-MPL2.md", "LICENSE-MIT-libmv.md"]

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Make the vcpkg overlay-ports folder for the engine pack build.
+
+    python3 prepare_overlays.py --vcpkg <vcpkg checkout> --alicevision-src <AliceVision checkout> --out <dir>
+
+P1-15. The overlay folder holds, in this order of precedence:
+  1. Refab's own ports (tools/engine-pack/overlay-ports): `lapack` from OpenBLAS.
+  2. Upstream vcpkg ports, copied from the pinned vcpkg checkout and changed by
+     the exact text replacements in PATCHES below, so the change is visible here
+     and a vcpkg bump that moves the text fails loudly instead of silently:
+       - openblas: build OpenBLAS's C translation of LAPACK (no Fortran, no GCC
+         runtime) and ship the LAPACK licence with it;
+       - geogram: leave out the bundled TetGen, Triangle and HLBFGS (each "for
+         non-commercial use" only, docs/licensing.md item 4) and Lua.
+  3. AliceVision's own overlay ports (vcpkg/overlay_ports in its v3.3.7 tag):
+     cctag, popsift, liblemon and opencv4, unchanged.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OWN_PORTS = HERE / "overlay-ports"
+ALICEVISION_PORTS = ("cctag", "popsift", "liblemon", "opencv4")
+
+# port -> file -> [(exact old text, new text)]; each old text must occur exactly once.
+PATCHES: dict[str, dict[str, list[tuple[str, str]]]] = {
+    "openblas": {
+        "portfile.cmake": [
+            (
+                "-DBUILD_WITHOUT_LAPACK=ON",
+                "-DBUILD_WITHOUT_LAPACK=OFF\n        -DC_LAPACK=ON  # Refab: LAPACK from C sources, no gfortran",
+            ),
+            (
+                'vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE")',
+                'vcpkg_install_copyright(FILE_LIST "${SOURCE_PATH}/LICENSE" "${SOURCE_PATH}/lapack-netlib/LICENSE")',
+            ),
+        ],
+    },
+    "geogram": {
+        "portfile.cmake": [
+            (
+                "-DGEOGRAM_WITH_VORPALINE=OFF",
+                "-DGEOGRAM_WITH_VORPALINE=OFF\n"
+                "        # Refab: no non-commercial third-party code in geogram.dll\n"
+                "        -DGEOGRAM_WITH_TETGEN=OFF\n"
+                "        -DGEOGRAM_WITH_TRIANGLE=OFF\n"
+                "        -DGEOGRAM_WITH_HLBFGS=OFF\n"
+                "        -DGEOGRAM_WITH_LUA=OFF",
+            ),
+        ],
+    },
+}
+
+
+class PatchError(RuntimeError):
+    pass
+
+
+def apply_patches(port_dir: Path, patches: dict[str, list[tuple[str, str]]]) -> None:
+    for name, edits in patches.items():
+        path = port_dir / name
+        text = path.read_text(encoding="utf-8")
+        for old, new in edits:
+            count = text.count(old)
+            if count != 1:
+                raise PatchError(f"{port_dir.name}/{name}: expected {old!r} once, found it {count} times")
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
+
+
+def prepare(vcpkg: Path, alicevision_src: Path, out: Path) -> list[str]:
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    made = []
+    for port in sorted(p for p in OWN_PORTS.iterdir() if p.is_dir()):
+        shutil.copytree(port, out / port.name)
+        made.append(f"{port.name}: Refab")
+    for name, patches in PATCHES.items():
+        if (out / name).exists():
+            raise PatchError(f"{name} is both a Refab port and a patched port")
+        src = vcpkg / "ports" / name
+        if not src.is_dir():
+            raise PatchError(f"{src} is missing")
+        shutil.copytree(src, out / name)
+        apply_patches(out / name, patches)
+        made.append(f"{name}: vcpkg, patched")
+    for name in ALICEVISION_PORTS:
+        if (out / name).exists():
+            raise PatchError(f"{name} would shadow a Refab or patched port")
+        src = alicevision_src / "vcpkg" / "overlay_ports" / name
+        if not src.is_dir():
+            raise PatchError(f"{src} is missing")
+        shutil.copytree(src, out / name)
+        made.append(f"{name}: AliceVision")
+    return made
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--vcpkg", required=True, help="the pinned vcpkg checkout")
+    ap.add_argument("--alicevision-src", required=True, help="the AliceVision checkout at the pinned tag")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+    try:
+        for line in prepare(Path(args.vcpkg), Path(args.alicevision_src), Path(args.out)):
+            print(f"overlay {line}")
+    except PatchError as e:
+        print(f"prepare_overlays: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

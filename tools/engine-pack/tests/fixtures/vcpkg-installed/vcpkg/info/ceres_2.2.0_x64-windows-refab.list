@@ -1,0 +1,5 @@
+x64-windows-refab/
+x64-windows-refab/bin/
+x64-windows-refab/bin/ceres.dll
+x64-windows-refab/lib/ceres.lib
+x64-windows-refab/share/ceres/copyright

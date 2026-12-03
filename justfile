@@ -72,8 +72,14 @@ deps:
     python3 tools/check_boundaries.py --self-test
     python3 tools/check_boundaries.py
 
-# Format check, lint, all tests and the crate boundaries: what CI runs
-check: fmt-check lint test deps
+# Unit tests of the engine pack and OCP wheel build tools (P1-15): the licence
+# list, the PE import reader, the overlay patches and the assembly, on fixtures
+engine-pack-selftest:
+    python3 -m unittest discover -s tools/engine-pack/tests -t tools/engine-pack/tests
+    python3 -m unittest discover -s tools/ocp-wheel/tests -t tools/ocp-wheel/tests
+
+# Format check, lint, all tests, the crate boundaries and the build-tool tests: what CI runs
+check: fmt-check lint test deps engine-pack-selftest
 
 # Regenerate the protocol exports (JSON Schema, TypeScript, Python) from the
 # Rust types in packages/protocol. Idempotent: a second run changes nothing.
