@@ -183,7 +183,11 @@ def cmd_workers_notices(root: Path, folder: Path, require_ocp: bool) -> dict:
 
 def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | None = None,
                 repo: str | None = None) -> str:
-    in_installer = notices.engine_pack_in_installer(json.loads((root / versions.TAURI_CONF).read_text(encoding="utf-8")))
+    # The installer's resources: tauri.conf.json and, merged in at the
+    # installer build, tauri.installer.conf.json.
+    confs = [root / versions.TAURI_CONF, (root / versions.TAURI_CONF).with_name("tauri.installer.conf.json")]
+    in_installer = any(notices.engine_pack_in_installer(json.loads(p.read_text(encoding="utf-8")))
+                       for p in confs if p.is_file())
     if in_installer and engine_pack is None:
         raise ReleaseError("the installer bundles the engine pack: pass --engine-pack <its folder> for its notices")
     meta = _run_json(
@@ -200,7 +204,7 @@ def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | Non
     sections = notices.workers_sections(workers, (repo, version) if repo else None)
     if engine_pack is not None:
         pkgs += notices.engine_pack_packages(engine_pack)
-    sections.append(notices.engine_section(engine_pack is not None))
+    sections.append(notices.engine_section(engine_pack is not None, version))
     return notices.render(version, pkgs, sections)
 
 

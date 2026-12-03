@@ -528,7 +528,7 @@ def engine_pack_packages(pack: Path) -> list[Package]:
     return out
 
 
-def engine_section(included: bool) -> tuple[str, list[str]]:
+def engine_section(included: bool, version: str | None = None) -> tuple[str, list[str]]:
     lines = [
         "The scan engine (Refab's own build of AliceVision, ADR-0032, ADR-0034) is an",
         f"optional component, in {ENGINE_FOLDER}.",
@@ -538,7 +538,7 @@ def engine_section(included: bool) -> tuple[str, list[str]]:
     else:
         lines += [
             "It is not in this installer: it is a separate file on the same release,",
-            "Refab_<version>_engine-pack.zip (ADR-0043), added from Settings > Scanning",
+            f"Refab_{version or '<version>'}_engine-pack.zip (ADR-0043), added from Settings > Scanning",
             "or unzipped into that folder, and carries its own notices.",
         ]
     lines += [

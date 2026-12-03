@@ -239,9 +239,12 @@ class EnginePackNotices(unittest.TestCase):
         self.assertFalse(notices.engine_pack_in_installer(conf))
         self.assertTrue(notices.engine_pack_in_installer(
             {"bundle": {"resources": {"../../../target/engines/alicevision/": "engines/alicevision/"}}}))
-        title, body = notices.engine_section(False)
+        installer = json.loads((ROOT / "apps" / "bridge" / "src-tauri" / "tauri.installer.conf.json").read_text(encoding="utf-8"))
+        self.assertFalse(notices.engine_pack_in_installer(installer))
+        title, body = notices.engine_section(False, "0.1.0")
         text = "\n".join(body)
         self.assertIn("not in this installer", text)
+        self.assertIn("Refab_0.1.0_engine-pack.zip", text)
         self.assertIn("<install>\\engines\\alicevision", text)
         self.assertIn("licenses\\", text)
 
