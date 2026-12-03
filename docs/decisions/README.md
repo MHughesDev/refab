@@ -55,3 +55,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0049 | [Time zones come from the IANA database built into the server](0049-time-zones-from-the-bundled-iana-database.md) | Accepted |
 | 0050 | [Klipper's extended commands and macros are checked by the bridge gate](0050-klipper-extended-commands-in-the-gate.md) | Accepted |
 | 0051 | [The phone app ships no Google Play services and no ML Kit](0051-no-google-services-in-the-phone-app.md) | Accepted |
+| 0052 | [AliceVision in the engine pack is built with OpenCV, because CCTag needs it](0052-alicevision-built-with-opencv-for-cctag.md) | Accepted |

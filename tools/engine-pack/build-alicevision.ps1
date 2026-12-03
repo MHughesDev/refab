@@ -9,7 +9,7 @@
 # builds Release and installs into <Work>\av-install.
 #
 # The switches follow the P1 audit (docs/research/photos-to-cad-licences.md):
-# no OpenCV algorithms, ONNX Runtime, USD, SYCL, AprilTag, LiDAR (E57),
+# OpenCV on without contrib (CCTag needs it, ADR-0052); no ONNX Runtime, USD, SYCL, AprilTag, LiDAR (E57),
 # segmentation, uncertainty (Ceres internals) or Python binding; Ceres
 # without SuiteSparse. CUDA, CCTag, PopSift and Alembic on.
 
@@ -53,7 +53,7 @@ $options = @(
     "-DALICEVISION_USE_CCTAG=ON",
     "-DALICEVISION_USE_POPSIFT=ON",
     "-DALICEVISION_USE_ALEMBIC=ON",
-    "-DALICEVISION_USE_OPENCV=OFF",
+    "-DALICEVISION_USE_OPENCV=ON",       # CCTag needs it (ADR-0052); contrib stays off
     "-DALICEVISION_USE_OPENCV_CONTRIB=OFF",
     "-DALICEVISION_USE_OCVSIFT=OFF",
     "-DALICEVISION_USE_ONNX=OFF",
