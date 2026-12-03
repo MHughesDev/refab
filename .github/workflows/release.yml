@@ -365,6 +365,12 @@ jobs:
             echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
             sleep $((attempt * 60))
           done
+      # The same checks as CI's Android job: the release must not ship what
+      # CI would have refused (ADR-0051, docs/licensing.md).
+      - name: Pairing QR decoder tests (just mobile-qr-test)
+        run: just mobile-qr-test
+      - name: Android dependency licences (just licenses-android)
+        run: just licenses-android
       - name: Android App Bundle
         run: apps/mobile/android/gradlew -p apps/mobile/android bundleRelease
       - name: Collect, without the build's debug signature on the AAB
