@@ -148,10 +148,18 @@ class WorkersNotices(unittest.TestCase):
             "<install>\\workers\\python\\Lib\\site-packages\\OCP\\occt\\",
             "TKMath.dll, TKernel.dll",
             "You may replace them with your own build of the same OCCT version",
-            "Source: https://github.com/Open-Cascade-SAS/OCCT, tag V8_0_1",
+            f"Source: https://github.com/Open-Cascade-SAS/OCCT, tag V8_0_1, commit {OCCT_COMMIT}.",
+            "occt-8.0.1-source.tar.gz on the same Refab release as this installer",
             "https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_1.tar.gz",
         ):
             self.assertIn(must, para)
+        self.assertNotIn("on request", para)
+        # A release names its own page (ADR-0043).
+        inv = self.inventory()
+        with_page = notices.render("0.1.0", notices.workers_packages(inv),
+                                   notices.workers_sections(inv, ("o/refab", "0.1.0")))
+        self.assertIn("https://github.com/o/refab/releases/tag/v0.1.0", with_page)
+        self.assertIn("Refab_<version>_engine-pack.zip", text)
         texts = text.split("Licence texts\n", 1)[1]
         self.assertIn(LGPL, texts)
         self.assertIn(EXCEPTION, texts)

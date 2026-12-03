@@ -1,14 +1,19 @@
-"""Fetch Refab's OCP wheel for the workers folder (P1-19, docs/specs/releases.md).
+"""Fetch Refab's OCP wheel for the workers folder, and Open CASCADE's source
+(P1-19, ADR-0043, docs/specs/releases.md).
 
-    python ocp_wheel.py fetch --dest target/ocp-wheel [--require] [--github-env FILE]
+    python ocp_wheel.py fetch --dest target/ocp-wheel [--source-dest DIR] [--require] [--github-env FILE]
 
 The wheel is built by .github/workflows/engine-pack.yml (job "OCP wheel") and
 kept as that run's artifact `refab-ocp-wheel-<OCP_VERSION>-cp313-win_amd64`
 for 30 days. This takes the newest unexpired one from a run on `main` of this
-repository, through the `gh` CLI (GH_TOKEN, a token with `actions: read`;
-GITHUB_REPOSITORY), unpacks it into --dest and writes
+repository (ci_artifacts.py), unpacks it into --dest and writes
 `REFAB_OCP_WHEEL=<wheel>` to --github-env, which package.py reads; package.py
 checks the wheel by name and content.
+
+With --source-dest (the release), it also takes Open CASCADE's exact source
+from the same run (`refab-occt-source-<OCCT_VERSION>`, made by
+tools/ocp-wheel/occt_source.py), checks it against the version and the tar's
+SHA-256 pinned in engine-pack.yml, and writes `REFAB_OCCT_SOURCE=<file>`.
 
 Without one (no successful run yet, or all expired): with --require (a
 release) it fails; without, it warns and the workers folder is built without
@@ -18,70 +23,64 @@ the CAD worker's packages (package.py says so too). Standard library only.
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import re
-import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ENGINE_PACK = ROOT / ".github" / "workflows" / "engine-pack.yml"
-BRANCH = "main"
-# engine-pack.yml uploads the wheel under this name, with its OCP_VERSION.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ci_artifacts  # noqa: E402
+from ci_artifacts import BRANCH, FetchError, gh, pick  # noqa: E402,F401
+
+ROOT = ci_artifacts.ROOT
+ENGINE_PACK = ci_artifacts.ENGINE_PACK
+# engine-pack.yml uploads the wheel and the source under these names.
 ARTIFACT_TEMPLATE = "refab-ocp-wheel-${{ env.OCP_VERSION }}-cp313-win_amd64"
-
-
-class FetchError(Exception):
-    pass
+SOURCE_TEMPLATE = "refab-occt-source-${{ env.OCCT_VERSION }}"
 
 
 def artifact_name(workflow: Path = ENGINE_PACK) -> str:
     """The artifact name engine-pack.yml gives the wheel."""
-    text = workflow.read_text(encoding="utf-8")
-    if f"name: {ARTIFACT_TEMPLATE}" not in text:
-        raise FetchError(f"{workflow.name} no longer uploads the wheel as {ARTIFACT_TEMPLATE}")
-    m = re.search(r'^\s+OCP_VERSION:\s*"([0-9.]+)"', text, re.M)
-    if not m:
-        raise FetchError(f"{workflow.name} has no OCP_VERSION")
-    return ARTIFACT_TEMPLATE.replace("${{ env.OCP_VERSION }}", m.group(1))
+    return ci_artifacts.artifact_name(ARTIFACT_TEMPLATE, workflow)
 
 
-def pick(listing: dict, name: str, branch: str = BRANCH) -> dict | None:
-    """The newest unexpired artifact `name` from a run on `branch` of this
-    repository itself (not a fork's head), from the REST listing
-    GET /repos/{repo}/actions/artifacts?name=..."""
-    ok = [
-        a for a in listing.get("artifacts", [])
-        if a.get("name") == name and not a.get("expired")
-        and (run := a.get("workflow_run") or {}).get("head_branch") == branch
-        and run.get("repository_id") is not None
-        and run.get("head_repository_id") == run.get("repository_id")
-    ]
-    return max(ok, key=lambda a: a.get("created_at", ""), default=None)
-
-
-def gh(*args: str) -> str:
-    res = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if res.returncode != 0:
-        raise FetchError(f"gh {' '.join(args[:2])} failed: {res.stderr.strip()}")
-    return res.stdout
-
-
-def fetch(dest: Path, repo: str, name: str, run=gh) -> Path | None:
-    """Download the artifact into `dest`; the wheel's path, or None if there is none."""
-    listing = json.loads(run("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=100"))
-    found = pick(listing, name)
+def fetch(dest: Path, repo: str, name: str, run=gh) -> tuple[Path, int] | None:
+    """Download the wheel into `dest`: (its path, the run's ID), or None if there is none."""
+    found = ci_artifacts.find(repo, name, run)
     if found is None:
         return None
-    run_id = str(found["workflow_run"]["id"])
-    dest.mkdir(parents=True, exist_ok=True)
-    run("run", "download", run_id, "--repo", repo, "--name", name, "--dir", str(dest))
+    run_id = ci_artifacts.download(found, dest, repo, run)
     wheels = sorted(dest.glob("*.whl"))
     if len(wheels) != 1:
         raise FetchError(f"{name} from run {run_id} holds {len(wheels)} wheels, not one")
     print(f"ocp-wheel: {wheels[0].name} from engine-pack run {run_id} ({BRANCH})", file=sys.stderr)
-    return wheels[0].resolve()
+    return wheels[0].resolve(), run_id
+
+
+def _occt_source():
+    path = str(ROOT / "tools" / "ocp-wheel")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import occt_source  # noqa: PLC0415
+
+    return occt_source
+
+
+def fetch_source(dest: Path, repo: str, run_id: int, run=gh, workflow: Path = ENGINE_PACK) -> Path | None:
+    """Open CASCADE's source from the wheel's run, checked; its file, or None."""
+    occt_source = _occt_source()
+    name = ci_artifacts.artifact_name(SOURCE_TEMPLATE, workflow)
+    found = ci_artifacts.find(repo, name, run, run_id=run_id)
+    if found is None:
+        return None
+    ci_artifacts.download(found, dest, repo, run)
+    version = ci_artifacts.workflow_env("OCCT_VERSION", workflow)
+    try:
+        record = occt_source.verify(dest, version, ci_artifacts.workflow_env("OCCT_SRC_TAR_SHA256", workflow))
+    except occt_source.SourceError as e:
+        raise FetchError(f"{name} from run {run_id}: {e}") from None
+    print(f"ocp-wheel: {record['file']} (OCCT {version}, commit {record['commit']}) from run {run_id}", file=sys.stderr)
+    return (dest / record["file"]).resolve()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,19 +88,23 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch", help="download the newest OCP wheel from engine-pack.yml on main")
     f.add_argument("--dest", required=True)
-    f.add_argument("--require", action="store_true", help="fail without a wheel (a release)")
-    f.add_argument("--github-env", help="append REFAB_OCP_WHEEL=<wheel> to this file ($GITHUB_ENV)")
+    f.add_argument("--source-dest", help="also take Open CASCADE's source from the same run, into this folder")
+    f.add_argument("--require", action="store_true", help="fail without a wheel (and source) (a release)")
+    f.add_argument("--github-env", help="append REFAB_OCP_WHEEL=<wheel> (and REFAB_OCCT_SOURCE=<file>) to this file")
     f.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     args = ap.parse_args(argv)
     try:
         if not args.repo:
             raise FetchError("no repository (--repo or GITHUB_REPOSITORY)")
         name = artifact_name()
-        wheel = fetch(Path(args.dest), args.repo, name)
+        got = fetch(Path(args.dest), args.repo, name)
+        source = None
+        if got is not None and args.source_dest:
+            source = fetch_source(Path(args.source_dest), args.repo, got[1])
     except FetchError as e:
         print(f"::error::ocp-wheel: {e}")
         return 1
-    if wheel is None:
+    if got is None:
         why = (f"no {name} artifact from a run of engine-pack.yml on {BRANCH} (none yet, or older than 30 days: "
                "run the workflow by hand)")
         if args.require:
@@ -110,9 +113,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::warning::ocp-wheel: {why}. The workers folder is built WITHOUT the CAD worker's packages "
               "(build123d); a release would fail here.")
         return 0
+    wheel, run_id = got
+    if args.source_dest and source is None:
+        why = f"engine-pack run {run_id} has no Open CASCADE source artifact (a run from before ADR-0043)"
+        if args.require:
+            print(f"::error::ocp-wheel: {why}. A release publishes Open CASCADE's exact source: run engine-pack.yml on main.")
+            return 1
+        print(f"::warning::ocp-wheel: {why}. This build has no occt-*-source.tar.gz; a release would fail here.")
     if args.github_env:
         with open(args.github_env, "a", encoding="utf-8") as env:
             env.write(f"REFAB_OCP_WHEEL={wheel}\n")
+            if source is not None:
+                env.write(f"REFAB_OCCT_SOURCE={source}\n")
     print(wheel)
     return 0
 

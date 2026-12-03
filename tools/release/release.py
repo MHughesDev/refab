@@ -3,13 +3,18 @@
   release.py check [--tag vX.Y.Z] [--release]   version files agree (and the tag)
   release.py bump X.Y.Z                          `just release X.Y.Z`
   release.py notes X.Y.Z --out FILE [--dry-run]  CHANGELOG.md section
-  release.py manifest --dir D --version V --repo O/R --notes-file F
+  release.py manifest --dir D --version V --repo O/R --notes-file F [--engine-pack-json F]
   release.py sums --dir D                        write SHA256SUMS
-  release.py verify --dir D --version V (--pubkey-file F | --pubkey-from-config) [--repo O/R]
+  release.py verify --dir D --version V (--pubkey-file F | --pubkey-from-config) [--repo O/R] [--release]
   release.py verify-signature --file F --sig S (--pubkey-file P | --pubkey-from-config) --version V
   release.py workers-notices --workers DIR --out FILE.json [--require-ocp]
                                                  the workers folder's notices (Windows build)
-  release.py notices --version V --workers-notices FILE.json [--engine-pack DIR] --out FILE
+  release.py notices --version V --workers-notices FILE.json [--engine-pack DIR] [--repo O/R] --out FILE
+  release.py install-notices --workers DIR --out FILE [--require-ocp] [--repo O/R]
+                                                 THIRD-PARTY-NOTICES.txt for the installer
+                                                 (`just tray-installer`, before `tauri build`)
+  release.py engine-pack --version V --out DIR (--pack DIR | --fetch DIR [--repo O/R]) [--require]
+                         [--github-output F]     the engine pack as a release file (ADR-0043)
   release.py strip-jar-signature IN OUT          remove an AAB's JAR signature
   release.py lint-workflows                      pins, permissions, secrets, draft
 """
@@ -19,7 +24,9 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import changelog  # noqa: E402
+import ci_artifacts  # noqa: E402
+import engine_pack  # noqa: E402
 import manifest  # noqa: E402
 import minisign  # noqa: E402
 import notices  # noqa: E402
@@ -46,7 +55,7 @@ class ReleaseError(Exception):
 ERRORS = (
     ReleaseError, versions.VersionError, changelog.ChangelogError,
     manifest.ManifestError, minisign.SignatureError, tauri_config.ConfigError,
-    notices.NoticesError,
+    notices.NoticesError, engine_pack.PackError, ci_artifacts.FetchError,
 )
 
 
@@ -113,7 +122,8 @@ def release_notes(root: Path, version: str, dry_run: bool) -> str:
 
 # --- manifest ---------------------------------------------------------------
 
-def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_date: str | None) -> Path:
+def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_date: str | None,
+                 engine_pack_json: Path | None = None) -> Path:
     sig = directory / (manifest.installer_name(version) + ".sig")
     if not sig.is_file():
         raise ReleaseError(f"missing {sig.name}")
@@ -124,6 +134,8 @@ def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_
         pub_date=when,
         url=manifest.installer_url(repo, version),
         signature=sig.read_text(encoding="utf-8"),
+        engine_pack=(manifest.engine_pack_entry(repo, version, engine_pack.read_record(engine_pack_json))
+                     if engine_pack_json is not None else None),
     )
     out = directory / manifest.MANIFEST
     out.write_text(manifest.dumps(m), encoding="utf-8", newline="\n")
@@ -133,6 +145,8 @@ def cmd_manifest(directory: Path, version: str, repo: str, notes_text: str, pub_
 # --- notices ----------------------------------------------------------------
 
 def _run_json(cmd: list[str], cwd: Path) -> dict:
+    # shutil.which finds pnpm.cmd on Windows too (PATHEXT), where the notices are written.
+    cmd = [shutil.which(cmd[0]) or cmd[0], *cmd[1:]]
     done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise ReleaseError(f"{' '.join(cmd)} failed: {done.stderr.strip()[-2000:]}")
@@ -167,7 +181,8 @@ def cmd_workers_notices(root: Path, folder: Path, require_ocp: bool) -> dict:
     return notices.workers_inventory(folder, requirements, package.load_runtime()["version"], reviewed, require_ocp)
 
 
-def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | None = None) -> str:
+def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | None = None,
+                repo: str | None = None) -> str:
     in_installer = notices.engine_pack_in_installer(json.loads((root / versions.TAURI_CONF).read_text(encoding="utf-8")))
     if in_installer and engine_pack is None:
         raise ReleaseError("the installer bundles the engine pack: pass --engine-pack <its folder> for its notices")
@@ -182,11 +197,42 @@ def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | Non
         pkgs += notices.npm_packages(report, label, skip)
     pkgs += notices.vendored(root)
     pkgs += notices.workers_packages(workers)
-    sections = notices.workers_sections(workers)
+    sections = notices.workers_sections(workers, (repo, version) if repo else None)
     if engine_pack is not None:
         pkgs += notices.engine_pack_packages(engine_pack)
     sections.append(notices.engine_section(engine_pack is not None))
     return notices.render(version, pkgs, sections)
+
+
+def cmd_install_notices(root: Path, folder: Path, require_ocp: bool, repo: str | None) -> tuple[str, str]:
+    """THIRD-PARTY-NOTICES.txt for the installer, from the workers folder just
+    built (ADR-0043): (the version, the text)."""
+    version = versions.check(root)
+    workers = cmd_workers_notices(root, folder, require_ocp)
+    return version, cmd_notices(root, version, workers, None, repo)
+
+
+# --- the engine pack ----------------------------------------------------------
+
+def cmd_engine_pack(version: str, out: Path, pack: Path | None, fetch_dest: Path | None, repo: str,
+                    require: bool) -> dict | None:
+    """The engine pack as Refab_X.Y.Z_engine-pack.zip and engine-pack.json in
+    `out`, from `pack` or the newest artifact of engine-pack.yml on main; None
+    without one (an error for a release)."""
+    versions.parse(version)
+    if pack is None:
+        if not repo:
+            raise ReleaseError("no repository (--repo or GITHUB_REPOSITORY)")
+        got = engine_pack.fetch(fetch_dest, repo)
+        if got is None:
+            why = (f"no {engine_pack.artifact_name()} artifact from a run of engine-pack.yml on "
+                   f"{ci_artifacts.BRANCH} (none yet, or older than 30 days: run the workflow by hand)")
+            if require:
+                raise ReleaseError(why + ". A release has the engine pack (ADR-0043).")
+            print(f"::warning::engine-pack: {why}. This build has no engine pack; a release would fail here.")
+            return None
+        pack = got[0]
+    return engine_pack.make(pack, version, out)
 
 
 # --- AAB --------------------------------------------------------------------
@@ -241,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", required=True)
     p.add_argument("--notes-file", type=Path, required=True)
     p.add_argument("--pub-date")
+    p.add_argument("--engine-pack-json", type=Path, help="engine-pack.json: add latest.json's engine_pack")
 
     p = sub.add_parser("sums")
     p.add_argument("--dir", type=Path, required=True)
@@ -254,6 +301,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "verify":
             p.add_argument("--dir", type=Path, required=True)
             p.add_argument("--repo")
+            p.add_argument("--release", action="store_true",
+                           help="a real release: the engine pack and Open CASCADE's source must be there")
         else:
             p.add_argument("--file", type=Path, required=True)
             p.add_argument("--sig", type=Path, required=True)
@@ -267,7 +316,27 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", required=True)
     p.add_argument("--workers-notices", type=Path, required=True, help="release.py workers-notices' JSON")
     p.add_argument("--engine-pack", type=Path, help="the engine pack folder, when this release includes it")
+    p.add_argument("--repo", help="owner/name: the release page with Open CASCADE's source")
     p.add_argument("--out", type=Path, required=True)
+
+    p = sub.add_parser("install-notices")
+    p.add_argument("--workers", type=Path, required=True, help="the workers folder (target/workers)")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--require-ocp", action="store_true",
+                   default=os.environ.get("REFAB_REQUIRE_OCP_WHEEL", "") not in ("", "0"),
+                   help="a release: the OCP wheel must be in it (default on when $REFAB_REQUIRE_OCP_WHEEL is set)")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY") or None,
+                   help="owner/name: the release page with Open CASCADE's source (default $GITHUB_REPOSITORY)")
+
+    p = sub.add_parser("engine-pack")
+    p.add_argument("--version", required=True)
+    p.add_argument("--out", type=Path, required=True)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--pack", type=Path, help="a pack folder already here")
+    g.add_argument("--fetch", type=Path, help="download the newest pack from engine-pack.yml on main into this folder")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    p.add_argument("--require", action="store_true", help="a release: fail without a pack")
+    p.add_argument("--github-output", type=Path, help="append file, size and sha256 to this file")
 
     p = sub.add_parser("strip-jar-signature")
     p.add_argument("src", type=Path)
@@ -289,12 +358,12 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(release_notes(root, args.version, args.dry_run) + "\n", encoding="utf-8")
         elif args.cmd == "manifest":
             out = cmd_manifest(args.dir, args.version, args.repo,
-                               args.notes_file.read_text(encoding="utf-8"), args.pub_date)
+                               args.notes_file.read_text(encoding="utf-8"), args.pub_date, args.engine_pack_json)
             print(f"wrote {out}")
         elif args.cmd == "sums":
             sys.stdout.write(manifest.write_sums(args.dir))
         elif args.cmd == "verify":
-            for line in manifest.verify_release(args.dir, args.version, _pubkey(args, root), args.repo):
+            for line in manifest.verify_release(args.dir, args.version, _pubkey(args, root), args.repo, args.release):
                 print("ok  " + line)
         elif args.cmd == "verify-signature":
             sig = minisign.verify_file(args.file, args.sig.read_text(encoding="utf-8"), _pubkey(args, root))
@@ -309,9 +378,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"wrote {args.out}: {len(inventory['packages']) + len(inventory['notices'])} entries")
         elif args.cmd == "notices":
             workers = json.loads(args.workers_notices.read_text(encoding="utf-8"))
-            text = cmd_notices(root, args.version, workers, args.engine_pack)
+            text = cmd_notices(root, args.version, workers, args.engine_pack, args.repo)
             args.out.write_text(text, encoding="utf-8", newline="\n")
             print(f"wrote {args.out}")
+        elif args.cmd == "install-notices":
+            version, text = cmd_install_notices(root, args.workers, args.require_ocp, args.repo)
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(text, encoding="utf-8", newline="\n")
+            print(f"wrote {args.out} for Refab {version}")
+        elif args.cmd == "engine-pack":
+            record = cmd_engine_pack(args.version, args.out, args.pack, args.fetch, args.repo, args.require)
+            if record is not None:
+                print(f"wrote {args.out / record['file']}: {record['size']} bytes, sha256 {record['sha256']}")
+                if args.github_output:
+                    with args.github_output.open("a", encoding="utf-8") as f:
+                        f.write(f"file={record['file']}\nsize={record['size']}\nsha256={record['sha256']}\n")
         elif args.cmd == "strip-jar-signature":
             removed = strip_jar_signature(args.src, args.dst)
             print(f"removed {', '.join(removed) or 'nothing'}")

@@ -82,6 +82,7 @@ tray-installer: workers-package
     cargo build --locked --release -p refab-api
     Copy-Item target/release/refab-api.exe apps/bridge/src-tauri/binaries/refab-api-x86_64-pc-windows-msvc.exe
     pnpm install --frozen-lockfile
+    uv run --no-project --python 3.13 python tools/release/release.py install-notices --workers target/workers --out target/notices/THIRD-PARTY-NOTICES.txt
     cd apps/bridge/src-tauri; node ../ui/node_modules/@tauri-apps/cli/tauri.js build --bundles nsis --config tauri.installer.conf.json -- --locked; exit $LASTEXITCODE
 
 # The tray installer is built on Windows only (apps/bridge/README.md)

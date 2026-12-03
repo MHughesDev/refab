@@ -5,8 +5,8 @@
 - Permissions are minimal: `release.yml` starts from `permissions: {}`, every
   job in it declares its own, `contents: write` only in the `release` job,
   `id-token: write` and `attestations: write` only in the `attest` job, and no
-  other scope anywhere, except `actions: read` for the jobs that fetch the
-  OCP wheel artifact (EXTRA_READ_ALLOWED). No job in any workflow asks for
+  other scope anywhere, except `actions: read` for the jobs that fetch
+  engine-pack.yml's artifacts (EXTRA_READ_ALLOWED). No job in any workflow asks for
   more than read, except those.
 - No secret is written into a `run` script: secrets reach steps only through
   `env`.
@@ -40,6 +40,7 @@ EXTRA_READ_ALLOWED = {
     ("ci.yml", "bridge-windows"): {"actions"},
     (RELEASE_WORKFLOW, "ci"): {"actions"},
     (RELEASE_WORKFLOW, "windows"): {"actions"},
+    (RELEASE_WORKFLOW, "engine-pack"): {"actions"},
 }
 KNOWN_SECRETS = {
     "TAURI_SIGNING_PRIVATE_KEY",

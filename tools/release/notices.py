@@ -181,6 +181,7 @@ CCTAG_LICENCE = "LICENSE-MPL2-CCTag.md"
 _CCTAG_ORIGIN = re.compile(r"CCTag v(?P<version>\S+) \((?P<repo>https://\S+), commit (?P<commit>[0-9a-f]{7,40})\)")
 _OCCT_README = re.compile(
     r"Open CASCADE Technology (?P<version>\S+), unmodified, built from (?P<repo>https://\S+) at tag (?P<tag>\S+) "
+    r"(?:\(commit (?P<commit>[0-9a-f]{40})\) )?"
 )
 OCCT_TEXTS = ("OCCT/LICENSE_LGPL_21.txt", "OCCT/OCCT_LGPL_EXCEPTION.txt", "README.txt")
 
@@ -299,7 +300,18 @@ def occt_details(site: Path) -> dict:
     dlls = sorted(p.name for p in (site / "OCP" / "occt").glob("*.dll"))
     if not dlls:
         raise NoticesError("the OCP wheel has no DLLs in OCP/occt: not Refab's build (ADR-0032)")
-    return {"version": m.group("version"), "repository": m.group("repo"), "tag": m.group("tag"), "dlls": dlls}
+    return {"version": m.group("version"), "repository": m.group("repo"), "tag": m.group("tag"),
+            "commit": m.group("commit") or "", "dlls": dlls}
+
+
+def occt_source_file(version: str) -> str:
+    """The release file with Open CASCADE's exact source (tools/ocp-wheel/occt_source.py, ADR-0043)."""
+    return f"occt-{version}-source.tar.gz"
+
+
+def release_page(repository: str, version: str) -> str:
+    """The GitHub release page of Refab `version` (repository: owner/name)."""
+    return f"https://github.com/{repository}/releases/tag/v{version}"
 
 
 def cctag_notice(site: Path) -> dict | None:
@@ -426,8 +438,12 @@ def workers_packages(inventory: dict) -> list[Package]:
     ]
 
 
-def workers_sections(inventory: dict) -> list[tuple[str, list[str]]]:
-    """The paragraphs about the workers folder and Open CASCADE (ADR-0032)."""
+def workers_sections(inventory: dict, release: tuple[str, str] | None = None) -> list[tuple[str, list[str]]]:
+    """The paragraphs about the workers folder and Open CASCADE (ADR-0032).
+
+    `release` is (owner/name, version) of the GitHub release these notices
+    ship in, whose page holds Open CASCADE's exact source (ADR-0043); without
+    it (a local build) the paragraph names the file without the page."""
     lines = [
         "The Python workers (Photos to CAD, ADR-0031) are in <install>\\workers: the",
         f"Windows embeddable CPython {inventory['runtime']} in python\\, the packages listed above in",
@@ -455,9 +471,12 @@ def workers_sections(inventory: dict) -> list[tuple[str, list[str]]]:
             "with the same names in that folder. OCP\\licenses\\README.txt there says the",
             "same; Refab's build settings are tools/ocp-wheel/build-ocp.ps1 in Refab's source.",
             "",
-            f"Source: {repo}, tag {occt['tag']}:",
-            f"{repo}/archive/refs/tags/{occt['tag']}.tar.gz",
-            "Refab also provides the source of the OCCT version it ships on request.",
+            f"Source: {repo}, tag {occt['tag']}" + (f", commit {occt['commit']}." if occt.get("commit") else "."),
+            f"The exact source these DLLs were built from, with no patches, is the file",
+            f"{occt_source_file(occt['version'])} on the same Refab release as this installer"
+            + (":" if release else ","),
+            *([release_page(*release)] if release else ["on Refab's releases page on GitHub."]),
+            f"Upstream's archive of the tag: {repo}/archive/refs/tags/{occt['tag']}.tar.gz",
         ]))
     return out
 
@@ -518,8 +537,9 @@ def engine_section(included: bool) -> tuple[str, list[str]]:
         lines.append("It is in this installer; its components are listed above.")
     else:
         lines += [
-            "It is not in this installer: it is added separately, and carries its own",
-            "notices.",
+            "It is not in this installer: it is a separate file on the same release,",
+            "Refab_<version>_engine-pack.zip (ADR-0043), added from Settings > Scanning",
+            "or unzipped into that folder, and carries its own notices.",
         ]
     lines += [
         "Inside the pack folder, licenses\\ holds every notice (AliceVision's MPL-2.0,",
