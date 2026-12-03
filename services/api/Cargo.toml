@@ -62,6 +62,12 @@ doc = false
 #   the bridge pins) for DXGI's COM interfaces. NVML is loaded from the
 #   NVIDIA driver at run time with LoadLibraryExW; nothing of NVIDIA's is
 #   linked or shipped.
+# - MCP server (M3-01, ADR-0024): rmcp =3.12.0 (Apache-2.0, checked on
+#   crates.io 2026-12-03; 3.12.1 is a day old), default features off, with
+#   `server` and `transport-streamable-http-server` only (no client, no
+#   auth, no child processes). New with it: pastey, sse-stream (MIT OR
+#   Apache-2.0), unicode-general-category (Apache-2.0); its schemars, uuid,
+#   rand, tokio-util and http crates are MIT OR Apache-2.0.
 # `log` turns sqlx's statement logging off. `max_level_debug` compiles out
 # every TRACE record of the `log` facade, as in the bridge (docs/plan
 # "Rulings": tungstenite logs whole frames at TRACE, and `printer.add`
@@ -83,6 +89,7 @@ jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-b
 hyper = { version = "1.13.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 log = { version = "0.4.35", features = ["max_level_debug"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
