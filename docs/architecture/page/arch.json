@@ -970,7 +970,7 @@
    "name": "Design State Machine",
    "group": "Jobs",
    "where": "services/api › jobs",
-   "state": "t",
+   "state": "b",
    "text": "created → capturing → reconstructing → cleaning → intake → modeling → review → approved. Designs from a description and measurements, or from an uploaded STL/STEP, skip capture and reconstruction. P1 (ADR-0031).",
    "specs": [
     "specs/job-lifecycle.md#Design states"
@@ -3570,7 +3570,7 @@
    "name": "Slicing",
    "group": "Installed tool",
    "where": "the user's own OrcaSlicer or PrusaSlicer",
-   "state": "t",
+   "state": "b",
    "text": "The slicer the user installed (OrcaSlicer or PrusaSlicer), called unmodified through its command line, per printer profile and preset. Returns G-code, time, filament and cost. Refab never bundles or downloads it. Ready G-code needs no slicer. P1 (moved from M2, ADR-0031).",
    "specs": [
     "licensing.md#Planned dependencies",

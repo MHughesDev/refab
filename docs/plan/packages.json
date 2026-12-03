@@ -570,7 +570,7 @@
    "id": "M1-30",
    "title": "Server: model providers (OpenAI-compatible, none) and Check connection",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-30-server-model-providers-openai-compatible-none.md",
    "depends": [
     "M1-29"
@@ -696,7 +696,7 @@
    "id": "P1-09",
    "title": "Designs in the server: state machine, API and tools",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-09-designs-in-the-server-state-machine.md",
    "depends": [
     "P1-01",
@@ -712,7 +712,7 @@
    "id": "P1-10",
    "title": "Slicing with the user's installed slicer",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-10-slicing-with-the-user-s-installed.md",
    "depends": [
     "P1-01",

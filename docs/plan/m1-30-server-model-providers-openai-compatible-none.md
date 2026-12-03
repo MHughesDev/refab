@@ -1,6 +1,6 @@
 # M1-30 · Server: model providers (OpenAI-compatible, none) and Check connection
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-29](m1-29-specs-choosing-the-assistant-s-model.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-29](m1-29-specs-choosing-the-assistant-s-model.md)
 
 ## Goal
 Build M1-29 in the server: the provider setting (person-only, logged); an OpenAI-compatible `Model` beside the Claude one, behind the existing trait, translating requests, tool calls, tool results, errors and usage; the address rules checked on every connection (resolve, then refuse a public address over http), no redirects; the optional `openai-compatible-api-key` bound to its origin, so a changed base URL never receives the old key; `none` makes no model request and reports `turned_off`; `Check connection`; usage estimates when a provider reports none.
