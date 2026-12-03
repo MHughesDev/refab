@@ -84,4 +84,7 @@ pub const COMMANDS: &[&str] = &[
     // through Windows' administrator prompt (the firewall's state is in
     // `status`, a read).
     "fix_firewall",
+    // G-01, Settings › Slicer. Acts: the open dialog, then the picked
+    // program to `PUT /v1/slicer`; the web view never names a path.
+    "choose_slicer",
 ];

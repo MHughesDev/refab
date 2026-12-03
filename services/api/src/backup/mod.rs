@@ -223,11 +223,13 @@ pub async fn restore_allowed(db: &Db) -> Result<(), BackupError> {
         }
         .into());
     }
-    let printers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT p.name, s.state, s.job_id FROM printers p
+    let printers: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(concat!(
+        "SELECT ",
+        crate::fleet::display_name_sql!(),
+        ", s.state, s.job_id FROM printers p
          LEFT JOIN printer_shadow s ON s.printer_id = p.printer_id
          WHERE p.removed_at IS NULL ORDER BY p.created_at, p.printer_id",
-    )
+    ))
     .fetch_all(db.pool())
     .await?;
     let busy: Vec<String> = printers

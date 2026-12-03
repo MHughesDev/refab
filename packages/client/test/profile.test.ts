@@ -5,7 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PrinterProfile, PrinterRecord, Sourced } from '../src/api/types.ts';
+import { MACHINE_PROFILES } from '../src/status/catalog.ts';
 import {
+  catalogChange,
   catalogHints,
   chooseCatalog,
   editField,
@@ -191,4 +193,46 @@ test('profile_form_marks_each_source: This printer and Is this right? rows', () 
   ]);
   assert.equal(hasDetected(profile()), false);
   assert.equal(hasDetected(p), true);
+});
+
+test('catalog_match_prefers_the_longest_machine_type (G-01)', () => {
+  // The one catalog table the phone and the window share.
+  const ids = MACHINE_PROFILES.map(c => c.id);
+  assert.deepEqual(ids, ['creality_ender_3', 'creality_ender_3_pro', 'creality_ender_3_v2', 'creality_ender_3_s1']);
+  const match = (...hints: (string | null | undefined)[]) => matchCatalog(MACHINE_PROFILES, hints)?.id;
+  // What an Ender's stock firmware reports in M115's MACHINE_TYPE.
+  assert.equal(match('Ender-3'), 'creality_ender_3');
+  assert.equal(match('Ender-3 V2'), 'creality_ender_3_v2');
+  assert.equal(match('Ender-3V2'), 'creality_ender_3_v2');
+  assert.equal(match('Ender-3 S1'), 'creality_ender_3_s1');
+  assert.equal(match('ENDER 3 PRO'), 'creality_ender_3_pro');
+  // The longest match wins across every hint, whatever the order.
+  assert.equal(match('Ender 3', 'Ender-3 V2'), 'creality_ender_3_v2');
+  assert.equal(match('Ender-3 V2', 'Ender 3'), 'creality_ender_3_v2');
+  // Words, not letters: `Ender 32` is not an Ender 3.
+  assert.equal(match('Ender 32'), undefined);
+  assert.equal(match('Prusa MK4', 'Marlin 2.0.8.2'), undefined);
+
+  // The machine type reaches the hints from the profile.
+  const reported = profile({
+    machine_type: { value: 'Ender-3 V2', source: 'detected' },
+    firmware: { value: 'Marlin 2.0.8.2', source: 'detected' },
+  });
+  assert.deepEqual(catalogHints('Ender 3', reported), ['Ender 3', 'Ender-3 V2', 'Marlin 2.0.8.2']);
+  assert.deepEqual(catalogHints('Ender 3', profile()), ['Ender 3']);
+  const form = prefillProfileForm(reported, MACHINE_PROFILES, catalogHints('Ender 3', reported));
+  assert.equal(form.catalogId, 'creality_ender_3_v2');
+  assert.equal(form.fields.max_bed_c.value, 100);
+  assert.equal(form.fields.max_bed_c.source, 'catalog');
+
+  // Saving a pick: the same change the form makes, with no profile read yet too.
+  const v2 = MACHINE_PROFILES[2]!;
+  const change = catalogChange(v2, MACHINE_PROFILES, undefined, 'prn_1');
+  assert.deepEqual(change.set?.['machine.catalog_profile'], { id: v2.id, name: v2.label, ...v2.values });
+  assert.equal(change.set?.['identity.model'], 'Ender 3 V2');
+  assert.equal(change.set?.['machine.max_nozzle_c'], 255);
+  assert.deepEqual(
+    catalogChange(v2, MACHINE_PROFILES, reported, 'prn_1'),
+    profileChange(chooseCatalog(prefillProfileForm(reported, MACHINE_PROFILES, []), MACHINE_PROFILES, v2.id), reported, MACHINE_PROFILES),
+  );
 });

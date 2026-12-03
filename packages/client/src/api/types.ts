@@ -80,9 +80,32 @@ export interface PrintersResponse {
   printers: PrinterRecord[];
 }
 
-/** `GET /v1/printers/{printer_id}`. */
+/** `GET /v1/printers/{printer_id}`, and the answer to `PATCH /v1/printers/{printer_id}` (Rename). */
 export interface PrinterResponse {
   printer: PrinterRecord;
+}
+
+/** `PATCH /v1/printers/{printer_id}`: the person's Rename (printers-api.md, "Renaming a printer"). */
+export interface RenamePrinterRequest {
+  /** Trimmed by the server; 1–64 characters. */
+  name: string;
+}
+
+/** The slicer the PC uses (jobs-api.md, "Slicer"; G-01). */
+export interface SlicerStatus {
+  /** The slicer Refab will use, or `null` when none answers. */
+  found: { kind: 'orcaslicer' | 'prusaslicer'; name: 'OrcaSlicer' | 'PrusaSlicer'; version: string; path: string } | null;
+  /** How it was found; `null` with `found`. */
+  how: 'chosen' | 'install_folder' | 'path' | 'override' | null;
+  /** The program the person chose, or `null`. */
+  chosen: string | null;
+  /** `REFAB_SLICER_PATH` is set (development): it wins over the choice. */
+  override: boolean;
+}
+
+/** `GET /v1/slicer`, `POST /v1/slicer/find`, `PUT /v1/slicer`. */
+export interface SlicerResponse {
+  slicer: SlicerStatus;
 }
 
 /** `POST /v1/printers/{printer_id}/temperature` (jobs-api.md "Printer controls"): 0 turns the heater off. */
@@ -189,6 +212,8 @@ export interface ProfileValues {
   max_speed_mm_s: Sourced<number>;
   max_accel_mm_s2: Sourced<number>;
   firmware: Sourced<string>;
+  /** The machine the firmware names (M115's `MACHINE_TYPE`, `Ender-3`; the printer only). Absent from a server before G-01. */
+  machine_type?: Sourced<string>;
 }
 
 /** `{profile}`: a printer's effective profile. */

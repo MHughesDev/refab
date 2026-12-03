@@ -4,12 +4,17 @@
 // (the model provider, its address, model and key; ADR-0038,
 // AssistantSettings.ts); each printer's profile, approval mode and safety
 // limits (the Refab SettingsCard), its access code for a network printer
-// (SecureInput); from P1 the scan tier (ComputeTierCard, P1-17). At the
+// (SecureInput); from P1 the scan tier (ComputeTierCard, P1-17); the slicer
+// the PC uses, one read-only line (G-01). At the
 // bottom, the link to the open-source licences. Taps go to the PC's API
 // with the phone's credential; a typed secret lives only in the input's
 // own state until it is sent, and never in the chat or any A2UI data model.
 
+import { useEffect, useState } from 'react';
 import type { RefabA2uiSession } from '#a2ui';
+import type { SlicerStatus } from '@refab/client/api/types';
+import { phoneSlicerLine } from '@refab/client/status/slicer';
+import type { RefabClient } from '../api/client.ts';
 import type { StripItem } from '../status/strip.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
@@ -38,14 +43,46 @@ export function PrinterSettings({
   );
 }
 
-/** The menu's Settings: Assistant, every printer's settings, the scan tier and the licences link. */
+/**
+ * `Slicer` (app-ui.md, Settings; G-01): one read-only line, the slicer the
+ * PC uses (`GET /v1/slicer`). The phone never chooses or searches for one: that
+ * is the Windows app's Settings › Slicer. Nothing shows until the PC answers.
+ */
+export function SlicerLine({ client }: { client: RefabClient }): ReturnType<typeof h> | null {
+  const { primitives: P } = usePlatform();
+  const { styles } = useTheme();
+  const [status, setStatus] = useState<SlicerStatus | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    client.getSlicer().then(
+      s => live && setStatus(s),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+  if (!status) return null;
+  const { line, hint } = phoneSlicerLine(status);
+  return h(
+    P.View as never,
+    { testID: 'settings:slicer', style: { gap: SPACE.xs } },
+    h(GroupLabel, { text: 'Slicer' }),
+    h(P.Text as never, { testID: 'settings:slicer:line', style: styles.body }, line),
+    hint ? h(P.Text as never, { testID: 'settings:slicer:hint', style: styles.secondary }, hint) : null,
+  );
+}
+
+/** The menu's Settings: Assistant, every printer's settings, the scan tier, the slicer and the licences link. */
 export function SettingsBody({
+  client,
   session,
   printers,
   networkPrinters,
   onAssistant,
   onLicences,
 }: {
+  client: RefabClient;
   session: RefabA2uiSession;
   printers: readonly StripItem[];
   networkPrinters: ReadonlySet<string>;
@@ -63,6 +100,7 @@ export function SettingsBody({
     printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
     // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
     h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(GroupLabel, { text: 'Scans' }), h(LocalCardView, { session, card: { component: 'ComputeTierCard' } })),
+    h(SlicerLine, { client }),
     h(
       P.Text as never,
       { style: styles.secondary },

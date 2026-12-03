@@ -119,8 +119,8 @@ test('add printer: the entry point sits under the printers too', async () => {
 });
 
 test('add printer: the default name and the catalog', () => {
-  // One catalog profile, with exactly the Ender 3's facts (printers-api.md, "The catalog").
-  assert.equal(MACHINE_PROFILES.length, 1);
+  // The catalog (printers-api.md, "The catalog"; G-01): the Ender 3 first, with exactly its facts.
+  assert.deepEqual(MACHINE_PROFILES.map(c => c.id), ['creality_ender_3', 'creality_ender_3_pro', 'creality_ender_3_v2', 'creality_ender_3_s1']);
   assert.deepEqual(MACHINE_PROFILES[0], {
     id: 'creality_ender_3',
     label: 'Creality Ender 3 (stock firmware)',
@@ -132,6 +132,8 @@ test('add printer: the default name and the catalog', () => {
   assert.equal(defaultName(usb('COM3', { name: 'USB-SERIAL CH340' })), '3D printer'); // never a guessed model: no catalog profile is suggested
   assert.equal(defaultName(usb('COM3', { model: 'ENDER-3' })), 'Ender 3');
   assert.equal(defaultName(usb('COM3', { model: 'Prusa MK3S' })), 'Prusa MK3S');
+  // The longest match: an Ender 3 V2 is never named an Ender 3.
+  assert.equal(defaultName(usb('COM3', { model: 'Ender-3 V2' })), 'Ender 3 V2');
 });
 
 test('add printer: Change something opens the profile form in place; Done keeps a changed name', async () => {

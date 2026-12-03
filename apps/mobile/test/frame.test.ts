@@ -606,6 +606,9 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
     await press(view.find(`printer:${id}:profile:change`));
     visit(); // the profile form
     await openPrinter(view, id);
+    await press(view.find(`printer:${id}:rename`));
+    visit(); // Rename
+    await press(view.find(`printer:${id}:rename:cancel`));
     await press(view.find(`printer:${id}:log:add`));
     visit(); // Log a change
     await press(view.find('log-change:earlier'));

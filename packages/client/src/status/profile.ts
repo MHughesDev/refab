@@ -91,24 +91,88 @@ export interface CatalogProfile {
   label: string;
   make: string;
   model: string;
-  /** Names a printer may report for this model; compared without case, spaces and dashes. */
+  /** Names a printer may report for this model; compared word by word, without case, spaces and dashes. */
   match: readonly string[];
   values: CatalogValues;
 }
 
-function squash(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** A text's words for matching: lower case, letters and digits apart (`Ender-3V2` is `ender 3 v 2`). */
+export function catalogWords(text: string): string[] {
+  return text.toLowerCase().match(/[a-z]+|[0-9]+/g) ?? [];
 }
 
-/** The catalog profile a printer matches: one of `hints` (its name, model or firmware) names the model. */
+/** Do `phrase`'s words appear in a row in `words`? */
+function holds(words: readonly string[], phrase: readonly string[]): boolean {
+  if (phrase.length === 0 || phrase.length > words.length) return false;
+  for (let i = 0; i + phrase.length <= words.length; i++) {
+    if (phrase.every((w, j) => words[i + j] === w)) return true;
+  }
+  return false;
+}
+
+/**
+ * The catalog profile a printer matches (printers-api.md, "Matching a
+ * printer to the catalog"): one of `hints` (its machine type, firmware,
+ * model or name) holds the profile's phrase, and the longest phrase that
+ * matches wins (most words, then most letters), so `Ender-3 V2` is the
+ * Ender 3 V2, never the Ender 3. `undefined` when nothing matches.
+ */
 export function matchCatalog(catalog: readonly CatalogProfile[], hints: readonly (string | null | undefined)[]): CatalogProfile | undefined {
-  const said = hints.filter((t): t is string => typeof t === 'string' && t.length > 0).map(squash);
-  return catalog.find(c => c.match.some(m => said.some(t => t.includes(squash(m)))));
+  const said = hints.filter((t): t is string => typeof t === 'string' && t.length > 0).map(catalogWords);
+  let best: { entry: CatalogProfile; words: number; letters: number } | undefined;
+  for (const entry of catalog) {
+    for (const m of entry.match) {
+      const phrase = catalogWords(m);
+      if (!said.some(words => holds(words, phrase))) continue;
+      const letters = phrase.join('').length;
+      if (!best || phrase.length > best.words || (phrase.length === best.words && letters > best.letters)) {
+        best = { entry, words: phrase.length, letters };
+      }
+    }
+  }
+  return best?.entry;
 }
 
-/** What a printer says about itself that can name its model: its name and its firmware. */
+/** What a printer says about itself that can name its model: its name, its machine type (M115's `MACHINE_TYPE`) and its firmware. */
 export function catalogHints(printerName: string | undefined, profile: PrinterProfile | undefined): string[] {
-  return [printerName, profile?.values.firmware.value].filter((t): t is string => typeof t === 'string' && t.length > 0);
+  return [printerName, profile?.values.machine_type?.value, profile?.values.firmware.value].filter((t): t is string => typeof t === 'string' && t.length > 0);
+}
+
+/**
+ * The one settings change that saves catalog profile `entry` for a printer
+ * whose profile is `profile` (or none read yet): the same change the
+ * profile form saves when the person picks `entry` and changes nothing
+ * else (`profileChange`), so the phone and the window save a pick alike.
+ */
+export function catalogChange(entry: CatalogProfile, catalog: readonly CatalogProfile[], profile: PrinterProfile | undefined, printerId: string): ChangeRequest {
+  const known = profile ?? emptyProfile(printerId);
+  const form = chooseCatalog(prefillProfileForm(known, catalog, []), catalog, entry.id);
+  return profileChange(form, known, catalog);
+}
+
+function emptyProfile(printerId: string): PrinterProfile {
+  const none = { value: null, source: null };
+  return {
+    printer_id: printerId as PrinterProfile['printer_id'],
+    catalog_profile: null,
+    values: {
+      build_volume_mm: none,
+      nozzle_diameter_mm: none,
+      nozzle_material: none,
+      extruder: none,
+      leveling: none,
+      mesh_saved: none,
+      heated_bed: none,
+      probe_offset_mm: none,
+      max_nozzle_c: none,
+      max_bed_c: none,
+      max_speed_mm_s: none,
+      max_accel_mm_s2: none,
+      firmware: none,
+      machine_type: none,
+    },
+    temperature_caps: { nozzle_c: null, bed_c: null },
+  };
 }
 
 // --- The form --------------------------------------------------------------------
@@ -318,9 +382,9 @@ export function readPrinterProfile(printer: PrinterRecord, profile: PrinterProfi
   if (profile) {
     const v = profile.values;
     // Only a value of the person's layer (`machine.*`) can carry an agent's mark.
-    const agentOf = (field: keyof PrinterProfile['values']): AgentMark | undefined =>
+    const agentOf = (field: Exclude<keyof PrinterProfile['values'], 'machine_type'>): AgentMark | undefined =>
       v[field].source === 'person' ? agentMark(marks, `machine.${field}`) : undefined;
-    const single = (id: string, label: string, value: string, field: keyof PrinterProfile['values']): ProfileFact =>
+    const single = (id: string, label: string, value: string, field: Exclude<keyof PrinterProfile['values'], 'machine_type'>): ProfileFact =>
       factOf({ id, label, text: value, source: v[field].source, agent: agentOf(field), key: v[field].source === 'person' ? `machine.${field}` : undefined });
     if (v.build_volume_mm.value) facts.push(single('bed', 'Bed size', volumeWords(v.build_volume_mm.value), 'build_volume_mm'));
     const size = v.nozzle_diameter_mm.value;

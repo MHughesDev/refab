@@ -12,6 +12,7 @@ import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
 import { ScanEngine } from "../components/ScanEngine";
 import { Autostart, LogView } from "../components/Settings";
+import { SlicerSettings } from "../components/Slicer";
 import { Status as TrayStatusCard } from "../components/Status";
 import { Updates } from "../components/Updates";
 import { useApi } from "../context";
@@ -333,11 +334,7 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
           </p>
         );
       case "slicer":
-        return (
-          <p className="muted">
-            Refab uses OrcaSlicer or PrusaSlicer installed on this PC when it slices a model, through its command line. Refab never downloads a slicer.
-          </p>
-        );
+        return needsServer(<SlicerSettings />);
       case "scanning":
         return (
           <>

@@ -104,11 +104,13 @@ pub(crate) async fn printer_ctx(
     tx: &mut Tx,
     printer: &PrinterId,
 ) -> Result<Option<PrinterCtx>, ServiceError> {
-    let row: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT p.device_id, p.name, s.state, s.local_settings
+    let row: Option<(String, String, Option<String>, Option<String>)> = sqlx::query_as(concat!(
+        "SELECT p.device_id, ",
+        crate::fleet::display_name_sql!(),
+        ", s.state, s.local_settings
          FROM printers p LEFT JOIN printer_shadow s ON s.printer_id = p.printer_id
          WHERE p.printer_id = ? AND p.removed_at IS NULL",
-    )
+    ))
     .bind(printer.as_str())
     .fetch_optional(&mut **tx)
     .await?;

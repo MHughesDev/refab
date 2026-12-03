@@ -50,6 +50,20 @@ pub struct Found {
     pub path: PathBuf,
 }
 
+/// How a slicer was found (jobs-api spec, "Slicer").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// The program the person chose.
+    Chosen,
+    /// Where its Windows installer puts it.
+    InstallFolder,
+    /// On the `PATH`.
+    Path,
+    /// `REFAB_SLICER_PATH` (development), or a test's program.
+    Override,
+}
+
 /// How long `--help` may take.
 pub const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -90,8 +104,9 @@ fn path_names() -> &'static [&'static str] {
     }
 }
 
-/// Where to look, in order, with `lookup` reading the environment.
-pub fn candidates(lookup: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+/// Where to look, in order, with `lookup` reading the environment, and
+/// how each place counts.
+pub fn candidates(lookup: &dyn Fn(&str) -> Option<String>) -> Vec<(PathBuf, How)> {
     let mut out = Vec::new();
     if cfg!(windows) {
         let mut bases = Vec::new();
@@ -104,27 +119,31 @@ pub fn candidates(lookup: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
             bases.push(PathBuf::from(v).join("Programs"));
         }
         for base in &bases {
-            out.push(base.join("OrcaSlicer").join("orca-slicer.exe"));
+            out.push((
+                base.join("OrcaSlicer").join("orca-slicer.exe"),
+                How::InstallFolder,
+            ));
         }
         for base in &bases {
-            out.push(
+            out.push((
                 base.join("Prusa3D")
                     .join("PrusaSlicer")
                     .join("prusa-slicer-console.exe"),
-            );
+                How::InstallFolder,
+            ));
         }
     }
     if let Some(path) = lookup("PATH") {
         for name in path_names() {
             for dir in std::env::split_paths(&path) {
                 if dir.is_absolute() {
-                    out.push(dir.join(name));
+                    out.push((dir.join(name), How::Path));
                 }
             }
         }
     }
     let mut seen = std::collections::HashSet::new();
-    out.retain(|p| seen.insert(p.clone()));
+    out.retain(|(p, _)| seen.insert(p.clone()));
     out
 }
 
@@ -142,21 +161,21 @@ pub async fn probe(runner: &dyn Runner, program: &Path, scratch: &Path) -> Optio
     })
 }
 
-/// The slicer to use: the person's chosen program if there is one (and
-/// nothing else), else the first of `candidates` (see [`candidates`])
-/// that answers.
+/// The slicer to use, and how it was found: the given program if there is
+/// one (the override or the person's choice; nothing else is tried),
+/// else the first of `candidates` (see [`candidates`]) that answers.
 pub async fn find(
     runner: &dyn Runner,
-    chosen: Option<&Path>,
-    candidates: &[PathBuf],
+    given: Option<(&Path, How)>,
+    candidates: &[(PathBuf, How)],
     scratch: &Path,
-) -> Option<Found> {
-    if let Some(p) = chosen {
-        return probe(runner, p, scratch).await;
+) -> Option<(Found, How)> {
+    if let Some((p, how)) = given {
+        return probe(runner, p, scratch).await.map(|f| (f, how));
     }
-    for c in candidates {
+    for (c, how) in candidates {
         if let Some(found) = probe(runner, c, scratch).await {
-            return Some(found);
+            return Some((found, *how));
         }
     }
     None

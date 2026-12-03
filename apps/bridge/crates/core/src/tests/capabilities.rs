@@ -75,6 +75,31 @@ async fn capabilities_reported_after_detection() {
     assert_eq!(reports(&h), vec![r.clone(), r]);
 }
 
+/// The machine `M115` names is reported as it stands (G-01): the app and
+/// the server match the catalog on it, so the bridge neither trims nor
+/// guesses.
+#[tokio::test(start_paused = true)]
+async fn profile_reports_machine_type_from_m115() {
+    let m115 = refab_driver_marlin_usb::fixtures::M115_ENDER3_MARLIN_2
+        .replace("MACHINE_TYPE:Ender-3 ", "MACHINE_TYPE:Ender-3 V2 ");
+    let drivers = Arc::new(SimDrivers {
+        device: FakeMarlinConfig {
+            firmware: Firmware::from_m115(&m115).with_settings(
+                refab_driver_marlin_usb::fixtures::M503_ENDER3_MARLIN_2,
+                None,
+            ),
+            ..FakeMarlinConfig::default()
+        },
+        ..SimDrivers::default()
+    });
+    let h = Harness::ready(drivers).await;
+    h.wait_until("a capabilities report", |h| !reports(h).is_empty())
+        .await;
+    let r = reports(&h).remove(0);
+    assert_eq!(r.machine_type.as_deref(), Some("Ender-3 V2"));
+    assert_eq!(r.firmware, "Marlin 2.0.8.2");
+}
+
 /// A driver without detection still reports what `connect` learned.
 #[tokio::test(start_paused = true)]
 async fn capabilities_reported_without_detection() {

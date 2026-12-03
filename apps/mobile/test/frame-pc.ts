@@ -13,6 +13,7 @@ import type { Project, ProjectFile, ProjectNote, ProjectSummary } from '../src/a
 import { TransportError } from '../src/api/transport.ts';
 import type { PinnedRequest, PinnedResponse } from '../src/api/transport.ts';
 import type { FoundPrinter, PrinterProfile, PrinterSettingsDoc, ScanResponse, Sourced } from '../src/api/types.ts';
+import type { SlicerStatus } from '@refab/client/api/types';
 import { CREDENTIAL, FakePc, NOW_S } from '../testkit/fake-pc.ts';
 import { AssistantServer, withAssistant } from './assistant-pc.ts';
 
@@ -132,6 +133,8 @@ const ROUTES: readonly [string, RegExp][] = [
   ['GET', /^\/v1\/settings\/proposals$/],
   ['GET', /^\/v1\/settings\/proposals\/[^/]+$/],
   ['POST', /^\/v1\/settings\/proposals\/[^/]+\/dismiss$/],
+  ['PATCH', /^\/v1\/printers\/[^/]+$/],
+  ['GET', /^\/v1\/slicer$/],
 ];
 
 const PHONE_AUTHOR: LogAuthor = { kind: 'person', id: 'phone:pho_01TESTPHONE', name: 'Phone' };
@@ -416,6 +419,15 @@ export class FramePc extends FakePc {
   proposalList: Proposal[] = [];
   /** Set to refuse an Undo (e.g. `changed_since`). */
   undoError?: PinnedResponse;
+  /** Set to refuse a Rename (G-01). */
+  renameError?: PinnedResponse;
+  /** What `GET /v1/slicer` answers (G-01). */
+  slicer: SlicerStatus = {
+    found: { kind: 'orcaslicer', name: 'OrcaSlicer', version: '2.1.1', path: 'C:\\Program Files\\OrcaSlicer\\orca-slicer.exe' },
+    how: 'install_folder',
+    chosen: null,
+    override: false,
+  };
   private reads = new Map<string, number>();
   private nextEntry = 1;
   /** Settings → Assistant's routes (./assistant-pc.ts). */
@@ -510,6 +522,16 @@ export class FramePc extends FakePc {
       found.updated_at = at(0);
       return json(201, { note });
     }
+    // Rename (G-01): the server trims the name and answers the printer.
+    const rename = r.method === 'PATCH' ? /^\/v1\/printers\/([^/]+)$/.exec(path) : null;
+    if (rename) {
+      if (this.renameError) return this.renameError;
+      const found = this.printers.find(p => p.printer_id === rename[1]);
+      if (!found) return error(404, 'not_found', 'printer');
+      found.name = (JSON.parse(r.body ?? '{}') as { name: string }).name.trim();
+      return json(200, { printer: found });
+    }
+    if (r.method === 'GET' && path === '/v1/slicer') return json(200, { slicer: this.slicer });
     if (path === '/v1/printers/scan') return this.scan;
     if (path === '/v1/printers') {
       if (this.addError) return this.addError;

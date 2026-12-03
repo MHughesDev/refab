@@ -171,7 +171,18 @@ fn slicer_looked_for_in_order() {
         _ => None,
     };
     let c = locate::candidates(&env);
-    let names: Vec<String> = c.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let names: Vec<String> = c
+        .iter()
+        .map(|(p, _)| p.to_string_lossy().into_owned())
+        .collect();
+    let hows: Vec<locate::How> = c.iter().map(|(_, h)| *h).collect();
+    let folders = if cfg!(windows) { 4 } else { 0 };
+    assert!(
+        hows[..folders]
+            .iter()
+            .all(|h| *h == locate::How::InstallFolder)
+    );
+    assert!(hows[folders..].iter().all(|h| *h == locate::How::Path));
     if cfg!(windows) {
         assert_eq!(
             names,

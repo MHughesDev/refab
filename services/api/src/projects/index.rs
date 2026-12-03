@@ -296,13 +296,15 @@ pub async fn jobs_for_files(tx: &mut Tx, file_ids: &[&str]) -> Result<Vec<JobEnt
         String,
         i64,
         i64,
-    )> = sqlx::query_as(
-        "SELECT j.job_id, j.name, j.printer_id, p.name, j.state, j.file_id,
+    )> = sqlx::query_as(concat!(
+        "SELECT j.job_id, j.name, j.printer_id, ",
+        crate::fleet::display_name_sql!(),
+        ", j.state, j.file_id,
                     j.created_at, j.updated_at
                FROM jobs j LEFT JOIN printers p ON p.printer_id = j.printer_id
               WHERE j.file_id IN (SELECT value FROM json_each(?))
               ORDER BY j.created_at DESC, j.job_id DESC",
-    )
+    ))
     .bind(json!(file_ids).to_string())
     .fetch_all(&mut **tx)
     .await?;

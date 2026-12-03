@@ -1,6 +1,7 @@
 // The printer page (app-ui.md, "Printers and the printer page"): a full
 // screen for one printer, opened from its chip or from Printers. Back, the
-// name and the printer's Stop on top; then, each only when it applies: its
+// name (a tap opens Rename, G-01) and the printer's Stop on top; then, each
+// only when it applies: its
 // status and progress, two big temperature tiles, its controls (M1-18) as
 // its state allows, Up next (its running and queued jobs, each with the
 // human-only × Cancel), This printer (its profile from the API, each value
@@ -28,7 +29,7 @@ import { ControlRow } from './Controls.ts';
 import type { ControlTarget } from './Controls.ts';
 import type { HeaderChip } from './Header.ts';
 import { PrinterJobs, RecentPrints } from './Jobs.ts';
-import { Button, GroupLabel, h, LinkRow, Mark, Screen, usePlatform } from './kit.ts';
+import { BottomSheet, Button, GroupLabel, h, LinkRow, Mark, Screen, usePlatform } from './kit.ts';
 import { LogbookPart } from './Logbook.ts';
 import { ProfileRows } from './Profile.ts';
 import { StopButton } from './Safety.ts';
@@ -123,6 +124,78 @@ function useTap(onChanged: () => void): { said?: { id: string; text: string; err
   return { said, busy, run };
 }
 
+/** The longest printer name the server takes (printers-api.md). */
+export const NAME_MAX = 64;
+
+/** Can `text` be saved as a printer's name: 1 to 64 characters once trimmed? */
+export function nameSavable(text: string): boolean {
+  const n = [...text.trim()].length;
+  return n >= 1 && n <= NAME_MAX;
+}
+
+/**
+ * Rename (app-ui.md, "The printer page"; G-01): the name in a field, and
+ * `Save`, the person's own tap, which sends `PATCH /v1/printers/{printer_id}`
+ * once. A refusal shows the server's words and keeps the sheet.
+ */
+function RenameSheet({
+  base,
+  client,
+  printerId,
+  name,
+  onClose,
+  onRenamed,
+}: {
+  base: string;
+  client: RefabClient;
+  printerId: string;
+  name: string;
+  onClose: () => void;
+  onRenamed: () => void;
+}): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
+  const [text, setText] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const id = `${base}:rename`;
+  const save = (): void => {
+    if (busy || !nameSavable(text)) return;
+    setBusy(true);
+    setError(undefined);
+    client.renamePrinter(printerId, text.trim()).then(
+      () => {
+        setBusy(false);
+        onRenamed();
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setError(e instanceof Error && e.message ? e.message : 'That did not go through. Try again.');
+      },
+    );
+  };
+  return h(
+    BottomSheet,
+    { testID: id, title: 'Rename', onClose },
+    h(P.TextInput as never, {
+      testID: `${id}:name`,
+      accessibilityLabel: 'Printer name',
+      value: text,
+      onChangeText: setText,
+      maxLength: NAME_MAX,
+      autoFocus: true,
+      style: s.input,
+    }),
+    error ? h(P.Text as never, { testID: `${id}:error`, style: s.error, accessibilityLiveRegion: 'polite' }, error) : null,
+    h(
+      P.View as never,
+      { style: { ...s.inline, gap: SPACE.m } },
+      h(Button, { testID: `${id}:cancel`, label: 'Cancel', tone: 'secondary', grow: true, onPress: onClose }),
+      h(Button, { testID: `${id}:save`, label: 'Save', tone: 'primary', grow: true, disabled: busy || !nameSavable(text), onPress: save }),
+    ),
+  );
+}
+
 export function PrinterPage({
   gate,
   client,
@@ -176,6 +249,7 @@ export function PrinterPage({
   const facts = printer ? readPrinterProfile(printer, profile, settings?.marks) : [];
   const proposals = usePrinterProposals(client, item.printerId, tick);
   const tap = useTap(onChanged);
+  const [renaming, setRenaming] = useState(false);
   // Under auto-approve, a nozzle or loaded material an agent set waits for a person's check (safety-policy.md, "Setting classes").
   const toCheck = settings?.resolved.approval_mode === 'auto_approve' ? unconfirmedAgentKeys(settings.marks, POLICY_SETUP_KEYS) : [];
   const said = (id: string): ReturnType<typeof h> | null =>
@@ -213,9 +287,24 @@ export function PrinterPage({
       testID: base,
       title: item.name,
       onBack,
+      // A tap on the name opens Rename (G-01).
+      onTitle: { testID: `${base}:rename`, label: `Rename ${item.name}`, onPress: () => setRenaming(true) },
       // Stop is always on the printer's page, whatever its state (human-only, one tap).
       right: h(StopButton, { gate, printerId: item.printerId, name: item.name, short: true, compact: true, onDone: onChanged }),
     },
+    renaming
+      ? h(RenameSheet, {
+          base,
+          client,
+          printerId: item.printerId,
+          name: item.name,
+          onClose: () => setRenaming(false),
+          onRenamed: () => {
+            setRenaming(false);
+            onChanged();
+          },
+        })
+      : null,
     // 1. Status
     h(
       P.View as never,

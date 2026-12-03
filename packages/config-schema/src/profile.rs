@@ -188,6 +188,9 @@ pub struct ProfileValues {
     pub max_accel_mm_s2: Sourced<u32>,
     /// Firmware (the printer only).
     pub firmware: Sourced<String>,
+    /// The machine the firmware names (Marlin's `M115` `MACHINE_TYPE`,
+    /// `Ender-3`; the printer only). The app matches the catalog on it.
+    pub machine_type: Sourced<String>,
 }
 
 /// The catalog profile the person picked.
@@ -273,6 +276,7 @@ impl ResolvedPrinter {
                 c.and_then(|c| c.max_accel_mm_s2),
             ),
             firmware: Sourced::first(None, d.firmware.clone(), None),
+            machine_type: Sourced::first(None, d.machine_type.clone(), None),
         };
         EffectiveProfile {
             catalog_profile: c.map(|c| CatalogRef {

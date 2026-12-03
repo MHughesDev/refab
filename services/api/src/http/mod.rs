@@ -78,7 +78,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/printers/scan", post(scan_printers))
         .route(
             "/v1/printers/{printer_id}",
-            get(get_printer).delete(remove_printer),
+            get(get_printer)
+                .patch(rename_printer)
+                .delete(remove_printer),
         )
         .route("/v1/printers/{printer_id}/stop", post(stop_printer))
         // The printer profile (ADR-0033, printers-api spec): read-only.
@@ -148,6 +150,9 @@ pub fn router(state: AppState) -> Router {
         // Back-up and restore (W-04, jobs-api spec "Back-up and restore"):
         // tray only; the restore is staged, and the tray applies it.
         .merge(crate::backup::http::routes())
+        // The slicer (G-01, jobs-api spec "Slicer"): a person reads it;
+        // searching and choosing are tray only.
+        .merge(crate::slicing::http::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
@@ -296,6 +301,21 @@ async fn add_printer(
     let Json(req) = body?;
     let added = fleet::add_printer(&app, &person, req).await?;
     Ok((StatusCode::CREATED, Json(json!(added))))
+}
+
+/// `PATCH /v1/printers/{printer_id}` `{name}`: the person's Rename
+/// (printers-api spec, "Renaming a printer"). Agents get `403 human_only`
+/// and rename with `update_printer_setup`.
+async fn rename_printer(
+    State(app): State<AppState>,
+    person: Person,
+    Path(printer_id): Path<String>,
+    body: JsonBody<fleet::Rename>,
+) -> ApiResult<Json<Value>> {
+    let printer = parse_printer(&printer_id)?;
+    let Json(req) = body?;
+    let record = fleet::rename_printer(&app, &person, &printer, req).await?;
+    Ok(Json(json!({ "printer": record })))
 }
 
 async fn remove_printer(

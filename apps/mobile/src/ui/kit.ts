@@ -311,6 +311,7 @@ export function Screen({
   right,
   footer,
   children,
+  onTitle,
 }: {
   testID: string;
   title: string;
@@ -320,9 +321,12 @@ export function Screen({
   right?: ReactNode;
   footer?: ReactNode;
   children?: ReactNode;
+  /** A tap on the title (a printer page's name opens Rename). */
+  onTitle?: { testID: string; label: string; onPress: () => void };
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const { styles: s, color } = useTheme();
+  const heading = h(P.Text as never, { style: onTitle ? s.title : { ...s.title, flex: 1 }, role: 'header', numberOfLines: 1 }, title);
   return h(
     P.View as never,
     { testID: `${testID}:screen`, style: { flex: 1, backgroundColor: color.surface } },
@@ -330,7 +334,19 @@ export function Screen({
       P.View as never,
       { style: { ...s.inline, paddingHorizontal: SPACE.m, paddingTop: SPACE.s, paddingBottom: SPACE.xs } },
       h(IconButton, { testID: 'back', icon: 'back', label: backLabel, onPress: onBack }),
-      h(P.Text as never, { style: { ...s.title, flex: 1 }, role: 'header', numberOfLines: 1 }, title),
+      onTitle
+        ? h(
+            P.Pressable as never,
+            {
+              testID: onTitle.testID,
+              role: 'button',
+              accessibilityLabel: onTitle.label,
+              style: pressable({ flex: 1, minHeight: TOUCH.min, justifyContent: 'center' }),
+              onPress: onTitle.onPress,
+            },
+            heading,
+          )
+        : heading,
       right ?? null,
     ),
     h(

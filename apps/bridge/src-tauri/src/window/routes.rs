@@ -121,6 +121,9 @@ pub const ROUTES: &[Route] = &[
     ),
     read("/v1/files/{file_id}", (SOCKET, "`GET /v1/files/{file_id}`")),
     read("/v1/compute", (JOBS, "`GET /v1/compute`")),
+    // Settings › Slicer (G-01): what was found. Choosing a program is the
+    // tray's `choose_slicer`, never this gateway.
+    read("/v1/slicer", (JOBS, "`GET /v1/slicer`")),
     // Printers (human-only).
     act(
         "POST",
@@ -139,6 +142,20 @@ pub const ROUTES: &[Route] = &[
         "/v1/printers/{printer_id}",
         true,
         (PRINTERS, "`DELETE /v1/printers/{printer_id}`"),
+    ),
+    // Rename (G-01).
+    act(
+        "PATCH",
+        "/v1/printers/{printer_id}",
+        true,
+        (PRINTERS, "`PATCH /v1/printers/{printer_id}`"),
+    ),
+    // Settings › Slicer's `Find again` (G-01).
+    act(
+        "POST",
+        "/v1/slicer/find",
+        true,
+        (JOBS, "`POST /v1/slicer/find`"),
     ),
     act(
         "PATCH",
@@ -421,6 +438,9 @@ mod tests {
             ("GET", "/v1/files/fil_1/content"),
             ("PATCH", "/v1/projects/prj_1?name=x"),
             ("POST", "/v1/designs/dsn_1/photos"),
+            // The web view never names a program: choosing one is the
+            // tray's `choose_slicer` (G-01).
+            ("PUT", "/v1/slicer"),
             ("get", "/v1/printers"),
             ("GET", "http://example.com/v1/printers"),
         ] {
