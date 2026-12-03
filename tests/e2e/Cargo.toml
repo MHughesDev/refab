@@ -26,6 +26,8 @@ refab-api = { path = "../../services/api", features = ["test-support"] }
 refab-bridge-core = { path = "../../apps/bridge/crates/core" }
 refab-driver.workspace = true
 refab-driver-marlin-usb.workspace = true
+refab-driver-moonraker.workspace = true
+refab-driver-octoprint.workspace = true
 refab-link.workspace = true
 refab-protocol.workspace = true
 async-trait = "0.1.89"
