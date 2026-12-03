@@ -12,6 +12,7 @@ import type {
 } from '../../core/human-only.ts';
 import type { AgentChannel, RendererToAgentMessage, TransportMetadata } from '../../core/session.ts';
 import { RefabA2uiSession } from '../../core/session.ts';
+import type { DesignKit } from '../../core/design.ts';
 
 export interface ApiCall {
   method: string;
@@ -118,7 +119,7 @@ export interface TestSession {
   openedUrls: string[];
 }
 
-export function createTestSession(now?: () => number): TestSession {
+export function createTestSession(now?: () => number, design?: DesignKit): TestSession {
   const agent = new RecordingAgent();
   const api = new RecordingHumanOnlyApi();
   const openedUrls: string[] = [];
@@ -128,6 +129,7 @@ export function createTestSession(now?: () => number): TestSession {
     openUrl: url => openedUrls.push(url),
     locale: 'en-US',
     now,
+    design,
   });
   return { session, agent, api, openedUrls };
 }

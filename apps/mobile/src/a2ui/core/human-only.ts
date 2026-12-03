@@ -1,14 +1,18 @@
 // Human-only actions (safety-policy.md "Human-only actions", ADR-0021,
 // ADR-0022): Approve/Deny with bed-clear, Cancel, Stop Printer, the kill
-// switch, secrets and safety settings. They never pass through any agent.
+// switch, secrets and safety settings; and from P1 a design's photos, its
+// capture and approving a version for printing. They never pass through any
+// agent.
 //
 // The only way to run one is `HumanOnlyGate.run` with a `UserActivation`
 // that a human-only card's own press handler created from the tap. The gate
-// then calls the injected `HumanOnlyApi` (the app's HTTP client with the
-// user's session). Nothing here sends anything to the agent: the agent
+// then calls the injected `HumanOnlyApi` or `DesignKit` (the app's HTTP
+// client with the user's session). Nothing here sends anything to the agent: the agent
 // learns the outcome from the Refab API, not from the renderer.
 
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
+import { SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './design.ts';
+import type { CapturedPhoto, DesignKit, Paper } from './design.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
 export type SecretKind = 'access_code';
@@ -83,6 +87,13 @@ export interface HumanOnlyCalls {
   engageKillSwitch: Record<string, never>;
   submitSecret: { printerId: string; secret: SecretKind; value: string };
   saveSettings: { printerId: string; patch: SettingsPatch };
+  // Photos → CAD (app-socket.md, "Cards"): run on the DesignKit's API.
+  openScaleCard: { paper: Paper };
+  /** `take` is the capture card's camera: the photo comes from the tap, never from an argument. */
+  uploadPhoto: { designId: string; take: () => Promise<CapturedPhoto> };
+  removePhoto: { designId: string; fileId: string };
+  finishCapture: { designId: string; scaleBarMm: number };
+  approveDesign: { designVersionId: string };
 }
 
 export type HumanOnlyFunctionName = keyof HumanOnlyCalls;
@@ -138,11 +149,19 @@ export function isHumanOnlyFunction(name: string): name is HumanOnlyFunctionName
 /** Runs human-only functions for a tap, and only for a tap. */
 export class HumanOnlyGate {
   readonly api: HumanOnlyApi;
+  /** The design cards' API and device parts; absent where the app has none. */
+  readonly design?: DesignKit;
   private readonly now: () => number;
 
-  constructor(api: HumanOnlyApi, now: () => number = Date.now) {
+  constructor(api: HumanOnlyApi, now: () => number = Date.now, design?: DesignKit) {
     this.api = api;
     this.now = now;
+    this.design = design;
+  }
+
+  private designKit(): DesignKit {
+    if (!this.design) throw new Error('Designs are not available here.');
+    return this.design;
   }
 
   async run<N extends HumanOnlyFunctionName>(
@@ -176,6 +195,34 @@ export class HumanOnlyGate {
         const a = args as HumanOnlyCalls['saveSettings'];
         return api.saveSettings(a.printerId, a.patch);
       }
+      case 'openScaleCard': {
+        const { paper } = args as HumanOnlyCalls['openScaleCard'];
+        if (paper !== 'a4' && paper !== 'letter') throw new Error('Unknown paper size.');
+        const kit = this.designKit();
+        if (!kit.device) throw new Error('This phone cannot open the scale card.');
+        const pdf = await kit.api.scaleCardPdf(paper);
+        return kit.device.openPdf(pdf, `refab-scale-card-${paper}.pdf`);
+      }
+      case 'uploadPhoto': {
+        const a = args as HumanOnlyCalls['uploadPhoto'];
+        const kit = this.designKit();
+        const photo = await a.take();
+        await kit.api.uploadPhoto(a.designId, photo);
+        return;
+      }
+      case 'removePhoto': {
+        const a = args as HumanOnlyCalls['removePhoto'];
+        return this.designKit().api.removePhoto(a.designId, a.fileId);
+      }
+      case 'finishCapture': {
+        const a = args as HumanOnlyCalls['finishCapture'];
+        if (!Number.isFinite(a.scaleBarMm) || a.scaleBarMm < SCALE_BAR_MIN_MM || a.scaleBarMm > SCALE_BAR_MAX_MM) {
+          throw new Error(`The check bar must measure ${SCALE_BAR_MIN_MM}–${SCALE_BAR_MAX_MM} mm.`);
+        }
+        return this.designKit().api.finishCapture(a.designId, a.scaleBarMm);
+      }
+      case 'approveDesign':
+        return this.designKit().api.approveDesign((args as HumanOnlyCalls['approveDesign']).designVersionId);
       default:
         throw new Error(`Unhandled human-only function '${String(name)}'.`);
     }
