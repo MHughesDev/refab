@@ -34,11 +34,8 @@
 mod backend;
 mod schema;
 
-/// The set-up guide library and its search (M1-28, `setup-guides.md`). It
-/// lives in `src/guides`; it is declared here so the package stays inside
-/// the paths it owns.
-#[path = "../guides/mod.rs"]
-pub mod guides;
+/// The set-up guide library and its search (M1-28, `setup-guides.md`).
+pub use crate::guides;
 
 #[cfg(test)]
 mod tests;

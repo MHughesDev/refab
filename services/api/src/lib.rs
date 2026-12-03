@@ -27,6 +27,7 @@ pub mod error;
 pub mod files;
 pub mod fleet;
 pub mod grants;
+pub mod guides;
 pub mod http;
 pub mod hub;
 pub mod ids;
