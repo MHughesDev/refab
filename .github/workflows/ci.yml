@@ -305,6 +305,7 @@ jobs:
           # lockfile change does not throw the cache away.
           cache-dependency-path: |
             apps/mobile/modules/refab-pinned-http/**/*.gradle*
+            apps/mobile/modules/refab-qr-scan/**/*.gradle*
             apps/mobile/package.json
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
@@ -332,6 +333,10 @@ jobs:
             echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
             sleep $((attempt * 60))
           done
+      # The pairing QR decoder (ADR-0051): pairing_scan_decodes_a_refab_qr and
+      # the other ZXing tests, on the JVM, with the wrapper the APK build made.
+      - name: Pairing QR decoder tests (just mobile-qr-test)
+        run: just mobile-qr-test
       # The APK's Java and Kotlin dependencies, from their POMs (docs/licensing.md
       # item 6): GPL, LGPL, AGPL or an unknown licence fails the job.
       - name: Android dependency licences (just licenses-android)

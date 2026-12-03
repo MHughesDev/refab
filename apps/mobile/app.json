@@ -23,9 +23,11 @@
         "expo-camera",
         {
           "cameraPermission": "Refab uses the camera to scan the pairing code shown on your PC and, when you choose, to photograph a part for Photos → CAD.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
         }
-      ]
+      ],
+      "./plugins/with-no-google-scanners.cjs"
     ]
   }
 }

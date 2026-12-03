@@ -1,7 +1,17 @@
 # Maven modules in the Android app (apps/mobile) whose POMs, and their parent
-# POMs, name no licence, with the licence reviewed for that exact version from
-# the module's own licence file (docs/licensing.md item 6; check_licenses.py
+# POMs, name no licence, or one check_licenses.py cannot name (such as "BSD
+# License"), with the licence reviewed for that exact version from the
+# module's own licence file (docs/licensing.md item 6; check_licenses.py
 # gradle). A new version is reviewed again. A licence here must pass
-# permissive.txt; it never overrides one a POM states.
+# permissive.txt; it never overrides a licence a POM names (a POM that says
+# GPL fails whatever this file says).
 #
 # group:name    version    SPDX licence    where it was read
+
+# POM: "BSD License", URL the project's LICENSE on master (MIT since 2018). Read
+# with `git show 1.4.0:LICENSE` in a clone of BoltsFramework/Bolts-Android: the
+# 3-clause BSD text ("BSD License / For Bolts software / Copyright (c)
+# 2013-present, Facebook, Inc."), plus a separate PATENTS file (Facebook's
+# Additional Grant of Patent Rights v2), which grants rights and restricts none
+# of the copyright licence.
+com.parse.bolts:bolts-tasks    1.4.0    BSD-3-Clause    LICENSE at tag 1.4.0 (commit 3def0de)

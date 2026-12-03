@@ -15,7 +15,8 @@ Refab is open-source software you install on your own Windows PC and Android pho
 - **The scan engine.** When you click `Add the scan engine` (or `Update the scan engine`), the PC downloads it from Refab's release on GitHub. Only your click starts it, and the request carries nothing about you beyond what any web request does.
 - **Diagnostics.** `Save diagnostics…` in the Windows app's Settings › About writes one file for a bug report, only when you click it, to the place you choose. Keys, tokens, names, file names, addresses and your Windows user name are taken out first. Refab sends it nowhere; you decide whether to attach it to a report. What it holds: [support.md](support.md).
 - **Nothing else** is collected, sent or sold. No analytics, no advertising, no tracking, no crash reports.
-- The phone uses the camera only to scan the pairing code and, when you choose, to photograph a part for Photos → CAD; those photos go to your PC.
+- The phone uses the camera only to scan the pairing code and, when you choose, to photograph a part for Photos → CAD; those photos go to your PC. The pairing code is read on the phone itself: each camera picture is read and deleted at once, and none is kept or sent.
+- **No Google services in the phone app.** The app contains no Google Play services, no ML Kit and no other SDK that reports to Google or anyone else, so the app sends nothing to Google. (Google Play itself, if you installed Refab from it, works under Google's own terms, as for any app.)
 
 Questions: open an issue on the project's GitHub repository (github.com/MHughesDev/refab).
 

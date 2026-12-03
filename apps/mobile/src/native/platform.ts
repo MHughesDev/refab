@@ -1,12 +1,13 @@
 // The device's side of the app: React Native's host components, our pinned
 // HTTPS module (requests, uploads, the socket and its bounded downloads), the
-// Android Keystore (expo-secure-store), the camera (expo-camera), the document
-// picker (expo-document-picker), the design cards' device parts
+// Android Keystore (expo-secure-store), the camera (expo-camera, with our
+// ZXing module reading the pairing code: no Google Play services or ML Kit,
+// ADR-0051), the document picker (expo-document-picker), the design cards' device parts
 // (src/capture/device.ts) and Android's share sheet (expo-sharing) for a
 // project's export. Only the app entry (index.ts) loads this file; tests use
 // fakes for all of it.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
@@ -14,12 +15,14 @@ import * as SecureStore from 'expo-secure-store';
 import * as Sharing from 'expo-sharing';
 import { reactNativePrimitives } from '#a2ui/react-native';
 import RefabPinnedHttp from '../../modules/refab-pinned-http/index.ts';
+import RefabQrScan from '../../modules/refab-qr-scan/index.ts';
 import { createPinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedFileDownloadNative } from '../api/file-download.ts';
 import { createPinnedTransport } from '../api/native-transport.ts';
 import type { PinnedHttpNative } from '../api/native-transport.ts';
 import { expoCaptureDevice } from '../capture/device.ts';
 import type { ExportedFile } from '#a2ui';
+import { chooseScanPictureSize, startStillScan } from '../pairing/scan.ts';
 import type { SecureStorage } from '../pairing/store.ts';
 import { App } from '../ui/App.ts';
 import { Button, h, styles } from '../ui/kit.ts';
@@ -31,9 +34,41 @@ const storage: SecureStorage = {
   deleteItemAsync: key => SecureStore.deleteItemAsync(key),
 };
 
+// expo-camera's own barcode scanner is off in the build (ADR-0051): the
+// camera takes small stills and RefabQrScan reads them (src/pairing/scan.ts).
 function QrScanner({ onScanned, testID }: QrScannerProps): ReturnType<typeof h> {
   const [permission, requestPermission] = useCameraPermissions();
-  const [done, setDone] = useState(false);
+  const ref = useRef<CameraView | null>(null);
+  const [ready, setReady] = useState(false);
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
+  const report = useRef(onScanned);
+  report.current = onScanned;
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    return startStillScan({
+      takeStill: async () => {
+        const camera = ref.current;
+        if (!camera) return undefined;
+        const still = await camera.takePictureAsync({ quality: 0.7, exif: false, shutterSound: false, skipProcessing: true });
+        return still?.uri;
+      },
+      decode: uri => RefabQrScan.decodeImageFile(uri),
+      onScanned: text => report.current(text),
+      wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    });
+  }, [ready]);
+
+  const onCameraReady = async (): Promise<void> => {
+    try {
+      const camera = ref.current;
+      if (camera) setPictureSize(chooseScanPictureSize(await camera.getAvailablePictureSizesAsync()));
+    } catch {
+      // The camera's default size.
+    }
+    setReady(true);
+  };
+
   if (!permission) return h(View, { testID });
   if (!permission.granted) {
     return h(
@@ -45,17 +80,13 @@ function QrScanner({ onScanned, testID }: QrScannerProps): ReturnType<typeof h> 
   }
   return h(CameraView, {
     testID,
+    ref,
     style: { width: '100%', aspectRatio: 1, borderRadius: 12, overflow: 'hidden' },
     facing: 'back',
-    barcodeScannerSettings: { barcodeTypes: ['qr'] },
-    onBarcodeScanned: done
-      ? undefined
-      : ({ data }: { data: string }) => {
-          setDone(true);
-          onScanned(data);
-          // Scan again after a moment, if pairing failed and the screen is still up.
-          setTimeout(() => setDone(false), 2500);
-        },
+    mode: 'picture',
+    pictureSize,
+    animateShutter: false,
+    onCameraReady: () => void onCameraReady(),
   });
 }
 
