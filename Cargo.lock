@@ -3874,8 +3874,14 @@ name = "refab-driver"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

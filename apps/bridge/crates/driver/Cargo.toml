@@ -10,12 +10,40 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The HTTP and WebSocket transports shared by the network printer drivers
+# (`transport::net`; spec: printer-driver-interface › Transport). Off by
+# default: marlin_usb and the simulators build without network code.
+[features]
+net = [
+    "dep:bytes",
+    "dep:http-body-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:log",
+    "dep:tokio-tungstenite",
+    "tokio/fs",
+    "tokio/net",
+]
+
 # ADR-0018: refab-driver depends on nothing of ours. Every dependency here is
-# MIT or MIT/Apache-2.0 (docs/licensing.md, allowed in the bridge).
+# MIT or MIT/Apache-2.0 (docs/licensing.md, allowed in the bridge). The `net`
+# ones are the versions the workspace already locks (the server and the
+# bridge's link use them): bytes, hyper, hyper-util, http-body-util,
+# tokio-tungstenite MIT; log MIT OR Apache-2.0.
 [dependencies]
 async-trait = "0.1.92"
 futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+bytes = { version = "1.12.2", optional = true }
+http-body-util = { version = "0.1.5", optional = true }
+hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"], optional = true }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"], optional = true }
+# Not called directly. `max_level_debug` compiles out every TRACE record of the
+# `log` facade in any binary that links this crate: tungstenite logs whole
+# frames and the upgrade request (with the printer's API key) at TRACE.
+# Secrets are never logged (CLAUDE.md rule 5; orchestrator's ruling, M1-04).
+log = { version = "0.4.35", features = ["max_level_debug"], optional = true }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "test-util", "time"] }

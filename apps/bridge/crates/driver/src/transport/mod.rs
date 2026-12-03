@@ -1,15 +1,22 @@
 //! Transports (spec: printer-driver-interface › Transport; ADR-0020).
 //!
 //! Drivers never own sockets or ports. They talk to a transport they are
-//! given: production transports (serialport, HTTP, WebSocket, MQTT) live in
-//! the driver crate that needs them, and simulators plug in the in-memory
-//! versions from [`memory`]. There is no real serial or network code here.
+//! given. A transport only one brand uses lives in that driver's crate
+//! (serialport in `marlin_usb`); the HTTP and WebSocket transports several
+//! drivers share are in [`net`], compiled only with the `net` feature.
+//! Simulators plug in the in-memory versions from [`memory`]. Without the
+//! feature there is no network code here, and there is never serial code.
+//! [`address`] (always compiled, pure) is the rule for which printer
+//! addresses the bridge may connect to.
 //!
 //! - [`StreamTransport`]: a byte stream (USB serial). Used by `marlin_usb`.
 //! - [`RequestTransport`]: request/response (HTTP). Used by `moonraker` (M2).
 //! - [`MessageTransport`]: a message socket (WebSocket JSON-RPC, later MQTT).
 
+pub mod address;
 pub mod memory;
+#[cfg(feature = "net")]
+pub mod net;
 
 use std::fmt;
 use std::path::PathBuf;
