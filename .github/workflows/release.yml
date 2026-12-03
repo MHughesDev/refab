@@ -312,21 +312,28 @@ jobs:
             exit 0
           fi
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
-          "$bt/apksigner" sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+          # Each tool's output goes to a file first, so a failing tool is
+          # reported with what it said instead of stopping the step silently.
+          hex() { tr -d ': \t' | tr 'A-F' 'a-f'; }
+          run() { local name="$1"; shift; if ! "$@" > "$dir/$name.txt" 2>&1; then
+            echo "::error::$name failed:"; cat "$dir/$name.txt"; exit 1; fi; }
+          echo "Signing with $(basename "$bt") build tools and $(java -version 2>&1 | sed -n 1p)"
+          run apksigner-sign "$bt/apksigner" sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$apk" out/debug-signed.apk
-          jarsigner -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
-            -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$aab" out/unsigned.aab "$ANDROID_KEY_ALIAS" > /dev/null
+          run jarsigner jarsigner -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$aab" out/unsigned.aab "$ANDROID_KEY_ALIAS"
           # Both carry the keystore's certificate, and nothing else.
-          hex() { tr -d ': \t' | tr 'A-F' 'a-f'; }
-          want="$(keytool -list -v -keystore "$ks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD \
-            | sed -n 's/^[[:space:]]*SHA256: //p' | sed -n 1p | hex)"
-          got_apk="$("$bt/apksigner" verify --print-certs "$apk" \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | hex)"
-          got_aab="$(keytool -printcert -jarfile "$aab" | sed -n 's/^[[:space:]]*SHA256: //p' | sed -n 1p | hex)"
-          signers="$("$bt/apksigner" verify --print-certs "$apk" | grep -c '^Signer #[0-9]* certificate SHA-256')"
+          run keytool-list keytool -list -v -keystore "$ks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD
+          run apksigner-verify "$bt/apksigner" verify --print-certs "$apk"
+          run keytool-printcert keytool -printcert -jarfile "$aab"
+          want="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-list.txt" | sed -n 1p | hex)"
+          got_apk="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$dir/apksigner-verify.txt" | hex)"
+          got_aab="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-printcert.txt" | sed -n 1p | hex)"
+          signers="$(grep -c '^Signer #[0-9]* certificate SHA-256' "$dir/apksigner-verify.txt" || true)"
           if [ -z "$want" ] || [ "$got_apk" != "$want" ] || [ "$got_aab" != "$want" ] || [ "$signers" != "1" ]; then
-            echo "::error::The APK or AAB is not signed with the app-signing key alone."
+            echo "::error::The APK or AAB is not signed with the app-signing key alone (key ${want:-none}, APK ${got_apk:-none}, AAB ${got_aab:-none}, $signers APK signer(s))."
+            grep -v -i 'password' "$dir/apksigner-verify.txt" || true
             exit 1
           fi
           echo "APK and AAB signed; certificate SHA-256 $want"
