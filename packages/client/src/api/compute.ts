@@ -27,6 +27,26 @@ export interface ComputeStatus {
   gpu: ComputeGpu | null;
   engine_pack: { installed: boolean; name: string | null; version: string | null; build: 'refab' | null };
   workers?: { running: number; queued: number };
+  /**
+   * Whether Windows Firewall's inbound rule for paired phones is in place
+   * (ADR-0048; G-06): `missing` also when it is there but not as Refab makes
+   * it; `unknown` off Windows and when it cannot be read. Read-only. Absent
+   * from a server before G-06 (read as `unknown`).
+   */
+  firewall?: ComputeFirewall;
+}
+
+export type ComputeFirewall = 'ok' | 'missing' | 'unknown';
+
+/**
+ * The compute status's firewall in one line for the person
+ * (app-socket.md, ComputeTierCard), or undefined when it is not known (no
+ * line). Nothing here changes the firewall: the fix is the tray's own.
+ */
+export function firewallWords(firewall: ComputeFirewall | undefined): string | undefined {
+  if (firewall === 'ok') return 'Windows Firewall lets phones in on your private network.';
+  if (firewall === 'missing') return "Windows Firewall's rule for phones is missing, so phones may not connect. Fix it in the Refab app on the PC: Home › This PC.";
+  return undefined;
 }
 
 export interface ComputeResponse {

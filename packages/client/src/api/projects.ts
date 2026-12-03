@@ -36,6 +36,53 @@ export interface ProjectSummary {
   thumbnail_file_id: string | null;
   /** RFC 3339 UTC. */
   updated_at: string;
+  /** Its folder no longer passes its checks (projects.md, "Needs attention"); `null` otherwise (absent from a server before G-06). */
+  needs_attention?: ProjectAttention | null;
+}
+
+/** Why a project needs attention: the first problem, a short plain line from the server. */
+export interface ProjectAttention {
+  problem: string;
+}
+
+/** The plain mark a project that needs attention carries in every list and on its page. */
+export const NEEDS_ATTENTION_MARK = 'Needs attention';
+
+/**
+ * What to tell the person about a project that needs attention, and what to
+ * do (projects.md, "Needs attention": opening it again is the re-read).
+ * Never an ID, a path or a code.
+ */
+export function needsAttentionWords(problem: string | undefined): string {
+  const why = (problem ?? '').trim().replace(/\.+$/, '');
+  const read = why ? `Refab could not read this project's folder on the PC: ${why}.` : "Refab could not read this project's folder on the PC.";
+  return `${read} Put back what was changed in the folder (or restore it from a backup), then open the project again. Refab also checks it every time it starts.`;
+}
+
+/** A project read refused because it needs attention: its ID, its name and the problem (`409 project_needs_attention`). */
+export interface AttentionRefusal {
+  project_id?: string;
+  name?: string;
+  problem: string;
+}
+
+/**
+ * The refusal's facts when a project read or change was refused
+ * `project_needs_attention` (a RefabApiError, whose `details.detail` holds
+ * `{project_id, name, needs_attention: {problem}}`); undefined for any other
+ * failure.
+ */
+export function attentionOf(e: unknown): AttentionRefusal | undefined {
+  if (!e || typeof e !== 'object' || (e as { code?: unknown }).code !== 'project_needs_attention') return undefined;
+  const details = (e as { details?: unknown }).details;
+  const detail = details && typeof details === 'object' ? (details as { detail?: unknown }).detail : undefined;
+  const d = detail && typeof detail === 'object' ? (detail as { project_id?: unknown; name?: unknown; needs_attention?: unknown }) : {};
+  const na = d.needs_attention && typeof d.needs_attention === 'object' ? (d.needs_attention as { problem?: unknown }) : {};
+  return {
+    project_id: typeof d.project_id === 'string' ? d.project_id : undefined,
+    name: typeof d.name === 'string' ? d.name : undefined,
+    problem: typeof na.problem === 'string' ? na.problem : '',
+  };
 }
 
 export interface ProjectVersion {
