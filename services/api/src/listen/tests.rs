@@ -666,3 +666,65 @@ async fn real_hub_routes_not_served_on_lan() {
         "pairing is served on loopback"
     );
 }
+
+/// At most a few TLS handshakes at once on the local-network listener
+/// (`tls::MAX_HANDSHAKES`, 32): a connection over the cap is closed at
+/// once, the ones holding a handshake stay, a finished handshake no longer
+/// counts, and an ended one frees its place.
+#[tokio::test]
+async fn lan_handshakes_are_capped() {
+    assert_eq!(tls::MAX_HANDSHAKES, 32);
+    let cert = ServerCert::generate().unwrap();
+    let f = cert.fingerprint().to_owned();
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let conns = Arc::new(conns::Connections::default());
+    let mut lan =
+        tls::LanListener::with_cap(tcp, cert.server_config().unwrap(), conns.clone(), 2).unwrap();
+    let addr = axum::serve::Listener::local_addr(&lan).unwrap();
+
+    // Two clients that never send a ClientHello hold both handshakes.
+    let mut a = TcpStream::connect(addr).await.unwrap();
+    let mut b = TcpStream::connect(addr).await.unwrap();
+    // A third is closed at once, without a handshake.
+    let mut c = TcpStream::connect(addr).await.unwrap();
+    let mut buf = [0u8; 16];
+    let read = tokio::time::timeout(Duration::from_secs(5), c.read(&mut buf))
+        .await
+        .expect("the connection over the cap is closed at once");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    // The two holding a handshake are still open.
+    for s in [&mut a, &mut b] {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), s.read(&mut buf))
+                .await
+                .is_err(),
+            "a connection within the cap is left to its handshake"
+        );
+    }
+    // A full handshake is refused too while both places are taken.
+    assert!(tls_connect(addr, &f).await.is_err());
+
+    // One client goes away: its handshake ends and frees its place.
+    drop(a);
+    let mut done = None;
+    for _ in 0..50 {
+        if let Ok(tls) = tls_connect(addr, &f).await {
+            done = Some(tls);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _done = done.expect("a freed place takes a new handshake");
+    let (_, peer) = tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::serve::Listener::accept(&mut lan),
+    )
+    .await
+    .expect("the finished connection is handed on");
+    assert_eq!(peer.ip(), addr.ip());
+    // A finished handshake no longer counts: with `b` still silent there
+    // is room for one more.
+    let more = tls_connect(addr, &f).await;
+    assert!(more.is_ok(), "{:?}", more.err());
+    drop(b);
+}
