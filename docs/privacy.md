@@ -2,7 +2,7 @@
 
 Refab is open-source software you install on your own Windows PC and Android phone. There is no Refab account and no Refab server.
 
-- **Your data stays on your PC.** Printers, jobs, files, photos, projects and settings are stored on the PC where Refab is installed, in `%LOCALAPPDATA%\Refab`. The phone app shows them by talking to that PC over your local network, after you pair it with the QR code on the PC.
+- **Your data stays on your PC.** Printers, jobs, files, photos, projects and settings are stored on the PC where Refab is installed, in `%LOCALAPPDATA%\Refab Data`. The phone app shows them by talking to that PC over your local network, after you pair it with the QR code on the PC.
 - **The Refab Assistant** sends your conversation, and what Refab's tools return to answer it (for example a printer's status, file names or a part's measurements), to the AI model you chose in Settings → Assistant, and nowhere else:
   - **Anthropic** (the default): to Anthropic's API, with the API key you entered. Anthropic's privacy terms apply.
   - **An OpenAI-compatible address**: to the address you entered, such as a cloud provider (that provider's privacy terms apply) or a model server on this PC or another computer on your local network. With a model on your own PC or network, nothing leaves your network. A key you enter for an address is only ever sent to that address.

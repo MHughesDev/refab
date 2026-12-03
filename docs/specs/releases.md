@@ -4,7 +4,7 @@ How a Refab version is built, published on GitHub and Google Play, and updated o
 
 ## For the user
 1. Open the repository on GitHub and choose **Releases** (the README's **Download for Windows** link opens the latest).
-2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user, then opens. Windows asks once for an administrator's permission (ADR-0042), to add the firewall rules that keep Refab's workers off the network (`worker-protocol.md`, "The firewall rules"); everything else needs none. Without them Refab still installs and runs printers, but designs and scans stay off until the installer is run again and the prompt allowed.
+2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user (into `%LOCALAPPDATA%\Refab`; its data goes to `%LOCALAPPDATA%\Refab Data`, ADR-0044), then opens. Windows asks once for an administrator's permission (ADR-0042), to add the firewall rules that keep Refab's workers off the network (`worker-protocol.md`, "The firewall rules"); everything else needs none. Without them Refab still installs and runs printers, but designs and scans stay off until the installer is run again and the prompt allowed.
 3. On the phone, install **Refab** from Google Play, or `Refab_X.Y.Z.apk` from the same release.
 4. In the Refab window on the PC, choose **Phones & agents → Turn on phone access**, then scan the QR code with the phone.
 5. Add a printer, on the phone or the PC.
@@ -86,7 +86,7 @@ Every action in both workflows is pinned to a full commit SHA. The workflows' to
   4. It stops the bridge, which disconnects the printers without sending anything.
   5. It runs the installer in passive mode, and the new version starts.
   6. Migrations run at the new server's start, never mid-print (M1-06).
-- **Data:** the data folder (`%LOCALAPPDATA%\Refab`) is never touched by an install, update or uninstall. Uninstall leaves it, and says so.
+- **Data:** the data folder (`%LOCALAPPDATA%\Refab Data`, ADR-0044) is separate from the install folder (`%LOCALAPPDATA%\Refab`, Tauri's per-user default) and is never touched by an install, update or uninstall. Uninstall leaves it, and says so in one message (`Your Refab data is kept in …`; not during an update). A version that finds an earlier install's data in the install folder moves it into the data folder once, at its first start (ADR-0044; `apps/bridge/src-tauri/src/data_folder.rs`).
 - **Firewall rules** (P1-22; `worker-protocol.md`, "The firewall rules"): the installer's post-install hook checks the workers' outbound block rules and asks for the administrator prompt only when they are missing or name another folder, so an update into the same folder asks nothing. The uninstaller removes them (one administrator prompt), but not when it runs as part of an update.
 - **No downgrade** through the updater. Installing an older version by hand keeps the data. A database newer than the server refuses to start with one plain line, and the person can restore a back-up.
 

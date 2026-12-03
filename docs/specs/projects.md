@@ -18,7 +18,7 @@ Related specs: `photos-to-cad.md` (the design flow), `job-lifecycle.md` ("Design
 **What joins a project.** A design always does, and so does everything made for it: its photos, scan, versions and their files, and the G-code and job of every print made from it. An uploaded file may join one: `create_project` with `file_ids` moves loose files into the new project, and slicing a file of a project puts the job in that project. A file uploaded on its own and never put into a project stays loose in the files store, as in M1, and a job made from a loose file belongs to no project.
 
 ## The project folder
-`<data folder>\files\projects\<project_id>\` (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`):
+`<data folder>\files\projects\<project_id>\` (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab Data`):
 
 | Role | Folder | What, and its path |
 |---|---|---|

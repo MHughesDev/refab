@@ -9,7 +9,7 @@ The tray sets the environment:
 
 | Variable | Meaning |
 |---|---|
-| `REFAB_DATA_DIR` | The data folder (default `%LOCALAPPDATA%\Refab`). |
+| `REFAB_DATA_DIR` | The data folder (default `%LOCALAPPDATA%\Refab Data`, ADR-0044). |
 | `REFAB_LISTEN_ADDR` | The loopback listener, default `127.0.0.1:47100`. Its port is used on 127.0.0.1 (a loopback address in it is used as given); the local-network listener is set only by `REFAB_LAN_ADDR`. |
 | `REFAB_LAN_ADDR` | Optional. The local-network listener for phones, `<private address>:<port>` (the tray uses port 47101). Unset: there is none, and phones cannot reach the server. The tray sets it from the first time a person asks to pair a phone, and at every start after that; turning it on restarts the server, which a running print survives (`safety-policy.md`, "Server disconnect"). It must be a private-network address (IPv4 10/8, 172.16/12, 192.168/16, IPv6 fc00::/7); anything else stops the server at start. |
 | `RUST_LOG` | The log filter. |

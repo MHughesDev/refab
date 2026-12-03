@@ -197,7 +197,7 @@ Run states: `queued → starting → running → succeeded | failed | cancelled`
 - **Server stop:** the host sends `cancel` (`shutdown`) to every running attempt, waits up to 5 s, then closes the job objects. At the next start, runs that were `starting` or `running` are `interrupted` and retried once (see below), and runs that were `queued` are queued again in their order.
 
 ## Job folder
-Under the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`):
+Under the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab Data`, beside the install folder `%LOCALAPPDATA%\Refab`, never in it; ADR-0044):
 
 ```
 files\                      the files store; a project's files are under files\projects\<project_id>\ (projects.md)

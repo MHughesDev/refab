@@ -108,7 +108,7 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 |---|---|
 | Windows app (Tauri) with the bridge core | The user's Windows PC, from the installer on the GitHub release; it updates itself from GitHub's latest release, signed, never mid-print (ADR-0036, `specs/releases.md`). No server of ours anywhere |
 | services/api (`refab-api`: API, MCP server, Device Hub, policy, Assistant adapter) | The same PC, as a child process the tray app supervises (start, restart, health check, logs) |
-| Database | SQLite, in the app's data folder (`%LOCALAPPDATA%\Refab`) |
+| Database | SQLite, in the app's data folder (`%LOCALAPPDATA%\Refab Data`, ADR-0044) |
 | Files | A files folder next to the database (models, G-code, photos) |
 | Secrets | Windows DPAPI |
 | Slicer | The one the user installed; Refab never bundles or downloads it |
@@ -133,7 +133,7 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 
 **Approvals.** Approval tokens are signed by the server's key, held with DPAPI. Auto-approve needs two switches: the approval mode, set by a person in the app or the tray, and the "Allow auto-approve" tick, which exists only in the tray on the PC.
 
-**Data.** One SQLite database and a files folder on the PC, in the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab`): `refab.db`, `files/` and `secrets/` (DPAPI blobs). The job state machine lives in SQLite. Back-up and export are the user's files.
+**Data.** One SQLite database and a files folder on the PC, in the server's data folder (`REFAB_DATA_DIR`, default `%LOCALAPPDATA%\Refab Data`, beside the install folder; ADR-0044): `refab.db`, `files/` and `secrets/` (DPAPI blobs). The job state machine lives in SQLite. Back-up and export are the user's files.
 
 **Server process.** `refab-api serve --supervised` listens on 127.0.0.1 at `REFAB_LISTEN_ADDR`'s port (default `127.0.0.1:47100`) and, when `REFAB_LAN_ADDR` is set, on that private-network address over HTTPS. It refuses any address that is not loopback or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7), so never `0.0.0.0`, `::`, link-local, shared (100.64/10) or a public address; the local-network listener also refuses loopback. Every route needs a credential, `/healthz` included; the phone's pairing request is the only exception. The server's TLS certificate is self-signed, made at first start, its key held with DPAPI; phones pin its SHA-256 fingerprint from the pairing QR code.
 
