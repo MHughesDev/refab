@@ -1067,7 +1067,24 @@ impl Assistant {
                         .as_str()
                         .is_some_and(|p| !lock(&self.projects_shown).insert(p.to_owned()));
                 if !repeat {
-                    for card in cards::for_tool(&call.name, &call.input, &result) {
+                    let mut placed = cards::for_tool(&call.name, &call.input, &result);
+                    if call.name == "get_slice" && !placed.is_empty() {
+                        let printer = result.as_ref().ok().and_then(|o| {
+                            o.result["job"]["printer_id"]
+                                .as_str()
+                                .and_then(|p| refab_protocol::PrinterId::parse(p).ok())
+                        });
+                        if let Some(printer) = printer {
+                            if let Ok(name) =
+                                crate::jobs::route::printer_name(&self.app, &printer).await
+                            {
+                                for card in &mut placed {
+                                    cards::name_slice_printer(card, &name);
+                                }
+                            }
+                        }
+                    }
+                    for card in placed {
                         self.place(card);
                     }
                 }

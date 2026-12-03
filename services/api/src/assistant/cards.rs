@@ -239,6 +239,23 @@ fn slice_card(result: &Value) -> Option<Card> {
     Some(surface(root, Vec::new()))
 }
 
+/// Name the printer on a `SliceSummary` card (the caller looks the name up:
+/// `get_slice` gives only the job's `printer_id`). Other cards are left as
+/// they are.
+pub fn name_slice_printer(card: &mut Card, printer_name: &str) {
+    let Some(root) = card.message["createSurface"]["components"]
+        .as_array_mut()
+        .and_then(|c| c.first_mut())
+    else {
+        return;
+    };
+    if root["component"] == "SliceSummary" {
+        if let Some(name) = short(&json!(printer_name)) {
+            root["printerName"] = json!(name);
+        }
+    }
+}
+
 /// A candidate's jobs ahead, in words, for the picker's `detail`.
 fn jobs_ahead_words(c: &Value) -> Option<String> {
     Some(match c["jobs_ahead"].as_u64()? {

@@ -484,7 +484,11 @@ fn reason_words(reason: &str) -> &'static str {
     }
 }
 
-async fn printer_name(app: &AppState, printer: &PrinterId) -> Result<String, ServiceError> {
+/// A printer's display name, or its ID when it is gone.
+pub(crate) async fn printer_name(
+    app: &AppState,
+    printer: &PrinterId,
+) -> Result<String, ServiceError> {
     let mut tx = app.db.read().await?;
     let n: Option<(String,)> = sqlx::query_as(concat!(
         "SELECT ",

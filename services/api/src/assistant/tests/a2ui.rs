@@ -1142,6 +1142,27 @@ async fn slice_summary_card_from_get_slice_when_done() {
     assert_eq!(only_root(&placed)["component"], "SliceSummary");
 }
 
+/// The turn names the printer it looked up on a `SliceSummary`, and on no
+/// other card.
+#[test]
+fn slice_summary_names_the_printer() {
+    let input = json!({"job_id": "job_1"});
+    let mut cards = for_tool("get_slice", &input, &ok(get_slice_result("done")));
+    crate::assistant::cards::name_slice_printer(&mut cards[0], "  Ender 3  ");
+    assert_eq!(
+        cards[0].message["createSurface"]["components"][0]["printerName"],
+        "Ender 3"
+    );
+    Schemas::load().message(&cards[0].message).unwrap();
+    let mut blank = for_tool("get_slice", &input, &ok(get_slice_result("done")));
+    crate::assistant::cards::name_slice_printer(&mut blank[0], " ");
+    assert!(
+        blank[0].message["createSurface"]["components"][0]
+            .get("printerName")
+            .is_none()
+    );
+}
+
 /// `slice` answers only `{job}` while it slices: it places no card, not
 /// even when a result carries a slice's facts.
 #[test]
