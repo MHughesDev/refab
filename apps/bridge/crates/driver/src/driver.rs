@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
-use crate::error::Result;
+use crate::error::{DriverError, Result};
 use crate::types::{
     Axes, Capabilities, Heater, Jpeg, LocalJob, PreparedJob, PrinterEvent, PrinterState,
     RelativeMove,
@@ -20,6 +20,17 @@ pub trait PrinterDriver: Send + Sync {
     /// Static info + what this printer can do. Re-detected on connect.
     async fn connect(&mut self) -> Result<Capabilities>;
     async fn disconnect(&mut self) -> Result<()>;
+    /// Reads everything the printer reports about itself, through
+    /// read-only queries only, each one passed to `allow` (the bridge's
+    /// gate) before it is sent; a refused query is not sent. Only while
+    /// idle with no job. Default: `Unsupported`.
+    async fn detect(
+        &mut self,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<Capabilities> {
+        let _ = allow;
+        Err(DriverError::Unsupported("detection".into()))
+    }
 
     /// Stream of normalized state/telemetry updates.
     fn events(&self) -> BoxStream<'static, PrinterEvent>;

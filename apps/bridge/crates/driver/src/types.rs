@@ -70,6 +70,63 @@ pub struct Capabilities {
     /// Multi-material slots; 0 means no multi-material unit.
     pub material_slots: u8,
     pub supports_raw_gcode: bool,
+    /// Only what the printer itself reported (spec: "Detection"), never a
+    /// driver default. The bridge core reports it to the server.
+    pub detected: DetectedProfile,
+}
+
+/// Bed levelling as the firmware reports it. A bed levelled by hand cannot
+/// be detected, so there is no `Manual`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leveling {
+    /// The firmware has no bed levelling.
+    None,
+    /// Probe levelling without a mesh (3-point, linear).
+    Abl,
+    /// A mesh: bilinear, unified or manual mesh levelling.
+    Mesh,
+}
+
+/// The bed probe's offset from the nozzle, mm. Some firmware reports only Z.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProbeOffset {
+    pub x_mm: Option<f32>,
+    pub y_mm: Option<f32>,
+    pub z_mm: f32,
+}
+
+/// Per-axis limits: maximum feed rates (mm/s) or accelerations (mm/s²).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AxisLimits {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// The extruder, if reported.
+    pub e: Option<f32>,
+}
+
+/// Everything the printer reported about itself through read-only queries
+/// (ADR-0033). `None` means not reported: unknown, never "no".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DetectedProfile {
+    /// The machine the firmware names, e.g. `Ender-3`.
+    pub machine_type: Option<String>,
+    /// The build volume, only where the printer reports it.
+    pub build_volume: Option<BuildVolume>,
+    /// The printer's own maximum nozzle temperature, only where reported.
+    pub max_nozzle_c: Option<f32>,
+    /// The printer's own maximum bed temperature, only where reported.
+    pub max_bed_c: Option<f32>,
+    pub leveling: Option<Leveling>,
+    /// A levelling mesh is stored.
+    pub mesh_saved: Option<bool>,
+    /// `Some(true)` only where the printer shows a heated bed.
+    pub heated_bed: Option<bool>,
+    pub probe_offset: Option<ProbeOffset>,
+    /// Maximum feed rates, mm/s.
+    pub max_feedrate_mm_s: Option<AxisLimits>,
+    /// Maximum accelerations, mm/s².
+    pub max_accel_mm_s2: Option<AxisLimits>,
 }
 
 impl Capabilities {
@@ -339,6 +396,7 @@ mod tests {
             camera: CameraKind::None,
             material_slots: 0,
             supports_raw_gcode: false,
+            detected: DetectedProfile::default(),
         }
     }
 

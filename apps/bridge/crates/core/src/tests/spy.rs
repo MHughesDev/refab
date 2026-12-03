@@ -96,6 +96,7 @@ fn caps() -> Capabilities {
         camera: CameraKind::None,
         material_slots: 0,
         supports_raw_gcode: true,
+        detected: Default::default(),
     }
 }
 
