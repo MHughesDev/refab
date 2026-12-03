@@ -1,6 +1,6 @@
 # G-06 · Projects that need attention, and the firewall in the compute status
 
-**Milestone:** M1 gaps · **Status:** planned · **Depends on:** P1-14, P1-24, G-03
+**Milestone:** M1 gaps · **Status:** done · **Depends on:** P1-14, P1-24, G-03
 
 ## Goal
 1. **Needs attention in the list.** A project changed outside Refab is marked `needs_attention` only in `POST /v1/projects/rebuild`'s answer, and opening it gives `409 project_needs_attention`; `GET /v1/projects`, the phone's Projects screen and the window's Projects page show nothing. Add `needs_attention` (with the short reason) to each project in `GET /v1/projects` and the project read, show a plain "Needs attention" mark on the phone and in the window, and on it tell the person what to do (re-read, per `projects.md`). The Assistant's ProjectCard shows it too.
