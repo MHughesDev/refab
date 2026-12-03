@@ -3672,6 +3672,537 @@
         ],
         "additionalProperties": false
       }
+    },
+    "create_design": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "What to call it, e.g. Shelf bracket."
+          },
+          "source": {
+            "enum": [
+              "description",
+              "photos",
+              "model"
+            ],
+            "description": "description: from what the person says and measures; photos: a scan with the scale card; model: an uploaded STL, 3MF, OBJ, PLY or STEP."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "What the person wants, in their words."
+          },
+          "file_id": {
+            "type": "string",
+            "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "The uploaded model, for source model only."
+          },
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "The printer it is for, if known (the intake's printer_id). Without one, the design is made for the largest build volume among the install's printers."
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "The project to put it in; without one, a new project named after the design."
+          }
+        },
+        "required": [
+          "name",
+          "source"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/$defs/Design"
+          }
+        },
+        "required": [
+          "design"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "list_designs": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "active_only": {
+            "type": "boolean",
+            "description": "Only designs not failed or abandoned."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "At most this many (default 50)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "designs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Design"
+            }
+          }
+        },
+        "required": [
+          "designs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_design": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/$defs/Design"
+          },
+          "version": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A DesignVersion (shared definitions), or null before the first version."
+          }
+        },
+        "required": [
+          "design",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_design_schema": {
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "schema": {
+            "type": "object",
+            "description": "The design document's JSON Schema."
+          },
+          "guide": {
+            "type": "string"
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "schema",
+          "guide",
+          "examples"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "answer_intake": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "answers": {
+            "type": "object",
+            "minProperties": 1,
+            "properties": {
+              "purpose": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "mode": {
+                "enum": [
+                  "replicate",
+                  "remodel",
+                  "modify"
+                ]
+              },
+              "material": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32,
+                "description": "PLA, PETG, ABS, ASA, TPU, another name, or unknown."
+              },
+              "key_dimensions": {
+                "type": "array",
+                "maxItems": 32,
+                "items": {
+                  "$ref": "#/$defs/KeyDimensionAnswer"
+                }
+              },
+              "printer_id": {
+                "type": "string",
+                "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 2000
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "design_id",
+          "answers"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/$defs/Design"
+          }
+        },
+        "required": [
+          "design"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "update_design": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The design's latest version; 0 before the first."
+          },
+          "change_summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "What changed, for the person, e.g. Deeper grip grooves."
+          },
+          "document": {
+            "type": "object",
+            "description": "A whole design document, schema version 1 (design-document.md; get_design_schema)."
+          },
+          "parameters": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 64,
+            "description": "New values for existing parameters, {name: number}."
+          },
+          "patch": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "A JSON Patch (RFC 6902) on the base version's document.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "enum": [
+                    "add",
+                    "remove",
+                    "replace",
+                    "move",
+                    "copy",
+                    "test"
+                  ]
+                },
+                "path": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "from": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "value": {
+                  "description": "For add, replace and test."
+                }
+              },
+              "required": [
+                "op",
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "design_id",
+          "base_version",
+          "change_summary"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/$defs/Design"
+          },
+          "version": {
+            "$ref": "#/$defs/DesignVersion"
+          }
+        },
+        "required": [
+          "design",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "measure_model": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "target": {
+            "enum": [
+              "scan",
+              "version"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "measurements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/$defs/Measurement"
+            }
+          }
+        },
+        "required": [
+          "design_id",
+          "target",
+          "measurements"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "enum": [
+              "scan",
+              "version"
+            ]
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/MeasureResult"
+            }
+          }
+        },
+        "required": [
+          "target",
+          "version",
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "render_preview": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version_state": {
+            "enum": [
+              "built",
+              "approved",
+              null
+            ]
+          },
+          "glb_file_id": {
+            "type": "string"
+          },
+          "renders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Render"
+            }
+          },
+          "key_dimensions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/KeyDimension"
+            }
+          },
+          "bounding_box_mm": {
+            "$ref": "#/$defs/Size"
+          },
+          "target_printer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version's target printer; null for the scan or with no target."
+          },
+          "fits_target": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pieces": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16,
+            "description": "How many pieces a split version has (0 without a split); get_design gives each."
+          }
+        },
+        "required": [
+          "design_id",
+          "version",
+          "version_id",
+          "version_state",
+          "glb_file_id",
+          "renders",
+          "key_dimensions",
+          "bounding_box_mm",
+          "target_printer_id",
+          "fits_target",
+          "pieces"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "abandon_design": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
+        },
+        "required": [
+          "design_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/$defs/Design"
+          }
+        },
+        "required": [
+          "design"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_compute_status": {
+      "input": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "compute": {
+            "$ref": "#/$defs/ComputeStatus"
+          }
+        },
+        "required": [
+          "compute"
+        ],
+        "additionalProperties": false
+      }
     }
   }
 }
