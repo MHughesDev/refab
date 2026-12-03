@@ -501,7 +501,7 @@ The camera snapshot URL and the current job's detail come with later tools; `sta
 ```
 
 #### `scan_for_printers`
-Asks every bridge with a live session to list the printers it sees now and answers what they found, within 3 s (printers-api, "Finding printers": the same service as `POST /v1/printers/scan`). The bridge lists its ports and opens none, so nothing moves, heats or resets. Every bridge's entries are shown, whatever the grant's printer allow-list; `printer.scan` is logged with the agent.
+Asks every bridge with a live session to list the printers it sees now and answers what they found, within 3 s (printers-api, "Finding printers": the same service as `POST /v1/printers/scan`). The bridge lists its ports and opens none, so nothing moves, heats or resets. An entry already added as a printer outside the grant's printer allow-list is left out, so the agent learns nothing of that printer, not even its ID; a free port is always shown. `printer.scan` is logged with the agent.
 
 ```json
 {

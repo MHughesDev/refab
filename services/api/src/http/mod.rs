@@ -237,8 +237,8 @@ async fn get_printer(
 }
 
 /// `POST /v1/printers/scan`: ask every connected bridge for the printers it
-/// sees (printers-api spec, "Finding printers"). Agents get `403
-/// human_only` in M1; their `scan_for_printers` tool comes in M2.
+/// sees (printers-api spec, "Finding printers"). The route is a person's:
+/// agents get `403 human_only` and scan with the `scan_for_printers` tool.
 async fn scan_printers(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
     let found = fleet::discovery::scan(&app, &Principal::Person(person)).await?;
     Ok(Json(json!(found)))

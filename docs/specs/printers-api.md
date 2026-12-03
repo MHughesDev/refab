@@ -79,7 +79,7 @@ Pairing and removing a bridge happen only in the tray, over the hub's loopback e
 | `name` | string? | The name the port or printer reports (a USB product name). |
 | `model` | string? | The model the printer reports. |
 | `address` | string? | The COM port, or `host:port`. |
-| `added_printer_id` | `prn_…`? | A printer on this install already uses it: same bridge, and the same `discovery_key` or a USB connection on the same port (compared without case). `null` otherwise. |
+| `added_printer_id` | `prn_…`? | A printer on this install already uses it: same bridge, and the same `discovery_key` or a USB connection on the same port (compared without case). `null` otherwise. An agent's scan (`scan_for_printers`) leaves out an entry whose printer is outside its grant's allow-list. |
 
 `note` is a plain sentence for the person, present only when something is missing: no bridge is connected (`found` is then empty: "The Refab tray on your PC is not connected…"), or a bridge did not finish within 3 s. A scan never fails because a bridge is offline or slow.
 

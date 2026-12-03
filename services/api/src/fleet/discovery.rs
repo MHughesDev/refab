@@ -24,7 +24,7 @@ use std::time::Duration;
 use refab_config::GrantScope;
 use refab_protocol::commands::{Connection, Empty};
 use refab_protocol::events::{PrinterDiscovered, TransportKind};
-use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId, DriverName};
+use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId, DriverName, PrinterId};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -86,7 +86,18 @@ pub(crate) async fn scan_within(
     who: &Principal,
     wait: Duration,
 ) -> Result<ScanResult, ServiceError> {
-    scan_bridges(app, who, None, wait).await
+    let mut scan = scan_bridges(app, who, None, wait).await?;
+    hide_unreachable(who, &mut scan.found);
+    Ok(scan)
+}
+
+/// An agent sees nothing of a printer outside its grant's allow-list, not
+/// even its ID: such an entry is left out of its scan. A person sees all.
+fn hide_unreachable(who: &Principal, found: &mut Vec<FoundPrinter>) {
+    found.retain(|f| match &f.added_printer_id {
+        None => true,
+        Some(id) => PrinterId::parse(id).is_ok_and(|p| who.reaches(&p)),
+    });
 }
 
 /// [`scan`], of every connected bridge or `only` that one.
@@ -401,6 +412,63 @@ pub(crate) async fn add_found_within(
         discovery_key: Some(entry.discovery_key),
     };
     super::add_as(app, ActorRef::from(who), add).await
+}
+
+#[cfg(test)]
+mod allow_list_tests {
+    use refab_config::GrantScope;
+
+    use super::{FoundPrinter, TransportKind, hide_unreachable};
+    use crate::principal::{AgentKind, AgentPrincipal, Person, PersonVia, Principal};
+
+    fn found(key: &str, added: Option<&str>) -> FoundPrinter {
+        FoundPrinter {
+            device_id: "dev_01JD0000000000000000000000".into(),
+            discovery_key: key.into(),
+            transport: TransportKind::Usb,
+            driver: Some("marlin_usb".into()),
+            name: None,
+            model: None,
+            address: Some(key.trim_start_matches("usb:").into()),
+            added_printer_id: added.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn scan_hides_printers_outside_the_agents_allow_list() {
+        let mine = crate::ids::printer();
+        let other = crate::ids::printer();
+        let all = vec![
+            found("usb:COM3", None),
+            found("usb:COM4", Some(mine.as_str())),
+            found("usb:COM5", Some(other.as_str())),
+        ];
+        let agent = Principal::Agent(AgentPrincipal::new(
+            crate::ids::agent(),
+            AgentKind::Mcp,
+            vec![GrantScope::View, GrantScope::Prepare],
+            Some(vec![mine.clone()]),
+        ));
+        let mut seen = all.clone();
+        hide_unreachable(&agent, &mut seen);
+        let keys: Vec<_> = seen.iter().map(|f| f.discovery_key.as_str()).collect();
+        assert_eq!(keys, ["usb:COM3", "usb:COM4"]);
+
+        let unrestricted = Principal::Agent(AgentPrincipal::new(
+            crate::ids::agent(),
+            AgentKind::Mcp,
+            vec![GrantScope::Prepare],
+            None,
+        ));
+        let mut seen = all.clone();
+        hide_unreachable(&unrestricted, &mut seen);
+        assert_eq!(seen, all);
+
+        let person = Principal::Person(Person::new(PersonVia::Tray, crate::ids::user()));
+        let mut seen = all.clone();
+        hide_unreachable(&person, &mut seen);
+        assert_eq!(seen, all);
+    }
 }
 
 #[cfg(test)]
