@@ -16,6 +16,7 @@ import {
   StopPrinterView,
 } from "./human";
 import type { CardProps } from "./kit";
+import { ComputeTierCardView, ProjectCardView, ProjectImportCardView } from "./projects";
 
 export type { CardProps } from "./kit";
 
@@ -35,6 +36,9 @@ export const WEB_VIEWS: Readonly<Record<string, ComponentType<CardProps>>> = {
   SettingsCard: SettingsCardView,
   CaptureCard: CaptureCardView,
   ApproveDesignButton: ApproveDesignView,
+  ComputeTierCard: ComputeTierCardView,
+  ProjectCard: ProjectCardView,
+  ProjectImportCard: ProjectImportCardView,
 };
 
 /** One surface: its root component's view, or nothing when it has none. */

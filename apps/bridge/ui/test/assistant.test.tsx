@@ -29,6 +29,9 @@ type WindowRequest = import("../src/api").WindowRequest;
 
 const DESIGN_ID = "dsg_01JD7X8K3M5N6P7Q8R9S0T1V2W";
 const VERSION_ID = "dsv_01JD7X8K3M5N6P7Q8R9S0T1V2W";
+const PROJECT_ID = "prj_01JD7X8K3M5N6P7Q8R9S0T1V2W";
+const NOTE_ID = "not_01JD7X8K3M5N6P7Q8R9S0T1V2W";
+const FILE_ID = "fil_01JD7X8K3M5N6P7Q8R9S0T1V2W";
 const NOW_S = 1_800_000_000;
 
 afterEach(cleanup);
@@ -67,6 +70,50 @@ function serverAnswer(r: WindowRequest) {
     latest_version: 2,
     approved_versions: [],
   };
+  const project = {
+    schema_version: 1,
+    project_id: PROJECT_ID,
+    name: "Shelf bracket",
+    status: "active",
+    created_at: "2027-01-10T10:00:00Z",
+    updated_at: "2027-01-15T10:00:00Z",
+    imported_from: null,
+    designs: [{ design_id: DESIGN_ID, name: "Bracket", source: "photos", state: "review", versions: [] }],
+    files: [],
+    jobs: [],
+    notes: [
+      {
+        note_id: NOTE_ID,
+        author: { kind: "person", id: "tray", name: "This PC" },
+        text: "Printed in PETG",
+        imported: false,
+        created_at: "2027-01-12T10:00:00Z",
+        updated_at: "2027-01-12T10:00:00Z",
+      },
+    ],
+    bytes_total: 2_400_000,
+  };
+  const compute = {
+    detecting: false,
+    detected_tier: "cuda",
+    pinned_tier: null,
+    effective_tier: "cuda",
+    scan_quality: "full",
+    gpu: { vendor: "nvidia", name: "GeForce RTX 3060", vram_mb: 12288, cuda_compute_capability: "8.6", driver_cuda_version: "12.4" },
+    engine_pack: { installed: true, name: "refab-engine", version: "1.0.0", build: "refab" },
+  };
+  const projectPath = `/v1/projects/${PROJECT_ID}`;
+  if (r.method === "GET" && r.path === projectPath) return ok({ project });
+  if (r.method === "PATCH" && r.path === projectPath) return ok({ project: { ...project, ...JSON.parse(r.body ?? "{}") } });
+  if (r.method === "DELETE" && (r.path === projectPath || r.path === `${projectPath}/notes/${NOTE_ID}`)) return ok({ deleted: true });
+  if (r.method === "PATCH" && r.path === `${projectPath}/notes/${NOTE_ID}`) return ok({ note: { ...project.notes[0], ...JSON.parse(r.body ?? "{}") } });
+  if (r.method === "POST" && r.path === "/v1/projects/import") return { status: 201, body: JSON.stringify({ project: { ...project, project_id: "prj_2", name: "Imported shelf" } }) };
+  if (r.method === "GET" && r.path === `/v1/files/${FILE_ID}`) {
+    return ok({ file: { file_id: FILE_ID, kind: "upload", name: "shelf.refab", content_type: "application/zip", size_bytes: 2_400_000, sha256: "0".repeat(64) } });
+  }
+  if (r.method === "GET" && r.path === "/v1/compute") return ok({ compute });
+  if (r.method === "PUT" && r.path === "/v1/compute/pin") return ok({ compute: { ...compute, ...JSON.parse(r.body ?? "{}") } });
+  if (r.method === "POST" && r.path === "/v1/compute/detect") return { status: 202, body: JSON.stringify({ compute: { ...compute, detecting: true } }) };
   if (r.method === "GET" && r.path === `/v1/designs/${DESIGN_ID}`) return ok({ design, version });
   if (r.method === "GET" && r.path === `/v1/design-versions/${VERSION_ID}`) return ok({ version });
   if (r.method === "GET" && r.path === `/v1/jobs/${JOB_ID}`) return ok({ job: job({ state: "printing", approval_request_id: null }) });
@@ -80,6 +127,12 @@ function serverAnswer(r: WindowRequest) {
 /** Every command call Rust would get, by name. */
 function calls(): { command: string; args: Record<string, unknown> }[] {
   return invoke.mock.calls.map(([command, args]) => ({ command: command as string, args: (args ?? {}) as Record<string, unknown> }));
+}
+
+/** Whether a call is the `api` route `method path`. */
+function route(x: { command: string; args: Record<string, unknown> }, method: string, path: string): boolean {
+  const r = x.args.request as WindowRequest | undefined;
+  return x.command === "api" && r?.method === method && r.path === path;
 }
 
 /** The calls that act: any command but a read, and any `api` route but a GET. */
@@ -156,6 +209,9 @@ const IDS: Record<string, Record<string, unknown>> = {
   SettingsCard: { printerId: PRINTER_ID, section: "safety_limits" },
   CaptureCard: { designId: DESIGN_ID },
   ApproveDesignButton: { designVersionId: VERSION_ID },
+  ComputeTierCard: {},
+  ProjectCard: { projectId: PROJECT_ID },
+  ProjectImportCard: { fileId: FILE_ID },
   DesignPreview: { designId: DESIGN_ID, designVersionId: VERSION_ID },
   PrinterPicker: {
     label: "Pick a printer",
@@ -250,6 +306,66 @@ describe("assistant", () => {
         name: "ApproveDesignButton",
         go: async () => click(await screen.findByRole("button", { name: "Approve for printing" })),
         want: (c) => c.some((x) => x.command === "api" && (x.args.request as WindowRequest).path === `/v1/design-versions/${VERSION_ID}/approve`),
+      },
+      {
+        name: "ComputeTierCard",
+        go: async () => click(await screen.findByRole("radio", { name: "Processor only" })),
+        want: (c) => c.some((x) => route(x, "PUT", "/v1/compute/pin") && JSON.parse((x.args.request as WindowRequest).body!).tier === "cpu"),
+      },
+      {
+        name: "ComputeTierCard",
+        go: async () => click(await screen.findByRole("button", { name: "Detect again" })),
+        want: (c) => c.some((x) => route(x, "POST", "/v1/compute/detect")),
+      },
+      {
+        name: "ProjectCard",
+        go: async () => {
+          fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+          const field = await screen.findByLabelText("The project’s new name");
+          fireEvent.change(field, { target: { value: "Wall shelf" } });
+          submit(field.closest("form")!);
+        },
+        want: (c) => c.some((x) => route(x, "PATCH", `/v1/projects/${PROJECT_ID}`) && JSON.parse((x.args.request as WindowRequest).body!).name === "Wall shelf"),
+      },
+      {
+        name: "ProjectCard",
+        go: async () => click(await screen.findByRole("button", { name: "Archive" })),
+        want: (c) => c.some((x) => route(x, "PATCH", `/v1/projects/${PROJECT_ID}`) && JSON.parse((x.args.request as WindowRequest).body!).status === "archived"),
+      },
+      {
+        name: "ProjectCard",
+        go: async () => {
+          fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+          // The question names the project and what goes.
+          expect(await screen.findByText(/Delete “Shelf bracket”\? This deletes its 1 design and 1 note, and its folder on your PC\. This cannot be undone\./)).toBeTruthy();
+          click(await screen.findByRole("button", { name: "Delete for good" }));
+        },
+        want: (c) => c.some((x) => route(x, "DELETE", `/v1/projects/${PROJECT_ID}`)),
+      },
+      {
+        name: "ProjectCard",
+        go: async () => {
+          fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+          const field = await screen.findByLabelText("The note");
+          fireEvent.change(field, { target: { value: "Printed in PETG, 0.2 mm layers" } });
+          submit(field.closest("form")!);
+        },
+        want: (c) =>
+          c.some((x) => route(x, "PATCH", `/v1/projects/${PROJECT_ID}/notes/${NOTE_ID}`) && JSON.parse((x.args.request as WindowRequest).body!).text === "Printed in PETG, 0.2 mm layers"),
+      },
+      {
+        name: "ProjectCard",
+        go: async () => {
+          fireEvent.click(await screen.findByRole("button", { name: "Delete note" }));
+          const all = await screen.findAllByRole("button", { name: "Delete note" });
+          click(all[all.length - 1]!);
+        },
+        want: (c) => c.some((x) => route(x, "DELETE", `/v1/projects/${PROJECT_ID}/notes/${NOTE_ID}`)),
+      },
+      {
+        name: "ProjectImportCard",
+        go: async () => click(await screen.findByRole("button", { name: "Import" })),
+        want: (c) => c.some((x) => route(x, "POST", "/v1/projects/import") && JSON.parse((x.args.request as WindowRequest).body!).file_id === FILE_ID),
       },
     ];
     const humanOnly = [...HUMAN_ONLY_COMPONENTS.keys()];

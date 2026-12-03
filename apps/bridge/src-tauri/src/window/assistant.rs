@@ -60,10 +60,70 @@ pub const INBOUND_TYPES: &[&str] = &[
     "error",
 ];
 
-/// Every human-only function and component, as the Refab catalog
-/// (`apps/mobile/src/a2ui/catalogs/refab-catalog.ts`) and `app-socket.md`
-/// name them. A frame from the window that names one anywhere is refused.
-pub const HUMAN_ONLY_NAMES: &[&str] = &[
+/// The Refab catalog's source, built into the app: the human-only names the
+/// window refuses are read from it ([`catalog_human_only_names`]), so a card
+/// or function the catalog gains is refused without a change here.
+const CATALOG_SOURCE: &str = include_str!("../../../../mobile/src/a2ui/catalogs/refab-catalog.ts");
+
+/// The human-only functions and components the catalog source declares:
+/// each `humanOnlyFunction('name'` and `humanOnlyComponent('name'`, and each
+/// key of its `HUMAN_ONLY_COMPONENTS` map.
+pub fn catalog_human_only_names(source: &str) -> Vec<String> {
+    fn plain(name: &str) -> bool {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric())
+    }
+    let mut names = Vec::new();
+    for marker in ["humanOnlyFunction('", "humanOnlyComponent('"] {
+        for (i, _) in source.match_indices(marker) {
+            let rest = &source[i + marker.len()..];
+            // `plain` skips the helpers' own definitions.
+            if let Some(end) = rest.find('\'')
+                && plain(&rest[..end])
+            {
+                names.push(rest[..end].to_owned());
+            }
+        }
+    }
+    if let Some(start) = source.find("HUMAN_ONLY_COMPONENTS: ReadonlyMap") {
+        let map = &source[start..];
+        let map = &map[..map.find("]);").unwrap_or(map.len())];
+        for line in map.lines() {
+            if let Some(rest) = line.trim_start().strip_prefix("['")
+                && let Some(end) = rest.find('\'')
+                && plain(&rest[..end])
+            {
+                names.push(rest[..end].to_owned());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Every human-only name the window refuses: the catalog's
+/// ([`catalog_human_only_names`]) and the [`REFUSED_FLOOR`].
+pub fn human_only_names() -> &'static [String] {
+    static NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let mut names = catalog_human_only_names(CATALOG_SOURCE);
+        names.extend(REFUSED_FLOOR.iter().map(|s| (*s).to_owned()));
+        names.sort();
+        names.dedup();
+        names
+    });
+    &NAMES
+}
+
+/// Whether `word` is a human-only function or component.
+pub fn is_human_only_name(word: &str) -> bool {
+    human_only_names().iter().any(|n| n == word)
+}
+
+/// Refused even if the catalog source could not be read: the human-only
+/// names as of W-06, and those `app-socket.md` names before the catalog has
+/// them (`dismissProposal`, `checkAssistantConnection`). The catalog's own
+/// list is added to these, never replaces them.
+pub const REFUSED_FLOOR: &[&str] = &[
     // Functions.
     "approveJob",
     "denyJob",
@@ -80,6 +140,7 @@ pub const HUMAN_ONLY_NAMES: &[&str] = &[
     "finishCapture",
     "approveDesign",
     "setComputePin",
+    "detectCompute",
     "renameProject",
     "archiveProject",
     "exportProject",
@@ -123,7 +184,7 @@ fn not_allowed() -> UiError {
 
 fn names_human_only(text: &str) -> bool {
     text.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| HUMAN_ONLY_NAMES.contains(&word))
+        .any(is_human_only_name)
 }
 
 /// Whether any key or string anywhere in `v` names a human-only function or

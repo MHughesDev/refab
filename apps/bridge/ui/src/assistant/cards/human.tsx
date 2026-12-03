@@ -19,10 +19,10 @@ import { Result } from "../../ui";
 import { profileLines } from "../../words";
 import { CardFrame, Loading, idOf, readJson, useLoad, type CardProps } from "./kit";
 
-type Outcome = { ok: boolean; text: string } | null;
+export type Outcome = { ok: boolean; text: string } | null;
 
 /** Runs a human-only call from a press and reports it in one line. */
-function useAct(after?: () => void) {
+export function useAct(after?: () => void) {
   const live = useLive();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Outcome>(null);
