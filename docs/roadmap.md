@@ -32,6 +32,8 @@ Refab is local only (ADR-0028): one install on the control PC, no cloud, no acco
 
 **Added (3 December 2026, ADR-0033):** each printer's profile is detected from the printer (`M115`, `M503`), stored on the server with each value's source, and confirmed or changed by the person in a short form while adding the printer and later in its settings (M1-22, M1-23). The printer sheet lists the printer's running and queued jobs (M1-21).
 
+**Added (3 December 2026, ADR-0037):** the Assistant sets up printers with the person: it changes set-up facts directly (logged, undoable) and prepares safety changes as a filled-in card only the person's tap saves; each printer keeps a logbook of hand work (from the person, the Assistant and detection); the Assistant reads a library of set-up guides (M1-25 to M1-28).
+
 Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow auto-approve" tick. Until then every printer is `always_ask`.
 
 ## P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)

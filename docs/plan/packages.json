@@ -511,6 +511,53 @@
    ]
   },
   {
+   "id": "M1-25",
+   "title": "Specs: the Assistant as set-up helper, and the printer logbook",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-25-specs-the-assistant-as-set-up.md",
+   "depends": [],
+   "parts": []
+  },
+  {
+   "id": "M1-26",
+   "title": "Server: set-up changes by the Assistant, proposals, and the logbook",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-26-server-set-up-changes-by-the.md",
+   "depends": [
+    "M1-25",
+    "M1-22"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M1-27",
+   "title": "App: the logbook, Log a change, Undo and proposals",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-27-app-the-logbook-log-a-change.md",
+   "depends": [
+    "M1-26",
+    "M1-24",
+    "M1-23"
+   ],
+   "parts": [
+    "app-logbook"
+   ]
+  },
+  {
+   "id": "M1-28",
+   "title": "The set-up guide library",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-28-the-set-up-guide-library.md",
+   "depends": [
+    "M1-25"
+   ],
+   "parts": []
+  },
+  {
    "id": "P1-01",
    "title": "Photos → CAD specs",
    "milestone": "P1",

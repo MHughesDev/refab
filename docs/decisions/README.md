@@ -36,7 +36,8 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |
 | 0031 | [Photos → CAD is a core v1 feature, on the PC](0031-photos-to-cad-is-core-on-the-pc.md) | Accepted |
 | 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted; amended by 0034 |
-| 0033 | [Saved projects, and printer profiles detected from the printer](0033-saved-projects-and-detected-printer-profiles.md) | Accepted |
+| 0033 | [Saved projects, and printer profiles detected from the printer](0033-saved-projects-and-detected-printer-profiles.md) | Accepted; amended by 0037 |
 | 0034 | [Our own engine pack, and the licences allowed in native libraries](0034-engine-pack-and-native-library-licences.md) | Accepted |
 | 0035 | [The Windows app is the full control centre; the phone stays minimal](0035-windows-app-is-the-full-control-centre.md) | Accepted |
 | 0036 | [Releases from GitHub with no servers: the installer, in-app updates and Google Play testing](0036-releases-from-github-with-no-servers.md) | Accepted |
+| 0037 | [The Assistant sets up printers with the person, and each printer keeps a logbook](0037-assistant-sets-up-printers-and-keeps-a-logbook.md) | Accepted |

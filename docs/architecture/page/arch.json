@@ -289,6 +289,7 @@
        "ids": [
         "app-strip",
         "app-printers",
+        "app-logbook",
         "app-pairing",
         "app-signin",
         "app-projects"
@@ -7794,6 +7795,17 @@
     "specs/app-ui.md#Printers and the printer page"
    ],
    "package": "M1-24"
+  },
+  "app-logbook": {
+   "name": "Printer Logbook",
+   "group": "Plain UI",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "Each printer's record of hand work and set-up changes (ADR-0037): from the person (Log a change), from what they told the Assistant, and from detection, with Did you…? questions and Undo on the Assistant's changes.",
+   "specs": [
+    "decisions/0037-assistant-sets-up-printers-and-keeps-a-logbook.md"
+   ],
+   "package": "M1-27"
   }
  }
 }

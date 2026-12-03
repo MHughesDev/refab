@@ -1,7 +1,7 @@
 # Saved projects, and printer profiles detected from the printer
 
 ## Status
-Accepted (2026-12-03). Owner's product decision. Builds on ADR-0028 (data on the PC), ADR-0029 (the frame around the chat) and ADR-0031 (Photos → CAD).
+Accepted (2026-12-03). Owner's product decision. Amended by ADR-0037: the profile's set-up facts may be changed by the Assistant (logged, undoable); its safety values (temperature caps, build volume) stay the person's. Builds on ADR-0028 (data on the PC), ADR-0029 (the frame around the chat) and ADR-0031 (Photos → CAD).
 
 ## Context and Problem Statement
 The owner wants a person to:
