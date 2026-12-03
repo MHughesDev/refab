@@ -32,6 +32,8 @@ pub use action::ActionClass;
 pub use config::{PrinterSettings, SyncedConfig};
 pub use dedupe::{DedupeKey, DedupeStore, FileStore, MemoryStore, StoreError, StoreStart};
 pub use detection::{DETECTION_QUERIES, QueryRefusal, check_query};
-pub use gate::{Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreparedJob};
+pub use gate::{
+    Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreparedJob, StandingRecords,
+};
 pub use scan::{ScanError, ScanPolicy, TempLimits, Violation, check_line, scan_file};
 pub use verdict::{Rule, Verdict};

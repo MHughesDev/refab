@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
-use refab_config::{LocalPrinterSettings, ResolvedPrinter};
+use refab_config::{LocalPrinterSettings, ResolvedPrinter, ack_current};
 use refab_protocol::commands::SetTemperature;
 use refab_protocol::events::{Heater, PrinterState};
 use refab_protocol::token::{Approval, ApprovalClaims, BedClear, TokenError, TokenVerifier};
 use refab_protocol::{
-    AckStatus, Command, CommandBody, DeviceId, JobId, Lifetime, MessageId, RejectReason, Sha256Hex,
-    Timestamp,
+    AckStatus, AutoApproveLimits, Command, CommandBody, DeviceId, JobId, Lifetime,
+    MAX_STANDING_LIFETIME_SECS, MessageId, RejectReason, Sha256Hex, Timestamp, UserId,
 };
 
 use crate::action::ActionClass;
@@ -37,6 +37,22 @@ pub struct PreparedJob {
     pub gcode_sha256: Sha256Hex,
 }
 
+/// The bridge's own auto-approve records for one printer (M2, ADR-0047;
+/// bridge-hub protocol, "Auto-approve at the bridge (M2)"). The bridge core
+/// keeps them on disk beside the dedupe store and passes them in; the gate
+/// only reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StandingRecords {
+    /// The last interruption the bridge saw on the printer (hub time), or
+    /// `None` if it never saw one. A record that cannot be read is passed as
+    /// an interruption at the bridge's start.
+    pub interrupted_at: Option<Timestamp>,
+    /// `standing` starts the bridge acked `accepted` on the printer in the
+    /// last 24 hours; `None` when the count cannot be read, which refuses
+    /// every standing token.
+    pub standing_starts_24h: Option<u32>,
+}
+
 /// What the bridge knows locally when a command arrives. The printer fields
 /// are about the command's printer.
 pub struct Context<'a> {
@@ -53,6 +69,8 @@ pub struct Context<'a> {
     pub printer_state: Option<&'a PrinterState>,
     /// The printer's bridge-local settings ("Allow auto-approve").
     pub local: LocalPrinterSettings,
+    /// The printer's interruption record and standing-start count.
+    pub standing: StandingRecords,
     /// The prepared job (start) or the running job (resume).
     pub job: Option<&'a PreparedJob>,
     /// The cached job file, for the scan on `job.start`. The gate only reads it.
@@ -163,7 +181,7 @@ impl<S: DedupeStore> Gate<S> {
         let settings = rule4_synced(class, cmd, ctx.config)?;
         rule5_allowed(class, settings)?;
         let token = self.rule6_token(cmd, ctx, hub_now, now)?;
-        rule7_bed_clear(cmd, settings, &ctx.local, token)?;
+        rule7_bed_clear(cmd, settings, &ctx.local, ctx.standing, token, hub_now)?;
         rule8_state(class, ctx.printer_state, token)?;
         rule9_caps(cmd, settings)?;
         rule10_scan(cmd, settings, token, ctx)?;
@@ -251,6 +269,11 @@ impl<S: DedupeStore> Gate<S> {
         }
         if claims.is_expired_at(hub_now) {
             return Err(invalid("token expired"));
+        }
+        if matches!(claims.approval, Approval::Standing { .. })
+            && claims.lifetime_secs() > MAX_STANDING_LIFETIME_SECS
+        {
+            return Err(invalid("standing token lifetime over 120 s"));
         }
         if let Some(cutoff) = self.lost_cutoff(ctx.clock_offset_s)
             && claims.issued_at < cutoff
@@ -372,13 +395,17 @@ fn rule5_allowed(class: ActionClass, settings: Option<PrinterSettings<'_>>) -> R
 }
 
 /// Rule 7 (`job.start`): a `standing` token needs the cloud mode and the
-/// local opt-in; a required bed-clear needs a person's per-print
-/// confirmation, or a `standing` token that passed the first check.
+/// local opt-in, and from M2 (ADR-0047) the bridge's own checks of the
+/// acknowledgment, the agent and the daily count; a required bed-clear needs
+/// a person's per-print confirmation, or a `standing` token that passed
+/// those checks.
 fn rule7_bed_clear(
     cmd: &Command,
     settings: Option<PrinterSettings<'_>>,
     local: &LocalPrinterSettings,
+    records: StandingRecords,
     token: Option<&ApprovalClaims>,
+    hub_now: Timestamp,
 ) -> RuleResult {
     let (CommandBody::JobStart(_), Some(claims), Some(printer)) =
         (cmd.body(), token, synced(settings))
@@ -398,6 +425,22 @@ fn rule7_bed_clear(
             detail,
         ));
     }
+    if let Approval::Standing {
+        ack_by_user,
+        ack_at,
+        limits,
+    } = &claims.approval
+    {
+        standing_checks(printer, records, ack_by_user, *ack_at, limits, hub_now).map_err(
+            |detail| {
+                reject(
+                    Rule::BedClear,
+                    RejectReason::AutoApproveNotAllowedLocally,
+                    detail,
+                )
+            },
+        )?;
+    }
     if printer.safety.require_bed_clear
         && !standing
         && !matches!(claims.bed_clear, Some(BedClear::Confirmed { .. }))
@@ -409,6 +452,45 @@ fn rule7_bed_clear(
         ));
     }
     Ok(())
+}
+
+/// The bridge's own checks of a `standing` token (ADR-0047; gate rule 7,
+/// "From M2"), each against what the bridge itself holds: the last
+/// `config.sync` and its own records. `Err` names the check that failed.
+fn standing_checks(
+    printer: &ResolvedPrinter,
+    records: StandingRecords,
+    ack_by_user: &UserId,
+    ack_at: Timestamp,
+    limits: &AutoApproveLimits,
+    hub_now: Timestamp,
+) -> Result<(), &'static str> {
+    let a = &printer.auto_approve;
+    let synced = a
+        .bed_clear_ack
+        .as_ref()
+        .ok_or("the last config.sync carries no standing acknowledgment")?;
+    if synced.user != *ack_by_user || synced.at != ack_at {
+        return Err("the token's acknowledgment is not the one in the last config.sync");
+    }
+    if !ack_current(synced, hub_now) {
+        return Err("the standing acknowledgment is 7 days old or more");
+    }
+    if records.interrupted_at.is_some_and(|i| ack_at <= i) {
+        return Err(
+            "the standing acknowledgment is older than the last interruption on this printer",
+        );
+    }
+    if !a.allowed_agents.contains(&limits.agent_id) {
+        return Err("the token's agent is not on the synced auto-approve list");
+    }
+    match records.standing_starts_24h {
+        None => Err("the count of standing starts cannot be read"),
+        Some(n) if n >= a.max_jobs_per_day => {
+            Err("the printer has had its most standing starts in the last 24 hours")
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// Rule 8: idle for a start; idle or paused for heat, move and raw G-code;

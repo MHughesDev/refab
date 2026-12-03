@@ -3,6 +3,7 @@
 //! share. The scanner's own tests are in `scan_tests.rs`, the stores' in
 //! `dedupe.rs`.
 
+mod auto_approve;
 mod rules;
 mod scenarios;
 
@@ -27,7 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::SyncedConfig;
 use crate::dedupe::{DedupeStore, MemoryStore, StoreStart};
-use crate::gate::{Context, Gate, PreparedJob};
+use crate::gate::{Context, Gate, PreparedJob, StandingRecords};
 use crate::verdict::{Rule, Verdict};
 
 /// 2026-12-02T12:00:00Z, the tests' "now".
@@ -83,6 +84,8 @@ struct World {
     /// `None`: no `config.sync` yet.
     sync: Option<ConfigSync>,
     local: LocalPrinterSettings,
+    /// The bridge's own interruption record and standing-start count.
+    standing: StandingRecords,
     state: Option<PrinterState>,
     job: Option<PreparedJob>,
     file: Option<Vec<u8>>,
@@ -119,6 +122,10 @@ impl World {
             printer,
             sync: None,
             local: LocalPrinterSettings::default(),
+            standing: StandingRecords {
+                interrupted_at: None,
+                standing_starts_24h: Some(0),
+            },
             state: Some(PrinterState::Idle),
             job: Some(PreparedJob {
                 job_id,
@@ -234,6 +241,8 @@ impl World {
             by_user: self.user.clone(),
             at: ack_at,
         });
+        // A standing token lives at most 120 s (ADR-0047).
+        claims.expires_at = self.now.checked_add_seconds(120).unwrap();
         claims
     }
 
@@ -353,6 +362,7 @@ impl World {
             config: config.as_ref(),
             printer_state: self.state.as_ref(),
             local: self.local.clone(),
+            standing: self.standing,
             job: self.job.as_ref(),
             job_file: file.as_mut().map(|f| f as &mut dyn std::io::Read),
         };

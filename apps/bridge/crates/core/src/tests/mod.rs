@@ -14,6 +14,7 @@ mod jobs;
 mod safety;
 mod settings;
 mod spy;
+mod standing;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -353,6 +354,11 @@ impl Harness {
     /// Send, expect accepted, wait for an `ok` result.
     pub(crate) async fn run_ok(&mut self, body: CommandBody) {
         let command = self.cmd(body);
+        self.run_ok_cmd(command).await;
+    }
+
+    /// Send a built command, expect accepted, wait for an `ok` result.
+    pub(crate) async fn run_ok_cmd(&mut self, command: Command) {
         let id = command.id().clone();
         Self::accepted(&self.send(command).await);
         assert_eq!(self.result(&id).await, Outcome::Ok);

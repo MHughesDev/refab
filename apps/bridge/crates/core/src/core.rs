@@ -51,6 +51,7 @@ use crate::printer::{
 use crate::registry::{PrinterConfig, PrinterRecord, Registry};
 use crate::secrets::AccessCodeStore;
 use crate::sink::EventSink;
+use crate::standing::{self, RecordingSink, StandingStore};
 use crate::time::TimeSource;
 
 /// Where the core keeps its files.
@@ -139,7 +140,9 @@ struct Inner {
     drivers: Arc<dyn DriverFactory>,
     gate: Mutex<Gate<FileStore>>,
     bridge: RwLock<Option<ResolvedBridge>>,
-    local: LocalSettingsStore,
+    local: Arc<LocalSettingsStore>,
+    /// The bridge's own auto-approve records (ADR-0047).
+    standing: Arc<StandingStore>,
     cache: Arc<JobCache>,
     env: Arc<Env>,
     printers: Mutex<BTreeMap<PrinterId, PrinterHandle>>,
@@ -197,6 +200,20 @@ impl BridgeCore {
         // Loaded before the bridge connects (ADR-0016); missing or damaged
         // counts as lost and fails closed.
         let (store, store_start) = FileStore::open(config.data_dir.join("dedupe.v1"), now);
+        // Beside the dedupe store; unreadable counts as an interruption now.
+        let standing = Arc::new(StandingStore::open(
+            config.data_dir.join("standing.v1.json"),
+            standing::hub_now(&*deps.time),
+        ));
+        let local = Arc::new(LocalSettingsStore::open(
+            config.data_dir.join("local_settings.json"),
+        ));
+        let sink: Arc<dyn EventSink> = Arc::new(RecordingSink {
+            inner: deps.sink.clone(),
+            standing: standing.clone(),
+            local: local.clone(),
+            time: deps.time.clone(),
+        });
         let registry = Arc::new(Registry::open(config.data_dir.join("printers.json"))?);
         let cache_dir = config
             .job_cache_dir
@@ -204,7 +221,7 @@ impl BridgeCore {
             .unwrap_or_else(|| config.data_dir.join("job_cache"));
         let keep_awake = Arc::new(KeepAwake::new(deps.power.clone()));
         let env = Arc::new(Env {
-            sink: deps.sink.clone(),
+            sink,
             registry: registry.clone(),
             keep_awake,
             config: Arc::new(RwLock::new(None)),
@@ -218,7 +235,8 @@ impl BridgeCore {
             drivers: deps.drivers,
             gate: Mutex::new(Gate::new(store, store_start, now)),
             bridge: RwLock::new(None),
-            local: LocalSettingsStore::open(config.data_dir.join("local_settings.json")),
+            local,
+            standing,
             cache: Arc::new(JobCache::new(cache_dir, deps.downloader)),
             env,
             printers: Mutex::new(BTreeMap::new()),
@@ -268,6 +286,27 @@ impl BridgeCore {
 
     fn send(&self, printer: Option<PrinterId>, body: BridgeBody) {
         self.inner.env.sink.send(printer, body);
+    }
+
+    /// The printer's `printer.local_settings`: the tick and the last
+    /// interruption.
+    fn local_report(&self, printer: &PrinterId) -> refab_protocol::events::LocalSettings {
+        standing::report(&self.inner.local, &self.inner.standing, printer)
+    }
+
+    /// Record an interruption on `printer` now (hub time) and report it
+    /// when the reported time changed (ADR-0047).
+    fn interrupted(&self, printer: &PrinterId) {
+        if self
+            .inner
+            .standing
+            .record_interruption(printer, standing::hub_now(&*self.inner.time))
+        {
+            self.send(
+                Some(printer.clone()),
+                BridgeBody::PrinterLocalSettings(self.local_report(printer)),
+            );
+        }
     }
 
     fn result(&self, printer: Option<PrinterId>, command_id: MessageId, outcome: Outcome) {
@@ -384,6 +423,21 @@ impl BridgeCore {
         };
         let now = self.inner.time.now();
         let offset = self.inner.time.clock_offset_s();
+        let records = printer_id
+            .as_ref()
+            .map(|p| {
+                self.inner
+                    .standing
+                    .records(p, standing::hub_now(&*self.inner.time))
+            })
+            .unwrap_or_default();
+        let standing_start = match command.body() {
+            CommandBody::JobStart(s) => matches!(
+                s.token.unverified_claims().approval,
+                refab_protocol::token::Approval::Standing { .. }
+            ),
+            _ => false,
+        };
         // The scan reads the cached file: blocking I/O.
         let verdict = blocking(|| {
             let mut file = path.and_then(|p| fs::File::open(p).ok());
@@ -394,6 +448,7 @@ impl BridgeCore {
                 config: config.as_ref(),
                 printer_state: view.as_ref().map(|v| &v.state),
                 local,
+                standing: records,
                 job: job.as_ref(),
                 job_file: file.as_mut().map(|f| f as &mut dyn Read),
             };
@@ -406,6 +461,13 @@ impl BridgeCore {
         match self.execute(command, view) {
             Ok(()) => {
                 tracing::info!(command = %command_id, kind, "command accepted");
+                // A standing start the bridge accepted counts for the daily
+                // limit (the gate verified the token before this).
+                if standing_start && let Some(p) = &printer_id {
+                    self.inner
+                        .standing
+                        .record_standing_start(p, standing::hub_now(&*self.inner.time));
+                }
                 verdict.to_ack(command_id)
             }
             Err(detail) => {
@@ -448,6 +510,17 @@ impl BridgeCore {
         let view = view.ok_or("unknown printer")?;
         let tx = self.sender(&printer).ok_or("unknown printer")?;
         let running = view.job.as_ref().map(|j| &j.job_id);
+        // Interruptions the bridge records itself (ADR-0047): an emergency
+        // stop (from the server or the tray), a cancel of a print that had
+        // started, a change of the printer's connection.
+        match &body {
+            CommandBody::PrinterEmergencyStop(_) => self.interrupted(&printer),
+            CommandBody::JobCancel(r) if running == Some(&r.job_id) => self.interrupted(&printer),
+            CommandBody::PrinterUpdate(u) if u.connection.is_some() && view.job.is_none() => {
+                self.interrupted(&printer)
+            }
+            _ => {}
+        }
         let action = match body {
             CommandBody::PrinterUpdate(update) => {
                 return self.update_printer(command_id, printer, update, &view);
@@ -666,7 +739,7 @@ impl BridgeCore {
                 )?;
                 core.send(
                     Some(printer.clone()),
-                    BridgeBody::PrinterLocalSettings(core.inner.local.report(&printer)),
+                    BridgeBody::PrinterLocalSettings(core.local_report(&printer)),
                 );
                 Ok::<(), String>(())
             }
@@ -705,6 +778,7 @@ impl BridgeCore {
             if let Err(e) = core.inner.local.remove(&printer) {
                 errors.push(e.to_string());
             }
+            core.inner.standing.remove(&printer);
             if let Some(p) = prepared {
                 core.inner.cache.remove(&p.path);
             }
@@ -802,7 +876,7 @@ impl BridgeCore {
                     PrinterSnapshot {
                         printer_id: id.clone(),
                         state: view.state.clone(),
-                        local_settings: self.inner.local.report(id),
+                        local_settings: self.local_report(id),
                         job_id: view.job.as_ref().map(|j| j.job_id.clone()),
                         telemetry: view.telemetry.clone(),
                     }
@@ -886,7 +960,7 @@ impl BridgeCore {
         tracing::info!(printer = %printer, on, "allow auto-approve set in the tray");
         self.send(
             Some(printer.clone()),
-            BridgeBody::PrinterLocalSettings(self.inner.local.report(printer)),
+            BridgeBody::PrinterLocalSettings(self.local_report(printer)),
         );
         Ok(())
     }
