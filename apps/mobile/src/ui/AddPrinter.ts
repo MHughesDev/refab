@@ -13,8 +13,9 @@
 //    (read again until it has), prefilled from the matching catalog profile,
 //    each value with its source, and its name, editable. `Looks right` saves
 //    them as one settings change by the person, against the profile's
-//    version (a version conflict shows the values now, G-04); `Change something` opens the
-//    profile form (the SettingsCard `machine_profile` section) in place.
+//    version (a version conflict shows the values now, G-04); `Change
+//    something` opens the profile form (the SettingsCard `machine_profile`
+//    section) in place.
 //    Either way the printer page opens next.
 //
 // This is the person's own screen, never placed by the Assistant and not an
