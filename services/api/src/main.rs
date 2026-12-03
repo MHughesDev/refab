@@ -6,6 +6,10 @@
 //! (`docs/specs/supervision-channel.md`). Without `--supervised` (a
 //! development run) nothing is written to standard output and no tray
 //! credential exists. Logs go to standard error.
+//!
+//! `refab-api mcp` is the stdio MCP launcher an agent on the PC starts, with
+//! its grant token in `REFAB_AGENT_TOKEN`: it forwards to the running server
+//! over 127.0.0.1 and never opens the data folder (`refab_api::mcp::stdio`).
 
 use std::process::ExitCode;
 
@@ -26,11 +30,17 @@ async fn main() -> ExitCode {
                 "unknown options {other:?}; use serve [--supervised]"
             )),
         },
+        // The stdio MCP launcher an agent on the PC starts (mcp-tools spec,
+        // "The stdio launcher"): a client of the running server only.
+        "mcp" => match options.as_slice() {
+            [] => refab_api::mcp::stdio::main().await,
+            other => Err(format!("unknown options {other:?}; use mcp")),
+        },
         "--version" | "version" => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        other => Err(format!("unknown command {other}; use serve")),
+        other => Err(format!("unknown command {other}; use serve or mcp")),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

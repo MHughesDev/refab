@@ -139,6 +139,18 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// The MCP route block (M3-01; mcp-tools spec, "Transports"): Streamable
+/// HTTP at `/v1/mcp` for agents on the PC, behind [`crate::mcp::guard`]
+/// (loopback listener, `Host`, `Origin`, grant token). Served with the hub
+/// on the loopback listener only (`crate::router_with_hub`); the
+/// local-network listener never serves it (`listen::served_on_lan`).
+pub fn mcp_routes(state: AppState) -> Router {
+    Router::new()
+        .route_service(crate::mcp::PATH, crate::mcp::service(state.clone()))
+        .layer(middleware::from_fn_with_state(state, crate::mcp::guard))
+        .layer(middleware::from_fn(log_requests))
+}
+
 /// One log line per request: method, route template, status, duration. Never
 /// the URL (it may hold a signature), headers or body.
 async fn log_requests(req: Request, next: Next) -> Response {

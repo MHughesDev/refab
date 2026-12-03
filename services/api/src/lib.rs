@@ -35,6 +35,7 @@ pub mod install;
 pub mod jobs;
 pub mod kill_switch;
 pub mod listen;
+pub mod mcp;
 pub mod notifications;
 pub mod pairing;
 pub mod principal;
@@ -113,10 +114,13 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
     Ok((state, hub))
 }
 
-/// Every route: the API's and the hub's (`/devices/…`, `/hub`), which
-/// answer loopback peers only.
+/// Every route: the API's, the hub's (`/devices/…`, `/hub`), which answer
+/// loopback peers only, and the MCP endpoint (`/v1/mcp`, M3-01), which
+/// answers on the loopback listener only.
 pub fn router_with_hub(state: AppState, hub: Arc<hub::Hub>) -> axum::Router {
-    http::router(state).merge(hub::routes(hub))
+    http::router(state.clone())
+        .merge(hub::routes(hub))
+        .merge(http::mcp_routes(state))
 }
 
 /// Bind the listener, refusing any address but loopback or a private
