@@ -5,12 +5,12 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import type { Grant, InstallInfo, WindowAnswer, WindowRequest } from "../src/api";
 import { Grants } from "../src/components/Grants";
 import { setupTexts, TOKEN_PLACEHOLDER } from "../src/components/AgentSetup";
-import { AssistantSettings, changeOf, usageLine } from "../src/components/AssistantSettings";
+import { usageLine, type AssistantDocument } from "@refab/client";
+import { AssistantSettings, changeOf } from "../src/components/AssistantSettings";
 import { ActivityPage, activityFilter } from "../src/pages/Activity";
 import { JobsPage, filterJobs } from "../src/pages/Jobs";
 import { SettingsPage } from "../src/pages/Other";
 
-import type { AssistantOverview } from "../src/server";
 import { captureConsole, fakeApi, renderWith } from "./fake";
 import { JOB_ID, PRINTER_ID, answer, job, setUp, world } from "./server";
 
@@ -170,7 +170,7 @@ describe("agents", () => {
   });
 });
 
-function overview(over: Partial<AssistantOverview["settings"]> = {}): AssistantOverview {
+function overview(over: Partial<AssistantDocument["settings"]> = {}): AssistantDocument {
   return {
     settings: { provider: "anthropic", base_url: null, model: "claude-sonnet-5-5", monthly_cap_tokens: 5_000_000, retention_days: 30, version: 4, ...over },
     keys: { model_api_key: { set: true }, openai_compatible_api_key: { set: false, origin: null, matches: false } },
@@ -225,7 +225,39 @@ describe("settings", () => {
       base_url: "http://127.0.0.1:11434/v1",
       model: "qwen3",
     });
-    expect(usageLine({ month: "2026-12", used_tokens: 350_000, cap_tokens: null, estimated: false })).toBe("350 k tokens this month");
+    expect(usageLine({ month: "2026-12", used_tokens: 350_000, cap_tokens: 5_000_000, estimated: false })).toBe("350 k of 5 M tokens this month");
+  });
+
+  test("assistant_off_is_the_provider_none_with_the_shared_types", async () => {
+    const seen: WindowRequest[] = [];
+    let saved = overview();
+    const respond = (r: WindowRequest): WindowAnswer => {
+      seen.push(r);
+      if (r.path === "/v1/assistant" && r.method === "GET") return { status: 200, body: JSON.stringify(saved) };
+      if (r.path === "/v1/assistant/settings") {
+        saved = overview({ ...JSON.parse(r.body ?? "{}"), version: 5 });
+        return { status: 200, body: JSON.stringify(saved) };
+      }
+      return answer(world(), r);
+    };
+    const { show } = await setUp(world(), { api: (r) => Promise.resolve(respond(r)) });
+    show(<AssistantSettings />);
+    // Off is the spec's `none` (ADR-0038), as on the phone.
+    fireEvent.click(await screen.findByLabelText(/^Off/));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved.");
+    const writes = seen.filter((r) => r.method !== "GET");
+    expect(JSON.parse(writes[0].body ?? "{}")).toEqual({ provider: "none", base_version: 4 });
+    expect(saved.settings.provider).toBe("none");
+    // No Check connection under Off; the agents on this PC are offered instead.
+    expect(screen.queryByRole("button", { name: "Check connection" })).toBeNull();
+    expect(screen.getByText(/Use Claude Code, Claude Desktop or another agent on this PC/)).toBeTruthy();
+    // The window keeps no Assistant types of its own, and no `"off"` provider.
+    expect(SOURCES["../src/server.ts"]).not.toMatch(/interface Assistant|assistantOverview|saveAssistantSettings/);
+    for (const [path, source] of Object.entries(SOURCES)) {
+      expect(source, path).not.toMatch(/provider[^\n]{0,60}["']off["']/);
+      expect(source, path).not.toMatch(/value:\s*["']off["']/);
+    }
   });
 
   test("assistant_save_sends_one_change_with_its_version", async () => {
@@ -233,17 +265,17 @@ describe("settings", () => {
     const tray = fakeApi({
       api: (r) => {
         if (r.method !== "GET") sent.push(r);
-        const body = r.path === "/v1/assistant/settings" ? overview({ provider: "off", version: 5 }) : overview();
+        const body = r.path === "/v1/assistant/settings" ? overview({ provider: "none", version: 5 }) : overview();
         return Promise.resolve({ status: 200, body: JSON.stringify(body) });
       },
     });
     const { windowApi } = await import("../src/server");
     const server = windowApi(tray);
     // The gateway's own press check is Rust's; here the window sends one PATCH with base_version.
-    await server.saveAssistantSettings({ provider: "off" }, 4);
+    await server.changeAssistantSettings({ provider: "none", base_version: 4 });
     expect(sent).toHaveLength(1);
     expect(sent[0].method).toBe("PATCH");
-    expect(JSON.parse(sent[0].body ?? "{}")).toEqual({ provider: "off", base_version: 4 });
+    expect(JSON.parse(sent[0].body ?? "{}")).toEqual({ provider: "none", base_version: 4 });
   });
 
   test("settings_groups_are_listed_and_data_asks_before_restore", async () => {

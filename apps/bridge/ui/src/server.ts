@@ -85,34 +85,12 @@ export interface ActivityPage {
   next_before: string | null;
 }
 
-/** The Assistant's settings as `GET /v1/assistant` answers them (app-socket.md, "Settings"). */
-export interface AssistantSettings {
-  provider: "anthropic" | "openai_compatible" | "off";
-  base_url: string | null;
-  model: string;
-  monthly_cap_tokens: number | null;
-  retention_days: number;
-  version: number;
-}
-
-/** A Check connection's outcome (app-socket.md, "Check connection"). */
-export interface AssistantCheck {
-  outcome: "works" | "no_tool_calls" | "key_refused" | "unreachable";
-  detail?: string | null;
-  message: string;
-  at: string;
-}
-
-/** `GET /v1/assistant`: the settings, which keys are set, this month's use, the status and the last check. */
-export interface AssistantOverview {
-  settings: AssistantSettings;
-  keys: { model_api_key?: { set: boolean }; openai_compatible_api_key?: { set: boolean; origin: string | null; matches: boolean } };
-  usage: { month: string; used_tokens: number; cap_tokens: number | null; estimated: boolean };
-  status: { available: boolean; reason?: string; message?: string; provider: string };
-  check: AssistantCheck | null;
-}
-
-/** The shared client plus the routes only the window reads. */
+/**
+ * The shared client plus the routes only the window reads. The Assistant's
+ * types and routes are the shared client's (`AssistantDocument`,
+ * `getAssistant`, `changeAssistantSettings`, `checkAssistantConnection`,
+ * `listAssistantModels`): the window keeps no copy.
+ */
 export class WindowApi extends RefabApi {
   async listActivity(limit = 20): Promise<ActivityRecord[]> {
     return (await this.call<{ activity: ActivityRecord[] }>("GET", `/v1/activity?limit=${limit}`)).activity;
@@ -138,26 +116,6 @@ export class WindowApi extends RefabApi {
   /** A file's name and size (`GET /v1/files/{file_id}`). */
   async fileFacts(fileId: string): Promise<{ name: string; size_bytes: number; project_id?: string | null }> {
     return (await this.call<{ file: { name: string; size_bytes: number; project_id?: string | null } }>("GET", `/v1/files/${encodeURIComponent(fileId)}`)).file;
-  }
-
-  /** Settings › Assistant (a person only). */
-  async assistantOverview(): Promise<AssistantOverview> {
-    return this.call<AssistantOverview>("GET", "/v1/assistant");
-  }
-
-  /** `Save`: one change with the version it was made on (a press). */
-  async saveAssistantSettings(change: Partial<Omit<AssistantSettings, "version">>, baseVersion: number): Promise<AssistantOverview> {
-    return this.call<AssistantOverview>("PATCH", "/v1/assistant/settings", { ...change, base_version: baseVersion });
-  }
-
-  /** `Check connection`: the saved settings (a press). */
-  async checkAssistant(): Promise<AssistantCheck> {
-    return this.call("POST", "/v1/assistant/check", {});
-  }
-
-  /** `Choose…`: the models the saved address offers. */
-  async assistantModels(): Promise<string[]> {
-    return (await this.call<{ models: string[] }>("GET", "/v1/assistant/models")).models;
   }
 
   async listEvents(after?: string): Promise<AppEvent[]> {
