@@ -254,8 +254,20 @@ jobs:
           uv tool dir --bin >> "$GITHUB_PATH"
       # The same recipe as CI (the release APK, signed by the build with the
       # template's debug key), then the bundle. No key is in these steps.
+      # Retry only Maven Central's 429 (see ci.yml's Android job).
       - name: Release APK (just mobile-apk)
-        run: just mobile-apk
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            just mobile-apk 2>&1 | tee "$RUNNER_TEMP/apk.log"
+            status=${PIPESTATUS[0]}
+            [ "$status" -eq 0 ] && exit 0
+            if ! grep -q "Received status code 429" "$RUNNER_TEMP/apk.log" || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "::warning::Maven Central rate-limited the runner (429); retrying in $((attempt * 60)) s."
+            sleep $((attempt * 60))
+          done
       - name: Android App Bundle
         run: apps/mobile/android/gradlew -p apps/mobile/android bundleRelease
       - name: Collect, without the build's debug signature on the AAB
