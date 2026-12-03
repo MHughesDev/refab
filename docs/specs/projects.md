@@ -24,7 +24,7 @@ Related specs: `photos-to-cad.md` (the design flow), `job-lifecycle.md` ("Design
 |---|---|---|
 | — | `project.json` | The manifest (below) |
 | `photo` | `photos/` | Capture photos: `photos/<design_id>/0001.jpg` … |
-| `scan` | `scans/` | Meshes from a scan or an uploaded model: `scans/<design_id>/raw.ply`, `cameras.json`, `scale_points.json`, `clean.stl`, `cad_mesh.stl` |
+| `scan` | `scans/` | Meshes from a scan or an uploaded model: `scans/<design_id>/raw.ply`, `cameras.json`, `markers.json`, `clean.stl`, `cad_mesh.stl` |
 | `cad` | `cad/` | Each version's design document and STEP: `cad/<design_id>/v<n>/design.json`, `part.step`; an uploaded STEP: `cad/<name>` |
 | `model` | `models/` | Each version's `models/<design_id>/v<n>/part.stl`, `part.3mf`, and with a split `piece_<k>.stl`, `plate.3mf`; an uploaded STL, 3MF, OBJ or PLY: `models/<name>` |
 | `gcode` | `gcode/` | `gcode/<job_id>.gcode`, from slicing; an uploaded G-code file: `gcode/<name>` |

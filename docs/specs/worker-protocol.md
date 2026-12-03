@@ -1,6 +1,6 @@
 # Worker protocol (draft v0)
 
-How the server runs the Python workers of Photos → CAD on the PC (ADR-0031, ADR-0032): starting a run, the messages on its pipes, cancel, time and memory limits, the job folder, no network, the engine pack and compute tier inputs, and retries. The flow they serve is in `photos-to-cad.md`; the design document the CAD worker builds is in `design-document.md`.
+How the server runs the Python workers of Photos → CAD on the PC (ADR-0031, ADR-0032, ADR-0034): starting a run, the messages on its pipes, cancel, time and memory limits, the job folder, no network, the engine pack and compute tier inputs, and retries. The flow they serve is in `photos-to-cad.md`; the design document the CAD worker builds is in `design-document.md`.
 
 P1-03 types these messages in `packages/protocol` (`src/worker/`); P1-04 builds the server side (the worker host, `services/api › workers`); P1-05 the Python side (the protocol loop in `services/workers`); P1-06, P1-07 and P1-08 the tasks.
 
@@ -131,8 +131,8 @@ After `result` or `error` the worker writes nothing more and exits. The host wai
 | Task | Inputs | Outputs | Default limits: time · memory |
 |---|---|---|---|
 | `noop.echo` | any | none, or what `params` asks | as given (tests only) |
-| `photogrammetry.reconstruct` | `photos`: list of JPEGs | `mesh` (PLY, reconstruction units), `cameras` (JSON), `scale_points` (JSON) | `cuda` 60 min, `other_gpu` 90 min, `cpu` 180 min · 16 GiB or 75 % of the PC's memory, whichever is less |
-| `mesh.clean_scale` | `mesh`, `scale_points` | `clean` (STL, mm), `cad_mesh` (STL, ≤ 20 000 triangles), `preview` (GLB), `render_<view>` (PNG) | 20 min · 8 GiB |
+| `photogrammetry.reconstruct` | `photos`: list of JPEGs | `mesh` (PLY, mm, in the scale card's frame), `cameras` (JSON), `markers` (JSON) | `cuda` 60 min, `cpu` 180 min (to measure, P1-06) · 16 GiB or 75 % of the PC's memory, whichever is less |
+| `mesh.clean_scale` | `mesh`, `markers` | `clean` (STL, mm), `cad_mesh` (STL, ≤ 20 000 triangles), `preview` (GLB), `render_<view>` (PNG) | 20 min · 8 GiB |
 | `mesh.prepare` | `model` (STL, 3MF, OBJ or PLY) | as `mesh.clean_scale` | 10 min · 4 GiB |
 | `cad.inspect` | `model` (STEP) | `clean` (STL), `preview`, `render_<view>` | 5 min · 4 GiB |
 | `mesh.measure` | `mesh` (STL) | none | 2 min · 2 GiB |
@@ -142,9 +142,9 @@ Every run also has `output_mb` 512 (2048 for `photogrammetry.reconstruct`) and `
 
 **`noop.echo`** (P1-04, P1-05): `params` `{sleep_s?, progress_steps?, fail?: code, allocate_mb?, write_bytes?, ignore_cancel?, connect?: "host:port"}` lets the tests prove start, progress, result, error, cancel, every limit and the network block. `data` echoes `params`.
 
-**`photogrammetry.reconstruct`** (P1-06; pipeline per tier in `photos-to-cad.md`, "Reconstruction"). `params`: `{pipeline: "full" | "draft", max_image_px, scale_card: "v1"}`. Stages: `preflight` (scale card markers in each photo), `camera_init`, `features`, `image_matching`, `feature_matching`, `sfm`, `scale_points`, then for `full` `dense_prep`, `depth_maps`, `depth_filter`, and for both `meshing`, `mesh_filter`, `export`. `data`: `{photos_total, photos_registered, photos_with_card, pipeline, vertices, faces, stage_seconds: {stage: s}}`. `scale_points` holds `{card: "v1", corners: [{marker_id, corner, point: [x, y, z], views, reprojection_px}]}`: each scale card marker corner seen in at least two registered photos, triangulated in the reconstruction's own units.
+**`photogrammetry.reconstruct`** (P1-06; pipeline per tier in `photos-to-cad.md`, "Reconstruction"). `params`: `{pipeline: "full" | "draft", max_image_px, scale_card: "v1", scale_bar_mm}`. Stages: `camera_init`, `features` (with the card's `cctag3` markers), `card_check` (markers seen per photo, before any long stage), `image_matching`, `feature_matching`, `sfm`, `scale` (`sfmTransform` to the markers' card positions, multiplied by `scale_bar_mm / 100`), then for `full` `dense_prep`, `depth_maps`, `depth_filter`, and for both `meshing`, `mesh_filter`, `export`. The markers are found and the scene is scaled by the engine pack's own programs (CCTag, MPL-2.0; ADR-0034); the worker reads their outputs and ships no marker detector of its own. `data`: `{photos_total, photos_registered, photos_with_card, pipeline, mm_per_unit, vertices, faces, stage_seconds: {stage: s}}`. `markers` holds `{card: "v1", scale_bar_mm, mm_per_unit, markers: [{marker_id, card: [x, y], point: [x, y, z], views}]}`: each card marker placed by the reconstruction, its card position (mm, already multiplied) and its reconstructed centre (mm, in the card's frame after `scale`).
 
-**`mesh.clean_scale`** (P1-07; `photos-to-cad.md`, "Mesh cleanup and scaling"). `params`: `{scale_card: "v1", target_faces: 500000, cad_faces: 20000, renders: [...], render_px}`. `data`: `{scale: {mm_per_unit, markers_used, corners_used, pair_spread_pct, plane_rms_mm, confidence: "high" | "medium" | "low"}, bounding_box_mm: {x, y, z}, volume_mm3, faces, watertight, repaired: {holes_filled, components_removed}}`.
+**`mesh.clean_scale`** (P1-07; `photos-to-cad.md`, "Mesh cleanup and scaling"). `params`: `{scale_card: "v1", target_faces: 500000, cad_faces: 20000, renders: [...], render_px}`. It checks the scale the engine pack made, it does not make it. `data`: `{scale: {mm_per_unit, markers_used, pair_spread_pct, plane_rms_mm, confidence: "high" | "medium" | "low"}, bounding_box_mm: {x, y, z}, volume_mm3, faces, watertight, repaired: {holes_filled, components_removed}}`.
 
 **`mesh.prepare`** and **`cad.inspect`** (a design that starts from an uploaded model): repair and measure without scaling. `data`: `{bounding_box_mm, volume_mm3, faces?, solids?, watertight, units_suspect}`; `units_suspect` is true when the model is under 2 mm or over 1000 mm on every axis (likely inches or metres): the Assistant asks the person.
 
@@ -203,16 +203,17 @@ Inputs are copied in, never referenced in place, so a worker never sees the file
 **Engine pack** (ADR-0032): an optional folder, `<install>\engines\alicevision\`, added by the installer or later from the tray, with a manifest `engine.json`:
 
 ```json
-{"name": "alicevision", "version": "<release>", "build": "official",
+{"name": "alicevision", "version": "<3.3.x tag>", "build": "refab",
+ "build_id": "<CI run>",
  "programs_dir": "bin",
  "pipelines": {"full": {"tiers": ["cuda"]}, "draft": {"tiers": ["cpu"]}},
  "cuda": {"min_compute_capability": "<x.y>", "min_driver_cuda": "<x.y>"},
  "licences_dir": "licences"}
 ```
 
-`build` is `official` (AliceVision's own Windows release) or `refab` (our build of it); the values in angle brackets come from the audit (to confirm in P1-02). An `other_gpu` pipeline appears only when an OpenCL path passes ADR-0032's licence and quality checks. The server reads the manifest at start and when the tray reports a change: a missing or unreadable pack, or a program it lists that is missing, means **no engine pack** (`photos-to-cad.md`, "Compute tiers"). A photogrammetry run gets `engine` from it and runs only programs under `<root>\<programs_dir>`.
+The engine pack is optional and is always our own CI build (P1-15, ADR-0034): AliceVision from a 3.3.x release tag, built without SuiteSparse, OpenCV, ONNX, USD, FFmpeg or LibRaw, with CCTag and CUDA, holding only the programs our pipelines run, their DLLs, the camera sensor database and the notices (`licences_dir`, with the list of every DLL and its licence). `build` is `refab`; the server refuses a manifest with any other value (no engine pack). The values in angle brackets come from P1-15's build. No allowed engine computes depth maps on AMD or Intel GPUs today, so no pipeline lists `other_gpu`, and an `other_gpu` PC runs `draft` on `cpu`; an `other_gpu` pipeline is added only after an engine passes the licence policy (ADR-0034) and P1-06's quality checks. The server reads the manifest at start and when the tray reports a change: a missing or unreadable pack, or a program it lists that is missing, means **no engine pack** (`photos-to-cad.md`, "Compute tiers"). A photogrammetry run gets `engine` from it and runs only programs under `<root>\<programs_dir>`.
 
-**Compute tier:** the `tier` and `gpu` fields of `run`, and the `pipeline` param. The host picks them from the PC's effective tier (`photos-to-cad.md`, "Compute tiers"): the `full` pipeline on the effective tier when the manifest lists that tier for `full`, otherwise the `draft` pipeline on `cpu` with `gpu: null`. Every task but `photogrammetry.reconstruct` gets `cpu`. The Open CASCADE libraries the CAD worker loads are not part of the engine pack: they ship in their own folder under the workers (`<install>\workers\occt\`), replaceable as ADR-0032 requires.
+**Compute tier:** the `tier` and `gpu` fields of `run`, and the `pipeline` param. The host picks them from the PC's effective tier (`photos-to-cad.md`, "Compute tiers"): the `full` pipeline on the effective tier when the manifest lists that tier for `full`, otherwise the `draft` pipeline on `cpu` with `gpu: null`. Every task but `photogrammetry.reconstruct` gets `cpu`. The Open CASCADE libraries the CAD worker loads are not part of the engine pack: they ship in their own folder under the workers (`<install>\workers\occt\`), under their real names with their licence files, from our own OCP build without FreeImage (P1-15, ADR-0034), replaceable as ADR-0032 requires.
 
 ## Retries and idempotency
 A run is a function of its inputs. Its **input hash** is the SHA-256 of the canonical JSON (sorted keys, no spaces) of `{task, params, tier, engine: {name, version}, worker_version, inputs: {name: sha256 of each file, in order}}`.
@@ -239,7 +240,7 @@ Codes a worker sends in `error`, and outcomes the host records itself:
 | `engine_failed` | worker | yes | An engine program exited with an error (`detail.stage`, `detail.exit_code`). |
 | `gpu_failed` | worker | once on `cpu` | A GPU stage failed: a CUDA error, out of GPU memory, a driver fault. |
 | `too_few_photos_registered` | worker | no | Fewer than 60 % of the photos, or fewer than 15, could be placed (to confirm in P1-06). |
-| `scale_card_not_found` | worker | no | The scale card was not seen well enough to triangulate 4 markers (`photos-to-cad.md`). |
+| `scale_card_not_found` | worker | no | The scale card was not seen well enough: too few photos with 2 markers, or fewer than 4 markers placed, spanning less than 100 mm (`photos-to-cad.md`, "Reconstruction"). |
 | `scale_inconsistent` | worker | no | The marker distances disagree (`photos-to-cad.md`, "Checking the scale"). |
 | `mesh_empty`, `ground_not_found`, `repair_failed` | worker | no | Cleanup found nothing, could not find the card's plane, or could not make the mesh watertight. |
 | `design_invalid` | worker | no | The design document failed its checks (`detail.errors`). |
@@ -259,3 +260,5 @@ Codes a worker sends in `error`, and outcomes the host records itself:
 - P1-03: every message round-trips in Rust and Python, and the Python models equal the JSON Schema.
 - P1-04 (a fake worker, a test binary): start, `hello`, `run`, progress, result, error, cancel (and a worker that ignores it), `start_timeout`, `stalled`, `crashed`, the time limit, the memory limit, the disk limit, output checks (a path with `..`, a link, a wrong hash), reuse by input hash, the retry table, `interrupted` after a restart, the lanes, and the network block.
 - P1-05: the protocol loop with `noop.echo`; standard output carries only protocol lines even when a library prints; the audit hook refuses a socket and a write outside the run folder.
+- P1-06 (a fake engine pack: test programs standing in for AliceVision's, with outputs recorded from a real run): the stage order of each pipeline, `card_check` refusing too few markers before `image_matching`, `scale` given the card positions times `scale_bar_mm / 100`, a manifest whose `build` is not `refab` treated as no engine pack, and `other_gpu` running `draft` on `cpu`. P1-15 records the real runs, on `cuda` and `cpu`, with their times (the `cpu` times to measure).
+- P1-07: the scale check on recorded `markers` with known positions: each confidence band, `scale_inconsistent`, and fewer than 4 markers.
