@@ -31,6 +31,14 @@ path = "src/workers/fake_worker.rs"
 test = false
 doc = false
 
+# Test only: the fake slicer the slicing tests run (P1-10). Built with the
+# crate but never bundled; Refab never ships or downloads a real slicer.
+[[bin]]
+name = "refab-fake-slicer"
+path = "src/slicing/fake_slicer.rs"
+test = false
+doc = false
+
 # Exact versions are pinned in Cargo.lock. Everything here ships to the
 # user's PC, so all of it is distributed (ADR-0028); licences are checked by
 # `just licenses`:

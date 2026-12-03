@@ -42,6 +42,7 @@ pub mod pairing;
 pub mod principal;
 pub mod projects;
 pub mod secrets;
+pub mod slicing;
 pub mod state;
 pub mod supervise;
 pub mod telemetry;
