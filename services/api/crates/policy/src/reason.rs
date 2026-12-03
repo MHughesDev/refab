@@ -248,6 +248,12 @@ pub enum Reason {
         /// Why the printer paused.
         reason: PauseReason,
     },
+    /// Under `auto_approve`, a set-up value the policy relies on was last
+    /// written by an agent and no person has confirmed it (ADR-0037).
+    UnconfirmedSetupValue {
+        /// The key, e.g. `machine.nozzle_diameter_mm`.
+        key: String,
+    },
 
     // ------------------------------------------------ settings values
     /// A settings write a person may make, but with a value the rules refuse.
@@ -374,6 +380,7 @@ impl Reason {
             | Reason::OverAutoApproveDuration { .. }
             | Reason::OutsideAllowedHours { .. } => "auto_approve_limit",
             Reason::FaultResume { .. } => "fault_resume_needs_human",
+            Reason::UnconfirmedSetupValue { .. } => "unconfirmed_setup_value",
             Reason::InvalidSetting { .. } => "invalid_setting",
         }
     }
@@ -384,7 +391,9 @@ impl Reason {
         let key = match self {
             Reason::MissingScope { .. } | Reason::SuspendedByKillSwitch { .. } => "scopes",
             Reason::GrantRevoked { .. } => "revoked",
-            Reason::SettingsChangeRefused { key, .. } | Reason::InvalidSetting { key, .. } => {
+            Reason::SettingsChangeRefused { key, .. }
+            | Reason::InvalidSetting { key, .. }
+            | Reason::UnconfirmedSetupValue { key } => {
                 return Some(key);
             }
             Reason::PrinterNotAllowed { .. } => "printers",
@@ -596,6 +605,10 @@ impl fmt::Display for Reason {
                 f,
                 "resuming after {} needs a person, in every approval mode",
                 pause_text(*reason)
+            ),
+            Reason::UnconfirmedSetupValue { key } => write!(
+                f,
+                "{key} was set by an agent and no person has confirmed it; a person confirms it on the printer's page, or approves this start"
             ),
             Reason::InvalidSetting { detail, .. } => write!(f, "{detail}"),
         }

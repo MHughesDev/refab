@@ -112,13 +112,31 @@ impl<T> ChangeDecision<T> {
     }
 }
 
+/// The class rule (ADR-0037; configuration spec, "Classes: set-up and
+/// safety"): an agent may write a key only if it is a `setup` field owned by
+/// `assistant` or `agent_bounded` and settable in `target`. The first key
+/// that is not, in the order given, is the answer; a key that is not a
+/// field is treated as `safety` (deny by default). `None` when every key
+/// passes.
+pub fn agent_class_refusal<'a>(
+    target: Scope,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a str> {
+    keys.into_iter().find(|key| {
+        !refab_config::agent_may_write(key)
+            || !refab_config::field(key).is_some_and(|f| f.settable_at(target))
+    })
+}
+
 /// Decide a settings change. A person (tray or paired phone) may change
 /// what `refab-config` lets a user change. An agent may change only
-/// `agent_bounded` fields, within their bounds, with `prepare` in effect and
-/// the printer in its allow-list; any other field gets
-/// `settings_change_refused` with a link, whatever the agent's scopes. The
-/// bridge-local "Allow auto-approve" is never written through the server: a
-/// person gets `tray_only`, an agent `settings_change_refused`.
+/// set-up fields owned by `assistant` or `agent_bounded` (ADR-0037), within
+/// their bounds, with `prepare` in effect and the printer in its
+/// allow-list; any other field, and a key that is not a field, gets
+/// `settings_change_refused` with a link, whatever the agent's scopes, and
+/// before anything else is looked at. The bridge-local "Allow auto-approve"
+/// is never written through the server: a person gets `tray_only`, an agent
+/// `settings_change_refused`.
 pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Applied> {
     if let Err(r) = check_actor(req.actor) {
         return ChangeDecision::refuse(Check::Actor, r);
@@ -130,6 +148,23 @@ pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Appli
         .stack
         .layer(req.target)
         .and_then(|l| l.printer().cloned());
+    if let Actor::Agent(_) = req.actor
+        && let Some(key) =
+            agent_class_refusal(req.target, req.writes.iter().map(|w| w.key.as_str()))
+    {
+        return ChangeDecision::refuse(
+            Check::Scopes,
+            Reason::SettingsChangeRefused {
+                key: key.to_owned(),
+                link: SettingsLink {
+                    scope: req.target,
+                    printer,
+                    agent: None,
+                    key: key.to_owned(),
+                },
+            },
+        );
+    }
     let result = refab_config::apply_change(req.stack, req.target, &actor, req.now, req.writes);
 
     if let (Err(r), Actor::Person { .. }) = (&result, req.actor)
