@@ -224,7 +224,7 @@ A run is a function of its inputs. Its **input hash** is the SHA-256 of the cano
 |---|---|
 | `result` | `succeeded` |
 | `crashed`, `stalled`, `interrupted`, or `error` with `retryable: true` | Up to 2 more attempts, after 10 s and then 60 s; then `failed` |
-| `error` with `retry_on_cpu: true` (`gpu_failed`) on a `cuda` or `other_gpu` attempt | One new run, the `draft` pipeline on `cpu` (a new input hash), once; the design records that it fell back (`photos-to-cad.md`) |
+| `error` with `retry_on_cpu: true` (`gpu_failed`) on a `cuda` or `other_gpu` attempt | One new run, the `draft` pipeline on `cpu` with `max_image_px` at most the draft size, 2000 (a new input hash), once; the design records that it fell back (`photos-to-cad.md`) |
 | `timed_out`, `memory_exceeded`, `disk_full`, `disk_exceeded`, `protocol_error`, any other `error` | `failed`, not retried |
 | `cancelled` | `cancelled`, not retried |
 

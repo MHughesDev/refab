@@ -54,6 +54,9 @@ pub const DISK_RESERVE_MB: u64 = 1024;
 pub const MAX_ATTEMPTS: u32 = 3;
 /// On server stop, running attempts get this long to answer `cancel`.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// The `draft` pipeline's working size, px on the long edge: what the CPU
+/// run after a GPU failure gets (`photos-to-cad.md`, "Reconstruction").
+pub const DRAFT_MAX_IMAGE_PX: u64 = 2000;
 
 /// The worker program and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1659,6 +1662,13 @@ impl WorkerHost {
         {
             let mut request = planned.request.clone();
             request.params.remove("pipeline");
+            // The CPU run is `draft`: photos at the draft working size, not
+            // the full pipeline's (`photos-to-cad.md`, "Reconstruction").
+            if let Some(px) = request.params.get_mut("max_image_px")
+                && px.as_u64().is_none_or(|p| p > DRAFT_MAX_IMAGE_PX)
+            {
+                *px = Value::from(DRAFT_MAX_IMAGE_PX);
+            }
             match Box::pin(self.submit_planned(request, Some(run_id.clone()))).await {
                 Ok(id) => fallback = Some(id),
                 Err(e) => {
