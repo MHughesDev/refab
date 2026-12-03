@@ -27,13 +27,20 @@ mod client;
 mod config;
 mod driver;
 pub mod http;
+pub mod identify;
 mod monitor;
 pub mod push;
 pub mod sim;
 pub mod state;
 pub mod tracker;
 
-pub use client::{API_KEY_HEADER, ERROR_CONFLICT, ERROR_UNAUTHORIZED};
+#[cfg(test)]
+mod socket_tests;
+
+pub use address::ERROR_ADDRESS_NOT_ALLOWED;
+pub use client::{
+    API_KEY_HEADER, ERROR_CONFLICT, ERROR_KEY_REFUSED, ERROR_KEY_REQUIRED, ERROR_REDIRECT,
+};
 pub use config::{ApiKey, OctoPrintConfig};
 pub use driver::OctoPrintDriver;
 pub use tracker::ERROR_PRINTER_PAUSED;

@@ -388,9 +388,10 @@ async fn octoprint_detects_profile_volume_and_firmware() {
     let caps = t.driver.detect(&allow).await.unwrap();
     assert_eq!(asked.lock().unwrap().as_slice(), ["M115"]);
     assert_eq!(caps.detected.machine_type.as_deref(), Some("Ender-3"));
+    assert_eq!(caps.firmware_name, "Marlin");
     assert_eq!(
         caps.firmware_version,
-        "1.10.2; printer: Marlin 2.1.2.1 (Jun 20 2023 00:00:00)"
+        "2.1.2.1 (Jun 20 2023 00:00:00) (OctoPrint 1.10.2)"
     );
     assert_eq!(caps.detected.build_volume, Some(v));
     let posts = t.posts();
@@ -533,7 +534,7 @@ async fn a_wrong_api_key_is_unauthorized_and_never_retried() {
     );
     let err = driver.connect().await.unwrap_err();
     assert!(
-        matches!(&err, DriverError::Printer { code, .. } if code == refab_driver_octoprint::ERROR_UNAUTHORIZED),
+        matches!(&err, DriverError::Printer { code, .. } if code == refab_driver_octoprint::ERROR_KEY_REFUSED),
         "{err}"
     );
     assert!(!err.to_string().contains("not-the-key"));
@@ -553,8 +554,42 @@ async fn octoprint_never_follows_redirects() {
         ..OctoPrintSimulator::default()
     });
     let err = t.driver.connect().await.unwrap_err();
-    assert!(matches!(err, DriverError::Protocol(_)), "{err}");
-    assert!(err.to_string().contains("redirect"));
+    assert!(
+        matches!(&err, DriverError::Printer { code, .. } if code == refab_driver_octoprint::ERROR_REDIRECT),
+        "{err}"
+    );
     assert_eq!(t.fake.requests().len(), 1, "only the first request");
     assert_eq!(t.state().await, PrinterState::Offline);
+}
+
+/// No stored key: `key_required`, and nothing is sent. A wrong key is
+/// `key_refused` (see `a_wrong_api_key_is_unauthorized_and_never_retried`).
+#[tokio::test(start_paused = true)]
+async fn octoprint_without_a_key_is_key_required() {
+    let (fake, http, push) = FakeOctoPrint::start(FakeConfig::default());
+    let mut driver = OctoPrintDriver::new(
+        std::sync::Arc::new(http),
+        Some(Box::new(push)),
+        refab_driver_octoprint::ApiKey::new(""),
+        refab_driver::TokioClock::shared(),
+        OctoPrintConfig::default(),
+    );
+    let err = driver.connect().await.unwrap_err();
+    assert!(
+        matches!(&err, DriverError::Printer { code, .. } if code == refab_driver_octoprint::ERROR_KEY_REQUIRED),
+        "{err}"
+    );
+    assert!(fake.requests().is_empty());
+}
+
+/// The read-only identification sends no key and only reads.
+#[tokio::test(start_paused = true)]
+async fn octoprint_identification_is_read_only_and_keyless() {
+    let t = T::default();
+    let id = t.driver.identify().await.unwrap();
+    assert!(id.needs_key);
+    let reqs = t.fake.requests();
+    assert!(!reqs.is_empty());
+    assert!(reqs.iter().all(|r| r.method == Method::Get && !r.key_ok));
+    assert_eq!(t.fake.phase(), Phase::Operational);
 }

@@ -556,6 +556,13 @@ async fn handle(state: &Shared, req: Request) -> Result<Response, TransportError
         r.headers.push(("Location".into(), to));
         return Ok(r);
     }
+    // OctoPrint's login page needs no key (hand-written, not OctoPrint's).
+    if req.method == Method::Get && req.path == "/login/" {
+        return Ok(status(
+            200,
+            "<!doctype html><title>OctoPrint Login</title><form></form>",
+        ));
+    }
     if !key_ok {
         return Ok(status(403, "Forbidden"));
     }

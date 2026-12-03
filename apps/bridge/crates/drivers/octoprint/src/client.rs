@@ -17,8 +17,12 @@ use crate::config::ApiKey;
 /// The header OctoPrint reads the API key from.
 pub const API_KEY_HEADER: &str = "X-Api-Key";
 
-/// The error code when OctoPrint refuses the API key.
-pub const ERROR_UNAUTHORIZED: &str = "unauthorized";
+/// The error code when OctoPrint refuses the API key (`401`/`403`).
+pub const ERROR_KEY_REFUSED: &str = "key_refused";
+/// The error code when the printer has no API key and OctoPrint needs one.
+pub const ERROR_KEY_REQUIRED: &str = "key_required";
+/// The error code of a `3xx` answer, which is never followed.
+pub const ERROR_REDIRECT: &str = "redirect";
 /// The error code when OctoPrint refuses a command in its current state.
 pub const ERROR_CONFLICT: &str = "conflict";
 
@@ -54,6 +58,16 @@ impl Client {
         }
     }
 
+    /// Whether a key was given.
+    pub fn has_key(&self) -> bool {
+        !self.key.is_empty()
+    }
+
+    /// The transport (for the key-less identification).
+    pub fn http(&self) -> Arc<dyn RequestTransport> {
+        self.http.clone()
+    }
+
     /// The usual request timeout.
     pub fn timeout(&self) -> Duration {
         self.timeout
@@ -65,7 +79,7 @@ impl Client {
         let request = request.header(API_KEY_HEADER, self.key.expose());
         match self.clock.timeout(timeout, self.http.send(request)).await {
             Err(_) => Err(DriverError::Timeout(what)),
-            Ok(Err(e)) => Err(DriverError::Transport(e)),
+            Ok(Err(e)) => Err(transport_error(e)),
             Ok(Ok(resp)) => Ok(resp),
         }
     }
@@ -111,6 +125,27 @@ pub fn parse<T: DeserializeOwned>(resp: &Response, path: &str) -> Result<T> {
         .map_err(|e| DriverError::Protocol(format!("unexpected answer to {path}: {e}")))
 }
 
+/// A transport error, with a refused address and a redirect as their
+/// codes (`address_not_allowed`, `redirect`).
+pub fn transport_error(e: refab_driver::TransportError) -> DriverError {
+    let text = e.to_string();
+    if text.contains(crate::address::ERROR_ADDRESS_NOT_ALLOWED) {
+        return DriverError::Printer {
+            code: crate::address::ERROR_ADDRESS_NOT_ALLOWED.into(),
+            message: text,
+        };
+    }
+    if let refab_driver::TransportError::Protocol(m) = &e
+        && m.starts_with(ERROR_REDIRECT)
+    {
+        return DriverError::Printer {
+            code: ERROR_REDIRECT.into(),
+            message: text,
+        };
+    }
+    DriverError::Transport(e)
+}
+
 fn method_name(m: Method) -> &'static str {
     match m {
         Method::Get => "GET",
@@ -124,12 +159,15 @@ fn method_name(m: Method) -> &'static str {
 pub fn check_status(resp: &Response, what: &str) -> Result<()> {
     match resp.status {
         200..=299 => Ok(()),
-        300..=399 => Err(DriverError::Protocol(format!(
-            "OctoPrint answered {what} with a redirect ({}), which is never followed",
-            resp.status
-        ))),
+        300..=399 => Err(DriverError::Printer {
+            code: ERROR_REDIRECT.into(),
+            message: format!(
+                "OctoPrint answered {what} with a redirect ({}), which is never followed",
+                resp.status
+            ),
+        }),
         401 | 403 => Err(DriverError::Printer {
-            code: ERROR_UNAUTHORIZED.into(),
+            code: ERROR_KEY_REFUSED.into(),
             message: format!("OctoPrint refused the API key ({} to {what})", resp.status),
         }),
         409 => Err(DriverError::Printer {
@@ -167,11 +205,15 @@ mod tests {
         assert!(check_status(&r(204), "x").is_ok());
         assert!(matches!(
             check_status(&r(302), "x"),
-            Err(DriverError::Protocol(_))
+            Err(DriverError::Printer { code, .. }) if code == ERROR_REDIRECT
         ));
         assert!(matches!(
             check_status(&r(403), "x"),
-            Err(DriverError::Printer { code, .. }) if code == ERROR_UNAUTHORIZED
+            Err(DriverError::Printer { code, .. }) if code == ERROR_KEY_REFUSED
+        ));
+        assert!(matches!(
+            check_status(&r(401), "x"),
+            Err(DriverError::Printer { code, .. }) if code == ERROR_KEY_REFUSED
         ));
         assert!(matches!(
             check_status(&r(409), "x"),

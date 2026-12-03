@@ -1,10 +1,19 @@
 //! Where the driver may talk to OctoPrint (spec: printer-driver-interface ›
 //! `octoprint` specifics › Address; CLAUDE.md rule 4).
 //!
-//! Only `http` to a loopback or private-network address. An IP address is
-//! checked when the base URL is parsed; a name is checked each time it is
-//! resolved, and refused whole if any address it resolves to is outside the
-//! allowed ranges.
+//! Only `http` to a private-network address (ADR-0045): IPv4 10/8,
+//! 172.16/12, 192.168/16 and IPv6 fc00::/7. Loopback, link-local, shared
+//! (100.64/10), multicast, broadcast, unspecified and public addresses are
+//! refused. An IP address is checked when the base URL is parsed; a name is
+//! resolved by the driver itself at each connection and refused whole if
+//! any address it resolves to is outside the ranges, and the connection
+//! goes only to an address that was checked (no second lookup).
+//!
+//! Errors read `address_not_allowed: …`, the code the bridge reports.
+//!
+//! In this crate's own unit tests only (`cfg(test)`, never compiled into
+//! the bridge), loopback is accepted as well, so the production transports
+//! can be tested on real sockets on 127.0.0.1.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -20,7 +29,7 @@ pub enum AddressError {
     Scheme(String),
     /// User name, password, query or fragment in the base URL.
     Extra(&'static str),
-    /// An address that is not loopback or private-network.
+    /// An address outside the private-network ranges.
     NotLocal(IpAddr),
     /// The name resolved to no address.
     NoAddress(String),
@@ -37,7 +46,7 @@ impl fmt::Display for AddressError {
             AddressError::Extra(what) => write!(f, "the OctoPrint address may not contain {what}"),
             AddressError::NotLocal(ip) => write!(
                 f,
-                "{ip} is not a loopback or private-network address; printers are never reached over the internet"
+                "{ERROR_ADDRESS_NOT_ALLOWED}: {ip} is not a private-network address; printers are reached only on the private local network"
             ),
             AddressError::NoAddress(host) => write!(f, "{host} resolved to no address"),
         }
@@ -46,9 +55,13 @@ impl fmt::Display for AddressError {
 
 impl std::error::Error for AddressError {}
 
-/// Is `ip` loopback (127/8, `::1`) or private-network (10/8, 172.16/12,
-/// 192.168/16, fc00::/7)? An IPv4-mapped IPv6 address is checked as IPv4.
-/// Link-local, shared (100.64/10), unspecified and public addresses are not.
+/// The error code of a refused address.
+pub const ERROR_ADDRESS_NOT_ALLOWED: &str = "address_not_allowed";
+
+/// Is `ip` private-network (10/8, 172.16/12, 192.168/16, fc00::/7)? An
+/// IPv4-mapped IPv6 address is checked as IPv4. Loopback, link-local,
+/// shared (100.64/10), multicast, broadcast, unspecified and public
+/// addresses are not (ADR-0045).
 pub fn is_allowed(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => allowed_v4(v4),
@@ -60,12 +73,17 @@ pub fn is_allowed(ip: IpAddr) -> bool {
 }
 
 fn allowed_v4(ip: Ipv4Addr) -> bool {
-    ip.is_loopback() || ip.is_private()
+    ip.is_private()
 }
 
 fn allowed_v6(ip: Ipv6Addr) -> bool {
     // fc00::/7: unique local addresses.
-    ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00
+    (ip.segments()[0] & 0xfe00) == 0xfc00
+}
+
+/// [`is_allowed`], plus loopback in this crate's unit tests only.
+fn permitted(ip: IpAddr) -> bool {
+    is_allowed(ip) || (cfg!(test) && ip.is_loopback())
 }
 
 /// Checks every resolved address; all of them must be allowed.
@@ -73,7 +91,7 @@ pub fn check_resolved(host: &str, addrs: &[SocketAddr]) -> Result<(), AddressErr
     if addrs.is_empty() {
         return Err(AddressError::NoAddress(host.to_owned()));
     }
-    match addrs.iter().find(|a| !is_allowed(a.ip())) {
+    match addrs.iter().find(|a| !permitted(a.ip())) {
         Some(bad) => Err(AddressError::NotLocal(bad.ip())),
         None => Ok(()),
     }
@@ -84,7 +102,7 @@ pub fn check_resolved(host: &str, addrs: &[SocketAddr]) -> Result<(), AddressErr
 pub async fn resolve_checked(host: &str, port: u16) -> Result<Vec<SocketAddr>, ResolveError> {
     let host_only = host.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = host_only.parse::<IpAddr>() {
-        if !is_allowed(ip) {
+        if !permitted(ip) {
             return Err(ResolveError::Refused(AddressError::NotLocal(ip)));
         }
         return Ok(vec![SocketAddr::new(ip, port)]);
@@ -152,12 +170,12 @@ impl BaseUrl {
         }
         match url.host() {
             Some(url::Host::Ipv4(ip)) => {
-                if !is_allowed(IpAddr::V4(ip)) {
+                if !permitted(IpAddr::V4(ip)) {
                     return Err(AddressError::NotLocal(IpAddr::V4(ip)));
                 }
             }
             Some(url::Host::Ipv6(ip)) => {
-                if !is_allowed(IpAddr::V6(ip)) {
+                if !permitted(IpAddr::V6(ip)) {
                     return Err(AddressError::NotLocal(IpAddr::V6(ip)));
                 }
             }
@@ -204,13 +222,10 @@ mod tests {
     #[test]
     fn allowed_ranges() {
         for ok in [
-            "127.0.0.1",
-            "127.8.9.10",
             "10.0.0.5",
             "172.16.0.1",
             "172.31.255.254",
             "192.168.1.50",
-            "::1",
             "fd12:3456::1",
             "fc00::1",
             "::ffff:192.168.1.2",
@@ -218,6 +233,11 @@ mod tests {
             assert!(is_allowed(ok.parse().unwrap()), "{ok} should be allowed");
         }
         for bad in [
+            "127.0.0.1",
+            "127.8.9.10",
+            "::1",
+            "224.0.0.251",
+            "169.254.169.254",
             "8.8.8.8",
             "172.32.0.1",
             "100.64.0.1",
@@ -236,7 +256,7 @@ mod tests {
     #[test]
     fn base_url_rules() {
         assert!(BaseUrl::parse("http://192.168.1.20").is_ok());
-        assert!(BaseUrl::parse("http://127.0.0.1:5000/").is_ok());
+        assert!(BaseUrl::parse("http://10.0.0.7:5000/").is_ok());
         assert!(BaseUrl::parse("http://[fd00::5]:8080/octoprint/").is_ok());
         assert!(BaseUrl::parse("http://octopi.local").is_ok());
         assert_eq!(

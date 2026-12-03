@@ -3898,6 +3898,7 @@ dependencies = [
  "log",
  "refab-driver",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tokio",

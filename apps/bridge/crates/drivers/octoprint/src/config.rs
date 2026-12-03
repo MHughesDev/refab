@@ -68,6 +68,11 @@ impl ApiKey {
         ApiKey(Arc::new(Zeroizing::new(key.into())))
     }
 
+    /// No key was given (the printer has no stored access code).
+    pub fn is_empty(&self) -> bool {
+        self.0.trim().is_empty()
+    }
+
     /// The key, for the `X-Api-Key` header only.
     pub(crate) fn expose(&self) -> &str {
         self.0.as_str()

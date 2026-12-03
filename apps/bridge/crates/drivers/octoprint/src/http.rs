@@ -56,7 +56,17 @@ impl fmt::Debug for HttpTransport {
 
 impl HttpTransport {
     pub fn new(base: BaseUrl) -> Result<Self, TransportError> {
+        // TLS is never used (only `http` is accepted), but reqwest needs a
+        // crypto provider once any crate turns its rustls on: `ring`, and an
+        // empty trust store, so no certificate would ever be accepted.
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| TransportError::Protocol(format!("TLS set-up: {e}")))?
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
         let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .no_proxy()
@@ -155,7 +165,7 @@ impl RequestTransport for HttpTransport {
         let status = resp.status().as_u16();
         if (300..400).contains(&status) {
             return Err(TransportError::Protocol(format!(
-                "OctoPrint answered with a redirect ({status}), which is never followed"
+                "redirect: OctoPrint answered with a redirect ({status}), which is never followed"
             )));
         }
         let headers = resp

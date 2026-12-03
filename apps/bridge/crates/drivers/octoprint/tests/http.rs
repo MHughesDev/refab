@@ -1,17 +1,12 @@
-//! The production transports on real sockets (127.0.0.1): addresses that
-//! are refused, and redirects that are never followed.
+//! Addresses the production transports refuse (ADR-0045). The tests that
+//! need real sockets (redirects, captured logs) are the crate's unit tests
+//! in `src/socket_tests.rs`, where loopback is accepted for testing only.
 
-mod common;
-
-use std::sync::Arc;
-use std::time::Duration;
-
-use refab_driver::transport::{Request, Response};
-use refab_driver::{MessageTransport, PrinterDriver, RequestTransport, TokioClock, TransportError};
+use refab_driver::transport::Request;
+use refab_driver::{PrinterDriver, RequestTransport, TokioClock};
 use refab_driver_octoprint::address::{AddressError, BaseUrl};
 use refab_driver_octoprint::http::HttpTransport;
-use refab_driver_octoprint::push::PushSocketTransport;
-use refab_driver_octoprint::{API_KEY_HEADER, ApiKey, OctoPrintConfig, OctoPrintDriver};
+use refab_driver_octoprint::{ApiKey, ERROR_ADDRESS_NOT_ALLOWED, OctoPrintConfig, OctoPrintDriver};
 
 const KEY: &str = "REALSOCKETTESTKEY00000000000000";
 
@@ -26,6 +21,10 @@ async fn octoprint_refuses_a_public_address() {
         "http://[2001:db8::1]",
         "http://[::ffff:1.1.1.1]",
         "http://0.0.0.0",
+        "http://127.0.0.1:5000",
+        "http://[::1]",
+        "http://224.0.0.251",
+        "http://169.254.169.254",
     ] {
         let r = OctoPrintDriver::for_address(
             url,
@@ -56,7 +55,6 @@ async fn octoprint_refuses_a_public_address() {
     for url in [
         "http://192.168.1.20",
         "http://10.1.2.3:8080/octoprint",
-        "http://127.0.0.1:5000",
         "http://[fd00::20]",
         "http://octopi.local",
     ] {
@@ -73,73 +71,32 @@ async fn octoprint_refuses_a_public_address() {
     }
 }
 
-/// A name is checked when it is resolved: `localhost` is loopback, so the
-/// request goes out (and finds nothing listening).
+/// A name is resolved by the driver and every address checked: `localhost`
+/// is loopback, so nothing is sent, and the error is `address_not_allowed`.
 #[tokio::test]
-async fn names_are_resolved_and_checked() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    let http =
-        HttpTransport::new(BaseUrl::parse(&format!("http://localhost:{port}")).unwrap()).unwrap();
+async fn a_name_resolving_to_loopback_is_refused() {
+    let http = HttpTransport::new(BaseUrl::parse("http://localhost:5000").unwrap()).unwrap();
     let err = http.send(Request::get("/api/version")).await.unwrap_err();
-    assert!(matches!(err, TransportError::Unavailable(_)), "{err}");
-}
+    assert!(err.to_string().contains(ERROR_ADDRESS_NOT_ALLOWED), "{err}");
 
-/// Required name (M2-03): a `3xx` is an error; the target of the redirect
-/// gets no connection, so the API key goes nowhere else.
-#[tokio::test]
-async fn octoprint_never_follows_redirects() {
-    let elsewhere = common::serve(
-        Arc::new(|_req| Box::pin(async { Response::new(200, b"{}".to_vec()) })),
-        None,
-    )
-    .await;
-    let target = format!("{}/api/version", elsewhere.url());
-    let redirecting = common::serve(
-        Arc::new(move |_req| {
-            let target = target.clone();
-            Box::pin(async move {
-                let mut r = Response::new(302, Vec::new());
-                r.headers.push(("Location".into(), target));
-                r
-            })
-        }),
-        None,
-    )
-    .await;
-
-    // The transport.
-    let http = HttpTransport::new(BaseUrl::parse(&redirecting.url()).unwrap()).unwrap();
-    for code_path in ["/api/version", "/api/files/local"] {
-        let err = http
-            .send(Request::get(code_path).header(API_KEY_HEADER, KEY))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(&err, TransportError::Protocol(m) if m.contains("redirect")),
-            "{err}"
-        );
-    }
-
-    // The driver.
     let mut driver = OctoPrintDriver::for_address(
-        &redirecting.url(),
-        ApiKey::new(KEY),
+        "http://localhost:5000",
+        ApiKey::new("K"),
         TokioClock::shared(),
         OctoPrintConfig::default(),
     )
     .unwrap();
-    assert!(driver.connect().await.is_err());
-
-    // The push socket's upgrade.
-    let mut push = PushSocketTransport::new(
-        BaseUrl::parse(&redirecting.url()).unwrap(),
-        Duration::from_secs(5),
+    let err = driver.connect().await.unwrap_err();
+    assert!(
+        matches!(&err, refab_driver::DriverError::Printer { code, .. } if code == ERROR_ADDRESS_NOT_ALLOWED),
+        "{err}"
     );
-    assert!(push.open().await.is_err());
-
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(redirecting.accepted() >= 3);
-    assert_eq!(elsewhere.accepted(), 0, "the redirect was followed");
+    let err = OctoPrintDriver::identify_address(
+        "http://localhost:5000",
+        TokioClock::shared(),
+        std::time::Duration::from_secs(2),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains(ERROR_ADDRESS_NOT_ALLOWED), "{err}");
 }

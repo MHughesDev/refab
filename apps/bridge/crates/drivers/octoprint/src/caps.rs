@@ -66,6 +66,22 @@ fn split_fields(s: &str) -> Vec<(&str, &str)> {
     out
 }
 
+/// Splits `FIRMWARE_NAME` into the name and the version: the first word is
+/// the name, with the words after it up to the first one holding a digit.
+/// `Marlin 2.1.2.1 (Jun 20 2023)` is `Marlin` and `2.1.2.1 (Jun 20 2023)`;
+/// `Marlin bugfix-2.1.x` is `Marlin` and `bugfix-2.1.x`.
+pub fn split_firmware(full: &str) -> (String, String) {
+    let words: Vec<&str> = full.split_whitespace().collect();
+    let cut = words
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, w)| w.chars().any(|c| c.is_ascii_digit()))
+        .map(|(i, _)| i)
+        .unwrap_or(words.len());
+    (words[..cut].join(" "), words[cut..].join(" "))
+}
+
 /// The firmware from a `FirmwareData` push event's payload.
 pub fn firmware_from_event(payload: &Value) -> Option<FirmwareInfo> {
     let data = payload.get("data");
@@ -154,13 +170,24 @@ pub fn capabilities(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "unknown".into());
-    let firmware_version = match firmware {
-        Some(fw) => format!("{server}; printer: {}", fw.name),
-        None => server,
+    // Before the printer's firmware is known, the firmware is OctoPrint;
+    // after, the printer's (its name without the version, which the server
+    // compares to spot a different printer at the same address).
+    let (firmware_name, firmware_version) = match firmware {
+        Some(fw) => {
+            let (name, version) = split_firmware(&fw.name);
+            let version = if version.is_empty() {
+                format!("unknown (OctoPrint {server})")
+            } else {
+                format!("{version} (OctoPrint {server})")
+            };
+            (name, version)
+        }
+        None => ("OctoPrint".to_owned(), server),
     };
 
     Capabilities {
-        firmware_name: "OctoPrint".into(),
+        firmware_name,
         firmware_version,
         build_volume: volume.unwrap_or(config.default_volume),
         nozzle_count,
@@ -200,6 +227,27 @@ mod tests {
         assert_eq!(fw.machine_type, None);
         assert_eq!(parse_m115("Recv: ok"), None);
         assert_eq!(parse_m115("Send: M115"), None);
+    }
+
+    #[test]
+    fn firmware_names_and_versions() {
+        let s = |x: &str| {
+            let (a, b) = split_firmware(x);
+            (a, b)
+        };
+        assert_eq!(
+            s("Marlin 2.1.2.1 (Jun 20 2023 00:00:00)"),
+            ("Marlin".into(), "2.1.2.1 (Jun 20 2023 00:00:00)".into())
+        );
+        assert_eq!(
+            s("Marlin bugfix-2.1.x"),
+            ("Marlin".into(), "bugfix-2.1.x".into())
+        );
+        assert_eq!(
+            s("Prusa-Firmware 3.13.0 based on Marlin"),
+            ("Prusa-Firmware".into(), "3.13.0 based on Marlin".into())
+        );
+        assert_eq!(s("Klipper"), ("Klipper".into(), String::new()));
     }
 
     #[test]

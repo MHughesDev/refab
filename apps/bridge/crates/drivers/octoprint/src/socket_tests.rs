@@ -1,9 +1,8 @@
-//! The API key and the push socket's session never show in `Debug` output
-//! or in logs (CLAUDE.md rule 5). Runs the production transports on real
-//! sockets against the fake OctoPrint, with every log record (tracing and
-//! the `log` facade, at TRACE) captured. Its own test binary: the `log`
-//! bridge is global.
+//! The production transports on real sockets on 127.0.0.1, against the
+//! fake OctoPrint. Unit tests of this crate, because only here (`cfg(test)`)
+//! is loopback accepted by the address rules (ADR-0045 refuses it).
 
+#[path = "../tests/common/mod.rs"]
 mod common;
 
 use std::io::Write;
@@ -11,9 +10,77 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use refab_driver::{Heater, LocalJob, PrinterDriver, PrinterEvent, PrinterState, TokioClock};
-use refab_driver_octoprint::sim::{FakeConfig, FakeOctoPrint, fixtures};
-use refab_driver_octoprint::{ApiKey, OctoPrintConfig, OctoPrintDriver};
+use refab_driver::transport::{Request, Response};
+use refab_driver::{
+    Heater, LocalJob, MessageTransport, PrinterDriver, PrinterEvent, PrinterState,
+    RequestTransport, TokioClock, TransportError,
+};
+
+use crate::address::BaseUrl;
+use crate::http::HttpTransport;
+use crate::push::PushSocketTransport;
+use crate::sim::{FakeConfig, FakeOctoPrint, fixtures};
+use crate::{API_KEY_HEADER, ApiKey, OctoPrintConfig, OctoPrintDriver};
+
+const KEY: &str = "REALSOCKETTESTKEY00000000000000";
+
+/// Required name (M2-03): a `3xx` is an error; the target of the redirect
+/// gets no connection, so the API key goes nowhere else.
+#[tokio::test]
+async fn octoprint_never_follows_redirects_on_real_sockets() {
+    let elsewhere = common::serve(
+        Arc::new(|_req| Box::pin(async { Response::new(200, b"{}".to_vec()) })),
+        None,
+    )
+    .await;
+    let target = format!("{}/api/version", elsewhere.url());
+    let redirecting = common::serve(
+        Arc::new(move |_req| {
+            let target = target.clone();
+            Box::pin(async move {
+                let mut r = Response::new(302, Vec::new());
+                r.headers.push(("Location".into(), target));
+                r
+            })
+        }),
+        None,
+    )
+    .await;
+
+    // The transport.
+    let http = HttpTransport::new(BaseUrl::parse(&redirecting.url()).unwrap()).unwrap();
+    for code_path in ["/api/version", "/api/files/local"] {
+        let err = http
+            .send(Request::get(code_path).header(API_KEY_HEADER, KEY))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, TransportError::Protocol(m) if m.starts_with("redirect")),
+            "{err}"
+        );
+    }
+
+    // The driver.
+    let mut driver = OctoPrintDriver::for_address(
+        &redirecting.url(),
+        ApiKey::new(KEY),
+        TokioClock::shared(),
+        OctoPrintConfig::default(),
+    )
+    .unwrap();
+    assert!(driver.connect().await.is_err());
+
+    // The push socket's upgrade.
+    let mut push = PushSocketTransport::new(
+        BaseUrl::parse(&redirecting.url()).unwrap(),
+        Duration::from_secs(5),
+    );
+    assert!(push.open().await.is_err());
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(redirecting.accepted() >= 3);
+    assert_eq!(elsewhere.accepted(), 0, "the redirect was followed");
+}
 
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);

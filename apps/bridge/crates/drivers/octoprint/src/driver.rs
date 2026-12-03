@@ -19,9 +19,10 @@ use zeroize::Zeroizing;
 use crate::address::{AddressError, BaseUrl};
 use crate::api::{Connection, Login, Printer, Profile, Profiles, Upload, Version};
 use crate::caps::{FirmwareInfo, capabilities};
-use crate::client::{Client, check_status, encode_path, parse};
+use crate::client::{Client, ERROR_KEY_REQUIRED, check_status, encode_path, parse};
 use crate::config::{ApiKey, OctoPrintConfig};
 use crate::http::HttpTransport;
+use crate::identify::{Identification, identify};
 use crate::monitor::Monitor;
 use crate::push::PushSocketTransport;
 use crate::state::Snapshot;
@@ -233,6 +234,33 @@ impl OctoPrintDriver {
         ))
     }
 
+    /// The read-only identification (no key; spec: `octoprint` specifics ›
+    /// Identification): what a scan or a probe sends before the printer is
+    /// added. Changes nothing on OctoPrint or the printer.
+    pub async fn identify(&self) -> Result<Identification> {
+        identify(
+            self.client.http(),
+            self.clock.clone(),
+            self.config.request_timeout,
+        )
+        .await
+    }
+
+    /// [`Self::identify`] at `base_url`, with the production transport (the
+    /// address rules apply).
+    pub async fn identify_address(
+        base_url: &str,
+        clock: SharedClock,
+        timeout: Duration,
+    ) -> Result<Identification> {
+        let base = BaseUrl::parse(base_url).map_err(|e| DriverError::Printer {
+            code: crate::address::ERROR_ADDRESS_NOT_ALLOWED.into(),
+            message: e.to_string(),
+        })?;
+        let http = HttpTransport::new(base)?;
+        identify(Arc::new(http), clock, timeout).await
+    }
+
     /// The session's capabilities, or `NotConnected`.
     fn live(&self) -> Result<Capabilities> {
         match &self.session {
@@ -336,6 +364,12 @@ impl PrinterDriver for OctoPrintDriver {
             i.tracker.force_state(PrinterState::Offline)
         });
 
+        if !self.client.has_key() {
+            return Err(DriverError::Printer {
+                code: ERROR_KEY_REQUIRED.into(),
+                message: "OctoPrint needs an API key; none is stored for this printer".into(),
+            });
+        }
         let version: Version = self.client.get_json("/api/version").await?;
         let conn: Connection = self.client.get_json("/api/connection").await?;
         let profiles: Profiles = match self.client.get_json("/api/printerprofiles").await {
