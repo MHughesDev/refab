@@ -94,6 +94,9 @@ pub enum Owner {
     /// Set only in the tray on the PC and stored by the bridge core; never
     /// in a server layer.
     Local,
+    /// A printer's set-up fact (ADR-0037): the user, or an agent through
+    /// `update_printer_setup` only. Only a [`Class::Setup`] field has it.
+    Assistant,
 }
 
 impl Owner {
@@ -105,6 +108,38 @@ impl Owner {
             Owner::Detected => "detected",
             Owner::System => "system",
             Owner::Local => "local",
+            Owner::Assistant => "assistant",
+        }
+    }
+
+    /// May an agent ever write a field with this owner (within its class)?
+    pub fn agent_may_write(self) -> bool {
+        matches!(self, Owner::AgentBounded { .. } | Owner::Assistant)
+    }
+}
+
+/// A field's class (ADR-0037; configuration spec, "Classes: set-up and
+/// safety"): the ceiling on who may ever write it. Only a `setup` field may
+/// be agent-writable (`assistant` or `agent_bounded`); a `safety` field is
+/// written only by a person, the bridge, detection or Refab itself. A key
+/// that is not a field is treated as `safety` ([`crate::class_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    /// What the printer is and what is on it, and preferences that decide
+    /// nothing about safety.
+    Setup,
+    /// Safety, permission, anything that picks a program, a path or an
+    /// address, and every limit on agents.
+    Safety,
+}
+
+impl Class {
+    /// The class's name as the spec writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Class::Setup => "setup",
+            Class::Safety => "safety",
         }
     }
 }
@@ -133,6 +168,7 @@ impl Actor {
             (owner, self),
             (Owner::User, Actor::User(_))
                 | (Owner::AgentBounded { .. }, Actor::User(_) | Actor::Agent(_))
+                | (Owner::Assistant, Actor::User(_) | Actor::Agent(_))
                 | (Owner::Detected, Actor::Detection)
                 | (Owner::System, Actor::System)
                 | (Owner::Local, Actor::LocalTray)

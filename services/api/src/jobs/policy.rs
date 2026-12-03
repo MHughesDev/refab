@@ -39,7 +39,9 @@ pub(crate) async fn decide_and_log(
         action,
         now: app.clock.now(),
     };
-    let decision = refab_policy::decide(&req);
+    let unconfirmed = unconfirmed_setup_keys(app, &printer).await;
+    let keys: Vec<&str> = unconfirmed.iter().map(String::as_str).collect();
+    let decision = refab_policy::decide_with_setup_marks(&req, &keys);
     let rec = decision.record(&req);
     let outcome = if decision.is_allow() {
         Outcome::Ok
@@ -64,4 +66,34 @@ pub(crate) async fn decide_and_log(
         tracing::error!(error = %e, "cannot log a policy decision");
     }
     decision
+}
+
+/// The policy-relied set-up keys (nozzle, loaded material) an agent set and
+/// no person has confirmed (ADR-0037). If they cannot be read, every such key
+/// counts as unconfirmed: a standing approval then needs a person (deny by
+/// default).
+async fn unconfirmed_setup_keys(app: &AppState, printer: &PrinterRef<'_>) -> Vec<String> {
+    let Some(id) = printer.id() else {
+        return Vec::new();
+    };
+    let all = || {
+        refab_config::POLICY_RELIED_SETUP_KEYS
+            .iter()
+            .map(|k| (*k).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut tx = match app.db.read().await {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::error!(error = %e, "cannot read set-up marks; treating them as unconfirmed");
+            return all();
+        }
+    };
+    match crate::fleet::setup::unconfirmed_policy_keys(&mut tx, id).await {
+        Ok(keys) => keys,
+        Err(e) => {
+            tracing::error!(error = ?e, "cannot read set-up marks; treating them as unconfirmed");
+            all()
+        }
+    }
 }

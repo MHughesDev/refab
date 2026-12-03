@@ -196,6 +196,7 @@ fn defaults_match_spec() {
         ("identity.name", json!(null)),
         ("identity.photo", json!(null)),
         ("identity.location", json!(null)),
+        ("identity.notes", json!(null)),
         ("identity.make", json!(null)),
         ("identity.model", json!(null)),
         ("identity.tags", json!([])),
@@ -232,11 +233,15 @@ fn defaults_match_spec() {
         ("machine.nozzle_diameter_mm", json!(null)),
         ("machine.nozzle_material", json!(null)),
         ("machine.extruder", json!(null)),
+        ("machine.hotend", json!(null)),
         ("machine.max_nozzle_c", json!(null)),
         ("machine.max_bed_c", json!(null)),
         ("machine.start_gcode", json!(null)),
         ("machine.end_gcode", json!(null)),
         ("machine.leveling", json!(null)),
+        ("machine.probe", json!(null)),
+        ("machine.mesh_saved", json!(null)),
+        ("machine.bed_surface", json!(null)),
         ("machine.max_speed_mm_s", json!(null)),
         ("machine.max_accel_mm_s2", json!(null)),
         ("machine.heated_bed", json!(null)),
@@ -488,7 +493,9 @@ fn approval_mode_and_limits_are_user_owned() {
 fn agent_cannot_change_user_field() {
     let base = stack();
     let user_fields: Vec<&FieldSpec> = FIELDS.iter().filter(|f| f.owner == Owner::User).collect();
-    assert!(user_fields.len() > 80);
+    // ADR-0037 moved a printer's set-up facts to `assistant`; the rest of
+    // the user fields stay the person's alone.
+    assert!(user_fields.len() > 60);
     for f in &user_fields {
         let scope = f.scopes[0];
         let w = Write::set(f.key, f.default_value().clone());
@@ -2032,9 +2039,12 @@ fn effective_profile_prefers_person_then_detected_then_catalog() {
     assert_eq!(p.values.max_accel_mm_s2.source, Some(Detected));
 }
 
-/// Rule 6: no agent, the Assistant included, writes a `machine.*` field
-/// (the profile and the caps come from it), and detection writes only
-/// `capabilities.*`. A person cannot write what the printer reported.
+/// Rule 6 with ADR-0037: no agent, the Assistant included, writes a
+/// `machine.*` field of class `safety` (the caps, the build volume, the
+/// heated bed, start and end G-code, the catalog profile); an agent may
+/// write the set-up ones (owner `assistant`). Detection and Refab itself
+/// write none of them, and detection writes only `capabilities.*`. A person
+/// cannot write what the printer reported.
 #[test]
 fn agent_cannot_write_machine_fields() {
     let values: &[(&str, Value)] = &[
@@ -2045,11 +2055,15 @@ fn agent_cannot_write_machine_fields() {
         ("machine.nozzle_diameter_mm", json!(0.4)),
         ("machine.nozzle_material", json!("brass")),
         ("machine.extruder", json!("direct")),
+        ("machine.hotend", json!("E3D V6")),
         ("machine.max_nozzle_c", json!(300)),
         ("machine.max_bed_c", json!(120)),
         ("machine.start_gcode", json!("G28")),
         ("machine.end_gcode", json!("M84")),
         ("machine.leveling", json!("mesh")),
+        ("machine.probe", json!("bltouch")),
+        ("machine.mesh_saved", json!(true)),
+        ("machine.bed_surface", json!("textured PEI")),
         ("machine.max_speed_mm_s", json!(500)),
         ("machine.max_accel_mm_s2", json!(5000)),
         ("machine.heated_bed", json!(true)),
@@ -2065,8 +2079,36 @@ fn agent_cannot_write_machine_fields() {
         values.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
         "every machine field is tested"
     );
+    let safety = [
+        "machine.build_volume_mm",
+        "machine.max_nozzle_c",
+        "machine.max_bed_c",
+        "machine.start_gcode",
+        "machine.end_gcode",
+        "machine.heated_bed",
+        "machine.catalog_profile",
+    ];
     for (key, value) in values {
-        assert_eq!(field(key).unwrap().owner, Owner::User, "{key}");
+        let f = field(key).unwrap();
+        if !safety.contains(key) {
+            assert_eq!(
+                (f.owner, f.class),
+                (Owner::Assistant, Class::Setup),
+                "{key}"
+            );
+            for actor in [as_agent(), Actor::Agent(assistant()), as_user()] {
+                apply(&stack(), Scope::Printer, &actor, &[Write::set(*key, value)])
+                    .unwrap_or_else(|e| panic!("{key}: {e}"));
+            }
+            for actor in [Actor::Detection, Actor::System, Actor::LocalTray] {
+                assert_refused(
+                    apply(&stack(), Scope::Printer, &actor, &[Write::set(*key, value)]),
+                    "settings_change_refused",
+                );
+            }
+            continue;
+        }
+        assert_eq!((f.owner, f.class), (Owner::User, Class::Safety), "{key}");
         for actor in non_user_actors() {
             let r = assert_refused(
                 apply(&stack(), Scope::Printer, &actor, &[Write::set(*key, value)]),
@@ -2193,5 +2235,148 @@ fn catalog_profile_is_checked() {
         json!({"name": "x"}),
     ] {
         assert_refused(set(bad.clone()), "invalid_value");
+    }
+}
+
+// ---------------------------------------------------------------- ADR-0037
+
+/// Each row of the class tables in docs/specs/configuration.md ("Classes:
+/// set-up and safety"): every backticked key of the first column with the
+/// row's owner and class. Rows naming no key (the materials library, grants,
+/// the slicer path) and the M1-22 summary row are not layer keys.
+pub(crate) fn spec_class_table() -> Vec<(String, String, String)> {
+    let spec = include_str!("../../../docs/specs/configuration.md").replace("\r\n", "\n");
+    let section = spec
+        .split("\n## Classes: set-up and safety")
+        .nth(1)
+        .expect("the spec has the class section");
+    let section = section.split("\n### Source marks").next().unwrap();
+    let mut rows = Vec::new();
+    for line in section.lines() {
+        let line = line.replace("\\|", "/");
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 5 || !cells[1].starts_with('`') {
+            continue;
+        }
+        let (owner, class) = (cells[2], cells[3]);
+        if !["setup", "safety"].contains(&class) {
+            continue;
+        }
+        let keys = cells[1].split(" (").next().unwrap();
+        for key in keys.split('`').skip(1).step_by(2) {
+            rows.push((key.to_owned(), owner.to_owned(), class.to_owned()));
+        }
+    }
+    rows
+}
+
+/// Every field has exactly one class, and it is the spec's (each key of the
+/// class tables, with its owner); keys the M1-22 row names in prose
+/// (`capabilities.*` beyond the listed ones) are detected set-up reports,
+/// except a heater fact, which is safety.
+#[test]
+fn every_field_has_one_class() {
+    let rows = spec_class_table();
+    assert!(rows.len() > 100, "{} rows", rows.len());
+    for (key, owner, class) in &rows {
+        // The Assistant's own limits are held by the Assistant service in
+        // v0, not yet as layer keys (configuration spec, "Assistant").
+        if key.starts_with("assistant.") {
+            assert_eq!(
+                (owner.as_str(), class.as_str()),
+                ("user", "safety"),
+                "{key}"
+            );
+            assert!(field(key).is_none(), "{key}");
+            continue;
+        }
+        let f = field(key).unwrap_or_else(|| panic!("{key} is in the class table but not a field"));
+        assert_eq!(f.class.name(), class, "{key}");
+        let owner = owner.split_whitespace().next().unwrap();
+        assert_eq!(f.owner.name(), owner, "{key}");
+    }
+    let named: BTreeSet<&str> = rows.iter().map(|(k, _, _)| k.as_str()).collect();
+    for f in FIELDS {
+        if named.contains(f.key) {
+            continue;
+        }
+        // The M1-22 row: the capabilities keys it adds, detected.
+        assert!(f.key.starts_with("capabilities."), "{} has no row", f.key);
+        assert_eq!(f.owner, Owner::Detected, "{}", f.key);
+        let heater = f.key == "capabilities.heated_bed";
+        assert_eq!(
+            f.class,
+            if heater { Class::Safety } else { Class::Setup },
+            "{}",
+            f.key
+        );
+    }
+}
+
+/// Only a set-up field may be agent-writable: no `safety` field has the
+/// owner `assistant` or `agent_bounded`, and an agent may write exactly the
+/// set-up fields with one of those owners.
+#[test]
+fn no_safety_field_is_agent_owned() {
+    for f in FIELDS {
+        if f.class == Class::Safety {
+            assert!(!f.owner.agent_may_write(), "{} is safety", f.key);
+            assert!(!agent_may_write(f.key), "{}", f.key);
+        }
+        assert_eq!(
+            agent_may_write(f.key),
+            f.class == Class::Setup && f.owner.agent_may_write(),
+            "{}",
+            f.key
+        );
+    }
+    // Every grant field is safety, user-owned (tray only).
+    let schema = schema::settings_schema();
+    for row in schema["x-refab-fields"].as_array().unwrap() {
+        assert!(row["class"] == "setup" || row["class"] == "safety", "{row}");
+        if row["class"] == "safety" {
+            assert!(
+                row["owner"] != "assistant" && row["owner"] != "agent_bounded",
+                "{row}"
+            );
+        }
+    }
+}
+
+/// A key that is not a field is safety (deny by default), and no agent
+/// writes it; nor does any agent write a safety field even when asked in
+/// one change with a set-up key.
+#[test]
+fn unknown_key_is_safety_and_refused_to_agents() {
+    for key in [
+        "machine.nozzle",
+        "secret",
+        "access_code",
+        "safety.anything",
+        "",
+    ] {
+        assert_eq!(class_of(key), Class::Safety, "{key}");
+        assert!(!agent_may_write(key), "{key}");
+    }
+    assert_eq!(class_of("machine.nozzle_diameter_mm"), Class::Setup);
+    let e = apply(
+        &stack(),
+        Scope::Printer,
+        &as_agent(),
+        &[
+            Write::set("machine.nozzle_diameter_mm", json!(0.6)),
+            Write::set("safety.max_nozzle_c", json!(300)),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "settings_change_refused");
+    assert_eq!(e.key, "safety.max_nozzle_c");
+}
+
+/// The policy-relied set-up keys are set-up keys an agent may write.
+#[test]
+fn policy_relied_keys_are_setup() {
+    for key in POLICY_RELIED_SETUP_KEYS {
+        assert!(agent_may_write(key), "{key}");
     }
 }

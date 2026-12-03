@@ -4,7 +4,7 @@
 
 use refab_config::{
     AgentGrant, ApprovalMode, BedClearAck, FIELDS, GRANT_FIELDS, GrantScope, Layer, LayerStack,
-    Owner, Scope, Write,
+    Scope, Write,
 };
 use serde_json::{Value, json};
 
@@ -136,10 +136,11 @@ fn agent_cannot_add_allowed_agent() {
 fn agent_never_changes_safety_settings_approval_mode_or_grants() {
     let mut killed = install();
     killed.kill_switch = true;
-    // Every field an agent may not write: user, detected, system, local.
+    // Every field an agent may not write: user, detected, system, local,
+    // and every safety field (ADR-0037).
     let fields: Vec<_> = FIELDS
         .iter()
-        .filter(|f| !matches!(f.owner, Owner::AgentBounded { .. }))
+        .filter(|f| !refab_config::agent_may_write(f.key))
         .collect();
     assert!(fields.iter().any(|f| f.key == "approval_mode"));
     assert!(fields.iter().any(|f| f.key == "safety.max_bed_c"));

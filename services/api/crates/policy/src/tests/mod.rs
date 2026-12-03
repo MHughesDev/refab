@@ -1,6 +1,7 @@
 mod fixtures;
 
 mod checks;
+mod classes;
 mod defaults;
 mod install;
 mod kill_switch;

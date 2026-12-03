@@ -4,17 +4,62 @@
       "type": "object",
       "description": "A printer and the last state its bridge reported. Never holds an access code.",
       "properties": {
-        "printer_id": {"type": "string"},
-        "device_id": {"type": "string", "description": "The bridge it is on."},
-        "name": {"type": "string"},
-        "driver": {"type": "string"},
-        "connection": {"type": "object", "description": "How the bridge reaches it (never a credential)."},
-        "discovery_key": {"type": ["string", "null"]},
-        "state": {"type": ["object", "null"], "description": "Last reported state; null until the bridge reports."},
-        "local_settings": {"type": ["object", "null"], "description": "Bridge-local settings as last reported, read-only (allow_auto_approve)."},
-        "telemetry": {"type": ["object", "null"], "description": "Last telemetry (temperatures, progress)."}
+        "printer_id": {
+          "type": "string"
+        },
+        "device_id": {
+          "type": "string",
+          "description": "The bridge it is on."
+        },
+        "name": {
+          "type": "string"
+        },
+        "driver": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "object",
+          "description": "How the bridge reaches it (never a credential)."
+        },
+        "discovery_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Last reported state; null until the bridge reports."
+        },
+        "local_settings": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Bridge-local settings as last reported, read-only (allow_auto_approve)."
+        },
+        "telemetry": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Last telemetry (temperatures, progress)."
+        }
       },
-      "required": ["printer_id", "device_id", "name", "driver", "connection", "discovery_key", "state", "local_settings", "telemetry"],
+      "required": [
+        "printer_id",
+        "device_id",
+        "name",
+        "driver",
+        "connection",
+        "discovery_key",
+        "state",
+        "local_settings",
+        "telemetry"
+      ],
       "additionalProperties": false
     },
     "FoundPrinter": {
@@ -88,69 +133,241 @@
       "type": "object",
       "description": "A print job. Every job on this install, with who queued it.",
       "properties": {
-        "job_id": {"type": "string"},
-        "printer_id": {"type": "string"},
-        "file_id": {"type": "string"},
-        "name": {"type": "string"},
-        "state": {"enum": ["draft", "slicing", "ready", "awaiting_approval", "queued", "delivering", "awaiting_bed_clear", "starting", "printing", "paused", "completed", "failed", "cancelled", "not_delivered"]},
-        "pause_reason": {"type": ["string", "null"], "description": "For paused: user, agent, command or fault:<kind>."},
-        "reason": {"type": ["string", "null"], "description": "Why it failed, was cancelled, was not delivered or was refused."},
-        "held": {"type": "boolean", "description": "Held by the kill switch until a person releases the queue."},
-        "queue_position": {"type": ["integer", "null"], "minimum": 1, "description": "1 = next on its printer; null when not queued."},
+        "job_id": {
+          "type": "string"
+        },
+        "printer_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "slicing",
+            "ready",
+            "awaiting_approval",
+            "queued",
+            "delivering",
+            "awaiting_bed_clear",
+            "starting",
+            "printing",
+            "paused",
+            "completed",
+            "failed",
+            "cancelled",
+            "not_delivered"
+          ]
+        },
+        "pause_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For paused: user, agent, command or fault:<kind>."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it failed, was cancelled, was not delivered or was refused."
+        },
+        "held": {
+          "type": "boolean",
+          "description": "Held by the kill switch until a person releases the queue."
+        },
+        "queue_position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "1 = next on its printer; null when not queued."
+        },
         "approval": {
-          "type": ["object", "null"],
+          "type": [
+            "object",
+            "null"
+          ],
           "description": "The approval it needs on its printer, and why.",
           "properties": {
-            "code": {"type": "string"},
-            "message": {"type": "string"}
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
           },
-          "required": ["code", "message"],
+          "required": [
+            "code",
+            "message"
+          ],
           "additionalProperties": false
         },
         "queued_by": {
           "type": "object",
           "properties": {
-            "kind": {"enum": ["person", "agent", "bridge", "system"]},
-            "id": {"type": ["string", "null"]}
+            "kind": {
+              "enum": [
+                "person",
+                "agent",
+                "bridge",
+                "system"
+              ]
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           },
-          "required": ["kind", "id"],
+          "required": [
+            "kind",
+            "id"
+          ],
           "additionalProperties": false
         },
-        "created_at": {"type": "string"},
-        "updated_at": {"type": "string"}
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
       },
-      "required": ["job_id", "printer_id", "file_id", "name", "state", "pause_reason", "reason", "held", "queue_position", "approval", "queued_by", "created_at", "updated_at"],
+      "required": [
+        "job_id",
+        "printer_id",
+        "file_id",
+        "name",
+        "state",
+        "pause_reason",
+        "reason",
+        "held",
+        "queue_position",
+        "approval",
+        "queued_by",
+        "created_at",
+        "updated_at"
+      ],
       "additionalProperties": false
     },
     "Settings": {
       "type": "object",
       "description": "A settings layer and what it resolves to.",
       "properties": {
-        "scope": {"enum": ["install", "bridge", "printer"]},
-        "id": {"type": "string"},
-        "version": {"type": "integer", "minimum": 0},
-        "layer": {"type": "object", "description": "The keys this layer sets."},
-        "resolved": {"type": "object", "description": "Every field with inherited values: approval mode, auto-approve limits, caps."},
-        "violations": {"type": "array", "items": {"type": "string"}},
-        "local": {"type": ["object", "null"], "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."}
+        "scope": {
+          "enum": [
+            "install",
+            "bridge",
+            "printer"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "layer": {
+          "type": "object",
+          "description": "The keys this layer sets."
+        },
+        "resolved": {
+          "type": "object",
+          "description": "Every field with inherited values: approval mode, auto-approve limits, caps."
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "local": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."
+        },
+        "marks": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "For a printer: for each key its layer sets, who set it ({by_kind, by_id, by_name, version, at}) and confirmed ({by, at}, or null while an agent's value is unconfirmed)."
+        }
       },
-      "required": ["scope", "id", "version", "layer", "resolved", "violations"],
+      "required": [
+        "scope",
+        "id",
+        "version",
+        "layer",
+        "resolved",
+        "violations"
+      ],
       "additionalProperties": false
     },
     "ActivityEntry": {
       "type": "object",
       "properties": {
-        "activity_id": {"type": "string"},
-        "at": {"type": "integer", "description": "Unix seconds."},
-        "actor_kind": {"type": "string"},
-        "actor_id": {"type": ["string", "null"]},
-        "action": {"type": "string"},
-        "printer_id": {"type": ["string", "null"]},
-        "subject": {"type": ["string", "null"]},
-        "result": {"enum": ["ok", "refused", "error"]},
+        "activity_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer",
+          "description": "Unix seconds."
+        },
+        "actor_kind": {
+          "type": "string"
+        },
+        "actor_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "action": {
+          "type": "string"
+        },
+        "printer_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "result": {
+          "enum": [
+            "ok",
+            "refused",
+            "error"
+          ]
+        },
         "detail": {}
       },
-      "required": ["activity_id", "at", "actor_kind", "actor_id", "action", "printer_id", "subject", "result", "detail"],
+      "required": [
+        "activity_id",
+        "at",
+        "actor_kind",
+        "actor_id",
+        "action",
+        "printer_id",
+        "subject",
+        "result",
+        "detail"
+      ],
       "additionalProperties": false
     },
     "Size": {
@@ -2201,9 +2418,16 @@
       "output": {
         "type": "object",
         "properties": {
-          "printers": {"type": "array", "items": {"$ref": "#/$defs/Printer"}}
+          "printers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Printer"
+            }
+          }
         },
-        "required": ["printers"],
+        "required": [
+          "printers"
+        ],
         "additionalProperties": false
       }
     },
@@ -2211,17 +2435,26 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["printer_id"],
+        "required": [
+          "printer_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "printer": {"$ref": "#/$defs/Printer"}
+          "printer": {
+            "$ref": "#/$defs/Printer"
+          }
         },
-        "required": ["printer"],
+        "required": [
+          "printer"
+        ],
         "additionalProperties": false
       }
     },
@@ -2229,9 +2462,14 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["printer_id"],
+        "required": [
+          "printer_id"
+        ],
         "additionalProperties": false
       },
       "output": {
@@ -2241,16 +2479,37 @@
             "type": "object",
             "description": "The printer's effective profile. Read-only: only a person writes machine.* and only the printer's reports write capabilities.*.",
             "properties": {
-              "printer_id": {"type": "string"},
-              "catalog_profile": {"type": ["object", "null"], "description": "The catalog profile the person picked, {id, name}."},
-              "values": {"type": "object", "description": "Each profile field as {value, source}: source is person, detected or catalog, or null when no source knows the value."},
-              "temperature_caps": {"type": "object", "description": "The caps the policy and the bridge enforce, {nozzle_c, bed_c}, null where unknown. Never from the catalog."}
+              "printer_id": {
+                "type": "string"
+              },
+              "catalog_profile": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The catalog profile the person picked, {id, name}."
+              },
+              "values": {
+                "type": "object",
+                "description": "Each profile field as {value, source}: source is person, detected or catalog, or null when no source knows the value."
+              },
+              "temperature_caps": {
+                "type": "object",
+                "description": "The caps the policy and the bridge enforce, {nozzle_c, bed_c}, null where unknown. Never from the catalog."
+              }
             },
-            "required": ["printer_id", "catalog_profile", "values", "temperature_caps"],
+            "required": [
+              "printer_id",
+              "catalog_profile",
+              "values",
+              "temperature_caps"
+            ],
             "additionalProperties": false
           }
         },
-        "required": ["profile"],
+        "required": [
+          "profile"
+        ],
         "additionalProperties": false
       }
     },
@@ -2335,23 +2594,58 @@
       "input": {
         "type": "object",
         "properties": {
-          "name": {"type": "string", "minLength": 1, "maxLength": 255, "description": "File name, e.g. bracket.stl."},
-          "kind": {"enum": ["mesh", "gcode"], "description": "mesh for STL or 3MF, gcode for ready G-code."},
-          "content_type": {"type": "string", "maxLength": 127}
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "File name, e.g. bracket.stl."
+          },
+          "kind": {
+            "enum": [
+              "mesh",
+              "gcode"
+            ],
+            "description": "mesh for STL or 3MF, gcode for ready G-code."
+          },
+          "content_type": {
+            "type": "string",
+            "maxLength": 127
+          }
         },
-        "required": ["name", "kind"],
+        "required": [
+          "name",
+          "kind"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "file_id": {"type": "string", "description": "The file the bytes become; usable once they arrive."},
-          "upload_url": {"type": "string", "description": "PUT the bytes here once, from this PC (127.0.0.1), before expires_at."},
-          "method": {"const": "PUT"},
-          "expires_at": {"type": "string"},
-          "max_bytes": {"type": "integer"}
+          "file_id": {
+            "type": "string",
+            "description": "The file the bytes become; usable once they arrive."
+          },
+          "upload_url": {
+            "type": "string",
+            "description": "PUT the bytes here once, from this PC (127.0.0.1), before expires_at."
+          },
+          "method": {
+            "const": "PUT"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "max_bytes": {
+            "type": "integer"
+          }
         },
-        "required": ["file_id", "upload_url", "method", "expires_at", "max_bytes"],
+        "required": [
+          "file_id",
+          "upload_url",
+          "method",
+          "expires_at",
+          "max_bytes"
+        ],
         "additionalProperties": false
       }
     },
@@ -2359,19 +2653,38 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
-          "file_id": {"type": "string", "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "An uploaded G-code file."},
-          "name": {"type": "string", "minLength": 1, "maxLength": 255, "description": "Display name; defaults to the file's name."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "file_id": {
+            "type": "string",
+            "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "An uploaded G-code file."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Display name; defaults to the file's name."
+          }
         },
-        "required": ["printer_id", "file_id"],
+        "required": [
+          "printer_id",
+          "file_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"}
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
         },
-        "required": ["job"],
+        "required": [
+          "job"
+        ],
         "additionalProperties": false
       }
     },
@@ -2379,18 +2692,36 @@
       "input": {
         "type": "object",
         "properties": {
-          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"},
-          "status": {"enum": ["awaiting_approval", "queued", "started", "not_started"], "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved, waiting for the printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."}
+          "job": {
+            "$ref": "#/$defs/Job"
+          },
+          "status": {
+            "enum": [
+              "awaiting_approval",
+              "queued",
+              "started",
+              "not_started"
+            ],
+            "description": "awaiting_approval: waiting for a person in the Refab app or the tray, to approve (job.approval says why) or to confirm the bed is clear; queued: approved, waiting for the printer; started: on its way to the printer, printing or done; not_started: anything else (job.reason says why)."
+          }
         },
-        "required": ["job", "status"],
+        "required": [
+          "job",
+          "status"
+        ],
         "additionalProperties": false
       }
     },
@@ -2398,17 +2729,26 @@
       "input": {
         "type": "object",
         "properties": {
-          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"}
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
         },
-        "required": ["job"],
+        "required": [
+          "job"
+        ],
         "additionalProperties": false
       }
     },
@@ -2416,18 +2756,36 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
-          "active_only": {"type": "boolean", "description": "Only jobs not yet completed, failed, cancelled or not delivered."},
-          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many, newest first (default 50)."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "active_only": {
+            "type": "boolean",
+            "description": "Only jobs not yet completed, failed, cancelled or not delivered."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "At most this many, newest first (default 50)."
+          }
         },
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "jobs": {"type": "array", "items": {"$ref": "#/$defs/Job"}}
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Job"
+            }
+          }
         },
-        "required": ["jobs"],
+        "required": [
+          "jobs"
+        ],
         "additionalProperties": false
       }
     },
@@ -2435,17 +2793,26 @@
       "input": {
         "type": "object",
         "properties": {
-          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"}
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
         },
-        "required": ["job"],
+        "required": [
+          "job"
+        ],
         "additionalProperties": false
       }
     },
@@ -2453,17 +2820,26 @@
       "input": {
         "type": "object",
         "properties": {
-          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"}
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
         },
-        "required": ["job"],
+        "required": [
+          "job"
+        ],
         "additionalProperties": false
       }
     },
@@ -2471,17 +2847,26 @@
       "input": {
         "type": "object",
         "properties": {
-          "job_id": {"type": "string", "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"}
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
         },
-        "required": ["job_id"],
+        "required": [
+          "job_id"
+        ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "job": {"$ref": "#/$defs/Job"}
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
         },
-        "required": ["job"],
+        "required": [
+          "job"
+        ],
         "additionalProperties": false
       }
     },
@@ -2489,12 +2874,34 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
-          "heater": {"enum": ["nozzle", "bed"], "description": "The heater; there is no chamber control in v1."},
-          "index": {"type": "integer", "minimum": 0, "maximum": 7, "description": "Which nozzle on a printer with several (default 0)."},
-          "target_c": {"type": "number", "minimum": 0, "description": "Target in °C; 0 turns the heater off. A target above 0 must be within the printer's cap."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "heater": {
+            "enum": [
+              "nozzle",
+              "bed"
+            ],
+            "description": "The heater; there is no chamber control in v1."
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7,
+            "description": "Which nozzle on a printer with several (default 0)."
+          },
+          "target_c": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Target in °C; 0 turns the heater off. A target above 0 must be within the printer's cap."
+          }
         },
-        "required": ["printer_id", "heater", "target_c"],
+        "required": [
+          "printer_id",
+          "heater",
+          "target_c"
+        ],
         "additionalProperties": false
       },
       "output": {
@@ -2504,16 +2911,36 @@
             "type": "object",
             "description": "The command sent to the printer's bridge, once.",
             "properties": {
-              "type": {"const": "printer.set_temperature"},
-              "heater": {"enum": ["nozzle", "bed"]},
-              "index": {"type": "integer", "minimum": 0},
-              "target_c": {"type": "number", "minimum": 0}
+              "type": {
+                "const": "printer.set_temperature"
+              },
+              "heater": {
+                "enum": [
+                  "nozzle",
+                  "bed"
+                ]
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "target_c": {
+                "type": "number",
+                "minimum": 0
+              }
             },
-            "required": ["type", "heater", "index", "target_c"],
+            "required": [
+              "type",
+              "heater",
+              "index",
+              "target_c"
+            ],
             "additionalProperties": false
           }
         },
-        "required": ["sent"],
+        "required": [
+          "sent"
+        ],
         "additionalProperties": false
       }
     },
@@ -2521,10 +2948,28 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"},
-          "axes": {"type": "array", "items": {"enum": ["x", "y", "z"]}, "minItems": 1, "maxItems": 3, "description": "Axes to home, each at most once, e.g. [\"x\", \"y\", \"z\"] for all."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "axes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "Axes to home, each at most once, e.g. [\"x\", \"y\", \"z\"] for all."
+          }
         },
-        "required": ["printer_id", "axes"],
+        "required": [
+          "printer_id",
+          "axes"
+        ],
         "additionalProperties": false
       },
       "output": {
@@ -2534,14 +2979,32 @@
             "type": "object",
             "description": "The command sent to the printer's bridge, once.",
             "properties": {
-              "type": {"const": "printer.home"},
-              "axes": {"type": "array", "items": {"enum": ["x", "y", "z"]}, "minItems": 1, "maxItems": 3}
+              "type": {
+                "const": "printer.home"
+              },
+              "axes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "x",
+                    "y",
+                    "z"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 3
+              }
             },
-            "required": ["type", "axes"],
+            "required": [
+              "type",
+              "axes"
+            ],
             "additionalProperties": false
           }
         },
-        "required": ["sent"],
+        "required": [
+          "sent"
+        ],
         "additionalProperties": false
       }
     },
@@ -2549,16 +3012,24 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "The printer; leave out for the install's settings."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "The printer; leave out for the install's settings."
+          }
         },
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "settings": {"$ref": "#/$defs/Settings"}
+          "settings": {
+            "$ref": "#/$defs/Settings"
+          }
         },
-        "required": ["settings"],
+        "required": [
+          "settings"
+        ],
         "additionalProperties": false
       }
     },
@@ -2566,12 +3037,31 @@
       "input": {
         "type": "object",
         "properties": {
-          "printer_id": {"type": "string", "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "A printer's setting."},
-          "agent_id": {"type": "string", "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$", "description": "An agent grant's field (scopes, printers). Give at most one of printer_id and agent_id; neither means the install's settings."},
-          "changes": {"type": "object", "minProperties": 1, "maxProperties": 32, "description": "Field keys and the values asked for, e.g. {\"approval_mode\": \"auto_approve\"}."},
-          "reason": {"type": "string", "maxLength": 500, "description": "Why, for the person."}
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "A printer's setting."
+          },
+          "agent_id": {
+            "type": "string",
+            "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "An agent grant's field (scopes, printers). Give at most one of printer_id and agent_id; neither means the install's settings."
+          },
+          "changes": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 32,
+            "description": "Field keys and the values asked for, e.g. {\"approval_mode\": \"auto_approve\"}."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why, for the person."
+          }
         },
-        "required": ["changes"],
+        "required": [
+          "changes"
+        ],
         "additionalProperties": false
       },
       "output": {
@@ -2583,16 +3073,28 @@
       "input": {
         "type": "object",
         "properties": {
-          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "At most this many, newest first (default 50)."}
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "At most this many, newest first (default 50)."
+          }
         },
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "entries": {"type": "array", "items": {"$ref": "#/$defs/ActivityEntry"}}
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ActivityEntry"
+            }
+          }
         },
-        "required": ["entries"],
+        "required": [
+          "entries"
+        ],
         "additionalProperties": false
       }
     },
@@ -2884,6 +3386,289 @@
           "text",
           "sources",
           "updated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "update_printer_setup": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+            },
+            "description": "The printers to change, each once."
+          },
+          "changes": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 32,
+            "description": "Set-up keys and their new values, e.g. {\"machine.nozzle_diameter_mm\": 0.6, \"machine.nozzle_material\": \"hardened_steel\"}; null unsets a key."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The person's words that led to the change, shown with it and with Undo."
+          },
+          "entry_id": {
+            "type": "string",
+            "pattern": "^pev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "Attach the change to this logbook entry (one printer only)."
+          }
+        },
+        "required": [
+          "printer_ids",
+          "changes",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "printer_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "entry_id": {
+                  "type": "string"
+                },
+                "writes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/SetupWrite"
+                  }
+                }
+              },
+              "required": [
+                "printer_id",
+                "version",
+                "entry_id",
+                "writes"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "log_printer_event": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "Add: the printer."
+          },
+          "entry_id": {
+            "type": "string",
+            "pattern": "^pev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "Correct or answer: the entry."
+          },
+          "kind": {
+            "enum": [
+              "levelled",
+              "nozzle_changed",
+              "part_replaced",
+              "filament_loaded",
+              "filament_unloaded",
+              "bed_surface_changed",
+              "cleaned",
+              "calibrated",
+              "firmware_updated",
+              "moved",
+              "problem",
+              "maintenance",
+              "note"
+            ]
+          },
+          "source": {
+            "enum": [
+              "told",
+              "suggested"
+            ],
+            "description": "Add: told for what the person said they did, suggested for your own inference."
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "One short line. Never a secret."
+          },
+          "at": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When it happened, Unix seconds; leave out for now."
+          },
+          "answer": {
+            "enum": [
+              "yes",
+              "no"
+            ],
+            "description": "Answer: the person's reply to the entry's question."
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "$ref": "#/$defs/LogEntry"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_printer_log": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "kinds": {
+            "type": "array",
+            "maxItems": 14,
+            "items": {
+              "enum": [
+                "levelled",
+                "nozzle_changed",
+                "part_replaced",
+                "filament_loaded",
+                "filament_unloaded",
+                "bed_surface_changed",
+                "cleaned",
+                "calibrated",
+                "firmware_updated",
+                "moved",
+                "problem",
+                "maintenance",
+                "note",
+                "setup_changed"
+              ]
+            }
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "enum": [
+                "person",
+                "told",
+                "detected",
+                "suggested"
+              ]
+            }
+          },
+          "open_questions": {
+            "type": "boolean"
+          },
+          "before": {
+            "type": "string",
+            "pattern": "^pev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+            "description": "Entries older than this one (the previous answer's next_before)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "At most this many (default 50)."
+          }
+        },
+        "required": [
+          "printer_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/LogEntry"
+            }
+          },
+          "counters": {
+            "type": "object",
+            "properties": {
+              "prints_since_levelling": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "nozzle_hours": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "prints_since_nozzle_change": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "days_since_cleaned": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "prints_since_levelling",
+              "nozzle_hours",
+              "prints_since_nozzle_change",
+              "days_since_cleaned"
+            ],
+            "additionalProperties": false
+          },
+          "due": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "relevel",
+                "nozzle"
+              ]
+            }
+          },
+          "next_before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "counters",
+          "due",
+          "next_before"
         ],
         "additionalProperties": false
       }

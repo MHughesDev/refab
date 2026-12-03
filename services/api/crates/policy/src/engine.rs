@@ -6,9 +6,42 @@ use refab_config::{AgentGrant, ApprovalMode, BuildVolume, GrantScope};
 use refab_protocol::events::{Heater, PrinterState};
 
 use crate::action::{Action, HumanApproval, JobFacts, StartRequest};
-use crate::decision::{Check, Decision, Grounds};
+use crate::decision::{Check, Decision, Grounds, Outcome};
 use crate::facts::{Actor, InstallFacts, PrinterFacts, PrinterRef, Request, Via, state_name};
 use crate::reason::{Reason, UnknownFact};
+
+/// [`decide`], then the auto-approve confirmation rule (ADR-0037; safety
+/// policy, "Setting classes"): a start the policy would allow under a
+/// `standing` approval is `needs_human` (`unconfirmed_setup_value`, naming
+/// the key) while a policy-relied set-up value (`refab_config::
+/// POLICY_RELIED_SETUP_KEYS`) was last written by an agent and no person has
+/// confirmed it since. `unconfirmed` lists the printer's keys whose current
+/// value is an agent's with no confirmation; the API reads them from the
+/// settings marks. A person's approval, and every other outcome, is
+/// unchanged: under `always_ask` the approval card shows the value's source
+/// and approving confirms it.
+pub fn decide_with_setup_marks(req: &Request<'_>, unconfirmed: &[&str]) -> Decision {
+    confirm_setup_values(decide(req), unconfirmed)
+}
+
+/// The confirmation rule on its own, applied to a decision already made.
+pub fn confirm_setup_values(decision: Decision, unconfirmed: &[&str]) -> Decision {
+    if !matches!(decision.outcome, Outcome::Allow(Grounds::Standing { .. })) {
+        return decision;
+    }
+    match refab_config::POLICY_RELIED_SETUP_KEYS
+        .iter()
+        .find(|k| unconfirmed.contains(k))
+    {
+        Some(key) => Decision::needs_human(
+            Check::ApprovalMode,
+            Reason::UnconfirmedSetupValue {
+                key: (*key).to_owned(),
+            },
+        ),
+        None => decision,
+    }
+}
 
 /// Decide one request: `allow`, `needs_human` or `refuse`, with the reason
 /// and the check that decided it.

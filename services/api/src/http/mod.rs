@@ -18,6 +18,7 @@
 
 pub mod error;
 pub mod extract;
+pub mod logbook;
 pub mod projects;
 
 use std::time::Instant;
@@ -135,6 +136,9 @@ pub fn router(state: AppState) -> Router {
         // Saved projects (P1-13, projects spec): reading with `view`; every
         // change is a person's (agents create and add notes through tools).
         .merge(projects::routes())
+        // The printer logbook, Undo, confirming and proposals (M1-26,
+        // printers-api spec): reading with `view`, writing a person's.
+        .merge(logbook::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }
@@ -311,8 +315,17 @@ async fn read_settings(
     }
     let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let doc = config::get(&mut tx, &target).await?;
+    // A printer's document also carries who set each key (ADR-0037).
+    let marks = match &target {
+        Target::Printer(p) => Some(fleet::setup::marks(&mut tx, p).await?),
+        _ => None,
+    };
     tx.rollback().await.map_err(ServiceError::from)?;
-    Ok(Json(json!(doc)))
+    let mut doc = json!(doc);
+    if let Some(marks) = marks {
+        doc["marks"] = Value::Object(marks);
+    }
+    Ok(Json(doc))
 }
 
 async fn read_versions(
@@ -321,20 +334,54 @@ async fn read_versions(
     target: Target,
 ) -> ApiResult<Json<Value>> {
     need(principal, GrantScope::View)?;
+    if let Target::Printer(p) = &target
+        && !principal.reaches(p)
+    {
+        return Err(ServiceError::NotFound("printer").into());
+    }
     let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let versions = config::versions(&mut tx, &target).await?;
+    // Each version also carries its reason, logbook entry, the proposal
+    // saved with it and the version that undid it (ADR-0037).
+    let mut out = Vec::with_capacity(versions.len());
+    for v in versions {
+        let notes = fleet::setup::version_notes(&mut tx, &target, v.version).await?;
+        let mut v = json!(v);
+        for (k, n) in json!(notes).as_object().into_iter().flatten() {
+            v[k] = n.clone();
+        }
+        out.push(v);
+    }
     tx.rollback().await.map_err(ServiceError::from)?;
-    Ok(Json(json!({ "versions": versions })))
+    Ok(Json(json!({ "versions": out })))
 }
 
+/// A change body, with an optional `proposal_id`: the person saving an
+/// agent's proposal (ADR-0037).
 async fn write_settings(
     app: &AppState,
     person: &Person,
     target: Target,
-    body: JsonBody<ChangeRequest>,
+    body: JsonBody<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
-    let Json(req) = body?;
-    let changed = config::change_as_person(app, person, &target, &req).await?;
+    let Json(mut body) = body?;
+    let proposal = match body.remove("proposal_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id),
+        Some(_) => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "proposal_id is a string",
+            ));
+        }
+    };
+    let req: ChangeRequest = serde_json::from_value(Value::Object(body))
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, "bad_request", e.to_string()))?;
+    let changed = match proposal {
+        Some(id) => fleet::setup::save_proposal(app, person, &target, &id, &req).await?,
+        None => config::change_as_person(app, person, &target, &req).await?,
+    };
     Ok(Json(json!(changed)))
 }
 
@@ -367,7 +414,7 @@ async fn get_install_settings(
 async fn patch_install_settings(
     State(app): State<AppState>,
     person: Person,
-    body: JsonBody<ChangeRequest>,
+    body: JsonBody<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
     write_settings(&app, &person, Target::Install, body).await
 }
@@ -400,7 +447,7 @@ async fn patch_settings(
     State(app): State<AppState>,
     person: Person,
     Path((scope, id)): Path<(String, String)>,
-    body: JsonBody<ChangeRequest>,
+    body: JsonBody<Map<String, Value>>,
 ) -> ApiResult<Json<Value>> {
     let target = Target::parse(&scope, Some(&id))?;
     write_settings(&app, &person, target, body).await

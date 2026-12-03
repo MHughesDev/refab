@@ -34,10 +34,12 @@ mod tests;
 
 pub use change::{APPROVAL_MODE_KEY, Applied, BED_CLEAR_ACK_KEY, Write, apply_change};
 pub use error::{Refusal, RefusalReason};
-pub use fields::{FIELDS, FieldSpec, field, local_fields};
+pub use fields::{
+    FIELDS, FieldSpec, POLICY_RELIED_SETUP_KEYS, agent_may_write, class_of, field, local_fields,
+};
 pub use grant::{AgentGrant, GRANT_FIELDS, GrantScope};
 pub use layer::{Layer, LayerStack, Resolved, StackError};
-pub use owner::{Actor, AgentBounds, Owner, Scope, View};
+pub use owner::{Actor, AgentBounds, Class, Owner, Scope, View};
 pub use profile::{EffectiveProfile, Source, Sourced, capability_writes};
 pub use values::*;
 pub use views::{

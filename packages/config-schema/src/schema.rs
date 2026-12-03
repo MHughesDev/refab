@@ -1,7 +1,7 @@
 //! JSON Schema export for the app (draft-07). `just schema` writes
 //! `packages/config-schema/schema/settings.schema.json`: one definition per
 //! resolved view and the agent grant, plus the field table (key, view,
-//! layers, owner, agent bounds, inheritance) under `x-refab-fields`, so the
+//! layers, owner, class, agent bounds, inheritance) under `x-refab-fields`, so the
 //! app knows which fields are human-only. It also writes
 //! `printer-profile.schema.json`, the effective printer profile.
 
@@ -30,6 +30,7 @@ fn field_table() -> Value {
                 "view": f.view,
                 "scopes": f.scopes,
                 "default": f.default_value(),
+                "class": f.class,
             });
             let owner = serde_json::to_value(f.owner).expect("an owner serializes");
             row.as_object_mut()
@@ -47,6 +48,7 @@ fn field_table() -> Value {
             "view": "grant",
             "scopes": [],
             "owner": GRANT_FIELD_OWNER.name(),
+            "class": "safety",
         })
     }));
     Value::Array(rows)
