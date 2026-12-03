@@ -13,6 +13,7 @@ members = [
     "apps/bridge/crates/gate",
     "apps/bridge/crates/driver",
     "apps/bridge/crates/drivers/marlin_usb",
+    "apps/bridge/crates/drivers/octoprint",
     "apps/bridge/crates/link",
     "apps/bridge/crates/core",
     "apps/bridge/src-tauri",
@@ -35,6 +36,7 @@ refab-policy = { path = "services/api/crates/policy" }
 refab-gate = { path = "apps/bridge/crates/gate" }
 refab-driver = { path = "apps/bridge/crates/driver" }
 refab-driver-marlin-usb = { path = "apps/bridge/crates/drivers/marlin_usb" }
+refab-driver-octoprint = { path = "apps/bridge/crates/drivers/octoprint" }
 refab-link = { path = "apps/bridge/crates/link" }
 
 [workspace.lints.rust]

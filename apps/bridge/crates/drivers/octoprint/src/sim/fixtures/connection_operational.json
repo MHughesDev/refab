@@ -1,0 +1,36 @@
+{
+  "current": {
+    "state": "Operational",
+    "port": "/dev/ttyUSB0",
+    "baudrate": 115200,
+    "printerProfile": "ender3"
+  },
+  "options": {
+    "ports": [
+      "/dev/ttyUSB0"
+    ],
+    "baudrates": [
+      250000,
+      230400,
+      115200,
+      57600,
+      38400,
+      19200,
+      9600
+    ],
+    "printerProfiles": [
+      {
+        "id": "_default",
+        "name": "Default"
+      },
+      {
+        "id": "ender3",
+        "name": "Workshop Ender 3"
+      }
+    ],
+    "portPreference": "/dev/ttyUSB0",
+    "baudratePreference": 115200,
+    "printerProfilePreference": "ender3",
+    "autoconnect": true
+  }
+}
