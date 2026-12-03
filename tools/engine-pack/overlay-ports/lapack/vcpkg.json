@@ -1,0 +1,16 @@
+{
+  "$comment": "Refab overlay (P1-15). vcpkg's own lapack metaport picks lapack-reference on x64-windows, which vcpkg builds with MinGW gfortran: that ships libgfortran (GCC runtime) and libquadmath (LGPL), which the P1 audit rules out. This overlay provides LAPACK from OpenBLAS instead, built from OpenBLAS's C translation of LAPACK (prepare_overlays.py patches the openblas port to build it).",
+  "name": "lapack",
+  "version-date": "2023-06-10",
+  "port-version": 100,
+  "description": "Metapackage: LAPACK from OpenBLAS (Refab overlay; no Fortran runtime)",
+  "license": null,
+  "supports": "windows & x64 & !static & !uwp & !mingw",
+  "dependencies": [
+    "openblas",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}
