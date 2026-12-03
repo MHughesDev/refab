@@ -159,6 +159,24 @@ jobs:
         env:
           REFAB_REQUIRE_OCP_WHEEL: ${{ needs.check.outputs.real == 'true' && '1' || '' }}
         run: just tray-installer
+      # The workers folder's notices, read from the folder that went into the
+      # installer (the OCP wheel's files are known only here) and checked
+      # against the uv.lock export package.py installed from; the notices job
+      # renders them into THIRD-PARTY-NOTICES.txt. A package with no licence
+      # fails here; a release also fails without the OCP wheel.
+      - name: Workers notices (release.py workers-notices)
+        run: |
+          set -euo pipefail
+          require=""
+          if [ "$REAL" = "true" ]; then require="--require-ocp"; fi
+          uv run --no-project python tools/release/release.py workers-notices \
+            --workers target/workers --out workers-notices/workers-notices.json $require
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-workers-notices
+          path: workers-notices/workers-notices.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Collect the installer
         run: |
           mkdir -p out
@@ -378,7 +396,9 @@ jobs:
 
   notices:
     name: Third-party notices
-    needs: check
+    # The workers' part comes from the Windows build (release-workers-notices).
+    needs: [check, windows]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -397,13 +417,21 @@ jobs:
         run: |
           pnpm env use --global "$(cat .nvmrc)"
           node --version | grep "^v$(cat .nvmrc)\."
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-workers-notices
+          path: in/workers
+      # The engine pack is not in the installer (tauri.conf.json bundles only
+      # the workers folder), so the file points to the notices inside the pack;
+      # release.py fails if the installer bundles one and --engine-pack is not given.
       - name: THIRD-PARTY-NOTICES.txt
         run: |
           set -euo pipefail
           cargo fetch --locked
           pnpm install --frozen-lockfile
           mkdir -p out
-          python3 tools/release/release.py notices --version "$VERSION" --out out/THIRD-PARTY-NOTICES.txt
+          python3 tools/release/release.py notices --version "$VERSION" \
+            --workers-notices in/workers/workers-notices.json --out out/THIRD-PARTY-NOTICES.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notices

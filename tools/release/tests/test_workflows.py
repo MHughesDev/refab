@@ -114,6 +114,17 @@ class TheRepositoryWorkflows(unittest.TestCase):
         # A release without the updater key fails in the check job.
         self.assertIn("TAURI_SIGNING_PRIVATE_KEY is not set", job(RELEASE, "check"))
 
+    def test_the_notices_cover_the_workers_folder_the_windows_build_ships(self) -> None:
+        windows, notices_job = job(RELEASE, "windows"), job(RELEASE, "notices")
+        # Read on Windows from the folder that went into the installer, after it.
+        self.assertLess(windows.index("just tray-installer"), windows.index("release.py workers-notices"))
+        self.assertIn("--workers target/workers", windows)
+        self.assertIn('if [ "$REAL" = "true" ]; then require="--require-ocp"; fi', windows)
+        self.assertIn("name: release-workers-notices", windows)
+        self.assertIn("needs: [check, windows]", notices_job)
+        self.assertIn("name: release-workers-notices", notices_job)
+        self.assertIn("--workers-notices in/workers/workers-notices.json", notices_job)
+
     def test_ci_is_reusable(self) -> None:
         self.assertRegex(CI, r"(?m)^  workflow_call:")
 
