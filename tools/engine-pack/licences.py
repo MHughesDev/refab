@@ -59,8 +59,8 @@ NATIVE_ALLOWED = (
     "MIT-CMU",
     "EPL-1.0",  # like MPL-2.0: unmodified, changes published (Coin-OR)
     # netlib LAPACK inside OpenBLAS: the BSD-3-Clause text with Open MPI's extra
-    # header lines. The P1 audit reads it as BSD-3-Clause, and ADR-0034 accepted
-    # the same LAPACK inside NumPy and SciPy. Named here so the list shows it.
+    # header lines, the same LAPACK NumPy's and SciPy's OpenBLAS carry. A
+    # permissive BSD variant, but no ADR names it yet: to be confirmed (P1-15).
     "BSD-3-Clause-Open-MPI",
     "LicenseRef-Public-Domain",  # docs/licensing.md item 1 (SQLite and the like)
 )
