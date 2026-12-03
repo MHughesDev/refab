@@ -14,6 +14,8 @@
 //!   folder`, which do not fit the gateway's JSON text.
 //! - [`extension`]: `Add to Claude Desktop` (W-07), a grant and a `.mcpb`
 //!   file that holds no token.
+//! - [`slicer`]: Settings › Slicer's `Choose…` (G-01): the picked
+//!   program goes to `PUT /v1/slicer` from Rust.
 
 pub mod activation;
 pub mod assistant;
@@ -23,6 +25,7 @@ pub mod gateway;
 pub mod lifecycle;
 pub mod projects;
 pub mod routes;
+pub mod slicer;
 
 use std::time::Duration;
 
@@ -72,6 +75,7 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "add_scan_engine",
     "update_scan_engine",
     "remove_scan_engine",
+    "choose_slicer",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

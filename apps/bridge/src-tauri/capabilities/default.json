@@ -60,6 +60,7 @@
     "allow-scan-engine",
     "allow-add-scan-engine",
     "allow-update-scan-engine",
-    "allow-remove-scan-engine"
+    "allow-remove-scan-engine",
+    "allow-choose-slicer"
   ]
 }

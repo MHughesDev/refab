@@ -80,4 +80,7 @@ pub const COMMANDS: &[&str] = &[
     "add_scan_engine",
     "update_scan_engine",
     "remove_scan_engine",
+    // G-01, Settings › Slicer. Acts: the open dialog, then the picked
+    // program to `PUT /v1/slicer`; the web view never names a path.
+    "choose_slicer",
 ];

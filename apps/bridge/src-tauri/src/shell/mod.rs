@@ -42,6 +42,7 @@ use crate::window::extension::{self, AddedToClaudeDesktop};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
 use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
 use crate::window::projects::{self, Exported};
+use crate::window::slicer;
 
 /// The argument the autostart entry passes: start in the tray, no window.
 const MINIMIZED: &str = "--minimized";
@@ -419,6 +420,7 @@ pub fn run() {
             add_scan_engine,
             update_scan_engine,
             remove_scan_engine,
+            choose_slicer,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1189,4 +1191,24 @@ async fn remove_scan_engine(
 ) -> UiResult<EngineStatus> {
     pressed(&guard, "remove_scan_engine", activation.as_ref())?;
     Ok(engine.start(Action::Remove, host.client())?)
+}
+
+// --- Settings › Slicer (G-01) -------------------------------------------------
+
+/// `Choose…`: Windows' open dialog for a program, then the picked path to
+/// `PUT /v1/slicer`, which checks it is OrcaSlicer or PrusaSlicer. `None`
+/// when the person cancels the dialog: nothing is sent.
+#[tauri::command]
+async fn choose_slicer(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<WindowAnswer>> {
+    pressed(&guard, "choose_slicer", activation.as_ref())?;
+    let Some(program) = choose_file(&app, slicer::PROGRAMS, None).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    slicer::choose(client.as_ref(), &program).await.map(Some)
 }
