@@ -20,6 +20,7 @@ import type { NativePrimitives } from './primitives.ts';
 import { basicViews } from './basic-views.ts';
 import { refabViews } from './refab-views.ts';
 import { designViews } from './design-views.ts';
+import { projectViews } from './project-views.ts';
 import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '../core/catalogs.ts';
 
 /** View overrides: catalog ID, then component type, then the view. */
@@ -42,7 +43,7 @@ export interface A2uiSurfaceViewProps {
 export function buildRegistry(overrides: ViewOverrides = {}): ViewRegistry {
   const registry = new Map<string, Map<string, ViewComponent>>([
     [BASIC_CATALOG_ID, new Map(Object.entries(basicViews))],
-    [REFAB_CATALOG_ID, new Map(Object.entries({ ...refabViews, ...designViews }))],
+    [REFAB_CATALOG_ID, new Map(Object.entries({ ...refabViews, ...designViews, ...projectViews }))],
   ]);
   for (const [catalogId, views] of Object.entries(overrides)) {
     const forCatalog = registry.get(catalogId) ?? new Map<string, ViewComponent>();

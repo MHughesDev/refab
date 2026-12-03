@@ -140,6 +140,54 @@ class RefabPinnedHttpModule : Module() {
       })
     }
 
+    // The same binary GET, streamed into a file in the app's own cache folder
+    // (`exports/`, emptied first: only the latest download is kept) instead of
+    // memory: a project's `.refab` export, up to maxBytes, for the share sheet.
+    // A body over the limit or a broken read leaves no file. Answers the
+    // file's `file://` URI and size; a non-2xx answer carries its body as text.
+    AsyncFunction("downloadToFile") { url: String, headers: Map<String, String>, fingerprint: String, maxBytes: Double, fileName: String, promise: Promise ->
+      val client = clientFor(fingerprint)
+      val request = try {
+        PinnedTls.request("GET", url, headers, null)
+      } catch (e: IllegalArgumentException) {
+        throw coded(PinnedErrors.FAILED)
+      }
+      val cache = (appContext.reactContext ?: throw Exceptions.ReactContextLost()).cacheDir
+      val folder = java.io.File(cache, "exports")
+      client.newCall(request).enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+          promise.reject(coded(PinnedErrors.codeOf(e)))
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+          val target = java.io.File(folder, PinnedTls.safeFileName(fileName))
+          val partial = java.io.File(folder, "${target.name}.part")
+          try {
+            response.use {
+              val body = it.body
+              if (it.code !in 200..299) {
+                promise.resolve(mapOf("status" to it.code, "body" to (body?.string() ?: ""), "uri" to null, "bytes" to 0))
+                return
+              }
+              folder.mkdirs()
+              folder.listFiles()?.forEach { old -> old.delete() }
+              val written = partial.outputStream().use { out ->
+                body?.byteStream()?.use { input -> PinnedTls.copyLimited(input, out, maxBytes.toLong()) } ?: 0L
+              }
+              if (!partial.renameTo(target)) throw IOException("could not keep the file")
+              promise.resolve(mapOf("status" to it.code, "body" to "", "uri" to android.net.Uri.fromFile(target).toString(), "bytes" to written.toDouble()))
+            }
+          } catch (e: IOException) {
+            partial.delete()
+            promise.reject(coded(PinnedErrors.codeOf(e)))
+          } catch (e: IllegalArgumentException) {
+            partial.delete()
+            promise.reject(coded(PinnedErrors.FAILED))
+          }
+        }
+      })
+    }
+
     Function("openSocket") { socketId: String, url: String, headers: Map<String, String>, fingerprint: String ->
       val client = clientFor(fingerprint)
       val request = try {

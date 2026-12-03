@@ -174,7 +174,24 @@ export type ServerFrame =
   | { type: 'assistant.text'; message_id: string; text: string }
   | { type: 'assistant.a2ui'; payload: unknown }
   | { type: 'assistant.status'; available: boolean; reason?: AssistantUnavailableReason; message?: string }
-  | { type: 'event'; event: AppEvent };
+  | { type: 'event'; event: AppEvent }
+  | DesignProgressFrame;
+
+/**
+ * A design's worker run in progress (app-socket.md, "Server → app"), as
+ * `get_design`'s `progress`. Not stored; the app hands it to the open design
+ * cards, which also read the design again every 3 s.
+ */
+export interface DesignProgressFrame {
+  type: 'design.progress';
+  design_id: string;
+  task: string;
+  stage: string;
+  /** 0–1. */
+  fraction: number;
+  message?: string | null;
+  queued: boolean;
+}
 
 /**
  * App → server frames. Only conversation goes this way: the person's chat

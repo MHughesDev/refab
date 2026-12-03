@@ -69,6 +69,44 @@ test('projects: a refusal is the server error', async () => {
   await assert.rejects(api.addProjectNote('prj_01', 'x'), (e: unknown) => e instanceof RefabApiError && e.code === 'project_archived' && e.status === 409);
 });
 
+test("projects: a person's changes are one request each, with only what the person typed", async () => {
+  const project = { project_id: 'prj_01', name: 'Knob', files: [], notes: [] } as unknown as Project;
+  const note = { note_id: 'nte_01', text: 'x' };
+  const file = { file_id: 'fil_01', kind: 'other', name: 'knob.refab', content_type: null, size_bytes: 10, sha256: '0' };
+  const { sent, api } = recorder(r => {
+    if (r.path.includes('/notes/')) return { status: 200, body: JSON.stringify(r.method === 'DELETE' ? { deleted: true } : { note }) };
+    if (r.path.startsWith('/v1/files/')) return { status: 200, body: JSON.stringify({ file }) };
+    if (r.method === 'DELETE') return { status: 200, body: JSON.stringify({ deleted: true }) };
+    return { status: r.method === 'POST' ? 201 : 200, body: JSON.stringify({ project }) };
+  });
+  await api.renameProject('prj_01', 'Knob');
+  await api.setProjectArchived('prj_01', true);
+  await api.setProjectArchived('prj_01', false);
+  await api.deleteProject('prj_01');
+  await api.editProjectNote('prj_01', 'nte_01', 'The shaft is 6 mm.');
+  await api.deleteProjectNote('prj_01', 'nte_01');
+  await api.importProject('fil_01');
+  assert.equal((await api.getFile('fil_01')).name, 'knob.refab');
+  assert.deepEqual(
+    sent.map(r => [r.method, r.path, r.body === undefined ? undefined : JSON.parse(r.body)]),
+    [
+      ['PATCH', '/v1/projects/prj_01', { name: 'Knob' }],
+      ['PATCH', '/v1/projects/prj_01', { status: 'archived' }],
+      ['PATCH', '/v1/projects/prj_01', { status: 'active' }],
+      ['DELETE', '/v1/projects/prj_01', undefined],
+      ['PATCH', '/v1/projects/prj_01/notes/nte_01', { text: 'The shaft is 6 mm.' }],
+      ['DELETE', '/v1/projects/prj_01/notes/nte_01', undefined],
+      ['POST', '/v1/projects/import', { file_id: 'fil_01' }],
+      ['GET', '/v1/files/fil_01', undefined],
+    ],
+  );
+});
+
+test('projects: a refused delete carries the server code', async () => {
+  const { api } = recorder(() => ({ status: 409, body: JSON.stringify({ error: { code: 'project_in_use', message: 'a print job is not final' } }) }));
+  await assert.rejects(api.deleteProject('prj_01'), (e: unknown) => e instanceof RefabApiError && e.code === 'project_in_use');
+});
+
 test('projects: the roles are the manifest schema roles', () => {
   assert.deepEqual([...PROJECT_FILE_ROLES].sort(), ['cad', 'file', 'gcode', 'model', 'photo', 'render', 'scan']);
 });

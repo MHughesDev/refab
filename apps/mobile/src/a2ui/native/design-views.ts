@@ -174,6 +174,19 @@ function useDesignData(kit: DesignKit | undefined, designId: string | undefined,
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [kit, designId, versionId, round]);
+  // The socket's progress frames for this design move the card at once; a card
+  // that was not reading again (the run just started) reads the design now.
+  const shownId = state.design?.design_id ?? designId;
+  const working = useRef(false);
+  working.current = isWorking(state.design, state.version);
+  useEffect(() => {
+    if (!kit?.progress || !shownId) return undefined;
+    return kit.progress.subscribe(shownId, update => {
+      const progress = { task: update.task, stage: update.stage, fraction: update.fraction, message: update.message, queued: update.queued };
+      setState(s => (s.design ? { ...s, design: { ...s.design, progress } } : s));
+      if (!working.current) setRound(r => r + 1);
+    });
+  }, [kit, shownId]);
   return { ...state, reload: () => setRound(r => r + 1) };
 }
 

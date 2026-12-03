@@ -1466,6 +1466,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "expo-sharing",
+    "versions": "58.0.23",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
     "name": "exponential-backoff",
     "versions": "3.1.3",
     "licence": "Apache-2.0",

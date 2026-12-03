@@ -14,6 +14,8 @@ import { baseUrlOf } from '../pairing/qr.ts';
 import { APP_SOCKET_PATH } from './pending.ts';
 import type { PinnedSocket, PinnedTransport, SocketHandlers } from './transport.ts';
 import type { ClaimRequest, ClaimResponse, FileKind, FileRecord, FileResponse } from './types.ts';
+import type { PinnedDownloader } from '../capture/downloader.ts';
+import type { PinnedFileDownloader } from './file-download.ts';
 
 export {
   CERTIFICATE_MISMATCH_MESSAGE,
@@ -103,6 +105,38 @@ export class RefabClient extends RefabApi {
     }
     if (res.status < 200 || res.status >= 300) throw parseError(res.status, res.body);
     return (JSON.parse(res.body) as FileResponse).file;
+  }
+
+  // --- Binary downloads, over the pinned module only -------------------------------
+
+  /** A bounded binary GET (a photo, a render), as base64; through P1-11's pinned downloader. */
+  async downloadBase64(downloader: PinnedDownloader, path: string, maxBytes: number): Promise<string> {
+    let res;
+    try {
+      res = await downloader.download({ url: this.url(path), headers: { Authorization: `Bearer ${this.credential}` }, fingerprint: this.server.fingerprint, maxBytes });
+    } catch (e) {
+      throw errorFromTransport(e);
+    }
+    if (res.status < 200 || res.status >= 300 || res.base64 === null) throw parseError(res.status, res.body);
+    return res.base64;
+  }
+
+  /** A bounded binary GET streamed into a file in the app's cache folder (a project's export). */
+  async downloadToFile(downloader: PinnedFileDownloader, path: string, fileName: string, maxBytes: number): Promise<{ uri: string; bytes: number }> {
+    let res;
+    try {
+      res = await downloader.downloadToFile({
+        url: this.url(path),
+        headers: { Authorization: `Bearer ${this.credential}` },
+        fingerprint: this.server.fingerprint,
+        maxBytes,
+        fileName,
+      });
+    } catch (e) {
+      throw errorFromTransport(e);
+    }
+    if (res.status < 200 || res.status >= 300 || res.uri === null) throw parseError(res.status, res.body);
+    return { uri: res.uri, bytes: res.bytes };
   }
 
   // --- The app socket (PENDING) ----------------------------------------------------

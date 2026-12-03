@@ -162,12 +162,60 @@ export interface CaptureDevice {
   openPdf(base64: string, name: string): Promise<void>;
 }
 
+/** One `design.progress` frame of the app socket (app-socket.md): a design's run in progress. */
+export interface DesignProgressUpdate {
+  design_id: string;
+  task: string;
+  stage: string;
+  fraction: number;
+  message: string | null;
+  queued: boolean;
+}
+
+/** Where the open design cards hear the socket's `design.progress` frames. */
+export interface DesignProgressFeed {
+  subscribe(designId: string, listener: (update: DesignProgressUpdate) => void): () => void;
+}
+
+/** The app's feed: the socket publishes each frame, the open cards of that design hear it. */
+export class DesignProgressHub implements DesignProgressFeed {
+  private readonly listeners = new Map<string, Set<(update: DesignProgressUpdate) => void>>();
+
+  subscribe(designId: string, listener: (update: DesignProgressUpdate) => void): () => void {
+    let set = this.listeners.get(designId);
+    if (!set) this.listeners.set(designId, (set = new Set()));
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.listeners.delete(designId);
+    };
+  }
+
+  /** Hands a frame to the open cards of its design; a frame that does not hold together is dropped. */
+  publish(frame: unknown): void {
+    if (!frame || typeof frame !== 'object') return;
+    const f = frame as Record<string, unknown>;
+    if (typeof f.design_id !== 'string' || typeof f.stage !== 'string' || typeof f.fraction !== 'number' || !Number.isFinite(f.fraction)) return;
+    const update: DesignProgressUpdate = {
+      design_id: f.design_id,
+      task: typeof f.task === 'string' ? f.task : '',
+      stage: f.stage,
+      fraction: Math.max(0, Math.min(1, f.fraction)),
+      message: typeof f.message === 'string' ? f.message : null,
+      queued: f.queued === true,
+    };
+    for (const l of [...(this.listeners.get(update.design_id) ?? [])]) l(update);
+  }
+}
+
 export interface DesignKit {
   api: DesignApi;
   /** Absent where there is no camera or 3D (the cards then say so). */
   device?: CaptureDevice;
   /** How often a card reads a design again while a run is in progress; 3000 ms by default. */
   pollMs?: number;
+  /** The socket's `design.progress` frames, so an open card moves at once; the reads stay the fallback. */
+  progress?: DesignProgressFeed;
 }
 
 /** The check bar's accepted length (photos-to-cad.md, "The scale card"). */

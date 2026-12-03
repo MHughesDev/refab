@@ -1,12 +1,14 @@
 // Human-only actions (safety-policy.md "Human-only actions", ADR-0021,
 // ADR-0022): Approve/Deny with bed-clear, Cancel, Stop Printer, the kill
 // switch, secrets and safety settings; and from P1 a design's photos, its
-// capture and approving a version for printing. They never pass through any
-// agent.
+// capture and approving a version for printing, a project's rename, archive,
+// export, delete and its notes' edits, importing a project, and the scan
+// tier's pin and detection. They never pass through any agent.
 //
 // The only way to run one is `HumanOnlyGate.run` with a `UserActivation`
 // that a human-only card's own press handler created from the tap. The gate
-// then calls the injected `HumanOnlyApi` or `DesignKit` (the app's HTTP
+// then calls the injected `HumanOnlyApi`, `DesignKit`, `ProjectKit` or
+// `ComputeKit` (the app's HTTP
 // client with the user's session). Nothing here sends anything to the agent: the agent
 // learns the outcome from the Refab API, not from the renderer.
 
@@ -14,6 +16,8 @@ import type { PrinterProfile } from '@refab/client/api/types';
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
 import { SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './design.ts';
 import type { CapturedPhoto, DesignKit, Paper } from './design.ts';
+import { EXPORT_MAX_BYTES, NOTE_MAX, PROJECT_NAME_MAX } from './project.ts';
+import type { ComputeKit, PinnedTier, ProjectKit } from './project.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
 export type SecretKind = 'access_code';
@@ -105,6 +109,19 @@ export interface HumanOnlyCalls {
   removePhoto: { designId: string; fileId: string };
   finishCapture: { designId: string; scaleBarMm: number };
   approveDesign: { designVersionId: string };
+  // Projects and the scan tier (app-socket.md, "Cards"): on the ProjectKit and ComputeKit.
+  /** `name` is what the person typed in the card. */
+  renameProject: { projectId: string; name: string };
+  archiveProject: { projectId: string; archived: boolean };
+  /** `name` is the project's name as the card read it from the API, for the file's name. */
+  exportProject: { projectId: string; name: string };
+  deleteProject: { projectId: string };
+  /** `text` is what the person typed in the card. */
+  editProjectNote: { projectId: string; noteId: string; text: string };
+  deleteProjectNote: { projectId: string; noteId: string };
+  importProject: { fileId: string };
+  setComputePin: { tier: PinnedTier };
+  detectCompute: Record<string, never>;
 }
 
 export type HumanOnlyFunctionName = keyof HumanOnlyCalls;
@@ -162,12 +179,18 @@ export class HumanOnlyGate {
   readonly api: HumanOnlyApi;
   /** The design cards' API and device parts; absent where the app has none. */
   readonly design?: DesignKit;
+  /** The project cards' API and the share sheet; absent where the app has none. */
+  readonly projects?: ProjectKit;
+  /** The scan tier card's API; absent where the app has none. */
+  readonly compute?: ComputeKit;
   private readonly now: () => number;
 
-  constructor(api: HumanOnlyApi, now: () => number = Date.now, design?: DesignKit) {
+  constructor(api: HumanOnlyApi, now: () => number = Date.now, design?: DesignKit, kits: { projects?: ProjectKit; compute?: ComputeKit } = {}) {
     this.api = api;
     this.now = now;
     this.design = design;
+    this.projects = kits.projects;
+    this.compute = kits.compute;
   }
 
   private designKit(): DesignKit {
@@ -175,11 +198,22 @@ export class HumanOnlyGate {
     return this.design;
   }
 
+  private projectKit(): ProjectKit {
+    if (!this.projects) throw new Error('Projects are not available here.');
+    return this.projects;
+  }
+
+  private computeKit(): ComputeKit {
+    if (!this.compute) throw new Error('The scan tier is not available here.');
+    return this.compute;
+  }
+
+  /** Runs one function for one tap; answers what the API answered (an import's new project), else nothing. */
   async run<N extends HumanOnlyFunctionName>(
     name: N,
     args: HumanOnlyCalls[N],
     activation: UserActivation | undefined,
-  ): Promise<void> {
+  ): Promise<unknown> {
     if (!isHumanOnlyFunction(name)) {
       throw new Error(`'${String(name)}' is not a human-only function.`);
     }
@@ -234,6 +268,46 @@ export class HumanOnlyGate {
       }
       case 'approveDesign':
         return this.designKit().api.approveDesign((args as HumanOnlyCalls['approveDesign']).designVersionId);
+      case 'renameProject': {
+        const a = args as HumanOnlyCalls['renameProject'];
+        const typed = typeof a.name === 'string' ? a.name.trim() : '';
+        if (typed.length === 0 || typed.length > PROJECT_NAME_MAX) throw new Error(`A project's name is 1–${PROJECT_NAME_MAX} characters.`);
+        return this.projectKit().api.renameProject(a.projectId, typed);
+      }
+      case 'archiveProject': {
+        const a = args as HumanOnlyCalls['archiveProject'];
+        if (typeof a.archived !== 'boolean') throw new Error('Archive or unarchive?');
+        return this.projectKit().api.setProjectArchived(a.projectId, a.archived);
+      }
+      case 'exportProject': {
+        const a = args as HumanOnlyCalls['exportProject'];
+        const kit = this.projectKit();
+        if (!kit.share) throw new Error('This phone cannot share a file.');
+        const file = await kit.api.exportProject(a.projectId, a.name);
+        if (!(file.bytes <= EXPORT_MAX_BYTES) || !file.uri.startsWith('file://')) throw new Error('The export did not arrive.');
+        return kit.share(file);
+      }
+      case 'deleteProject':
+        return this.projectKit().api.deleteProject((args as HumanOnlyCalls['deleteProject']).projectId);
+      case 'editProjectNote': {
+        const a = args as HumanOnlyCalls['editProjectNote'];
+        const typed = typeof a.text === 'string' ? a.text.trim() : '';
+        if (typed.length === 0 || typed.length > NOTE_MAX) throw new Error(`A note is 1–${NOTE_MAX} characters.`);
+        return this.projectKit().api.editProjectNote(a.projectId, a.noteId, typed);
+      }
+      case 'deleteProjectNote': {
+        const a = args as HumanOnlyCalls['deleteProjectNote'];
+        return this.projectKit().api.deleteProjectNote(a.projectId, a.noteId);
+      }
+      case 'importProject':
+        return this.projectKit().api.importProject((args as HumanOnlyCalls['importProject']).fileId);
+      case 'setComputePin': {
+        const { tier } = args as HumanOnlyCalls['setComputePin'];
+        if (tier !== null && tier !== 'other_gpu' && tier !== 'cpu') throw new Error('Unknown tier.');
+        return this.computeKit().api.setComputePin(tier);
+      }
+      case 'detectCompute':
+        return this.computeKit().api.detectCompute();
       default:
         throw new Error(`Unhandled human-only function '${String(name)}'.`);
     }

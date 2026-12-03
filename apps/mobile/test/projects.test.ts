@@ -22,9 +22,15 @@ function rowsIn(group: ReactTestInstance | undefined): string[] {
   return group.findAll(i => typeof i.type === 'string' && /^projects:prj_[^:]+$/.test(String(i.props.testID))).map(i => String(i.props.testID).slice('projects:'.length));
 }
 
-/** Every pressable or text input the screen shows. */
+/** True when the control sits in a human-only card the page placed (ProjectCard's own controls, P1-17). */
+function inCard(i: ReactTestInstance): boolean {
+  for (let p: ReactTestInstance | null = i.parent; p; p = p.parent) if (String(p.props.testID ?? '').startsWith('card:')) return true;
+  return false;
+}
+
+/** Every pressable or text input the screen shows, outside the human-only cards (tested in project-cards.test.ts). */
 function controls(view: Mounted): ReactTestInstance[] {
-  return view.findAll(i => typeof i.type === 'string' && (typeof i.props.onPress === 'function' || typeof i.props.onChangeText === 'function'));
+  return view.findAll(i => typeof i.type === 'string' && (typeof i.props.onPress === 'function' || typeof i.props.onChangeText === 'function') && !inCard(i));
 }
 
 test('projects_screen_lists_newest_first', async () => {

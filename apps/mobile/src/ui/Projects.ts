@@ -5,9 +5,13 @@
 // the composer. The screens show and open what exists: nothing here starts
 // a design, uploads, slices or prints; work starts in the chat (ADR-0029).
 // Both read the API on open and on each frame refresh, without the socket
-// or the model.
+// or the model. The person's own Rename, Archive, Export, Delete and each
+// note's Edit and Delete are ProjectCard's (P1-17), placed on the page by
+// the project's ID, so they are the same human-only controls as in the chat.
+// Photos and renders show a small picture, read over the pinned connection.
 
 import { useEffect, useState } from 'react';
+import type { RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import { RefabApiError } from '../api/client.ts';
 import type { Project, ProjectSummary } from '../api/projects.ts';
@@ -15,11 +19,11 @@ import { NOTE_MAX_CHARS } from '../api/projects.ts';
 import { stateText } from '../status/frame.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { Button, GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
+import { LocalCardView } from './local-cards.ts';
 import {
   agoOf,
   designStateText,
   filesByRole,
-  noteLine,
   notesNewestFirst,
   orderProjects,
   projectLine,
@@ -103,15 +107,42 @@ export function ProjectsBody({
   );
 }
 
-/** One line of a list on the project page: a title and a muted line under it. */
-function Line({ testID, title, line, last }: { testID: string; title: string; line?: string; last?: boolean }): ReturnType<typeof h> {
+/** A photo's or render's picture, read over the pinned connection; nothing while it cannot be read. */
+function Picture({ testID, fileId, label, read }: { testID: string; fileId: string; label: string; read: (fileId: string) => Promise<string> }): ReturnType<typeof h> | null {
+  const { primitives: P } = usePlatform();
+  const [uri, setUri] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    read(fileId).then(
+      u => live && setUri(u),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [fileId, read]);
+  if (!uri) return null;
+  return h(P.Image as never, { testID, source: { uri }, accessibilityLabel: label, style: { width: 44, height: 44, borderRadius: 6 } });
+}
+
+/** One line of a list on the project page: a title and a muted line under it, and a picture beside them for a photo or render. */
+function Line({ testID, title, line, last, picture }: { testID: string; title: string; line?: string; last?: boolean; picture?: ReturnType<typeof h> | null }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const { styles: s } = useTheme();
-  return h(
+  const text = h(
     P.View as never,
-    { testID, style: { gap: 2, paddingVertical: SPACE.s, minHeight: 44, justifyContent: 'center', ...(last ? {} : { borderBottomWidth: 1, borderColor: s.hairline.backgroundColor }) } },
+    { style: { gap: 2, flex: 1 } },
     h(P.Text as never, { testID: `${testID}:title`, style: s.body }, title),
     line ? h(P.Text as never, { testID: `${testID}:line`, style: s.meta }, line) : null,
+  );
+  return h(
+    P.View as never,
+    {
+      testID,
+      style: { flexDirection: 'row', alignItems: 'center', gap: SPACE.m, paddingVertical: SPACE.s, minHeight: 44, ...(last ? {} : { borderBottomWidth: 1, borderColor: s.hairline.backgroundColor }) },
+    },
+    picture ?? null,
+    text,
   );
 }
 
@@ -177,6 +208,8 @@ function AddNote({ client, projectId, onAdded }: { client: RefabClient; projectI
 /** A project's page, under the screen's header (its name and Back). */
 export function ProjectBody({
   client,
+  session,
+  pictures,
   projectId,
   tick,
   nowS,
@@ -184,6 +217,10 @@ export function ProjectBody({
   onAsk,
 }: {
   client: RefabClient;
+  /** The renderer's session, for ProjectCard's controls on the page. */
+  session: RefabA2uiSession;
+  /** Reads a photo or render as a picture; absent where this phone cannot (names only then). */
+  pictures?: (fileId: string) => Promise<string>;
   projectId: string;
   tick: number;
   nowS: number;
@@ -257,18 +294,28 @@ export function ProjectBody({
         { key: g.role, testID: `${base}:files:${g.role}` },
         h(GroupLabel, { text: g.label }),
         g.files.slice(0, FILES_SHOWN).map(({ file, name }, i, shown) =>
-          h(Line, { key: file.file_id, testID: `${base}:file:${file.file_id}`, title: name, line: sizeLabel(file.bytes), last: i === shown.length - 1 && g.files.length <= FILES_SHOWN }),
+          h(Line, {
+            key: file.file_id,
+            testID: `${base}:file:${file.file_id}`,
+            title: name,
+            line: sizeLabel(file.bytes),
+            last: i === shown.length - 1 && g.files.length <= FILES_SHOWN,
+            picture:
+              pictures && (g.role === 'photo' || g.role === 'render')
+                ? h(Picture, { testID: `${base}:file:${file.file_id}:picture`, fileId: file.file_id, label: name, read: pictures })
+                : null,
+          }),
         ),
         g.files.length > FILES_SHOWN ? h(P.Text as never, { testID: `${base}:files:${g.role}:more`, style: { ...s.meta, paddingVertical: SPACE.s } }, `and ${g.files.length - FILES_SHOWN} more`) : null,
       ),
     ),
-    // Notes, newest first; a person adds one to an active project.
+    // Notes, newest first, each with ProjectCard's Edit and Delete; a person adds one to an active project.
     h(
       P.View as never,
       { testID: `${base}:notes` },
       h(GroupLabel, { text: 'Notes' }),
-      notes.length === 0 ? h(P.Text as never, { style: s.muted }, 'No notes yet.') : null,
-      notes.map((n, i) => h(Line, { key: n.note_id, testID: `${base}:note:${n.note_id}`, title: n.text, line: noteLine(n, nowS), last: i === notes.length - 1 })),
+      // Read again (remounted) after a note is added here, and after the frame's own reads.
+      h(LocalCardView, { key: `notes:${added}:${notes.length}:${notes[0]?.note_id ?? ''}`, session, card: { component: 'ProjectCard', projectId }, part: 'notes' }),
       project.status === 'active' ? h(AddNote, { client, projectId, onAdded: () => setAdded(a => a + 1) }) : null,
     ),
     // Print jobs made from it.
@@ -289,5 +336,7 @@ export function ProjectBody({
         )
       : null,
     h(LinkRow, { testID: `${base}:ask`, icon: 'chat', label: 'Ask about this project', last: true, onPress: () => onAsk(project) }),
+    // The person's own controls: ProjectCard's Rename, Archive, Export and Delete.
+    h(LocalCardView, { key: `controls:${project.name}:${project.status}`, session, card: { component: 'ProjectCard', projectId }, part: 'controls' }),
   );
 }

@@ -168,4 +168,35 @@ object PinnedTls {
     }
     return out.toByteArray()
   }
+
+  /**
+   * Streams a binary body (a project's `.refab` export) to [output], at most
+   * [maxBytes]; a longer one stops with [TooLargeException], so the PC cannot
+   * fill the phone with more than the caller allowed. Returns the bytes written.
+   */
+  fun copyLimited(input: InputStream, output: java.io.OutputStream, maxBytes: Long): Long {
+    require(maxBytes >= 0) { "bad limit" }
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+      val n = input.read(buffer)
+      if (n < 0) break
+      total += n
+      if (total > maxBytes) throw TooLargeException()
+      output.write(buffer, 0, n)
+    }
+    return total
+  }
+
+  /**
+   * The name of a downloaded file in the app's own cache folder: letters,
+   * digits, `-`, `_`, `.` and spaces only (anything else becomes `_`), at most
+   * 100 characters, never empty, never starting with a dot, so it cannot name
+   * a folder or reach outside the one it is written to.
+   */
+  fun safeFileName(name: String): String {
+    val cleaned = name.map { if (it.isLetterOrDigit() && it.code < 128 || it in "-_. ") it else '_' }.joinToString("").trim().take(100)
+    val noDot = cleaned.trimStart('.')
+    return if (noDot.isEmpty() || noDot.all { it == '.' || it == ' ' }) "download" else noDot
+  }
 }

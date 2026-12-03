@@ -1,17 +1,25 @@
 // The device's side of the app: React Native's host components, our pinned
-// HTTPS module, the Android Keystore (expo-secure-store), the camera
-// (expo-camera) and the document picker (expo-document-picker). Only the
-// app entry (index.ts) loads this file; tests use fakes for all of it.
+// HTTPS module (requests, uploads, the socket and its bounded downloads), the
+// Android Keystore (expo-secure-store), the camera (expo-camera), the document
+// picker (expo-document-picker), the design cards' device parts
+// (src/capture/device.ts) and Android's share sheet (expo-sharing) for a
+// project's export. Only the app entry (index.ts) loads this file; tests use
+// fakes for all of it.
 
 import { useState } from 'react';
 import { Linking, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
+import * as Sharing from 'expo-sharing';
 import { reactNativePrimitives } from '#a2ui/react-native';
 import RefabPinnedHttp from '../../modules/refab-pinned-http/index.ts';
+import { createPinnedFileDownloader } from '../api/file-download.ts';
+import type { PinnedFileDownloadNative } from '../api/file-download.ts';
 import { createPinnedTransport } from '../api/native-transport.ts';
 import type { PinnedHttpNative } from '../api/native-transport.ts';
+import { expoCaptureDevice } from '../capture/device.ts';
+import type { ExportedFile } from '#a2ui';
 import type { SecureStorage } from '../pairing/store.ts';
 import { App } from '../ui/App.ts';
 import { Button, h, styles } from '../ui/kit.ts';
@@ -58,6 +66,12 @@ async function pickFile(): Promise<PickedFile | undefined> {
   return { uri: asset.uri, name: asset.name, mimeType: asset.mimeType ?? 'application/octet-stream' };
 }
 
+/** Android's share sheet for a file the pinned module downloaded into the app's cache folder. */
+async function shareFile(file: ExportedFile): Promise<void> {
+  if (!(await Sharing.isAvailableAsync())) throw new Error('This phone cannot share a file.');
+  await Sharing.shareAsync(file.uri, { mimeType: 'application/zip', dialogTitle: `Share ${file.name}` });
+}
+
 const platform: Platform = {
   primitives: reactNativePrimitives,
   transport: createPinnedTransport(RefabPinnedHttp as unknown as PinnedHttpNative),
@@ -65,6 +79,9 @@ const platform: Platform = {
   QrScanner,
   pickFile,
   openUrl: url => void Linking.openURL(url),
+  downloader: createPinnedFileDownloader(RefabPinnedHttp as unknown as PinnedFileDownloadNative),
+  share: shareFile,
+  captureDevice: expoCaptureDevice,
   defaultPhoneName: 'Android phone',
   now: () => Date.now(),
 };

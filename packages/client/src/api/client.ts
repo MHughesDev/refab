@@ -23,7 +23,9 @@ import type {
   KillSwitchState,
   MePendingFields,
 } from './pending.ts';
+import type { ComputeResponse, ComputeStatus, PinnedTier } from './compute.ts';
 import type {
+  DeletedResponse,
   NoteRequest,
   NoteResponse,
   Project,
@@ -34,6 +36,7 @@ import type {
   ProjectNote,
   ProjectResponse,
   ProjectsResponse,
+  ProjectChangeRequest,
   ProjectSummary,
 } from './projects.ts';
 import { TransportError } from './transport.ts';
@@ -47,6 +50,8 @@ import type {
   ControlSentResponse,
   DeviceRecord,
   DevicesResponse,
+  FileRecord,
+  FileResponse,
   HomeRequest,
   MeResponse,
   PrinterRecord,
@@ -258,6 +263,66 @@ export class RefabApi {
   async addProjectNote(projectId: string, text: string): Promise<ProjectNote> {
     const body: NoteRequest = { text };
     return (await this.call<NoteResponse>('POST', `/v1/projects/${seg(projectId)}/notes`, body)).note;
+  }
+
+  // The person's own project changes (projects.md "HTTP API": person routes;
+  // an agent credential gets `403 human_only`). Called only from a person's
+  // tap on ProjectCard or ProjectImportCard, never with a value an agent gave.
+
+  /** `PATCH /v1/projects/{project_id}` with `{name}` (1–64 characters, trimmed by the server). */
+  async renameProject(projectId: string, name: string): Promise<Project> {
+    const body: ProjectChangeRequest = { name };
+    return (await this.call<ProjectResponse>('PATCH', `/v1/projects/${seg(projectId)}`, body)).project;
+  }
+
+  /** `PATCH /v1/projects/{project_id}` with `{status}`: archive, or bring an archived project back. */
+  async setProjectArchived(projectId: string, archived: boolean): Promise<Project> {
+    const body: ProjectChangeRequest = { status: archived ? 'archived' : 'active' };
+    return (await this.call<ProjectResponse>('PATCH', `/v1/projects/${seg(projectId)}`, body)).project;
+  }
+
+  /** `DELETE /v1/projects/{project_id}`: its folder, designs, files and notes; `409 project_in_use` while it works. */
+  async deleteProject(projectId: string): Promise<void> {
+    await this.call<DeletedResponse>('DELETE', `/v1/projects/${seg(projectId)}`);
+  }
+
+  /** `PATCH /v1/projects/{project_id}/notes/{note_id}` with the person's text. */
+  async editProjectNote(projectId: string, noteId: string, text: string): Promise<ProjectNote> {
+    const body: NoteRequest = { text };
+    return (await this.call<NoteResponse>('PATCH', `/v1/projects/${seg(projectId)}/notes/${seg(noteId)}`, body)).note;
+  }
+
+  /** `DELETE /v1/projects/{project_id}/notes/{note_id}`. */
+  async deleteProjectNote(projectId: string, noteId: string): Promise<void> {
+    await this.call<DeletedResponse>('DELETE', `/v1/projects/${seg(projectId)}/notes/${seg(noteId)}`);
+  }
+
+  /** `POST /v1/projects/import` with `{file_id}`: a `.refab` the person uploaded; `422 bad_project` names the first problem. */
+  async importProject(fileId: string): Promise<Project> {
+    // Backticks: tools/check_boundaries.py reads `import` before a quote as an import.
+    return (await this.call<ProjectResponse>('POST', `/v1/projects/import`, { file_id: fileId })).project;
+  }
+
+  /** `GET /v1/files/{file_id}`: an uploaded file's name and size. */
+  async getFile(fileId: string): Promise<FileRecord> {
+    return (await this.call<FileResponse>('GET', `/v1/files/${seg(fileId)}`)).file;
+  }
+
+  // --- Compute tiers (photos-to-cad.md "Compute tiers"; jobs-api.md "Designs") ----
+
+  /** `GET /v1/compute`: the detected tier, the pin, the GPU and the engine pack. */
+  async getCompute(): Promise<ComputeStatus> {
+    return (await this.call<ComputeResponse>('GET', '/v1/compute')).compute;
+  }
+
+  /** `PUT /v1/compute/pin`: a person's ceiling, `null` for none (a person's route). */
+  async setComputePin(tier: PinnedTier): Promise<ComputeStatus> {
+    return (await this.call<ComputeResponse>('PUT', '/v1/compute/pin', { tier })).compute;
+  }
+
+  /** `POST /v1/compute/detect`: look at the PC's graphics again (a person's route); a detection running is joined. */
+  async detectCompute(): Promise<ComputeStatus> {
+    return (await this.call<ComputeResponse>('POST', '/v1/compute/detect', {})).compute;
   }
 
   // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----

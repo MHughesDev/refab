@@ -7,7 +7,8 @@
 //   to the agent as ordinary answers. DesignPreview takes IDs only and has no
 //   action: it shows what the API says (app-socket.md, "Cards").
 // - Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
-//   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton).
+//   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton,
+//   ComputeTierCard, ProjectCard, ProjectImportCard).
 //   The agent may only place them by
 //   referring to an ID. The renderer fetches everything they show from the
 //   Refab API by that ID, and their buttons run the human-only functions
@@ -193,6 +194,19 @@ const components: Record<string, Record<string, unknown>> = {
     'Approve a built design version for printing (each print still needs its own approval).',
     { designVersionId: { ...ENTITY_ID, description: 'Refab design version ID.' } },
   ),
+  ComputeTierCard: humanOnlyComponent(
+    'ComputeTierCard',
+    "The PC's scan tier: what its graphics allow, the GPU, the scan engine, and the person's pin of a lower tier, with Detect again.",
+    {},
+  ),
+  ProjectCard: humanOnlyComponent(
+    'ProjectCard',
+    "A saved project: its designs, versions, files, print jobs and notes, with the person's own Rename, Archive, Export, Delete and note Edit and Delete.",
+    { projectId: { ...ENTITY_ID, description: 'Refab project ID.' } },
+  ),
+  ProjectImportCard: humanOnlyComponent('ProjectImportCard', "An uploaded .refab file's name and size, with Import as a new project.", {
+    fileId: { ...ENTITY_ID, description: 'Refab file ID of the uploaded .refab.' },
+  }),
   SettingsCard: humanOnlyComponent('SettingsCard', "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog).", {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
     section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'], description: 'Which settings section to show.' },
@@ -228,6 +242,23 @@ const functions: Record<string, Record<string, unknown>> = {
     scaleBarMm: { type: 'number', minimum: 90, maximum: 110 },
   }),
   approveDesign: humanOnlyFunction('approveDesign', 'Approves a design version for printing.', { designVersionId: ENTITY_ID }),
+  setComputePin: humanOnlyFunction('setComputePin', 'Pins a lower scan tier as a ceiling, or removes the pin.', {
+    tier: { enum: ['other_gpu', 'cpu', null] },
+  }),
+  detectCompute: humanOnlyFunction('detectCompute', "Asks the PC to look at its graphics again.", {}),
+  renameProject: humanOnlyFunction('renameProject', 'Renames a project to the name typed in its card. The name is never an argument.', { projectId: ENTITY_ID }),
+  archiveProject: humanOnlyFunction('archiveProject', 'Archives a project, or brings an archived one back.', {
+    projectId: ENTITY_ID,
+    archived: { type: 'boolean' },
+  }),
+  exportProject: humanOnlyFunction('exportProject', "Downloads a project's .refab file to the phone and opens the share sheet.", { projectId: ENTITY_ID }),
+  deleteProject: humanOnlyFunction('deleteProject', 'Deletes a project, after its card asked.', { projectId: ENTITY_ID }),
+  editProjectNote: humanOnlyFunction('editProjectNote', "Saves a note's text as typed in the card. The text is never an argument.", {
+    projectId: ENTITY_ID,
+    noteId: ENTITY_ID,
+  }),
+  deleteProjectNote: humanOnlyFunction('deleteProjectNote', 'Deletes a note, after its card asked.', { projectId: ENTITY_ID, noteId: ENTITY_ID }),
+  importProject: humanOnlyFunction('importProject', 'Imports an uploaded .refab file as a new project.', { fileId: ENTITY_ID }),
 };
 
 export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
@@ -239,7 +270,7 @@ export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
   catalogId: REFAB_CATALOG_ID,
   instructions: [
     'Use the agent cards to show results and ask the user to choose: PrinterPicker to pick a printer, SliceSummary after slicing, PrintProgress while a job prints, DesignPreview (IDs only) to show a design.',
-    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton) take only the IDs their schema lists. Place them when the user must decide, type a secret or take photos; the app fills them from the Refab API and you will learn only the outcome.',
+    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton, ComputeTierCard, ProjectCard, ProjectImportCard) take only the IDs their schema lists. Place them when the user must decide, type a secret, take photos or change a project; the app fills them from the Refab API and you will learn only the outcome.',
     `Never reference the human-only functions (${Object.keys(functions).join(', ')}): the renderer rejects any message that does.`,
   ].join('\n\n'),
   components,
@@ -265,6 +296,9 @@ export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new
   ['SettingsCard', ['printerId', 'section']],
   ['CaptureCard', ['designId']],
   ['ApproveDesignButton', ['designVersionId']],
+  ['ComputeTierCard', []],
+  ['ProjectCard', ['projectId']],
+  ['ProjectImportCard', ['fileId']],
 ]);
 
 /**

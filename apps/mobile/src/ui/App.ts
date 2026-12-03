@@ -12,6 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { CertificateMismatchError, PC_UNREACHABLE_MESSAGE, PcUnreachableError, RefabApiError, RefabClient } from '../api/client.ts';
 import type { PairedServer } from '../api/client.ts';
 import { RefabHumanOnlyApi } from '../api/human-only.ts';
+import { createProjectKit, RefabComputeApi } from '../api/project-kit.ts';
+import { createDesignKit } from '../capture/index.ts';
 import { AppLink } from '../assistant/link.ts';
 import { PairingStore } from '../pairing/store.ts';
 import { approvalsWaiting, chipOf, loadFrame, printersNeedingYou, suggestions } from '../status/frame.ts';
@@ -62,7 +64,23 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   const { styles } = useTheme();
   const client = useMemo(() => new RefabClient(platform.transport, server), [platform.transport, server]);
   const api = useMemo(() => new RefabHumanOnlyApi(client), [client]);
-  const link = useMemo(() => new AppLink({ client, humanOnlyApi: api, openUrl: platform.openUrl }), [client, api, platform.openUrl]);
+  // The cards' kits (P1-11, P1-17): designs need the pinned downloads; projects
+  // and the scan tier read over the same client, and a project change makes the
+  // frame read again (the page's title, the list).
+  const projectsChanged = useRef<() => void>(() => undefined);
+  const design = useMemo(
+    () => (platform.downloader ? createDesignKit({ transport: platform.transport, downloader: platform.downloader, paired: server, device: platform.captureDevice }) : undefined),
+    [platform, server],
+  );
+  const projects = useMemo(
+    () => createProjectKit({ client, downloader: platform.downloader, share: platform.share, now: platform.now, onChanged: () => projectsChanged.current() }),
+    [client, platform],
+  );
+  const compute = useMemo(() => ({ api: new RefabComputeApi(client) }), [client]);
+  const link = useMemo(
+    () => new AppLink({ client, humanOnlyApi: api, openUrl: platform.openUrl, design, projects, compute }),
+    [client, api, platform.openUrl, design, projects, compute],
+  );
   const snapshot = useSyncExternalStore(
     l => link.subscribe(l),
     () => link.snapshot(),
@@ -112,6 +130,8 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       },
     );
   }, [client, platform]);
+
+  projectsChanged.current = () => void reload();
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -204,6 +224,8 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       { testID: 'screen:project', title: name, onBack: back },
       h(ProjectBody, {
         client,
+        session: link.session,
+        pictures: projects.api.canReadPictures ? (fileId: string) => projects.api.pictureUri(fileId) : undefined,
         projectId,
         tick,
         nowS,
