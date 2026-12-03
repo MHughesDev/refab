@@ -25,7 +25,7 @@ There is no account and no sign-in. The phone talks only to the PC.
 - The phone and the PC tell each other their versions when they connect. An incompatible pair shows one line on both, saying which side to update.
 
 ## The release workflow (`.github/workflows/release.yml`)
-Runs on a pushed `v*` tag (a **release**), and as a **dry run** that publishes nothing: by hand (`workflow_dispatch`), and on every push that changes `release.yml` or `tools/release/**`. A dry run uses throwaway keys made inside the job, skips CI (that push runs it already), the attestations, the GitHub release and the Play upload, and keeps its files as the run's artifacts for 7 days.
+Runs on a pushed `v*` tag (a **release**), and as a **dry run** that publishes nothing: by hand (`workflow_dispatch`), and on every push that changes `release.yml` or `tools/release/**`. A dry run uses throwaway keys made inside the job, skips the CI call (`ci.yml` runs on every push by itself, and its `release-check` job runs `just release-check`), the attestations, the GitHub release and the Play upload, and keeps its files as the run's artifacts for 7 days.
 1. **Check.** The version files agree and `just release-check` passes. For a release also: the tag is `v` + that version, the commit is on `main`, `tauri.conf.json` holds a real updater public key (not the placeholder), and the updater key secret is set. Any of these failing stops the release, with one line saying which.
 2. **CI.** The whole `ci.yml`, called as a reusable workflow on the tagged commit (release only). Any failure stops the release.
 3. **Build Windows** (`windows-latest`):
