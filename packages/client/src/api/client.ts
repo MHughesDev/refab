@@ -177,6 +177,24 @@ export async function requestJson<T>(transport: ApiTransport, method: HttpMethod
   return JSON.parse(res.body) as T;
 }
 
+/** An agent grant as `GET /v1/grants` lists it (the fields the apps read). */
+export interface GrantSummary {
+  agent_id: string;
+  name: string;
+  kind: string;
+  revoked: boolean;
+  suspended: boolean;
+}
+
+/** An activity entry as `GET /v1/activity` lists it (the fields the apps read). */
+export interface SystemActivity {
+  activity_id: string;
+  at: number;
+  action: string;
+  printer_id: string | null;
+  detail: unknown;
+}
+
 export class RefabApi {
   private readonly transport: ApiTransport;
 
@@ -205,6 +223,17 @@ export class RefabApi {
 
   async getPrinter(printerId: PrinterId): Promise<PrinterRecord> {
     return (await this.call<PrinterResponse>('GET', `/v1/printers/${seg(printerId)}`)).printer;
+  }
+
+  /** `GET /v1/grants`: every agent grant, for naming them (managed only in the tray). */
+  async listGrants(): Promise<GrantSummary[]> {
+    return (await this.call<{ grants: GrantSummary[] }>('GET', '/v1/grants')).grants;
+  }
+
+  /** `GET /v1/activity?printer_id=…&actor=system`: what the system did on a printer, newest first (a person only). */
+  async listSystemActivity(printerId: PrinterId, limit = 20): Promise<SystemActivity[]> {
+    const q = `printer_id=${encodeURIComponent(printerId)}&actor=system&limit=${limit}`;
+    return (await this.call<{ activity: SystemActivity[] }>('GET', `/v1/activity?${q}`)).activity;
   }
 
   async listDevices(): Promise<DeviceRecord[]> {

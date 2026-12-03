@@ -12,6 +12,7 @@ export * from './api/projects.ts';
 export * from './api/compute.ts';
 export * from './api/logbook.ts';
 export * from './api/client.ts';
+export * from './api/auto-approve.ts';
 export * from './status/strip.ts';
 export * from './status/frame.ts';
 export * from './status/profile.ts';
