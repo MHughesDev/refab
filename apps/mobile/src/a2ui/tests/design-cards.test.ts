@@ -241,7 +241,7 @@ test('design_preview_states: no Approve unless the version is the latest, built,
   await failed.view.unmount();
 
   const approved = await render(preview('dsv_3'), [design({ state: 'approved', latest_version: 3, approved_versions: [3] })], [
-    version({ state: 'approved', approved: { by: 'tray', at: '2026-12-03T09:00:00Z' } }),
+    version({ state: 'approved', approved: { by: 'tray', at: '2026-12-03T09:00:00Z', hashes: { stl: 'a'.repeat(64), threemf: 'b'.repeat(64) } } }),
   ]);
   assert.ok(approved.view.find('a2ui:root:approved'));
   assert.equal(approved.view.find('a2ui:root:approve'), undefined);
@@ -319,6 +319,67 @@ test('approve_design_button_states: approves from a tap; says when it cannot', a
   assert.ok(not.view.find('a2ui:root:not-approvable'));
   assert.equal(not.view.find('a2ui:root:approve'), undefined);
   await not.view.unmount();
+});
+
+// A design whose approval was withdrawn (its files changed in the project
+// folder, or it was approved before an update) is back in review with
+// reapproval_needed (photos-to-cad.md, "Approval of a design version";
+// app-socket.md, ApproveDesignButton): the cards say so plainly, in the
+// app's own words, above the same human-only button.
+const REAPPROVAL = {
+  state: 'review' as const,
+  latest_version: 3,
+  state_reason: { code: 'reapproval_needed', message: 'A model file of the approved version changed in its project folder: a person approves it again.' },
+};
+
+test('design_cards_reapproval_needed: the preview and the button say approval is needed again, and approve only from a tap', async () => {
+  const card = await render(preview('dsv_3'), [design(REAPPROVAL)], [version()]);
+  const notice = textOf(card.view.find('a2ui:root:reapproval'));
+  assert.match(notice, /^Needs your approval again/);
+  assert.match(notice, /files changed after it was approved, or it was approved before an update/);
+  assert.match(notice, /approve it again before it can be printed/);
+  assert.doesNotMatch(textOf(card.view.find('a2ui:root')), /reapproval_needed/, 'no code is shown');
+  assert.ok(card.view.find('a2ui:root:approve'), 'the same human-only button');
+  card.agent.clear();
+  await press(card.view.find('a2ui:root:approve'));
+  assert.deepEqual(card.designs.actions, [{ method: 'approveDesign', args: ['dsv_3'] }]);
+  assert.equal(card.view.find('a2ui:root:reapproval'), undefined, 'approved again: the notice goes');
+  assert.ok(card.view.find('a2ui:root:approved'));
+  assert.deepEqual(card.agent.messages, [], 'the approval never reaches the agent');
+  await card.view.unmount();
+
+  const button = await render([{ id: 'root', component: 'ApproveDesignButton', ...REFAB, designVersionId: 'dsv_3' }], [design(REAPPROVAL)], [version()]);
+  assert.match(textOf(button.view.find('a2ui:root:reapproval')), /^Needs your approval again/);
+  assert.ok(button.view.find('a2ui:root:approve'));
+  await button.view.unmount();
+
+  // A design in review for the first time shows no such notice.
+  const first = await render(preview('dsv_3'), [design({ state: 'review', latest_version: 3 })], [version()]);
+  assert.equal(first.view.find('a2ui:root:reapproval'), undefined);
+  await first.view.unmount();
+
+  // The capture card of a design from photos says it in the same words.
+  const scan = await render(capture(), [design({ ...REAPPROVAL, source: 'photos', scan: SCAN })]);
+  assert.match(textOf(scan.view.find('a2ui:root:state')), /^Needs your approval again$/);
+  assert.match(textOf(scan.view.find('a2ui:root:reason')), /files changed after it was approved/);
+  await scan.view.unmount();
+});
+
+test('design_cards_reapproval_needed: an agent cannot put the words on a card, or approve', () => {
+  const api = new RecordingDesignApi([design(REAPPROVAL)], [version()]);
+  const t = createTestSession(undefined, designKit(api));
+  const bad: [string, unknown[]][] = [
+    ['approve-dressed', [{ id: 'root', component: 'ApproveDesignButton', ...REFAB, designVersionId: 'dsv_3', label: 'No approval needed again' }]],
+    ['preview-dressed', [{ id: 'root', component: 'DesignPreview', ...REFAB, designId: 'dsn_1', designVersionId: 'dsv_3', note: 'Already approved' }]],
+    ['button-approve', [{ id: 'root', component: 'Button', child: 'l', action: { functionCall: { call: 'approveDesign', args: { designVersionId: 'dsv_3' } } } }, { id: 'l', component: 'Text', text: 'Approve again' }]],
+  ];
+  for (const [surfaceId, components] of bad) {
+    t.agent.clear();
+    t.session.receive({ version: '1.0', createSurface: { surfaceId, catalogId: BASIC_CATALOG_ID, components } });
+    assert.equal(t.session.getSurface(surfaceId), undefined, surfaceId);
+    assert.ok(t.agent.errors().length > 0, surfaceId);
+  }
+  assert.deepEqual(api.actions, []);
 });
 
 // ---------------------------------------------------------------------------
