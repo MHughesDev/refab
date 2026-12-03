@@ -37,6 +37,7 @@ pub mod listen;
 pub mod notifications;
 pub mod pairing;
 pub mod principal;
+pub mod projects;
 pub mod secrets;
 pub mod state;
 pub mod supervise;
@@ -83,7 +84,7 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
         .map_err(|e| e.to_string())?;
     let install = install::bootstrap(&db).await.map_err(|e| e.to_string())?;
     let files = FileStore::new(&config.files_dir(), &config.loopback_url())?;
-    Ok(AppState {
+    let state = AppState {
         install: Arc::new(install),
         db,
         verifier: Arc::new(NoVerifier),
@@ -93,7 +94,10 @@ pub async fn build_state(config: &AppConfig) -> Result<AppState, String> {
         jobs: Default::default(),
         secrets: platform_secret_store(config)?,
         clock: Arc::new(SystemClock),
-    })
+    };
+    // Saved projects (P1-13): compare the project folders with their index.
+    projects::rebuild_at_start(&state).await;
+    Ok(state)
 }
 
 /// Build the application state with the Device Hub (M1-08) as its bridge

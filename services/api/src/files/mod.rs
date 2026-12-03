@@ -120,6 +120,12 @@ impl FileStore {
         })
     }
 
+    /// The files folder. Saved projects keep their folders in its
+    /// `projects` folder (P1-13, projects spec).
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn path(&self, file_id: &str) -> Result<PathBuf, ServiceError> {
         if !ids::is_id(file_id, "fil") {
             return Err(ServiceError::NotFound("file"));
