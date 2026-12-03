@@ -79,7 +79,7 @@ v0 keys: `calibration.fit_clearances_mm` (per material: `{press_mm, snug_mm, sli
 | Field | Default |
 |---|---|
 | temperature caps | printer max |
-| require bed-clear confirmation for remote start (confirmed by a person at start time, never by an auto-approve rule; ADR-0015) | true |
+| require bed-clear confirmation for remote start (confirmed by a person at start time; under auto-approve, the person's standing acknowledgment stands in for it, ADR-0023; never an agent or a rule) | true |
 | allowed remote actions | all except raw G-code |
 | after print | cool down + motors off |
 | on error / disconnect | pause + notify |
@@ -99,9 +99,10 @@ v0 keys and types: `safety.max_nozzle_c`, `safety.max_bed_c` (°C, nozzle 0–50
 | auto_approve.max_nozzle_c / max_bed_c (never above the temperature caps) | — |
 | auto_approve.max_duration | — |
 | auto_approve.allowed_hours (e.g. overnight yes/no) | — |
-| auto_approve.bed_clear_ack {user, printer, at} (required to turn it on; cleared when it is turned off) | — |
+| auto_approve.max_jobs_per_day (standing starts in any 24 hours; M2) | 5 |
+| auto_approve.bed_clear_ack {user, printer, at} (required to turn it on; lasts 7 days; cleared when it is turned off or ended, `safety-policy.md`) | — |
 
-v0 types: `auto_approve.allowed_agents` agent grant IDs (`agt_…`); `auto_approve.materials` material names, empty = no material is auto-approved. `auto_approve.max_nozzle_c` / `max_bed_c` `null` = up to the effective temperature cap; a value above the effective cap is refused, and so is a cap change that would leave an existing limit above it. `auto_approve.max_duration_s` `null` = up to `safety.max_job_duration_s`, never above it. `auto_approve.allowed_hours` `null` = any time, or `{start, end}` in local `HH:MM`. `auto_approve.bed_clear_ack` is `{user, printer, at}`: written by a person in the same change that turns `approval_mode` to `auto_approve`, with that person's ID (the tray, or the paired phone), this printer and the time of the change; turning the mode off (by a person or the kill switch) clears it. If no effective temperature cap is known, nothing is auto-approved.
+v0 types: `auto_approve.allowed_agents` agent grant IDs (`agt_…`); `auto_approve.materials` material names, empty = no material is auto-approved. `auto_approve.max_nozzle_c` / `max_bed_c` `null` = up to the effective temperature cap; a value above the effective cap is refused, and so is a cap change that would leave an existing limit above it. `auto_approve.max_duration_s` `null` = up to `safety.max_job_duration_s`, never above it. `auto_approve.allowed_hours` `null` = any time, or `{start, end}` in local `HH:MM`. `auto_approve.bed_clear_ack` is `{user, printer, at}`: written by a person in the same change that turns `approval_mode` to `auto_approve`, with that person's ID (the tray, or the paired phone), this printer and the time of the change; turning the mode off (by a person or the kill switch) clears it. If no effective temperature cap is known, nothing is auto-approved. From M2 (ADR-0047): `auto_approve.max_jobs_per_day` an integer 1–100 (default 5), counted over the last 24 hours, never `null`; the acknowledgment holds for 7 days from its `at`, after which the system turns `auto_approve` off; a person renews it by writing a new acknowledgment while the mode is on; the events that end it early, and what they write, are in `safety-policy.md` ("What ends it"). When `system` writes `approval_mode` and the acknowledgment (here, and when a back-up is restored, `jobs-api.md`), it only ever turns them off.
 
 **Local, on the bridge (owner `local`):** `allow_auto_approve` per printer, default **off**. Ticked only in the tray on the PC; the app shows it read-only. Auto-approve works only when both this and `approval_mode = auto_approve` are on.
 
@@ -279,3 +280,4 @@ New keys the M2 packages add to `refab-config`. Each is listed here, with its cl
 | Key | Owner | Class | Why | Package |
 |---|---|---|---|---|
 | `connection.tls` | user | safety | How the bridge reaches the printer (`https` with a checked certificate) | M2-04 |
+| `auto_approve.max_jobs_per_day` | user | safety | A limit on agents | M2-06 |

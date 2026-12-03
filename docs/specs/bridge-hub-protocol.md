@@ -251,7 +251,7 @@ Defined in `refab-protocol` (ADR-0015, ADR-0023, safety policy "Server policy (l
 | `issued_at` | timestamp |
 | `expires_at` | timestamp; `0 < expires_at − issued_at ≤ 600` s |
 
-**Minting** refuses: a lifetime over 600 s or not positive; `bed_clear: standing_ack` unless `approval` is `standing` with the same user and time.
+**Minting** refuses: a lifetime over 600 s or not positive; `bed_clear: standing_ack` unless `approval` is `standing` with the same user and time; from M2 a `standing` token with a lifetime over 120 s (ADR-0047). The claims and their encoding are unchanged by M2.
 
 **Canonical encoding** (the exact bytes that are signed). Built from three primitives, all big-endian:
 - `str(s)` = `u32(len(utf8(s)))` ‖ `utf8(s)`
@@ -280,6 +280,12 @@ IDs and hashes are encoded as their JSON strings. Test vectors (with test-only k
 **Verifying** (in `refab-protocol`): `kid` is in the pinned key set, the signature verifies (strict Ed25519 verification) over `canonical(claims)`, and the lifetime is within the bound. The bridge gate then checks the bindings, expiry, `token_id` reuse, bed-clear and the approval kind (safety policy, gate rules 6–8).
 
 **Key set** (delivered at pairing and pinned): `{"keys": [{"kid": "…", "alg": "Ed25519", "public_key": "<64 lower-case hex>"}]}`. Private keys never enter this repository; tests use keys generated in the test or fixed keys named test-only.
+
+### Auto-approve at the bridge (M2)
+ADR-0047; the checks are gate rule 7 in `safety-policy.md`. M2-06 builds them in `refab-gate` (the rules, pure) and the bridge core (the records).
+- **Interruptions.** The bridge core records, per printer, the time of each interruption it sees: a fault pause, the printer reporting an error while a job is on it, a job it reported failed, `printer.emergency_stop` or the tray's Stop, a `job.cancel` of a print that had started, the printer's connection lost during a print, and a `printer.update` of its connection. The latest is kept on disk beside the dedupe store and sent as `interrupted_at` in `printer.local_settings` (and in `state.snapshot`'s local settings) whenever it changes. A record that cannot be read counts as an interruption at the bridge's start.
+- **Standing starts.** The bridge keeps on disk the time of each `job.start` with a `standing` token it acked `accepted`, per printer, for 24 hours, and counts them for the daily limit. A count that cannot be read refuses standing tokens until it can.
+- The gate reads the acknowledgment, the mode, the allowed agents, the daily limit and the auto-approve temperature limits only from the last `config.sync`, and the tick only from the tray. A rejection is `auto_approve_not_allowed_locally` (final), or `token_invalid` for a standing token living over 120 s.
 
 ## Exports
 `just schema` writes, from the Rust types, the JSON Schema files in `packages/protocol/schema/`, the TypeScript types in `packages/protocol/ts/src/generated.ts` and the pydantic models in `services/workers/src/refab_workers/protocol/`. Running it twice produces no diff.
