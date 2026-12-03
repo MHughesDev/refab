@@ -1,6 +1,6 @@
 # W-02 · packages/client: one API client, status words and tokens for both apps
 
-**Milestone:** W · **Status:** planned · **Depends on:** [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md)
+**Milestone:** W · **Status:** done · **Depends on:** [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md)
 
 ## Goal
 Move the phone's typed API client, the frame's status and wording logic (status words, active printers, what Stop does, the approval list) and the design tokens out of `apps/mobile` into a new TypeScript package `packages/client`, platform-neutral (no React Native imports; fetch and the credential are injected), and make the phone use it with no behaviour change. The Windows window uses it next (W-03).

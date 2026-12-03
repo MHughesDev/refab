@@ -773,7 +773,7 @@
    "id": "W-02",
    "title": "packages/client: one API client, status words and tokens for both apps",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-02-packages-client-one-api-client-status.md",
    "depends": [
     "M1-24"

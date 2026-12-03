@@ -7766,7 +7766,7 @@
    "name": "Client Package",
    "group": "Shared package",
    "where": "packages › client",
-   "state": "t",
+   "state": "b",
    "text": "The typed API client, the status words and the design tokens, shared by the phone and the Windows window, so both say the same thing about the same state.",
    "specs": [
     "specs/app-ui.md#Design",
