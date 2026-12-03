@@ -26,7 +26,7 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0020 | [Drivers talk to a transport trait; simulators run in-process](0020-driver-transports-and-in-process-simulators.md) | Accepted |
 | 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted; amended by 0029 and 0038 |
 | 0022 | [A2UI v1.0 for the cards in the Assistant chat, with human-only cards outside the agent's reach](0022-a2ui-for-agent-rendered-cards.md) | Accepted |
-| 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted; amended by 0028 |
+| 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted; amended by 0028; extended by 0047 |
 | 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted; OAuth part superseded by 0040 |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Superseded by 0028 |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
@@ -48,3 +48,6 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0042 | [One administrator prompt at install, for the workers' firewall rules](0042-one-administrator-prompt-for-the-workers-firewall-rules.md) | Accepted |
 | 0043 | [The engine pack and Open CASCADE's source are separate files on each release](0043-engine-pack-and-occt-source-as-release-files.md) | Accepted |
 | 0044 | [The data folder is `%LOCALAPPDATA%\Refab Data`, not the install folder](0044-data-folder-beside-the-install-folder.md) | Accepted |
+| 0045 | [Network printers: the bridge reaches them on the private local network only, finds them by one-shot mDNS, and keeps their keys](0045-network-printers-on-the-private-lan-only.md) | Accepted |
+| 0046 | [The queue routes "best available" when a job is queued, and an approval is bound to one printer](0046-queue-routes-best-available-and-binds-the-approval-to-a-printer.md) | Accepted |
+| 0047 | [Auto-approve in M2: how a standing token is minted and checked, how long the acknowledgment lasts, and what ends it](0047-auto-approve-standing-tokens-ack-lifetime-and-bridge-checks.md) | Accepted |
