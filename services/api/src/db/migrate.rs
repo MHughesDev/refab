@@ -78,6 +78,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "event_designs",
         sql: include_str!("../../migrations/0011_event_designs.sql"),
     },
+    Migration {
+        version: 12,
+        name: "design_outputs",
+        sql: include_str!("../../migrations/0012_design_outputs.sql"),
+    },
 ];
 
 fn checksum(sql: &str) -> String {
@@ -145,6 +150,10 @@ pub async fn run_list(db: &Db, list: &[Migration]) -> Result<Vec<i64>, DbError> 
     }
     Ok(done)
 }
+
+#[cfg(test)]
+#[path = "migrate_0012_tests.rs"]
+mod tests_0012;
 
 #[cfg(test)]
 mod tests {

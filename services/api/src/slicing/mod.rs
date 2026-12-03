@@ -348,8 +348,9 @@ pub async fn slice(
 /// approved that version (the design service, P1-09: `design_not_approved`
 /// for any other): with `piece`, that piece's own STL (`no_such_piece` for
 /// a piece the version does not have); else, for a split version, its
-/// plate; else its STL, else its 3MF. A file whose hash the approval
-/// recorded must still have it (`design_not_approved`).
+/// plate; else its STL, else its 3MF. Whether the file is still the one
+/// the approval recorded is checked for every source alike
+/// ([`unapproved_design_output`]).
 async fn design_model(
     app: &AppState,
     design: &str,
@@ -358,7 +359,7 @@ async fn design_model(
 ) -> Result<String, ServiceError> {
     let v = crate::designs::approved_version(app, design, version).await?;
     let pieces = &v.v.pieces;
-    let (file, approved_as) = match piece {
+    match piece {
         Some(n) => {
             let Some(p) = pieces
                 .iter()
@@ -378,43 +379,25 @@ async fn design_model(
                     },
                 ));
             };
-            let file = p["file_id"]
+            p["file_id"]
                 .as_str()
-                .ok_or(ServiceError::NotFound("piece's model file"))?;
-            (file.to_owned(), Some(format!("piece_{n}")))
+                .map(str::to_owned)
+                .ok_or(ServiceError::NotFound("piece's model file"))
         }
-        None if !pieces.is_empty() => (
+        None if !pieces.is_empty() => {
             v.v.files
                 .plate
                 .clone()
-                .ok_or(ServiceError::NotFound("split version's plate"))?,
-            None,
-        ),
-        None => match (&v.v.files.stl, &v.v.files.threemf) {
-            (Some(stl), _) => (stl.clone(), Some("stl".to_owned())),
-            (None, Some(threemf)) => (threemf.clone(), Some("threemf".to_owned())),
-            (None, None) => return Err(ServiceError::NotFound("design version's model file")),
-        },
-    };
-    let want = approved_as.and_then(|key| {
-        v.v.approved
-            .as_ref()
-            .and_then(|a| a.hashes.get(&key))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    });
-    if let Some(want) = want {
-        let mut tx = app.db.read().await?;
-        let row = crate::projects::index::file(&mut tx, &file).await;
-        tx.rollback().await?;
-        if row?.map(|r| r.sha256) != Some(want) {
-            return Err(conflict(
-                "design_not_approved",
-                "the model is not the one the person approved: a person approves the version again",
-            ));
+                .ok_or(ServiceError::NotFound("split version's plate"))
+        }
+        None => {
+            v.v.files
+                .stl
+                .clone()
+                .or_else(|| v.v.files.threemf.clone())
+                .ok_or(ServiceError::NotFound("design version's model file"))
         }
     }
-    Ok(file)
 }
 
 /// Slice `m` for its printer: the policy's Prepare check, then
@@ -447,18 +430,32 @@ pub async fn slice_model(
     .await
 }
 
-/// Is `file` the output of a design version that is not approved?
-async fn unapproved_design_output(app: &AppState, sha: &str) -> Result<bool, ServiceError> {
+/// Is `file` a design output that may not be sliced (photos-to-cad spec,
+/// "Approval of a design version")? A file linked to a version as one of
+/// its outputs may be sliced only if that version is approved and the
+/// approval recorded the file's current hash for it. A file not linked but
+/// with an output's hash (as built or as approved) is a copy: it may be
+/// sliced only if an approved version recorded that hash. Any other file
+/// is a plain upload.
+async fn unapproved_design_output(app: &AppState, file: &FileRecord) -> Result<bool, ServiceError> {
     let mut tx = app.db.read().await?;
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT state FROM project_versions WHERE stl_sha256 = ? OR threemf_sha256 = ?",
+    let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT o.file_id, o.approved_sha256, v.state
+           FROM design_outputs o LEFT JOIN design_versions v ON v.version_id = o.version_id
+          WHERE o.file_id = ?1 OR o.built_sha256 = ?2 OR o.approved_sha256 = ?2",
     )
-    .bind(sha)
-    .bind(sha)
+    .bind(&file.file_id)
+    .bind(&file.sha256)
     .fetch_all(&mut *tx)
     .await?;
     tx.rollback().await?;
-    Ok(!rows.is_empty() && rows.iter().all(|(s,)| s != "approved"))
+    let allowed = |(_, approved, state): &(String, Option<String>, Option<String>)| {
+        state.as_deref() == Some("approved") && approved.as_deref() == Some(file.sha256.as_str())
+    };
+    if let Some(own) = rows.iter().find(|r| r.0 == file.file_id) {
+        return Ok(!allowed(own));
+    }
+    Ok(!rows.is_empty() && !rows.iter().any(allowed))
 }
 
 /// The rest of the checks, once the policy allowed Prepare on `ctx`'s
@@ -485,10 +482,20 @@ pub(crate) async fn start_checked(
             ),
         ));
     }
-    if source == Source::File && unapproved_design_output(app, &file.sha256).await? {
+    // Every source alike: a design output reached by design and piece or
+    // straight by `file_id` needs its version's approval, for this file as
+    // it is now.
+    if unapproved_design_output(app, &file).await? {
         return Err(conflict(
             "design_not_approved",
-            "this file is a design version that is not approved for printing: a person approves it in the 3D preview",
+            match source {
+                Source::File => {
+                    "this file is a design's model, and its version is not approved for printing as it is now: a person approves the version in the 3D preview"
+                }
+                Source::DesignVersion { .. } => {
+                    "the model is not the one the person approved: a person approves a version again"
+                }
+            },
         ));
     }
     let name = name.as_deref().unwrap_or(&file.name).trim().to_owned();

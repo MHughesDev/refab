@@ -97,6 +97,9 @@ pub fn allowed(from: Option<State>, to: State, actor: ActorKind) -> bool {
         (Intake | Review | Approved, Modeling) => actor == Agent,
         (Modeling, Intake | Review | Approved) => actor == System,
         (Review, Approved) => actor == Person,
+        // Only migration `0012_design_outputs`, for an approval it could
+        // not carry over (job-lifecycle spec).
+        (Approved, Review) => actor == System,
         (_, Abandoned) => matches!(actor, Agent | Person),
         _ => false,
     }
@@ -145,6 +148,7 @@ mod tests {
             (Some(Modeling), Intake, System),
             (Some(Modeling), Approved, System),
             (Some(Review), Approved, Person),
+            (Some(Approved), Review, System),
         ];
         for s in ALL.into_iter().filter(|s| !is_final(*s)) {
             want.push((Some(s), Abandoned, Agent));

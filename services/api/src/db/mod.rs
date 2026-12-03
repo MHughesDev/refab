@@ -97,6 +97,25 @@ impl Db {
         Ok(db)
     }
 
+    /// Open (or create) the database at `path` with only the migrations up
+    /// to version `last` applied: a database as an older server left it.
+    #[cfg(test)]
+    pub(crate) async fn open_through(path: &Path, last: i64) -> Result<Self, DbError> {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .connect_with(options(path))
+            .await?;
+        let db = Db { pool };
+        let upto: Vec<migrate::Migration> = migrate::MIGRATIONS
+            .iter()
+            .copied()
+            .filter(|m| m.version <= last)
+            .collect();
+        migrate::run_list(&db, &upto).await?;
+        Ok(db)
+    }
+
     /// The pool, for tests and tools.
     pub fn pool(&self) -> &SqlitePool {
         &self.pool

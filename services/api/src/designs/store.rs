@@ -167,7 +167,7 @@ pub struct Approval {
     pub by: String,
     /// Unix seconds.
     pub at: i64,
-    /// SHA-256 of the STL, the 3MF and each piece's STL.
+    /// SHA-256 of each design output, by its name ([`outputs`]).
     pub hashes: Map<String, Value>,
 }
 
@@ -551,7 +551,7 @@ pub async fn insert_version(tx: &mut Tx, row: &VersionRow) -> Result<(), Service
     .bind(row.created_at)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    link_outputs(tx, row).await
 }
 
 /// Store a version's state and data.
@@ -562,7 +562,87 @@ pub async fn save_version(tx: &mut Tx, row: &VersionRow) -> Result<(), ServiceEr
         .bind(&row.version_id)
         .execute(&mut **tx)
         .await?;
+    link_outputs(tx, row).await
+}
+
+// --- Design outputs (migration `0012_design_outputs`) ----------------------------
+
+/// The most pieces a version's output names cover (`piece_1` … `piece_99`;
+/// a split has at most 16).
+const MAX_PIECE_INDEX: u64 = 99;
+
+/// A version's design outputs, the model files a slicer could take, by the
+/// name its approval records each under: `step`, `stl`, `threemf`,
+/// `plate` and `piece_<n>` (photos-to-cad spec, "Approval of a design
+/// version").
+pub fn outputs(v: &VersionData) -> Vec<(String, String)> {
+    let f = &v.files;
+    let mut out: Vec<(String, String)> = [
+        ("step", &f.step),
+        ("stl", &f.stl),
+        ("threemf", &f.threemf),
+        ("plate", &f.plate),
+    ]
+    .into_iter()
+    .filter_map(|(name, file)| file.as_ref().map(|id| (name.to_owned(), id.clone())))
+    .collect();
+    for p in &v.pieces {
+        if let (Some(i), Some(file)) = (p["index"].as_u64(), p["file_id"].as_str())
+            && (1..=MAX_PIECE_INDEX).contains(&i)
+        {
+            out.push((format!("piece_{i}"), file.to_owned()));
+        }
+    }
+    out
+}
+
+/// Link each of `row`'s design outputs to it (kept for good), with the
+/// hash its file has when first linked (the build's), and mirror the
+/// approval: the hash it recorded for each, or none while not approved.
+/// A file already linked to another version is left with that one.
+async fn link_outputs(tx: &mut Tx, row: &VersionRow) -> Result<(), ServiceError> {
+    let approval = row
+        .v
+        .approved
+        .as_ref()
+        .filter(|_| row.state == VersionState::Approved);
+    for (name, file) in outputs(&row.v) {
+        let approved = approval
+            .and_then(|a| a.hashes.get(&name))
+            .and_then(Value::as_str)
+            .filter(|h| h.len() == 64);
+        sqlx::query(
+            "INSERT INTO design_outputs (file_id, version_id, design_id, output, built_sha256, approved_sha256)
+             VALUES (?1, ?2, ?3, ?4, (SELECT sha256 FROM files WHERE file_id = ?1), ?5)
+             ON CONFLICT (file_id) DO UPDATE SET approved_sha256 = excluded.approved_sha256
+              WHERE design_outputs.version_id = excluded.version_id",
+        )
+        .bind(&file)
+        .bind(&row.version_id)
+        .bind(&row.design_id)
+        .bind(&name)
+        .bind(approved)
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
+}
+
+/// The hash design output `file_id` of version `version_id` was built
+/// with, if it is linked to that version and the hash is known.
+pub async fn built_hash(
+    tx: &mut Tx,
+    version_id: &str,
+    file_id: &str,
+) -> Result<Option<String>, ServiceError> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT built_sha256 FROM design_outputs WHERE file_id = ? AND version_id = ?",
+    )
+    .bind(file_id)
+    .bind(version_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.and_then(|(h,)| h))
 }
 
 // --- Photos -----------------------------------------------------------------------
