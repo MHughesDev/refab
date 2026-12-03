@@ -239,3 +239,50 @@ async fn settings_changed_during_the_scan_are_the_ones_checked() {
     h.run_for(Duration::from_millis(100)).await;
     assert_eq!(starts(&spies.spy(&h.printer)), 0);
 }
+
+#[test]
+fn the_link_and_the_gate_agree_on_what_is_stop_direction() {
+    use refab_gate::ActionClass;
+    use refab_protocol::GcodeLine;
+    use refab_protocol::commands::{Axis, Home, JobRef, JobResume, RawGcode};
+    let job = JobId::parse(&format!("job_{}", ulid(1))).unwrap();
+    let heat = |heater, target_c| {
+        CommandBody::PrinterSetTemperature(SetTemperature {
+            heater,
+            index: 0,
+            target_c,
+        })
+    };
+    let bodies = [
+        CommandBody::JobPause(JobRef {
+            job_id: job.clone(),
+        }),
+        CommandBody::JobCancel(JobRef {
+            job_id: job.clone(),
+        }),
+        CommandBody::PrinterEmergencyStop(Empty {}),
+        heat(Heater::Nozzle, 0.0),
+        heat(Heater::Bed, 0.0),
+        heat(Heater::Chamber, 0.0),
+        heat(Heater::Nozzle, 200.0),
+        CommandBody::JobResume(JobResume {
+            job_id: job,
+            token: None,
+        }),
+        CommandBody::PrinterHome(Home {
+            axes: vec![Axis::X],
+        }),
+        CommandBody::PrinterGcode(RawGcode {
+            line: GcodeLine::parse("M104 S0").unwrap(),
+        }),
+        CommandBody::DiscoveryScan(Empty {}),
+    ];
+    for body in bodies {
+        assert_eq!(
+            refab_link::is_stop_direction(&body),
+            ActionClass::of(&body) == ActionClass::Stop,
+            "{}",
+            body.type_name()
+        );
+    }
+}

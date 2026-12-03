@@ -1250,7 +1250,7 @@ impl BridgeCore {
 }
 
 impl CommandHandler for BridgeCore {
-    fn handle(&self, command: Command) -> impl std::future::Future<Output = Ack> + Send {
+    fn handle(&self, command: Command) -> impl std::future::Future<Output = Ack> + Send + 'static {
         // Noted now, at receipt, before the command waits for anything.
         let stop_epoch = self.receipt(&command);
         let core = self.clone();

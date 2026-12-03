@@ -497,27 +497,82 @@ pub fn pause_command(n: u32) -> Value {
     })
 }
 
+/// Another printer.
+pub const PRINTER_B: &str = "prn_01JD7X8K3M5N6P7Q8R9S0T1V3X";
+
+/// A `job.start` for `printer`, valid for 60 s, with a test-only token (the
+/// test handler does not verify it).
+pub fn start_command(n: u32, printer: &str) -> Value {
+    use refab_protocol::token::{Approval, ApprovalClaims, ApprovalToken};
+    use refab_protocol::{AccountId, JobId, PrinterId, Sha256Hex, TokenId, UserId};
+    let now = now_secs();
+    let at = |s| Timestamp::from_unix_seconds(s).unwrap();
+    let claims = ApprovalClaims {
+        token_id: TokenId::parse("tok_01JD7X8K3M5N6P7Q8R9S0T1V2W").unwrap(),
+        account_id: AccountId::parse("acc_01JD7X8K3M5N6P7Q8R9S0T1V2W").unwrap(),
+        device_id: DeviceId::parse(DEVICE_ID).unwrap(),
+        printer_id: PrinterId::parse(printer).unwrap(),
+        job_id: JobId::parse(JOB).unwrap(),
+        gcode_sha256: Sha256Hex::parse(&"ab".repeat(32)).unwrap(),
+        approval: Approval::Human {
+            by_user: UserId::parse("usr_01JD7X8K3M5N6P7Q8R9S0T1V2W").unwrap(),
+            at: at(now),
+        },
+        bed_clear: None,
+        issued_at: at(now),
+        expires_at: at(now + 60),
+    };
+    let token = ApprovalToken::mint(claims, &test_only_signer()).unwrap();
+    json!({
+        "v": 0, "type": "job.start", "id": cmd_id(n),
+        "ts": ts(now), "expires_at": ts(now + 60),
+        "printer_id": printer, "payload": {"job_id": JOB, "token": token},
+    })
+}
+
+/// A `printer.home` (X) for `printer`, valid for 60 s.
+pub fn home_command(n: u32, printer: &str) -> Value {
+    let now = now_secs();
+    json!({
+        "v": 0, "type": "printer.home", "id": cmd_id(n),
+        "ts": ts(now), "expires_at": ts(now + 60),
+        "printer_id": printer, "payload": {"axes": ["x"]},
+    })
+}
+
+/// A `discovery.scan` (device-scoped), valid for 60 s.
+pub fn scan_command(n: u32) -> Value {
+    let now = now_secs();
+    json!({
+        "v": 0, "type": "discovery.scan", "id": cmd_id(n),
+        "ts": ts(now), "expires_at": ts(now + 60), "payload": {},
+    })
+}
+
 /// What a test handler does with each command.
 pub type Decide = Box<dyn Fn(&Command) -> AckStatus + Send + Sync>;
 
 /// A handler that records every command and acks as `decide` says. It can
 /// hold one command type until released.
 pub struct TestHandler {
-    pub seen: Mutex<Vec<MessageId>>,
-    decide: Decide,
+    pub seen: Arc<Mutex<Vec<MessageId>>>,
+    decide: Arc<Decide>,
     hold_type: Option<&'static str>,
-    pub entered: Notify,
-    pub release: Notify,
+    pub entered: Arc<Notify>,
+    pub release: Arc<Notify>,
+    /// IDs in the order their checks finished.
+    pub decided: Arc<Mutex<Vec<MessageId>>>,
 }
 
 impl TestHandler {
     pub fn new(decide: Decide) -> Self {
         TestHandler {
-            seen: Mutex::new(Vec::new()),
-            decide,
+            seen: Arc::new(Mutex::new(Vec::new())),
+            decide: Arc::new(decide),
             hold_type: None,
-            entered: Notify::new(),
-            release: Notify::new(),
+            entered: Arc::new(Notify::new()),
+            release: Arc::new(Notify::new()),
+            decided: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -528,6 +583,16 @@ impl TestHandler {
     pub fn holding(mut self, kind: &'static str) -> Self {
         self.hold_type = Some(kind);
         self
+    }
+
+    /// IDs in the order their checks finished.
+    pub fn decided(&self) -> Vec<String> {
+        self.decided
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|id| id.to_string())
+            .collect()
     }
 
     pub fn seen(&self) -> Vec<String> {
@@ -541,16 +606,23 @@ impl TestHandler {
 }
 
 impl CommandHandler for TestHandler {
-    async fn handle(&self, command: Command) -> Ack {
+    fn handle(&self, command: Command) -> impl std::future::Future<Output = Ack> + Send + 'static {
+        // Seen at receipt, in the order read.
         self.seen.lock().unwrap().push(command.id().clone());
-        if self.hold_type == Some(command.body().type_name()) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
-        Ack {
-            command_id: command.id().clone(),
-            status: (self.decide)(&command),
-            detail: None,
+        let hold = self.hold_type == Some(command.body().type_name());
+        let (entered, release) = (self.entered.clone(), self.release.clone());
+        let (decide, decided) = (self.decide.clone(), self.decided.clone());
+        async move {
+            if hold {
+                entered.notify_one();
+                release.notified().await;
+            }
+            decided.lock().unwrap().push(command.id().clone());
+            Ack {
+                command_id: command.id().clone(),
+                status: decide(&command),
+                detail: None,
+            }
         }
     }
 }

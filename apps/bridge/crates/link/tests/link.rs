@@ -193,7 +193,8 @@ async fn commands_go_to_handler_only() {
         assert_eq!(ack["type"], "ack", "{ack}");
         acks.push(ack);
     }
-    let summary: Vec<(String, Value)> = acks
+    // Acks go out as each check finishes (G-07): compared by ID.
+    let mut summary: Vec<(String, Value)> = acks
         .iter()
         .map(|a| {
             let p = &a["payload"];
@@ -203,6 +204,7 @@ async fn commands_go_to_handler_only() {
             )
         })
         .collect();
+    summary.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         summary,
         [
@@ -221,6 +223,112 @@ async fn commands_go_to_handler_only() {
     assert!(conn.drain(Duration::from_millis(200)).await.is_empty());
 
     stop(handle, task).await;
+}
+
+/// The next ack from the hub's side, its command ID.
+async fn next_ack(conn: &mut HubConn) -> String {
+    let ack = conn.recv_no_ping().await;
+    assert_eq!(ack["type"], "ack", "{ack}");
+    ack["payload"]["command_id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn link_handles_a_stop_while_a_start_is_being_checked() {
+    let mut hub = FakeHub::start().await;
+    let (cloud, store, _) = paired(&hub).await;
+    let handler = Arc::new(TestHandler::accepting().holding("job.start"));
+    let (handle, task) = start_link(cloud, store, handler.clone(), config());
+    let mut conn = hub.next_conn().await;
+    expect_hello_and_snapshot(&mut conn).await;
+
+    // A start whose check (the G-code scan) takes long.
+    conn.send(start_command(10, PRINTER));
+    tokio::time::timeout(WAIT, handler.entered.notified())
+        .await
+        .unwrap();
+    // A pause for the same printer, read after it: checked and acked now.
+    conn.send(pause_command(11));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(11));
+    // A home for the same printer keeps its place behind the start ...
+    conn.send(home_command(12, PRINTER));
+    // ... while one for another printer does not wait.
+    conn.send(home_command(13, PRINTER_B));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(13));
+    assert!(conn.drain(Duration::from_millis(200)).await.is_empty());
+    // Each was handed over the moment it was read, in order.
+    assert_eq!(
+        handler.seen(),
+        [cmd_id(10), cmd_id(11), cmd_id(12), cmd_id(13)]
+    );
+
+    handler.release.notify_one();
+    assert_eq!(next_ack(&mut conn).await, cmd_id(10));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(12));
+    assert_eq!(
+        handler.decided(),
+        [cmd_id(11), cmd_id(13), cmd_id(10), cmd_id(12)]
+    );
+    // Each command was handled once.
+    assert!(conn.drain(Duration::from_millis(200)).await.is_empty());
+    stop(handle, task).await;
+}
+
+#[tokio::test]
+async fn a_device_scoped_command_follows_earlier_ones_and_leads_later_ones() {
+    let mut hub = FakeHub::start().await;
+    let (cloud, store, _) = paired(&hub).await;
+    let handler = Arc::new(TestHandler::accepting().holding("job.start"));
+    let (handle, task) = start_link(cloud, store, handler.clone(), config());
+    let mut conn = hub.next_conn().await;
+    expect_hello_and_snapshot(&mut conn).await;
+
+    conn.send(start_command(20, PRINTER));
+    tokio::time::timeout(WAIT, handler.entered.notified())
+        .await
+        .unwrap();
+    // Device-scoped: after the start. Then a home for another printer:
+    // after the device-scoped one. A stop still goes at once.
+    conn.send(scan_command(21));
+    conn.send(home_command(22, PRINTER_B));
+    conn.send(pause_command(23));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(23));
+    assert!(conn.drain(Duration::from_millis(200)).await.is_empty());
+
+    handler.release.notify_one();
+    assert_eq!(next_ack(&mut conn).await, cmd_id(20));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(21));
+    assert_eq!(next_ack(&mut conn).await, cmd_id(22));
+    assert_eq!(
+        handler.decided(),
+        [cmd_id(23), cmd_id(20), cmd_id(21), cmd_id(22)]
+    );
+    stop(handle, task).await;
+}
+
+#[test]
+fn stop_direction_is_pause_cancel_emergency_stop_and_heater_off() {
+    use refab_link::is_stop_direction;
+    use refab_protocol::CommandBody;
+    use refab_protocol::commands::{Empty, JobRef, SetTemperature};
+    use refab_protocol::events::Heater;
+    let job = JobRef {
+        job_id: JobId::parse(JOB).unwrap(),
+    };
+    let heat = |target_c| {
+        CommandBody::PrinterSetTemperature(SetTemperature {
+            heater: Heater::Nozzle,
+            index: 0,
+            target_c,
+        })
+    };
+    assert!(is_stop_direction(&CommandBody::JobPause(job.clone())));
+    assert!(is_stop_direction(&CommandBody::JobCancel(job)));
+    assert!(is_stop_direction(&CommandBody::PrinterEmergencyStop(
+        Empty {}
+    )));
+    assert!(is_stop_direction(&heat(0.0)));
+    assert!(!is_stop_direction(&heat(200.0)));
+    assert!(!is_stop_direction(&CommandBody::DiscoveryScan(Empty {})));
 }
 
 #[tokio::test]
