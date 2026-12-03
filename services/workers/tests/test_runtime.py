@@ -20,6 +20,7 @@ from worker_process import RUN_ID, Worker, make_run_folder, run_message
 
 from refab_workers import __version__
 from refab_workers.protocol import models
+from refab_workers.tasks import available_tasks
 
 
 @pytest.fixture
@@ -40,7 +41,8 @@ def test_protocol_loop_with_a_noop_worker(run_dir: Path, started) -> None:
     assert hello.type == "hello"
     assert hello.v == 1
     assert hello.worker_version == __version__
-    assert hello.tasks == [models.WorkerTask.noop_echo]  # the other tasks' modules are not in this build
+    assert hello.tasks == available_tasks()  # the tasks whose modules this build holds, in the spec's order
+    assert hello.tasks[0] == models.WorkerTask.noop_echo
 
     params = {"progress_steps": 3, "sleep_s": 0.9, "write_bytes": 5000}
     worker.send(run_message(params=params))

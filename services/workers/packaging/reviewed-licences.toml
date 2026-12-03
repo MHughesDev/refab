@@ -105,3 +105,45 @@ source = "pydantic-core (PyPI wheel, win_amd64)"
 package = "pydantic-core"
 version = "2.50.5"
 note = "Rust; the crates it compiles in are MIT or Apache-2.0 (and Unicode-3.0 tables), to confirm from its Cargo.lock at each upgrade"
+
+# --- The mesh worker's wheels (P1-07; ADR-0032, ADR-0034, ADR-0039) --------------
+# Read from each win_amd64 wheel's dist-info/licenses (NumPy's LICENSE.txt lists
+# what its binary bundles) and DELVEWHEEL. trimesh is pure Python (MIT).
+
+[[file]]
+pattern = "**/numpy.libs/libscipy_openblas*.dll"
+licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1"
+source = "OpenBLAS with netlib LAPACK and the GCC (libgfortran) runtime, bundled by NumPy's wheel"
+package = "numpy"
+version = "2.5.5"
+note = "NumPy's LICENSE.txt: OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, GCC runtime under the GCC Runtime Library Exception (ADR-0034, docs/licensing.md)"
+
+[[file]]
+pattern = "**/numpy.libs/msvcp140-*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, renamed by delvewheel in NumPy's wheel"
+package = "numpy"
+version = "2.5.5"
+
+[[file]]
+pattern = "**/numpy/**/*.pyd"
+licence = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND (Apache-2.0 OR BSD-3-Clause)"
+source = "NumPy (PyPI wheel, win_amd64)"
+package = "numpy"
+version = "2.5.5"
+note = "NumPy's declared License-Expression (ADR-0039), plus Highway (Apache-2.0 OR BSD-3-Clause) compiled in"
+
+[[file]]
+pattern = "python/Lib/site-packages/manifold3d.*.pyd"
+licence = "Apache-2.0 AND BSL-1.0 AND BSD-3-Clause"
+source = "manifold3d (PyPI wheel, win_amd64)"
+package = "manifold3d"
+version = "3.5.5"
+note = "Manifold (Apache-2.0) with oneTBB (Apache-2.0), Clipper2 (BSL-1.0, ADR-0034) and nanobind (BSD-3-Clause) compiled in"
+
+[[file]]
+pattern = "python/Lib/site-packages/msvcp140-*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, renamed by delvewheel in manifold3d's wheel"
+package = "manifold3d"
+version = "3.5.5"

@@ -145,25 +145,28 @@ The mesh worker (P1-07; `mesh.clean_scale`), with permissive libraries only (tri
 From the placed markers (`markers`: each marker's card position and its reconstructed centre, both in mm after the `scale` stage, and the scale factor `sfmTransform` applied as `mm_per_unit`):
 - `markers_used`: the markers placed (at least 4, spanning at least 100 mm; else `scale_card_not_found`).
 - `pair_spread_pct`: for every pair of markers at least 40 mm apart on the card, the ratio of their card distance to their reconstructed distance; the median absolute deviation of the ratios, as a percentage of the median.
+- `scale_error_pct`: how far the median of those ratios is from 1, as a percentage. The engine pack fitted the scale to the same markers, so it is near 0; a larger value means the mesh is not in mm (a wrong `mm_per_unit`, a scaled card that was not corrected). It is not in the result's `data`, only in the refusal's `detail`.
 - `plane_rms_mm`: the reconstructed centres' RMS distance from their best-fit plane (the card should be flat).
-- **Confidence** (thresholds to confirm in P1-07 on test scans):
+- **Confidence**: the best band whose every limit holds; the spread limit applies to both `pair_spread_pct` and `scale_error_pct` (thresholds to confirm on real test scans; P1-07 checked them only on synthetic markers):
 
 | Confidence | Markers used | Spread | Plane RMS |
 |---|---|---|---|
 | `high` | ≥ 8 | ≤ 0.5 % | ≤ 0.3 mm |
 | `medium` | ≥ 4 | ≤ 1.5 % | ≤ 1 mm |
 | `low` (warning `low_scale_confidence`) | ≥ 4 | ≤ 3 % | ≤ 2 mm |
-| refused (`scale_inconsistent`) | | > 3 % | > 2 mm |
+| refused (`scale_inconsistent`) | | > 3 % | or > 2 mm |
+
+A refusal's `detail` holds `markers_used`, `pair_spread_pct`, `scale_error_pct` and `plane_rms_mm` (`scale_inconsistent`), or `markers_used` and `span_mm` (`scale_card_not_found`).
 
 The target is the P1 exit criterion: within 1 mm on a 50 mm feature on the `cuda` tier with `high` confidence; the card's actual accuracy is to confirm in P1-07, and the `draft` pipeline's is to measure (P1-06). The Assistant reports the confidence, and before designing a part that must fit, asks the person to measure one dimension with calipers and compares it with `measure_model`; the person's measurements go into intake as `key_dimensions` and are the ones the design uses.
 
 ### Ground, repair and outputs
-1. **Frame:** the mesh is already in the card's coordinates, in mm, with the card's plane at Z = 0; the worker turns it about Z only if the plane's normal points away from the cameras.
-2. **Ground:** faces lying entirely at or below Z = 0.6 mm are removed (the card, the table and the noise on them; to confirm in P1-07); the largest connected part is kept, and pieces under 1 % of its area are dropped. No surface above the card's plane: `ground_not_found`; nothing left: `mesh_empty`.
-3. **Repair:** small holes are filled, the open bottom is closed with a flat cap at Z = 0, and the mesh is made watertight and manifold (`repair_failed` if it cannot be).
-4. **Outputs:** `clean` (STL, at most 500 000 triangles), `cad_mesh` (at most 20 000 triangles, for `import` in a CAD build), `preview` (GLB, at most 100 000 triangles, for the 3D preview) and the four renders, with the bounding box, volume and scale report. The design's **scan** is these files and numbers, stored in the project's `scans/` and `renders/` folders.
+1. **Frame:** the mesh is already in the card's coordinates, in mm, with the card's plane at Z = 0. If more of its surface lies below the plane (Z ≤ −0.6 mm) than above it (Z ≥ 0.6 mm), the plane's normal points away from the cameras and the worker turns the mesh over: 180° about the line Z = 0 through the middle of the placed markers' Y range, parallel to X (`y → 2·y_mid − y`, `z → −z`), so X still runs along the card's bottom row. (The markers carry no camera positions, so which side the object is on stands in for them.)
+2. **Ground:** faces lying entirely at or below Z = 0.6 mm are removed (the card, the table and the noise on them; to confirm on real scans); then the pieces connected by edges are found, the largest by area is kept, and every piece under 1 % of its area is dropped (`components_removed` counts them). Nothing above the card's plane (no face reaches above 0.6 mm): `mesh_empty`. An object that does not stand on the card (what is left starts more than 5 mm above Z = 0, so the card's plane is not under it): `ground_not_found`.
+3. **Repair:** coincident vertices are merged, faces on an edge shared by more than two faces are removed (they become holes), and the faces are wound consistently. A hole whose vertices lie mostly at or below 0.6 mm is the open bottom: it is walled straight down to Z = 0 and every such hole is closed by one flat cap at Z = 0, so a part with a hole through it (a tube) keeps it. Every other hole is filled flat across its best-fit plane (`holes_filled` counts them), and each closed piece is turned to face outward. The result must be a closed, oriented manifold (manifold3d's check), else `repair_failed`.
+4. **Outputs:** `clean` (STL, at most `target_faces`, default 500 000 triangles), `cad_mesh` (at most `cad_faces`, default 20 000 triangles, for `import` in a CAD build), `preview` (GLB, at most 100 000 triangles, for the 3D preview) and the renders, with the bounding box, volume and scale report. Fewer triangles are reached by manifold3d's simplification, which keeps the mesh closed and moves no surface further than it must. The design's **scan** is these files and numbers, stored in the project's `scans/` and `renders/` folders.
 
-An **uploaded model** (`mesh.prepare`, or `cad.inspect` for STEP) is repaired and measured the same way, with no scaling and no ground removal; a model that looks like it is in inches or metres (`units_suspect`) makes the Assistant ask the person.
+An **uploaded model** (`mesh.prepare`, or `cad.inspect` for STEP) is repaired and measured the same way, with no scaling and no ground removal (every hole is filled flat, none is the bottom, and no piece is dropped); a model that looks like it is in inches or metres (`units_suspect`) makes the Assistant ask the person. A model that cannot be made watertight is not refused: its outputs are the model as it is (fewer triangles by merging nearby vertices instead), `watertight` is false, and the warning `not_watertight` says its volume is approximate.
 
 ## Intake
 Once the design has a scan or a model, or straight away for a description, it waits in `intake` for the answers the Assistant needs. The server holds a fixed list of questions per source; `get_design` shows them with what has been answered:
