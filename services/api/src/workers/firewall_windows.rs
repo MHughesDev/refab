@@ -1,5 +1,5 @@
-//! Windows Firewall for the workers' rules (`worker-protocol.md`, "The
-//! firewall rules"; P1-22): rules are read through `INetFwPolicy2` (no
+//! Windows Firewall for Refab's rules (`worker-protocol.md`, "The firewall
+//! rules"; P1-22, G-03): rules are read through `INetFwPolicy2` (no
 //! administrator needed, and the same in every Windows language) and added
 //! or removed with `netsh` from the system folder (an administrator only).
 //!
@@ -17,9 +17,9 @@ use std::path::PathBuf;
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, RPC_E_CHANGED_MODE, VARIANT_TRUE};
 use windows::Win32::NetworkManagement::WindowsFirewall::{
-    INetFwPolicy2, INetFwRule, NET_FW_ACTION_BLOCK, NET_FW_IP_PROTOCOL_ANY, NET_FW_PROFILE2_ALL,
-    NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC, NET_FW_RULE_DIR_OUT,
-    NetFwPolicy2,
+    INetFwPolicy2, INetFwRule, NET_FW_ACTION_BLOCK, NET_FW_IP_PROTOCOL_ANY, NET_FW_IP_PROTOCOL_TCP,
+    NET_FW_PROFILE2_ALL, NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC,
+    NET_FW_RULE_DIR_OUT, NetFwPolicy2,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -35,7 +35,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, GetCurrentProcess, OpenProcessToken,
 };
 
-use super::firewall::{FirewallRule, FirewallRules, Netsh};
+use super::firewall::{FirewallRule, FirewallRules, Netsh, Profiles, Protocol};
 
 /// COM, initialised on this thread for as long as it lives.
 struct Com {
@@ -96,20 +96,42 @@ fn read_rule(rule: &INetFwRule) -> windows::core::Result<FirewallRule> {
     let enabled = unsafe { rule.Enabled() }? == VARIANT_TRUE;
     let outbound = unsafe { rule.Direction() }? == NET_FW_RULE_DIR_OUT;
     let block = unsafe { rule.Action() }? == NET_FW_ACTION_BLOCK;
-    let profiles = unsafe { rule.Profiles() }?;
-    let every = NET_FW_PROFILE2_DOMAIN.0 | NET_FW_PROFILE2_PRIVATE.0 | NET_FW_PROFILE2_PUBLIC.0;
-    let all_profiles = profiles == NET_FW_PROFILE2_ALL.0 || profiles & every == every;
-    let any_protocol = unsafe { rule.Protocol() }? == NET_FW_IP_PROTOCOL_ANY.0;
-    let remote = unsafe { rule.RemoteAddresses() }?.to_string();
+    let profiles = profiles_of(unsafe { rule.Profiles() }?);
+    let protocol = match unsafe { rule.Protocol() }? {
+        p if p == NET_FW_IP_PROTOCOL_ANY.0 => Protocol::Any,
+        p if p == NET_FW_IP_PROTOCOL_TCP.0 => Protocol::Tcp,
+        p => Protocol::Other(p),
+    };
+    let local_ports = unsafe { rule.LocalPorts() }?.to_string();
+    let remote_addresses = unsafe { rule.RemoteAddresses() }?.to_string();
+    let edge_traversal = unsafe { rule.EdgeTraversal() }? == VARIANT_TRUE;
     Ok(FirewallRule {
         program: (!program.is_empty()).then(|| expand(&program)),
         enabled,
         outbound,
         block,
-        all_profiles,
-        any_protocol,
-        any_remote: remote.is_empty() || remote == "*",
+        profiles,
+        protocol,
+        local_ports: if local_ports.is_empty() {
+            "*".into()
+        } else {
+            local_ports
+        },
+        remote_addresses,
+        edge_traversal,
     })
+}
+
+/// The profiles of Windows Firewall's bit mask.
+fn profiles_of(mask: i32) -> Profiles {
+    if mask == NET_FW_PROFILE2_ALL.0 {
+        return Profiles::ALL;
+    }
+    Profiles {
+        domain: mask & NET_FW_PROFILE2_DOMAIN.0 != 0,
+        private: mask & NET_FW_PROFILE2_PRIVATE.0 != 0,
+        public: mask & NET_FW_PROFILE2_PUBLIC.0 != 0,
+    }
 }
 
 impl FirewallRules for WindowsFirewall {
@@ -200,11 +222,15 @@ pub fn elevated() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workers::firewall::{FenceRule, check_list, rule_list_named, run_command};
+    use crate::workers::firewall::{
+        FenceRule, RuleState, check_list, firewall_status, rule_list_named, run_command,
+        server_rule_named,
+    };
 
-    /// The real firewall: add, check and remove rules of a test prefix, for
-    /// a folder that does not exist. Only as an administrator (GitHub's
-    /// Windows runners are); skipped otherwise.
+    /// The real firewall: add, check and remove rules of a test prefix (three
+    /// workers' rules and the server's inbound rule, G-03), for a folder
+    /// that does not exist. Only as an administrator (GitHub's Windows
+    /// runners are); skipped otherwise.
     #[test]
     fn real_firewall_add_check_remove() {
         if !elevated() {
@@ -218,10 +244,14 @@ mod tests {
         // engine programs before they exist.
         let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
         let install = PathBuf::from(local).join(format!("refab-fw-test-{}", std::process::id()));
-        let list: Vec<FenceRule> = rule_list_named("Refab P1-22 test rule: ", &install)
+        let mut list: Vec<FenceRule> = rule_list_named("Refab P1-22 test rule: ", &install)
             .into_iter()
             .take(3)
             .collect();
+        list.push(server_rule_named(
+            "Refab G-03 test rule: refab-api.exe",
+            &install,
+        ));
         let netsh = SystemNetsh::new().unwrap();
         let rules = WindowsFirewall;
 
@@ -235,17 +265,39 @@ mod tests {
         run_command(&["check"], &list, &rules, &netsh).unwrap();
         let found = rules.rule(&list[0].name).unwrap().unwrap();
         assert_eq!(found, FirewallRule::blocking(&list[0].program));
+        // The server's rule reads back exactly as netsh made it: inbound,
+        // allow, TCP on the listener's port, Private only, the local subnet
+        // only, no edge traversal.
+        let server = list.last().unwrap();
+        let found = rules.rule(&server.name).unwrap().unwrap();
+        assert_eq!(found, FirewallRule::expected(server));
+        assert!(found.profiles.private && !found.profiles.public && !found.profiles.domain);
+        let status = firewall_status(&list, Ok(&rules));
+        assert!(
+            status.rules.iter().all(|r| r.state == RuleState::InPlace),
+            "{status:?}"
+        );
 
         // The same names for another folder: in place for that one only.
-        let moved: Vec<FenceRule> =
+        let mut moved: Vec<FenceRule> =
             rule_list_named("Refab P1-22 test rule: ", &install.join("moved"))
                 .into_iter()
                 .take(3)
                 .collect();
-        assert!(check_list(&moved, &rules).is_err());
+        moved.push(server_rule_named(
+            "Refab G-03 test rule: refab-api.exe",
+            &install.join("moved"),
+        ));
+        assert_eq!(check_list(&moved, &rules).unwrap_err().len(), moved.len());
 
         run_command(&["remove"], &list, &rules, &netsh).unwrap();
         assert_eq!(rules.rule(&list[0].name).unwrap(), None);
+        assert_eq!(rules.rule(&server.name).unwrap(), None);
         assert!(run_command(&["check"], &list, &rules, &netsh).is_err());
+        let status = firewall_status(&list, Ok(&rules));
+        assert!(
+            status.rules.iter().all(|r| r.state == RuleState::Missing),
+            "{status:?}"
+        );
     }
 }

@@ -1,6 +1,7 @@
-//! The workers' firewall rules (P1-22): the list from an install folder, the
-//! check for each way a rule can be wrong, the `netsh` commands, and
-//! `refab-api firewall …`, against rules held in memory.
+//! The firewall rules (P1-22, G-03): the workers' list from an install
+//! folder and the server's inbound rule, the check for each way a rule can
+//! be wrong, the status, the `netsh` commands, and `refab-api firewall …`,
+//! against rules held in memory.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -85,8 +86,16 @@ fn installer_hooks_use_the_firewall_commands() {
         r#""$INSTDIR\refab-api.exe" firewall present"#,
         r#"ExecShellWait "runas" "$INSTDIR\refab-api.exe" "firewall remove""#,
         "$UpdateMode <> 1",
+        // A declined prompt (G-03): the one message names both effects and
+        // the tray's Fix.
+        "phones cannot connect to this PC, and designs and scans stay off",
+        "press Fix in Refab",
     ] {
         assert!(hooks.contains(needed), "hooks.nsh lacks {needed}");
+    }
+    // The rule list is Rust's: the hooks never name a profile, port or rule.
+    for never in ["profile=", "localport", "netsh", "Refab phone access"] {
+        assert!(!hooks.contains(never), "hooks.nsh holds {never}");
     }
     let config =
         std::fs::read_to_string(repo().join("apps/bridge/src-tauri/tauri.conf.json")).unwrap();
@@ -120,15 +129,19 @@ fn check_finds_each_wrong_rule() {
         ("does not block", Box::new(|r| r.block = false)),
         (
             "is not on every profile",
-            Box::new(|r| r.all_profiles = false),
+            Box::new(|r| r.profiles.public = false),
+        ),
+        (
+            "is not on every profile",
+            Box::new(|r| r.profiles = Profiles::PRIVATE),
         ),
         (
             "is not for every protocol",
-            Box::new(|r| r.any_protocol = false),
+            Box::new(|r| r.protocol = Protocol::Tcp),
         ),
         (
             "is not for every remote address",
-            Box::new(|r| r.any_remote = false),
+            Box::new(|r| r.remote_addresses = "LocalSubnet".into()),
         ),
         (
             "names another program",
@@ -274,6 +287,8 @@ fn netsh_commands_are_exact() {
     let bad = FenceRule {
         name: "x".into(),
         program: PathBuf::from("C:\\a\"b.exe"),
+        group: RuleGroup::Workers,
+        port: None,
     };
     assert!(!quotable(&bad));
     assert!(remove_rules(&[bad], &FakeNetsh::default()).is_err());
@@ -316,7 +331,7 @@ impl Netsh for FakeNetsh {
         } else if self.fail_add {
             Err("The requested operation requires elevation.".into())
         } else {
-            rules.push((rule.name.clone(), FirewallRule::blocking(&rule.program)));
+            rules.push((rule.name.clone(), FirewallRule::expected(&rule)));
             Ok(())
         }
     }
@@ -393,4 +408,289 @@ fn firewall_command_add_fails_without_an_administrator() {
     };
     let err = run_command(&["add"], &list, &netsh, &netsh).unwrap_err();
     assert!(err.contains("requires elevation"), "{err}");
+}
+
+// ------------------------------------------------------------ the server's rule (G-03)
+
+/// The server's inbound rule (ADR-0045): `refab-api.exe` in the install
+/// folder, inbound TCP on the local-network listener's port, allowed on the
+/// Private profile only, from the local subnet only, without edge
+/// traversal; never Public or Domain (CLAUDE.md rule 4). Any other shape is
+/// not in place.
+#[test]
+fn server_rule_is_private_profile_local_subnet_only() {
+    let rule = server_rule(&install());
+    assert_eq!(rule.name, "Refab phone access: refab-api.exe");
+    assert_eq!(rule.program, install().join("refab-api.exe"));
+    assert_eq!(rule.group, RuleGroup::Phones);
+    assert_eq!(rule.port, Some(crate::listen::DEFAULT_LAN_PORT));
+    assert_eq!(rule.port, Some(47101));
+    assert!(quotable(&rule));
+
+    // Exactly the netsh command: inbound allow, TCP, the port, Private,
+    // the local subnet, no edge traversal, this program.
+    let args = add_args(&rule);
+    assert_eq!(
+        args,
+        format!(
+            r#"advfirewall firewall add rule name="Refab phone access: refab-api.exe" dir=in action=allow enable=yes profile=private protocol=TCP localport=47101 remoteip=localsubnet edge=no program="{}" description="Phones paired with Refab reach this PC on your private network only.""#,
+            install().join("refab-api.exe").display()
+        )
+    );
+    for never in [
+        "public",
+        "domain",
+        "profile=any",
+        "remoteip=any",
+        "edge=yes",
+        "dir=out",
+    ] {
+        assert!(!args.contains(never), "{never} in {args}");
+    }
+    assert_eq!(
+        delete_args(&rule),
+        r#"advfirewall firewall delete rule name="Refab phone access: refab-api.exe""#
+    );
+
+    // As netsh makes it, it is in place; also with Windows' spelling.
+    let made = FirewallRule::expected(&rule);
+    assert_eq!(
+        made,
+        FirewallRule::phone_access(&install().join("refab-api.exe"), 47101)
+    );
+    assert_eq!(made.profiles, Profiles::PRIVATE);
+    assert_eq!(rule_problem(&rule, Some(&made)), None);
+    let mut spelled = made.clone();
+    spelled.remote_addresses = "localsubnet".into();
+    spelled.program = Some(r"\\?\c:\users\someone\appdata\local\refab\REFAB-API.EXE".into());
+    assert_eq!(rule_problem(&rule, Some(&spelled)), None);
+
+    // Each way it can be wrong is named.
+    let cases: Vec<(&str, Change)> = vec![
+        ("is disabled", Box::new(|r| r.enabled = false)),
+        ("is not inbound", Box::new(|r| r.outbound = true)),
+        ("does not allow", Box::new(|r| r.block = true)),
+        (
+            "is on the public profile",
+            Box::new(|r| r.profiles.public = true),
+        ),
+        (
+            "is on the domain profile",
+            Box::new(|r| r.profiles.domain = true),
+        ),
+        (
+            "is not on the private profile",
+            Box::new(|r| r.profiles.private = false),
+        ),
+        (
+            "is on the public profile, is on the domain profile",
+            Box::new(|r| r.profiles = Profiles::ALL),
+        ),
+        (
+            "is not for TCP only",
+            Box::new(|r| r.protocol = Protocol::Any),
+        ),
+        (
+            "is not for TCP only",
+            Box::new(|r| r.protocol = Protocol::Other(17)),
+        ),
+        (
+            "is not for port 47101 only",
+            Box::new(|r| r.local_ports = "*".into()),
+        ),
+        (
+            "is not for port 47101 only",
+            Box::new(|r| r.local_ports = "47101,445".into()),
+        ),
+        (
+            "is not for the local subnet only",
+            Box::new(|r| r.remote_addresses = "*".into()),
+        ),
+        (
+            "is not for the local subnet only",
+            Box::new(|r| r.remote_addresses = "LocalSubnet,8.8.8.8".into()),
+        ),
+        (
+            "allows edge traversal",
+            Box::new(|r| r.edge_traversal = true),
+        ),
+        (
+            "names another program",
+            Box::new(|r| r.program = Some(r"D:\Elsewhere\refab-api.exe".into())),
+        ),
+        ("names another program", Box::new(|r| r.program = None)),
+    ];
+    for (why, change) in cases {
+        let mut found = made.clone();
+        change(&mut found);
+        assert_eq!(
+            rule_problem(&rule, Some(&found)),
+            Some(format!("{}: {why}", rule.name)),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        rule_problem(&rule, None),
+        Some(format!("{}: missing", rule.name))
+    );
+
+    // A workers' rule is never the server's shape, and the other way round.
+    let worker = &rule_list(&install())[0];
+    assert!(
+        rule_problem(
+            worker,
+            Some(&FirewallRule::phone_access(&worker.program, 47101))
+        )
+        .is_some()
+    );
+    assert!(rule_problem(&rule, Some(&FirewallRule::blocking(&rule.program))).is_some());
+
+    // The install's list is the workers' rules, then the server's; the
+    // workers' list (the fence's) does not hold it.
+    let all = install_rules(&install());
+    assert_eq!(all.len(), rule_list(&install()).len() + 1);
+    assert_eq!(all.last(), Some(&rule));
+    assert!(
+        rule_list(&install())
+            .iter()
+            .all(|r| r.group == RuleGroup::Workers)
+    );
+    let mut names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), all.len());
+}
+
+/// `refab-api firewall status`: each rule of the list in place, missing,
+/// wrong (with why) or not checkable, as one line of JSON the tray reads.
+#[test]
+fn firewall_status_reports_each_rule() {
+    let list = install_rules(&install());
+    let server = list.last().unwrap().clone();
+
+    // Every rule in place.
+    let status = firewall_status(&list, Ok(&in_place(&list)));
+    assert_eq!(status.rules.len(), list.len());
+    for (r, expected) in status.rules.iter().zip(&list) {
+        assert_eq!(r.name, expected.name);
+        assert_eq!(r.group, expected.group);
+        assert_eq!(r.state, RuleState::InPlace, "{}", r.name);
+        assert_eq!(r.problem, None);
+    }
+
+    // The server's rule missing, one worker rule wrong: each named.
+    let mut rules = in_place(&list);
+    rules.0.retain(|(n, _)| *n != server.name);
+    rules.0[1].1.enabled = false;
+    let status = firewall_status(&list, Ok(&rules));
+    let last = status.rules.last().unwrap();
+    assert_eq!(last.group, RuleGroup::Phones);
+    assert_eq!(last.state, RuleState::Missing);
+    assert_eq!(
+        last.problem.as_deref(),
+        Some(&*format!("{}: missing", server.name))
+    );
+    assert_eq!(status.rules[1].state, RuleState::Wrong);
+    assert_eq!(
+        status.rules[1].problem.as_deref(),
+        Some(&*format!("{}: is disabled", list[1].name))
+    );
+    let in_place_count = status
+        .rules
+        .iter()
+        .filter(|r| r.state == RuleState::InPlace)
+        .count();
+    assert_eq!(in_place_count, list.len() - 2);
+
+    // The server's rule on Public too: wrong, never in place.
+    let mut rules = in_place(&list);
+    rules.0.last_mut().unwrap().1.profiles.public = true;
+    let status = firewall_status(&list, Ok(&rules));
+    assert_eq!(status.rules.last().unwrap().state, RuleState::Wrong);
+
+    // Rules that cannot be read, and no firewall at all: not checkable.
+    let status = firewall_status(&list, Ok(&Unreadable));
+    assert!(status.rules.iter().all(|r| r.state == RuleState::Unchecked));
+    assert!(
+        status.rules[0]
+            .problem
+            .as_deref()
+            .unwrap()
+            .ends_with("cannot be read: access denied")
+    );
+    let status = firewall_status(&list, Err("Windows Firewall exists only on Windows".into()));
+    assert!(status.rules.iter().all(|r| r.state == RuleState::Unchecked
+        && r.problem.as_deref() == Some("Windows Firewall exists only on Windows")));
+
+    // The line `status` prints: JSON with snake_case states and groups,
+    // which reads back the same.
+    let mut rules = in_place(&list);
+    rules.0.retain(|(n, _)| *n != server.name);
+    let status = firewall_status(&list, Ok(&rules));
+    let line = status_line(&status).unwrap();
+    assert!(!line.contains('\n'));
+    let json: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(json["rules"][0]["state"], "in_place");
+    assert_eq!(json["rules"][0]["group"], "workers");
+    assert_eq!(json["rules"][list.len() - 1]["state"], "missing");
+    assert_eq!(json["rules"][list.len() - 1]["group"], "phones");
+    assert_eq!(
+        json["rules"][list.len() - 1]["name"],
+        "Refab phone access: refab-api.exe"
+    );
+    let back: FirewallStatus = serde_json::from_str(&line).unwrap();
+    assert_eq!(back, status);
+
+    // Through the command, too (it needs no administrator).
+    let netsh = FakeNetsh {
+        list: list.clone(),
+        ..FakeNetsh::default()
+    };
+    run_command(&["status"], &list, &netsh, &netsh).unwrap();
+}
+
+/// `add`, `check` and `remove` over the install's whole list: the server's
+/// rule is added, checked and removed with the workers' rules, in the one
+/// administrator prompt.
+#[test]
+fn firewall_command_covers_the_server_rule() {
+    let list = install_rules(&install());
+    let server = list.last().unwrap().clone();
+    let netsh = FakeNetsh {
+        list: list.clone(),
+        ..FakeNetsh::default()
+    };
+    run_command(&["add"], &list, &netsh, &netsh).unwrap();
+    assert_eq!(netsh.count(), list.len());
+    assert_eq!(
+        netsh.rule(&server.name).unwrap(),
+        Some(FirewallRule::expected(&server))
+    );
+    let calls = netsh.calls.lock().unwrap().clone();
+    assert!(calls.contains(&add_args(&server)));
+    run_command(&["check"], &list, &netsh, &netsh).unwrap();
+
+    // Only the server's rule gone: check fails naming it, present passes.
+    netsh
+        .rules
+        .lock()
+        .unwrap()
+        .retain(|(n, _)| *n != server.name);
+    let err = run_command(&["check"], &list, &netsh, &netsh).unwrap_err();
+    assert_eq!(
+        err,
+        format!(
+            "1 of {} firewall rules are not in place: {}: missing",
+            list.len(),
+            server.name
+        )
+    );
+    run_command(&["present"], &list, &netsh, &netsh).unwrap();
+    run_command(&["add"], &list, &netsh, &netsh).unwrap();
+    run_command(&["check"], &list, &netsh, &netsh).unwrap();
+
+    run_command(&["remove"], &list, &netsh, &netsh).unwrap();
+    assert_eq!(netsh.count(), 0);
+    let calls = netsh.calls.lock().unwrap().clone();
+    assert!(calls.contains(&delete_args(&server)));
 }
