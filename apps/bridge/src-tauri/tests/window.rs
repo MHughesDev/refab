@@ -400,7 +400,7 @@ async fn human_only_commands_refuse_without_activation() {
 /// reused one.
 #[test]
 fn allow_auto_approve_tick_needs_a_click() {
-    assert!(refab_bridge::commands::AUTO_APPROVE_AVAILABLE);
+    const { assert!(refab_bridge::commands::AUTO_APPROVE_AVAILABLE) };
     assert!(PRESS_COMMANDS.contains(&"set_allow_auto_approve"));
     let guard = ActivationGuard::new();
     let mut untrusted = press();

@@ -226,9 +226,7 @@ pub async fn end(
         "auto-approve was turned off on {name} ({}); a person approves this print",
         reason.words()
     );
-    for job in &queued {
-        super::ask_approval(app, job, "approval_required", &message, ActorRef::system()).await?;
-    }
+    // Told first, then the queued jobs go back to a person.
     let mut event = NewEvent::new(
         EventKind::AutoApproveOff,
         format!("Auto-approve is off on {name}: {}", reason.words()),
@@ -236,6 +234,9 @@ pub async fn end(
     .detail("Turning it on again needs a fresh bed-clear acknowledgment.");
     event.printer_id = Some(printer.clone());
     notifications::notify(app, event).await;
+    for job in &queued {
+        super::ask_approval(app, job, "approval_required", &message, ActorRef::system()).await?;
+    }
     Ok(true)
 }
 

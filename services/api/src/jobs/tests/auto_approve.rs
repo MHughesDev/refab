@@ -112,14 +112,14 @@ async fn wait_off(t: &T, printer: &PrinterId, reason: &str) {
     .await
     .unwrap();
     assert_eq!(actor, "system");
-    // The app and the PC are told.
-    let events = t.events().await;
-    assert!(
-        events
+    // The app and the PC are told (published just after the commit).
+    until(async || {
+        t.events()
+            .await
             .iter()
-            .any(|e| e.kind.name() == "auto_approve.off" && e.printer_id.as_ref() == Some(printer)),
-        "{events:?}"
-    );
+            .any(|e| e.kind.name() == "auto_approve.off" && e.printer_id.as_ref() == Some(printer))
+    })
+    .await;
 }
 
 /// An agent's job asked for: its view.
