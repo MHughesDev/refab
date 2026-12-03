@@ -16,7 +16,8 @@
 //! - [`stop`]: Stop Printer through the core's gate, server or not;
 //! - [`lan`]: the phones' listener address;
 //! - [`host`]: all of it wired together; [`commands`]: what the UI calls;
-//! - [`logging`]: the redacted log file;
+//! - [`logging`]: the redacted log file; [`data_folder`]: where the data
+//!   lives, beside the install folder, and the one-time move (ADR-0044);
 //! - [`updater`]: signed updates, never mid-print;
 //! - [`window`]: the window's commands, the press behind the ones that
 //!   act, its one way to the server, and closing and quitting.
@@ -27,6 +28,7 @@ pub mod channel;
 pub mod clipboard;
 pub mod commands;
 pub mod data;
+pub mod data_folder;
 pub mod host;
 pub mod http;
 pub mod ids;

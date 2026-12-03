@@ -59,8 +59,10 @@ runs mid-print.
 
 ## Data and logs
 
-Everything is in `%LOCALAPPDATA%\Refab`: the server's data, the bridge's
-encrypted keys (`bridge\`, DPAPI), `bridge\tray.json` (the phone-access
+Everything is in `%LOCALAPPDATA%\Refab Data`, beside the install folder
+`%LOCALAPPDATA%\Refab` and never in it (ADR-0044; an earlier install's data
+moves there at the first start, `src/data_folder.rs`): the server's data, the
+bridge's encrypted keys (`bridge\`, DPAPI), `bridge\tray.json` (the phone-access
 address, the autostart flag) and `logs\tray.log` (rotated at 5 MB). Log lines pass through
 a redactor that removes anything shaped like a token, credential, pairing
 link or API key; printer access codes and the model API key are never logged.

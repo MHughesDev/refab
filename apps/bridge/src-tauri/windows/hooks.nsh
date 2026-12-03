@@ -41,3 +41,13 @@
     Pop $0
   ${EndIf}
 !macroend
+
+; The data folder (ADR-0044) is beside the install folder, never in it, and
+; no uninstall touches it: say where it is. Not during an update; silent
+; uninstalls (/S) take the default answer and show nothing.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Refab Data\*.*"
+    MessageBox MB_OK|MB_ICONINFORMATION "Your Refab data (printers, jobs, projects and their files) is kept in $LOCALAPPDATA\Refab Data. Installing Refab again uses it. To remove it, delete that folder." /SD IDOK
+  ${EndIf}
+!macroend
