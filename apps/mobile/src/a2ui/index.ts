@@ -23,6 +23,7 @@ export type {
   ApprovalRequestView,
   HumanOnlyApi,
   JobView,
+  PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
   SecretKind,

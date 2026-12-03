@@ -89,8 +89,8 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | In the frame | From the chat |
 |---|---|
 | See printers, their status and jobs | `list_printers`, `get_printer_status`, `list_jobs`, `get_job` |
-| See a printer's profile and where each value came from (M1-23) | `get_printer_profile` |
-| Change a printer's profile (M1-23) | `request_settings_change` places `SettingsCard` (`machine_profile`) |
+| See a printer's profile and where each value came from | `get_printer_profile` |
+| Change a printer's profile | `request_settings_change` places `SettingsCard` (`machine_profile`) |
 | See a printer's running and queued jobs | `list_jobs` (with `printer_id`), `get_job` |
 | Approve or deny a print | `ApprovalCard` (placed after `request_print`) |
 | Cancel a job | `cancel_job`, or `CancelJobButton` |

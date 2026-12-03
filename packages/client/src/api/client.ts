@@ -39,6 +39,8 @@ import type {
   PrinterRecord,
   PrinterResponse,
   PrintersResponse,
+  PrinterProfile,
+  PrinterProfileResponse,
   PrinterSettingsDoc,
   ScanResponse,
   SecretBody,
@@ -167,6 +169,11 @@ export class RefabApi {
 
   async listDevices(): Promise<DeviceRecord[]> {
     return (await this.call<DevicesResponse>('GET', '/v1/devices')).devices;
+  }
+
+  /** `GET /v1/printers/{printer_id}/profile`: the effective profile, each value with its source (printers-api.md, "Printer profile"). */
+  async getPrinterProfile(printerId: PrinterId): Promise<PrinterProfile> {
+    return (await this.call<PrinterProfileResponse>('GET', `/v1/printers/${seg(printerId)}/profile`)).profile;
   }
 
   getPrinterSettings(printerId: PrinterId): Promise<PrinterSettingsDoc> {

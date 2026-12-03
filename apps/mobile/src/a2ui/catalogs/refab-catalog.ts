@@ -16,31 +16,38 @@
 // tests/catalogs.test.ts). Component schemas stay open, as A2UI's conventions
 // ask: the agent_to_renderer envelope rejects undeclared properties.
 
+import type { CatalogProfile } from '@refab/client/status/profile';
+
 export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog.json';
 
 /**
- * Machine profiles (printers-api.md, "Machine profiles", the source of truth
- * for these values): printer settings the app applies as one ordinary
- * settings change by the person, so the temperature caps and the facts the
- * policy checks are known. The server knows nothing of profiles. The one
- * table for Add printer and the SettingsCard's `machine_profile` section.
+ * The catalog of printer profiles (printers-api.md, "Printer profile", "The
+ * catalog", the source of truth for these values). The catalog lives in the
+ * app: the profile form (the SettingsCard's `machine_profile` section, also
+ * Add printer's `Is this right?`) prefills from the profile a printer
+ * matches, and saving records the pick as `machine.catalog_profile`. Its
+ * values fill the effective profile only where neither the person nor the
+ * printer gives one, and never set a cap until the person saves them as
+ * theirs.
  */
-export const MACHINE_PROFILES = [
+export const MACHINE_PROFILES: readonly CatalogProfile[] = [
   {
-    id: 'creality_ender3_stock',
+    id: 'creality_ender_3',
     label: 'Creality Ender 3 (stock firmware)',
-    settings: {
-      'machine.build_volume_mm': { x: 220, y: 220, z: 250 },
-      'machine.nozzle_diameter_mm': 0.4,
-      'machine.max_nozzle_c': 260,
-      'machine.max_bed_c': 110,
-      'identity.make': 'Creality',
-      'identity.model': 'Ender 3',
+    make: 'Creality',
+    model: 'Ender 3',
+    match: ['Ender 3'],
+    values: {
+      build_volume_mm: { x: 220, y: 220, z: 250 },
+      nozzle_diameter_mm: 0.4,
+      max_nozzle_c: 260,
+      max_bed_c: 110,
+      heated_bed: true,
     },
   },
-] as const satisfies readonly { id: string; label: string; settings: Record<string, unknown> }[];
+];
 
-export type MachineProfile = (typeof MACHINE_PROFILES)[number];
+export type MachineProfile = CatalogProfile;
 
 const ENTITY_ID = {
   type: 'string',
@@ -165,7 +172,7 @@ const components: Record<string, Record<string, unknown>> = {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
     secret: { type: 'string', enum: ['access_code'], description: 'Which secret to enter.' },
   }),
-  SettingsCard: humanOnlyComponent('SettingsCard', "A printer's safety settings section.", {
+  SettingsCard: humanOnlyComponent('SettingsCard', "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog).", {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
     section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'], description: 'Which settings section to show.' },
   }),

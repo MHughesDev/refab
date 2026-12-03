@@ -1,111 +1,36 @@
-// Adding a USB printer from the phone (printers-api.md, "Finding printers",
-// "Machine profiles"): scan, pick a port, name it, the Ender 3 profile
-// switch, add; then the safety-limits card. Errors are shown as the PC
+// Adding a USB printer from the phone (app-ui.md, "Add printer";
+// printers-api.md, "Finding printers", "Printer profile"): step 1 scans and
+// adds the tapped printer with a default name; step 2, `Is this right?`,
+// shows the profile as the printer reported it, prefilled from the catalog,
+// with the name editable; then the printer page. Errors are shown as the PC
 // words them. These are the person's own screens: nothing goes to the
 // Assistant.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MACHINE_PROFILES, USB_BAUD } from '../src/ui/AddPrinter.ts';
+import { defaultName, MACHINE_PROFILES, readUntilReported, USB_BAUD } from '../src/ui/AddPrinter.ts';
 import { PC_UNREACHABLE_MESSAGE } from '../src/api/client.ts';
-import { TransportError } from '../src/api/transport.ts';
-import type { PinnedRequest, PinnedResponse } from '../src/api/transport.ts';
-import type { FoundPrinter, PrinterSettingsDoc, ScanResponse } from '../src/api/types.ts';
+import type { PrinterProfile } from '../src/api/types.ts';
 import { mountApp } from '../testkit/app.ts';
 import type { TestApp } from '../testkit/app.ts';
-import { CREDENTIAL, FakePc } from '../testkit/fake-pc.ts';
+import type { FakePc } from '../testkit/fake-pc.ts';
 import { fire, isDisabled, press, textOf } from '../testkit/render.ts';
+import { ENDER3_CHANGE, error, FramePc, profileOf, reportedEnder3, usb } from './frame-pc.ts';
 import { openPrinters } from './nav.ts';
 
-const ENDER3 = MACHINE_PROFILES[0].settings;
-
-function usb(port: string, extra: Partial<FoundPrinter> = {}): FoundPrinter {
-  return {
-    device_id: 'dev_01PC',
-    discovery_key: `usb:${port}`,
-    transport: 'usb',
-    driver: 'marlin_usb',
-    name: null,
-    model: null,
-    address: port,
-    added_printer_id: null,
-    ...extra,
-  };
-}
-
-function json(status: number, value: unknown): PinnedResponse {
+function json(status: number, value: unknown): { status: number; body: string } {
   return { status, body: JSON.stringify(value) };
 }
 
-function error(status: number, code: string, message: string): PinnedResponse {
-  return json(status, { error: { code, message } });
-}
-
-/** The fake PC with the scan and add routes, as services/api answers them. */
-class AddPc extends FakePc {
-  scan: PinnedResponse = json(200, {
-    found: [usb('COM3', { name: 'USB-SERIAL CH340' }), usb('COM4', { added_printer_id: 'prn_ender3' })],
-  } satisfies ScanResponse);
-  /** Set to refuse the add. */
-  addError?: PinnedResponse;
-  /** Set to refuse the profile change. */
-  patchError?: PinnedResponse;
-
-  override async request(r: PinnedRequest): Promise<PinnedResponse> {
-    const url = new URL(r.url);
-    const mine =
-      (r.method === 'POST' && (url.pathname === '/v1/printers/scan' || url.pathname === '/v1/printers')) ||
-      (r.method === 'PATCH' && url.pathname === '/v1/settings/printer/prn_new');
-    if (!mine) return super.request(r);
-    if (this.unreachable) throw new TransportError('unreachable', 'no route to host');
-    if (r.fingerprint !== this.certificate) throw new TransportError('certificate_mismatch', 'pin');
-    this.requests.push({ method: r.method, path: url.pathname, headers: { ...r.headers }, body: r.body, fingerprint: r.fingerprint });
-    if (!this.paired || r.headers.Authorization !== `Bearer ${CREDENTIAL}`) return error(401, 'unauthenticated', 'no');
-    if (url.pathname === '/v1/printers/scan') return this.scan;
-    if (r.method === 'POST') {
-      if (this.addError) return this.addError;
-      const body = JSON.parse(r.body ?? '{}') as { name: string; device_id: string; driver: string; connection: never };
-      const printer = {
-        printer_id: 'prn_new',
-        device_id: body.device_id,
-        name: body.name,
-        driver: body.driver,
-        connection: body.connection,
-        discovery_key: null,
-        state: null,
-        local_settings: null,
-        telemetry: null,
-      };
-      this.printers.push(printer);
-      this.settingsDocs.prn_new = newDoc(null);
-      return json(201, { printer, access_code_relayed: false });
-    }
-    if (this.patchError) return this.patchError;
-    const change = JSON.parse(r.body ?? '{}') as { set: Record<string, unknown> };
-    this.settingsDocs.prn_new = newDoc(change.set['machine.max_nozzle_c'] as number);
-    return json(200, { version: 1, writes: [], settings: this.settingsDocs.prn_new });
-  }
-}
-
-function newDoc(maxNozzle: number | null): PrinterSettingsDoc {
-  return {
-    scope: 'printer',
-    id: 'prn_new',
-    version: maxNozzle === null ? 0 : 1,
-    layer: {},
-    resolved: {
-      approval_mode: 'always_ask',
-      safety: { max_nozzle_c: null, max_bed_c: null, require_bed_clear: true },
-      auto_approve: { bed_clear_ack: null },
-      machine: { max_nozzle_c: maxNozzle, max_bed_c: maxNozzle === null ? null : 110 },
-    },
-    violations: [],
-    local: { allow_auto_approve: false },
-  };
+/** A PC with an added Ender 3 on COM4 and a new one on COM3. */
+function addPc(): FramePc {
+  const pc = new FramePc();
+  pc.scan = json(200, { found: [usb('COM3', { name: 'USB-SERIAL CH340' }), usb('COM4', { added_printer_id: 'prn_ender3' })] });
+  return pc;
 }
 
 /** The app with the add-printer screen open (menu → Printers → Add printer). */
-async function openAdd(pc: AddPc): Promise<TestApp> {
+async function openAdd(pc: FramePc): Promise<TestApp> {
   const app = await mountApp({ paired: true, pc });
   await openPrinters(app.view);
   await press(app.view.find('printers:add'));
@@ -117,8 +42,8 @@ function calls(pc: FakePc): string[] {
   return pc.actions.map(r => `${r.method} ${r.path}`);
 }
 
-test('add printer: scan, pick a port, name, add', async () => {
-  const pc = new AddPc();
+test('add printer: scan, tap to add, Is this right?, Looks right, the printer page', async () => {
+  const pc = addPc();
   pc.printers = [];
   const app = await mountApp({ paired: true, pc });
   // With no printers, the header's one chip is the entry point.
@@ -132,49 +57,53 @@ test('add printer: scan, pick a port, name, add', async () => {
   const com4 = app.view.find('add-printer:port:usb:COM4');
   assert.match(textOf(com3), /USB-SERIAL CH340.*USB · COM3.*New/);
   // Already added: greyed out and not offered.
-  assert.match(textOf(com4), /COM4/);
-  assert.match(textOf(com4), /Added/);
+  assert.match(textOf(com4), /COM4.*Added/);
   assert.equal(isDisabled(com4), true);
   await press(com4);
-  assert.equal(app.view.find('add-printer:form'), undefined);
+  assert.deepEqual(calls(pc), ['POST /v1/printers/scan']);
 
+  // A tap on a new one adds it at once, with a default name.
   await press(com3);
-  assert.equal(app.view.find('add-printer:name')?.props.value, 'Ender 3');
-  await fire(app.view.find('add-printer:name'), 'onChangeText', 'Workshop Ender');
-  await press(app.view.find('add-printer:add'));
-
-  assert.deepEqual(calls(pc), ['POST /v1/printers/scan', 'POST /v1/printers', 'PATCH /v1/settings/printer/prn_new']);
-  const [, add, patch] = pc.actions.map(r => JSON.parse(r.body ?? '{}'));
+  const [, add] = pc.actions.map(r => JSON.parse(r.body ?? '{}'));
   assert.deepEqual(add, {
     device_id: 'dev_01PC',
-    name: 'Workshop Ender',
+    name: 'Ender 3',
     driver: 'marlin_usb',
     connection: { kind: 'usb', port: 'COM3', baud: USB_BAUD },
     discovery_key: 'usb:COM3',
   });
   assert.equal(USB_BAUD, 115200);
-  // The profile is one ordinary settings change, with no version to race.
-  assert.deepEqual(patch, { set: ENDER3 });
 
-  // Then the safety-limits card for the new printer shows its caps.
-  assert.match(textOf(app.view.find('add-printer')), /Safety limits · Workshop Ender/);
-  assert.match(textOf(app.view.find('add-printer:done')), /Workshop Ender is added/);
-  const nozzle = app.view.find('a2ui:root:nozzle');
-  assert.equal(nozzle?.props.value, '260');
-  const bed = app.view.find('a2ui:root:bed');
-  assert.equal(bed?.props.value, '110');
+  // Is this right?: what the printer reported, the catalog's for the rest, each with its source.
+  const screen = app.view.find('add-printer:screen');
+  assert.match(textOf(screen), /Is this right\?/);
+  assert.match(textOf(app.view.find('add-printer:confirm')), /Creality Ender 3 \(stock firmware\) on USB\. We read this from the printer\./);
+  assert.equal(app.view.find('add-printer:name')?.props.value, 'Ender 3');
+  assert.match(textOf(app.view.find('add-printer:profile:bed')), /Bed size.*220 × 220 × 250 mm.*Usual for this model/);
+  assert.match(textOf(app.view.find('add-printer:profile:leveling')), /Bed levelling.*None.*From printer/);
+  assert.match(textOf(app.view.find('add-printer:profile:hottest')), /Nozzle 260° · Bed 110°.*Usual for this model/);
+  assert.ok(app.view.find('add-printer:change'));
+
+  await fire(app.view.find('add-printer:name'), 'onChangeText', 'Workshop Ender');
+  await press(app.view.find('add-printer:looks-right'));
+  assert.deepEqual(calls(pc), ['POST /v1/printers/scan', 'POST /v1/printers', 'PATCH /v1/settings/printer/prn_new']);
+  const patch = JSON.parse(pc.actions[2].body ?? '{}');
+  assert.deepEqual(patch, { set: { ...ENDER3_CHANGE.set, 'identity.name': 'Workshop Ender' } });
+  // The phone's own credential: the person, not an agent grant.
+  assert.match(pc.actions[2].headers.Authorization, /^Bearer rfp\./);
   // Nothing went to the Assistant.
   assert.equal(pc.framesFromApp.length, 0);
 
-  await press(app.view.find('add-printer:back'));
+  // The printer page opens next, and Back goes where Add printer was opened from.
+  assert.ok(app.view.find('printer:prn_new'));
+  assert.ok(app.view.find('chip:prn_new'));
+  await press(app.view.find('back'));
   assert.ok(app.view.find('chat'));
-  // The new printer has its chip.
-  assert.match(textOf(app.view.find('chip:prn_new')), /Workshop Ender/);
   await app.view.unmount();
 });
 
 test('add printer: the entry point sits under the printers too', async () => {
-  const app = await mountApp({ paired: true, pc: new AddPc() });
+  const app = await mountApp({ paired: true, pc: addPc() });
   await openPrinters(app.view);
   assert.ok(app.view.find('printers:prn_ender3'));
   assert.equal(app.view.find('printers:none'), undefined);
@@ -189,42 +118,53 @@ test('add printer: the entry point sits under the printers too', async () => {
   await app.view.unmount();
 });
 
-test('add printer: the profile toggle', async () => {
-  // One profile, with exactly the Ender 3's facts.
+test('add printer: the default name and the catalog', () => {
+  // One catalog profile, with exactly the Ender 3's facts (printers-api.md, "The catalog").
   assert.equal(MACHINE_PROFILES.length, 1);
-  assert.equal(MACHINE_PROFILES[0].label, 'Creality Ender 3 (stock firmware)');
-  assert.deepEqual(ENDER3, {
-    'machine.build_volume_mm': { x: 220, y: 220, z: 250 },
-    'machine.nozzle_diameter_mm': 0.4,
-    'machine.max_nozzle_c': 260,
-    'machine.max_bed_c': 110,
-    'identity.make': 'Creality',
-    'identity.model': 'Ender 3',
+  assert.deepEqual(MACHINE_PROFILES[0], {
+    id: 'creality_ender_3',
+    label: 'Creality Ender 3 (stock firmware)',
+    make: 'Creality',
+    model: 'Ender 3',
+    match: ['Ender 3'],
+    values: { build_volume_mm: { x: 220, y: 220, z: 250 }, nozzle_diameter_mm: 0.4, max_nozzle_c: 260, max_bed_c: 110, heated_bed: true },
   });
+  assert.equal(defaultName(usb('COM3', { name: 'USB-SERIAL CH340' })), 'Ender 3');
+  assert.equal(defaultName(usb('COM3', { model: 'ENDER-3' })), 'Ender 3');
+  assert.equal(defaultName(usb('COM3', { model: 'Prusa MK3S' })), 'Prusa MK3S');
+});
 
-  const pc = new AddPc();
+test('add printer: Change something opens the profile form in place; Done keeps a changed name', async () => {
+  const pc = addPc();
   const app = await openAdd(pc);
   await press(app.view.find('add-printer:port:usb:COM3'));
-  const toggle = app.view.find('add-printer:profile');
-  assert.equal(toggle?.props.role, 'switch');
-  assert.deepEqual(toggle?.props.accessibilityState, { checked: true });
-  assert.match(textOf(toggle), /Creality Ender 3 \(stock firmware\)/);
-  await press(toggle);
-  assert.deepEqual(app.view.find('add-printer:profile')?.props.accessibilityState, { checked: false });
-  assert.match(textOf(app.view.find('add-printer:form')), /will not heat or print until you set them/);
-  await press(app.view.find('add-printer:add'));
-  // Off: the printer is added and nothing else is changed.
-  assert.deepEqual(calls(pc), ['POST /v1/printers/scan', 'POST /v1/printers']);
-  assert.ok(app.view.find('add-printer:done'));
+  await press(app.view.find('add-printer:change'));
+  // The SettingsCard's profile form, the same card as everywhere.
+  assert.ok(app.view.byTestId(/^card:SettingsCard:local:settings:prn_new:machine_profile$/)[0]);
+  assert.equal(app.view.find('add-printer:looks-right'), undefined);
+  await fire(app.view.find('add-printer:name'), 'onChangeText', 'Left Ender');
+  await press(app.view.find('add-printer:done'));
+  assert.deepEqual(calls(pc).slice(2), ['PATCH /v1/settings/printer/prn_new']);
+  assert.deepEqual(JSON.parse(pc.actions[2].body ?? '{}'), { set: { 'identity.name': 'Left Ender' } });
+  assert.ok(app.view.find('printer:prn_new'));
   await app.view.unmount();
+
+  // Done with nothing changed sends nothing.
+  const quiet = addPc();
+  const b = await openAdd(quiet);
+  await press(b.view.find('add-printer:port:usb:COM3'));
+  await press(b.view.find('add-printer:change'));
+  await press(b.view.find('add-printer:done'));
+  assert.deepEqual(calls(quiet), ['POST /v1/printers/scan', 'POST /v1/printers']);
+  assert.ok(b.view.find('printer:prn_new'));
+  await b.view.unmount();
 });
 
 test('add printer: errors shown as they come', async () => {
   // The scan itself refused.
-  const pc = new AddPc();
+  const pc = addPc();
   pc.scan = error(403, 'tray_only', 'Only the tray can do that.');
   const app = await openAdd(pc);
-  await press(app.view.find('add-printer:scan'));
   assert.equal(textOf(app.view.find('add-printer:error')), 'Only the tray can do that.');
 
   // No bridge: the server's note, and nothing to pick.
@@ -242,31 +182,74 @@ test('add printer: errors shown as they come', async () => {
   // The bridge went away before the add: the server's words, and the list stays.
   pc.scan = json(200, { found: [usb('COM3')] });
   await press(app.view.find('add-printer:scan'));
-  await press(app.view.find('add-printer:port:usb:COM3'));
   pc.addError = error(409, 'bridge_offline', 'the bridge is not connected; nothing was stored, try again when it is online');
-  await press(app.view.find('add-printer:add'));
+  await press(app.view.find('add-printer:port:usb:COM3'));
   assert.equal(textOf(app.view.find('add-printer:error')), 'the bridge is not connected; nothing was stored, try again when it is online');
   assert.ok(app.view.find('add-printer:port:usb:COM3'));
-  assert.equal(app.view.find('add-printer:done'), undefined);
 
-  // An empty name cannot be sent.
+  // Added: an empty name cannot be saved.
+  pc.addError = undefined;
+  await press(app.view.find('add-printer:port:usb:COM3'));
   await fire(app.view.find('add-printer:name'), 'onChangeText', '   ');
-  assert.equal(isDisabled(app.view.find('add-printer:add')), true);
+  assert.equal(isDisabled(app.view.find('add-printer:looks-right')), true);
   await fire(app.view.find('add-printer:name'), 'onChangeText', 'Ender 3');
 
-  // Added, but the profile refused: said so, and the printer stays added.
-  pc.addError = undefined;
+  // The change refused: the server's words, the printer stays added, nothing moves on.
   pc.patchError = error(422, 'invalid_value', 'machine.max_nozzle_c: out of range');
-  await press(app.view.find('add-printer:add'));
-  assert.ok(app.view.find('add-printer:done'));
-  assert.match(textOf(app.view.find('add-printer:profile-error')), /Ender 3 was added, but the Creality Ender 3 \(stock firmware\) profile was not saved: machine.max_nozzle_c: out of range/);
+  await press(app.view.find('add-printer:looks-right'));
+  assert.equal(textOf(app.view.find('add-printer:error')), 'machine.max_nozzle_c: out of range');
+  assert.ok(app.view.find('add-printer:looks-right'));
+  assert.equal(app.view.find('printer:prn_new'), undefined);
   await app.view.unmount();
 
+  // The profile cannot be read: said so, and Looks right waits for it.
+  const unread = addPc();
+  unread.failing.add('profile');
+  const c = await openAdd(unread);
+  await press(c.view.find('add-printer:port:usb:COM3'));
+  assert.equal(textOf(c.view.find('add-printer:error')), 'profile unavailable');
+  assert.equal(isDisabled(c.view.find('add-printer:looks-right')), true);
+  assert.ok(c.view.find('add-printer:change'));
+  await c.view.unmount();
+
   // The PC out of reach.
-  const far = new AddPc();
+  const far = addPc();
   const b = await openAdd(far);
   far.unreachable = true;
   await press(b.view.find('add-printer:scan'));
   assert.equal(textOf(b.view.find('add-printer:error')), PC_UNREACHABLE_MESSAGE);
   await b.view.unmount();
+});
+
+test('add printer: step 2 reads the profile again until the printer has reported', async () => {
+  const reads: PrinterProfile[] = [profileOf('prn_new'), profileOf('prn_new'), reportedEnder3('prn_new'), reportedEnder3('prn_new')];
+  const shown: PrinterProfile[] = [];
+  const waits: number[] = [];
+  let n = 0;
+  const failed = await readUntilReported({
+    read: async () => reads[n++],
+    every: 2000,
+    wait: async ms => waits.push(ms),
+    live: () => true,
+    onProfile: p => shown.push(p),
+  });
+  assert.equal(failed, undefined);
+  assert.equal(n, 3, 'it stops once a value comes from the printer');
+  assert.deepEqual(waits, [2000, 2000]);
+  assert.equal(shown.at(-1)?.values.firmware.source, 'detected');
+
+  // A printer that never reports: at most eight reads, then what is known.
+  let quiet = 0;
+  assert.equal(
+    await readUntilReported({ read: async () => (quiet++, profileOf('prn_new')), every: 2000, wait: async () => undefined, live: () => true, onProfile: () => undefined }),
+    undefined,
+  );
+  assert.equal(quiet, 8);
+
+  // Every read failing: the last error; the screen gone: no more reads.
+  const err = new Error('profile unavailable');
+  assert.equal(await readUntilReported({ read: async () => Promise.reject(err), every: 0, wait: async () => undefined, live: () => true, onProfile: () => undefined }), err);
+  let after = 0;
+  await readUntilReported({ read: async () => (after++, profileOf('prn_new')), every: 2000, wait: async () => undefined, live: () => after === 0, onProfile: () => undefined });
+  assert.equal(after, 1);
 });

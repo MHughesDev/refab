@@ -1,7 +1,7 @@
 // Human-only settings and secrets in plain UI (the menu's Settings, and a
 // printer page's Settings for one printer), reachable even when the
-// Assistant is down: each printer's approval mode and safety limits (the
-// Refab SettingsCard), its access code for a network printer (SecureInput),
+// Assistant is down: each printer's profile, approval mode and safety
+// limits (the Refab SettingsCard), its access code for a network printer (SecureInput),
 // and the model API key the Assistant uses. At the bottom, the link to the
 // open-source licences. Taps go to the PC's API with the
 // phone's credential; a typed secret lives only in the input's own state
@@ -68,7 +68,7 @@ export function ModelApiKeyInput({ client }: { client: RefabClient }): ReturnTyp
   );
 }
 
-/** One printer's human-only settings: approval mode, safety limits, and its access code if it is on the network. */
+/** One printer's human-only settings: its profile form, approval mode, safety limits, and its access code if it is on the network. */
 export function PrinterSettings({
   session,
   printer,
@@ -84,6 +84,7 @@ export function PrinterSettings({
     P.View as never,
     { testID: `settings:${id}`, style: { gap: SPACE.m } },
     h(GroupLabel, { text: printer.name }),
+    h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'machine_profile' } }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'approval_mode' } }),
     h(LocalCardView, { session, card: { component: 'SettingsCard', printerId: id, section: 'safety_limits' } }),
     network ? h(LocalCardView, { session, card: { component: 'SecureInput', printerId: id, secret: 'access_code' } }) : null,

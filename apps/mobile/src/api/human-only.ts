@@ -3,11 +3,11 @@
 // the ID the agent gave; every action is an HTTP request to the PC with the
 // phone's credential. Nothing here talks to the Assistant.
 
-import { MACHINE_PROFILES } from '#a2ui';
 import type {
   ApprovalRequestView,
   HumanOnlyApi,
   JobView,
+  PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
   SecretKind,
@@ -119,13 +119,21 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     return settingsView(doc, printer.name, pcAllows);
   }
 
+  async getPrinterProfile(printerId: string): Promise<PrinterProfileView> {
+    const [profile, printer] = await Promise.all([this.client.getPrinterProfile(printerId), this.client.getPrinter(printerId)]);
+    return { printerId: printer.printer_id, printerName: printer.name, profile };
+  }
+
   async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
     if (patch.section === 'machine_profile') {
-      // One settings change by the person with the profile's settings, as
-      // Add printer applies it (printers-api.md, "Machine profiles").
-      const profile = MACHINE_PROFILES.find(p => p.id === patch.profileId);
-      if (!profile) throw new Error('Unknown machine profile.');
-      await this.client.changePrinterSettings(printerId, { set: { ...profile.settings } });
+      // The profile form's one change by the person, as the card built it
+      // from the form (app-ui.md, "The profile form"), with no version to
+      // race: detection may write the printer's layer meanwhile.
+      const change: ChangeRequest = {};
+      if (Object.keys(patch.set).length > 0) change.set = { ...patch.set };
+      if (patch.unset.length > 0) change.unset = [...patch.unset];
+      if (!change.set && !change.unset) return;
+      await this.client.changePrinterSettings(printerId, change);
       return;
     }
     const doc = await this.client.getPrinterSettings(printerId);

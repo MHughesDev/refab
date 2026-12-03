@@ -1,15 +1,33 @@
-// "This printer" on the printer page (app-ui.md, "Printers and the printer
-// page", part 5): the printer's facts in plain words. Today it reads what
-// exists: the connection, and the machine profile's values in the printer's
-// settings when one was picked (`machine.*`). M1-22 adds the effective
-// profile (`get_printer_profile`, ADR-0033) with each value's source; M1-23
-// swaps this one reader for it and adds `Change`.
+// A printer's profile in plain words (app-ui.md, "This printer" and "The
+// profile form"; printers-api.md, "Printer profile"; ADR-0033), shared by the
+// phone and the Windows window. Pure: it reads the effective profile the
+// server answers (`GET /v1/printers/{printer_id}/profile`), each value with
+// its source, and builds the one settings change the person's profile form
+// saves. It never decides a safety rule: the server and the bridge check
+// every value, and a catalog value never becomes a cap unless the person
+// saves it as theirs.
 
-import type { PrinterRecord, PrinterSettingsDoc } from '../api/types.ts';
+import type {
+  BuildVolume,
+  ChangeRequest,
+  Extruder,
+  Leveling,
+  PrinterProfile,
+  PrinterRecord,
+  ProfileSourceKind,
+} from '../api/types.ts';
 
-/** Where a value comes from (shown as a small mark once M1-22 reports it). */
-export type ProfileSource = 'printer' | 'catalog' | 'person';
+/** Where a value comes from, as the API names it. */
+export type ProfileSource = ProfileSourceKind;
 
+/** The source marks in plain words (app-ui.md, "Plain words, not system words"). */
+export const SOURCE_WORDS: Readonly<Record<ProfileSource, string>> = {
+  detected: 'From printer',
+  catalog: 'Usual for this model',
+  person: 'Set by you',
+};
+
+/** One row of `This printer` or of Add printer's `Is this right?`. */
 export interface ProfileFact {
   id: string;
   label: string;
@@ -17,41 +35,315 @@ export interface ProfileFact {
   source?: ProfileSource;
 }
 
-function num(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+export const LEVELING_WORDS: Readonly<Record<Leveling, string>> = {
+  none: 'None',
+  manual: 'By hand',
+  abl: 'Probe',
+  mesh: 'Mesh',
+};
+
+export const EXTRUDER_WORDS: Readonly<Record<Extruder, string>> = {
+  direct: 'Direct drive',
+  bowden: 'Bowden',
+};
+
+// --- The catalog -----------------------------------------------------------------
+
+/** A catalog profile's values (the `machine.*` facts it knows). */
+export interface CatalogValues {
+  build_volume_mm?: BuildVolume;
+  nozzle_diameter_mm?: number;
+  nozzle_material?: string;
+  extruder?: Extruder;
+  heated_bed?: boolean;
+  max_nozzle_c?: number;
+  max_bed_c?: number;
+  leveling?: Leveling;
+  max_speed_mm_s?: number;
+  max_accel_mm_s2?: number;
 }
 
-/** A nested value of the resolved settings by dotted key (`machine.max_nozzle_c`). */
-function at(settings: PrinterSettingsDoc | undefined, key: string): unknown {
-  let node: unknown = settings?.resolved;
-  for (const part of key.split('.')) {
-    if (!node || typeof node !== 'object') return undefined;
-    node = (node as Record<string, unknown>)[part];
-  }
-  return node;
+/**
+ * One catalog profile (printers-api.md, "Printer profile", "The catalog").
+ * The catalog lives in the app; this is its shape.
+ */
+export interface CatalogProfile {
+  /** `creality_ender_3`. */
+  id: string;
+  /** `Creality Ender 3 (stock firmware)`. */
+  label: string;
+  make: string;
+  model: string;
+  /** Names a printer may report for this model; compared without case, spaces and dashes. */
+  match: readonly string[];
+  values: CatalogValues;
 }
 
-/** The printer's facts the page shows, in order; only what is known. */
-export function readPrinterProfile(printer: PrinterRecord, settings: PrinterSettingsDoc | undefined): ProfileFact[] {
-  const facts: ProfileFact[] = [];
-  const volume = at(settings, 'machine.build_volume_mm') as { x?: unknown; y?: unknown; z?: unknown } | undefined;
-  const [x, y, z] = [num(volume?.x), num(volume?.y), num(volume?.z)];
-  if (x !== undefined && y !== undefined) facts.push({ id: 'bed', label: 'Bed size', value: z !== undefined ? `${x} × ${y} × ${z} mm` : `${x} × ${y} mm` });
-  const nozzle = num(at(settings, 'machine.nozzle_diameter_mm'));
-  if (nozzle !== undefined) facts.push({ id: 'nozzle', label: 'Nozzle', value: `${nozzle} mm` });
-  const maxNozzle = num(at(settings, 'machine.max_nozzle_c'));
-  const maxBed = num(at(settings, 'machine.max_bed_c'));
-  if (maxNozzle !== undefined || maxBed !== undefined) {
-    facts.push({
-      id: 'hottest',
-      label: 'Hottest allowed',
-      value: [maxNozzle !== undefined ? `Nozzle ${maxNozzle}°` : undefined, maxBed !== undefined ? `Bed ${maxBed}°` : undefined].filter(Boolean).join(' · '),
-    });
+function squash(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** The catalog profile a printer matches: one of `hints` (its name, model or firmware) names the model. */
+export function matchCatalog(catalog: readonly CatalogProfile[], hints: readonly (string | null | undefined)[]): CatalogProfile | undefined {
+  const said = hints.filter((t): t is string => typeof t === 'string' && t.length > 0).map(squash);
+  return catalog.find(c => c.match.some(m => said.some(t => t.includes(squash(m)))));
+}
+
+/** What a printer says about itself that can name its model: its name and its firmware. */
+export function catalogHints(printerName: string | undefined, profile: PrinterProfile | undefined): string[] {
+  return [printerName, profile?.values.firmware.value].filter((t): t is string => typeof t === 'string' && t.length > 0);
+}
+
+// --- The form --------------------------------------------------------------------
+
+/** The form's fields, each a `machine.*` key (app-ui.md, "The profile form"). */
+export const FORM_FIELDS = ['build_volume_mm', 'nozzle_diameter_mm', 'nozzle_material', 'leveling', 'extruder', 'max_nozzle_c', 'max_bed_c'] as const;
+
+export type FormField = (typeof FORM_FIELDS)[number];
+
+export interface FormValues {
+  build_volume_mm: BuildVolume;
+  nozzle_diameter_mm: number;
+  nozzle_material: string;
+  leveling: Leveling;
+  extruder: Extruder;
+  max_nozzle_c: number;
+  max_bed_c: number;
+}
+
+export interface FormEntry<K extends FormField = FormField> {
+  value: FormValues[K] | null;
+  source: ProfileSource | null;
+  /** The person typed or picked it in this form. */
+  edited: boolean;
+}
+
+export interface ProfileForm {
+  /** The chosen catalog profile, or `null` for `None of these`. */
+  catalogId: string | null;
+  fields: { [K in FormField]: FormEntry<K> };
+}
+
+function catalogValue<K extends FormField>(entry: CatalogProfile | undefined, field: K): FormValues[K] | undefined {
+  return entry?.values[field] as FormValues[K] | undefined;
+}
+
+/** A field as the profile has it, else from the catalog profile, else unknown. */
+function fill<K extends FormField>(profile: PrinterProfile, entry: CatalogProfile | undefined, field: K): FormEntry<K> {
+  const v = profile.values[field];
+  // The person's, the printer's, or what the catalog profile picked before said (as the server recorded it).
+  if (v.value !== null && v.source !== null) return { value: v.value as FormValues[K], source: v.source, edited: false };
+  const fromCatalog = catalogValue(entry, field);
+  if (fromCatalog !== undefined) return { value: fromCatalog, source: 'catalog', edited: false };
+  return { value: null, source: null, edited: false };
+}
+
+/**
+ * The form as it opens: each field from the person, then the printer, then
+ * the chosen catalog profile, which is the one picked before, else the one
+ * the printer matches (`hints`), else none.
+ */
+export function prefillProfileForm(profile: PrinterProfile, catalog: readonly CatalogProfile[], hints: readonly (string | null | undefined)[]): ProfileForm {
+  const picked = profile.catalog_profile ? catalog.find(c => c.id === profile.catalog_profile?.id) : undefined;
+  const entry = picked ?? (profile.catalog_profile ? undefined : matchCatalog(catalog, hints));
+  const catalogId = entry?.id ?? (profile.catalog_profile ? profile.catalog_profile.id : null);
+  const fields = {} as ProfileForm['fields'];
+  for (const f of FORM_FIELDS) (fields as Record<FormField, FormEntry>)[f] = fill(profile, entry, f);
+  return { catalogId, fields };
+}
+
+/** The person chose another model (or `null`, `None of these`): the fields that came from the catalog are filled again. */
+export function chooseCatalog(form: ProfileForm, catalog: readonly CatalogProfile[], catalogId: string | null): ProfileForm {
+  const entry = catalogId ? catalog.find(c => c.id === catalogId) : undefined;
+  const fields = { ...form.fields };
+  for (const f of FORM_FIELDS) {
+    const now = fields[f];
+    if (now.edited || now.source === 'person' || now.source === 'detected') continue;
+    const fromCatalog = catalogValue(entry, f);
+    (fields as Record<FormField, FormEntry>)[f] = fromCatalog !== undefined ? { value: fromCatalog, source: 'catalog', edited: false } : { value: null, source: null, edited: false };
   }
-  const make = at(settings, 'identity.make');
-  const model = at(settings, 'identity.model');
-  if (typeof model === 'string' && model) facts.push({ id: 'model', label: 'Model', value: typeof make === 'string' && make ? `${make} ${model}` : model });
+  return { catalogId: entry ? entry.id : null, fields };
+}
+
+/** The person typed or picked a value (`null`: cleared). */
+export function editField<K extends FormField>(form: ProfileForm, field: K, value: FormValues[K] | null): ProfileForm {
+  return { ...form, fields: { ...form.fields, [field]: { value, source: value === null ? null : 'person', edited: true } } };
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The one settings change the form saves (app-ui.md, "The profile form"):
+ * the chosen catalog profile with its values and identity; each field the
+ * person changed and each field filled from the catalog as the person's
+ * `machine.*` value; a cleared field of the person's unset. A value from the
+ * printer is not copied. Empty (`{}`) when there is nothing to change.
+ */
+export function profileChange(form: ProfileForm, profile: PrinterProfile, catalog: readonly CatalogProfile[]): ChangeRequest {
+  const set: Record<string, unknown> = {};
+  const unset: string[] = [];
+  const entry = form.catalogId ? catalog.find(c => c.id === form.catalogId) : undefined;
+  if (entry) {
+    if (profile.catalog_profile?.id !== entry.id) {
+      set['machine.catalog_profile'] = { id: entry.id, name: entry.label, ...entry.values };
+      set['identity.make'] = entry.make;
+      set['identity.model'] = entry.model;
+    }
+  } else if (form.catalogId === null && profile.catalog_profile) {
+    unset.push('machine.catalog_profile');
+  }
+  for (const f of FORM_FIELDS) {
+    const now = form.fields[f];
+    const was = profile.values[f];
+    const key = `machine.${f}`;
+    if (now.edited) {
+      if (now.value === null) {
+        if (was.source === 'person') unset.push(key);
+      } else if (!(was.source === 'person' && same(was.value, now.value))) {
+        set[key] = now.value;
+      }
+    } else if (now.source === 'catalog' && now.value !== null) {
+      set[key] = now.value;
+    }
+  }
+  const change: ChangeRequest = {};
+  if (Object.keys(set).length > 0) change.set = set;
+  if (unset.length > 0) change.unset = unset;
+  return change;
+}
+
+export function isEmptyChange(change: ChangeRequest): boolean {
+  return !change.set && !change.unset;
+}
+
+// --- Words -----------------------------------------------------------------------
+
+function mm(n: number): string {
+  return `${n}`;
+}
+
+function volumeWords(v: BuildVolume): string {
+  return `${mm(v.x)} × ${mm(v.y)} × ${mm(v.z)} mm`;
+}
+
+function nozzleWords(size: number | null, material: string | null): string {
+  return [size !== null ? `${size} mm` : undefined, material ?? undefined].filter(Boolean).join(' ');
+}
+
+/** Two values on one row share a mark when they share a source, else take a row each. */
+function pair(
+  facts: ProfileFact[],
+  id: string,
+  label: string,
+  a: { id: string; label: string; text: string | null; source: ProfileSource | null | undefined },
+  b: { id: string; label: string; text: string | null; source: ProfileSource | null | undefined },
+  joined: string,
+): void {
+  if (a.text === null && b.text === null) return;
+  if (a.text !== null && b.text !== null && a.source !== b.source) {
+    facts.push({ id: a.id, label: a.label, value: a.text, source: a.source ?? undefined });
+    facts.push({ id: b.id, label: b.label, value: b.text, source: b.source ?? undefined });
+    return;
+  }
+  facts.push({ id, label, value: joined, source: (a.text !== null ? a.source : b.source) ?? undefined });
+}
+
+function connectionWords(printer: PrinterRecord): string {
   const c = printer.connection;
-  facts.push({ id: 'connection', label: 'Connection', value: c.kind === 'usb' ? `USB · ${c.port}` : `Network · ${c.host}` });
+  return c.kind === 'usb' ? `USB · ${c.port}` : `Network · ${c.host}`;
+}
+
+/** The cap in force and its source: the printer's own reported maximum, else the person's (a catalog value never sets one). */
+function capSource(cap: number | null, max: { value: number | null; source: ProfileSource | null }): ProfileSource | null {
+  if (cap === null) return null;
+  if (max.value === cap && max.source === 'detected') return 'detected';
+  return 'person';
+}
+
+/**
+ * `This printer` on the printer page (app-ui.md, "Printers and the printer
+ * page", part 5): the effective profile's values with their sources, the
+ * caps in force, and the connection. Only what is known; with no profile
+ * (not read yet), the connection alone.
+ */
+export function readPrinterProfile(printer: PrinterRecord, profile: PrinterProfile | undefined): ProfileFact[] {
+  const facts: ProfileFact[] = [];
+  if (profile) {
+    const v = profile.values;
+    if (v.build_volume_mm.value) facts.push({ id: 'bed', label: 'Bed size', value: volumeWords(v.build_volume_mm.value), source: v.build_volume_mm.source ?? undefined });
+    const size = v.nozzle_diameter_mm.value;
+    const material = v.nozzle_material.value;
+    pair(
+      facts,
+      'nozzle',
+      'Nozzle',
+      { id: 'nozzle-size', label: 'Nozzle', text: size !== null ? `${size} mm` : null, source: v.nozzle_diameter_mm.source },
+      { id: 'nozzle-material', label: 'Material', text: material, source: v.nozzle_material.source },
+      nozzleWords(size, material),
+    );
+    if (v.leveling.value) facts.push({ id: 'leveling', label: 'Bed levelling', value: LEVELING_WORDS[v.leveling.value], source: v.leveling.source ?? undefined });
+    if (v.extruder.value) facts.push({ id: 'extruder', label: 'Extruder', value: EXTRUDER_WORDS[v.extruder.value], source: v.extruder.source ?? undefined });
+    const caps = profile.temperature_caps;
+    const nozzleSource = capSource(caps.nozzle_c, v.max_nozzle_c);
+    const bedSource = capSource(caps.bed_c, v.max_bed_c);
+    if (caps.nozzle_c === null && caps.bed_c === null) {
+      facts.push({ id: 'hottest', label: 'Hottest allowed', value: 'Not set' });
+    } else {
+      const n = caps.nozzle_c !== null ? `Nozzle ${caps.nozzle_c}°` : 'Nozzle not set';
+      const b = caps.bed_c !== null ? `Bed ${caps.bed_c}°` : 'Bed not set';
+      pair(
+        facts,
+        'hottest',
+        'Hottest allowed',
+        { id: 'hottest-nozzle', label: 'Hottest nozzle', text: caps.nozzle_c !== null ? `${caps.nozzle_c}°` : null, source: nozzleSource },
+        { id: 'hottest-bed', label: 'Hottest bed', text: caps.bed_c !== null ? `${caps.bed_c}°` : null, source: bedSource },
+        `${n} · ${b}`,
+      );
+    }
+    if (v.firmware.value) facts.push({ id: 'firmware', label: 'Firmware', value: v.firmware.value, source: v.firmware.source ?? undefined });
+  }
+  facts.push({ id: 'connection', label: 'Connection', value: connectionWords(printer) });
   return facts;
+}
+
+/**
+ * The rows of Add printer's `Is this right?`: the form as prefilled, each
+ * value with its source. Unknown values are left out.
+ */
+export function readProfileForm(form: ProfileForm): ProfileFact[] {
+  const f = form.fields;
+  const facts: ProfileFact[] = [];
+  if (f.build_volume_mm.value) facts.push({ id: 'bed', label: 'Bed size', value: volumeWords(f.build_volume_mm.value), source: f.build_volume_mm.source ?? undefined });
+  pair(
+    facts,
+    'nozzle',
+    'Nozzle',
+    { id: 'nozzle-size', label: 'Nozzle', text: f.nozzle_diameter_mm.value !== null ? `${f.nozzle_diameter_mm.value} mm` : null, source: f.nozzle_diameter_mm.source },
+    { id: 'nozzle-material', label: 'Material', text: f.nozzle_material.value, source: f.nozzle_material.source },
+    nozzleWords(f.nozzle_diameter_mm.value, f.nozzle_material.value),
+  );
+  if (f.leveling.value) facts.push({ id: 'leveling', label: 'Bed levelling', value: LEVELING_WORDS[f.leveling.value], source: f.leveling.source ?? undefined });
+  if (f.extruder.value) facts.push({ id: 'extruder', label: 'Extruder', value: EXTRUDER_WORDS[f.extruder.value], source: f.extruder.source ?? undefined });
+  const n = f.max_nozzle_c.value;
+  const b = f.max_bed_c.value;
+  if (n === null && b === null) {
+    facts.push({ id: 'hottest', label: 'Hottest allowed', value: 'Not set' });
+  } else {
+    pair(
+      facts,
+      'hottest',
+      'Hottest allowed',
+      { id: 'hottest-nozzle', label: 'Hottest nozzle', text: n !== null ? `${n}°` : null, source: f.max_nozzle_c.source },
+      { id: 'hottest-bed', label: 'Hottest bed', text: b !== null ? `${b}°` : null, source: f.max_bed_c.source },
+      `${n !== null ? `Nozzle ${n}°` : 'Nozzle not set'} · ${b !== null ? `Bed ${b}°` : 'Bed not set'}`,
+    );
+  }
+  return facts;
+}
+
+/** Whether any value of the profile came from the printer (it has reported). */
+export function hasDetected(profile: PrinterProfile): boolean {
+  return Object.values(profile.values).some(v => v.source === 'detected');
 }

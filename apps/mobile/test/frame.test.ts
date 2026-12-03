@@ -602,6 +602,9 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
     visit();
     await press(view.find(`printer:${id}:settings`));
     visit();
+    await openPrinter(view, id);
+    await press(view.find(`printer:${id}:profile:change`));
+    visit(); // the profile form
   }
   await openJobs(view);
   visit();
@@ -614,7 +617,9 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
   await flush();
   visit(); // Find your printer, scanning on open
   await press(view.find('add-printer:port:usb:COM3'));
-  visit();
+  visit(); // Is this right?
+  await press(view.find('add-printer:change'));
+  visit(); // the profile form in place, and Done
   await press(view.find('back'));
   await backToChat(view);
   pc.killSwitch = true;

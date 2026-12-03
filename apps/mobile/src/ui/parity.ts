@@ -23,6 +23,9 @@ export interface FrameAction {
 export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: 'See printers, their status and jobs', controls: [], cards: [] },
   { row: "See a printer's running and queued jobs", controls: [], cards: [] },
+  { row: "See a printer's profile and where each value came from", controls: [], cards: [] },
+  // Add printer's `Is this right?` saves the form as prefilled (or the name after the form); everywhere else it is the card.
+  { row: "Change a printer's profile", controls: [/^add-printer:(looks-right|done)$/], cards: ['SettingsCard'] },
   { row: 'Approve or deny a print', controls: [], cards: ['ApprovalCard'] },
   { row: 'Cancel a job', controls: [], cards: ['CancelJobButton'] },
   { row: 'Stop a printer', controls: [/^header:stop$/, /^stop:[^:]+$/], cards: [] },
@@ -32,7 +35,7 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
     controls: [/^pause:[^:]+$/, /^resume:[^:]+$/, /^home:[^:]+$/, /^controls:[^:]+:(bed|nozzle):(input|set|off)$/],
     cards: [],
   },
-  { row: 'Find and add a USB printer', controls: [/^add-printer:(scan|port:.+|name|profile|add)$/], cards: [] },
+  { row: 'Find and add a USB printer', controls: [/^add-printer:(scan|port:.+|name)$/], cards: [] },
   { row: 'Approval mode, safety limits', controls: [], cards: ['SettingsCard'] },
   { row: "A network printer's access code", controls: [], cards: ['SecureInput'] },
   { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
@@ -53,9 +56,10 @@ export const NAVIGATION: readonly RegExp[] = [
   /^menu:(printers|jobs|settings)$/,
   /^printers:[^:]+$/,
   /^printer:[^:]+:settings$/,
+  /^printer:[^:]+:profile:change$/,
   /^approval-pin:more$/,
   /^stop:scrim$/,
-  /^add-printer:(back|help)$/,
+  /^add-printer:(back|help|change)$/,
   /^degraded:enter-key$/,
 ];
 

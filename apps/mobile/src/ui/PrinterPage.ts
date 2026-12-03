@@ -3,14 +3,16 @@
 // name and the printer's Stop on top; then, each only when it applies: its
 // status and progress, two big temperature tiles, its controls (M1-18) as
 // its state allows, Up next (its running and queued jobs, each with the
-// human-only × Cancel), This printer (its facts), its approval mode (a tap
-// opens its settings), Recent prints, and `Ask about this printer`, which
+// human-only × Cancel), This printer (its profile from the API, each value
+// with its source, and `Change`, which opens the profile form), its
+// approval mode (a tap opens its settings), Recent prints, and `Ask about this printer`, which
 // only fills the composer. Everything comes from the API the chips read;
 // nothing here creates or starts a job.
 
+import { useEffect, useState } from 'react';
 import type { HumanOnlyGate, RefabA2uiSession } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
-import type { PrinterRecord, PrinterSettingsDoc } from '../api/types.ts';
+import type { PrinterProfile, PrinterRecord } from '../api/types.ts';
 import { readPrinterProfile } from '../status/profile.ts';
 import { leftLabel } from '../status/strip.ts';
 import type { HeaterReading, StripItem } from '../status/strip.ts';
@@ -19,7 +21,8 @@ import { ControlRow } from './Controls.ts';
 import type { ControlTarget } from './Controls.ts';
 import type { HeaderChip } from './Header.ts';
 import { PrinterJobs, RecentPrints } from './Jobs.ts';
-import { GroupLabel, h, LinkRow, Mark, Screen, usePlatform } from './kit.ts';
+import { Button, GroupLabel, h, LinkRow, Mark, Screen, usePlatform } from './kit.ts';
+import { ProfileRows } from './Profile.ts';
 import { StopButton } from './Safety.ts';
 
 /** The composer text `Ask about this printer` puts in. */
@@ -46,6 +49,25 @@ function TempTile({ testID, label, reading }: { testID: string; label: string; r
   );
 }
 
+/**
+ * The printer's effective profile (`GET /v1/printers/{printer_id}/profile`),
+ * read again on each refresh of the frame; a read that fails keeps the last.
+ */
+function usePrinterProfile(client: RefabClient, printerId: string, tick: number): PrinterProfile | undefined {
+  const [profile, setProfile] = useState<{ printerId: string; profile: PrinterProfile } | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    client.getPrinterProfile(printerId).then(
+      p => live && setProfile({ printerId, profile: p }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, printerId, tick]);
+  return profile?.printerId === printerId ? profile.profile : undefined;
+}
+
 export function PrinterPage({
   gate,
   client,
@@ -53,13 +75,13 @@ export function PrinterPage({
   item,
   chip,
   printer,
-  settings,
   target,
   tick,
   nowS,
   onBack,
   onChanged,
   onSettings,
+  onProfile,
   onAsk,
 }: {
   gate: HumanOnlyGate;
@@ -69,7 +91,6 @@ export function PrinterPage({
   /** The chip's word and mark, with `Needs you` for a job waiting here. */
   chip: HeaderChip;
   printer: PrinterRecord | undefined;
-  settings: PrinterSettingsDoc | undefined;
   target: ControlTarget | undefined;
   /** Changes on each frame refresh: the jobs are read again. */
   tick: number;
@@ -77,6 +98,8 @@ export function PrinterPage({
   onBack: () => void;
   onChanged: () => void;
   onSettings: () => void;
+  /** `Change` under This printer: the profile form. */
+  onProfile: () => void;
   onAsk: () => void;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
@@ -85,7 +108,8 @@ export function PrinterPage({
   const job = target?.job;
   const running = target?.printer === 'printing' || target?.printer === 'paused';
   const pct = item.progressPct !== undefined ? Math.round(item.progressPct) : undefined;
-  const facts = printer ? readPrinterProfile(printer, settings) : [];
+  const profile = usePrinterProfile(client, item.printerId, tick);
+  const facts = printer ? readPrinterProfile(printer, profile) : [];
   const offline = item.mark === 'offline';
   const progressLine = [item.layer !== undefined ? `Layer ${item.layer}` : undefined, leftLabel(item.etaS)].filter(Boolean).join(' · ');
 
@@ -141,20 +165,14 @@ export function PrinterPage({
     target ? h(ControlRow, { client, target, onChanged }) : null,
     // 4. Up next
     h(PrinterJobs, { client, session, printerId: item.printerId, progressPct: item.progressPct, runningInStatus: running ? job?.jobId : undefined, tick, nowS }),
-    // 5. This printer (M1-22 and M1-23 add each value's source and Change)
+    // 5. This printer: the effective profile with each value's source, and Change (the profile form)
     facts.length > 0
       ? h(
           P.View as never,
           { testID: `${base}:profile` },
           h(GroupLabel, { text: 'This printer' }),
-          facts.map((f, i) =>
-            h(
-              P.View as never,
-              { key: f.id, testID: `${base}:profile:${f.id}`, style: { ...s.row, minHeight: 48, ...(i === facts.length - 1 ? { borderBottomWidth: 0 } : {}) } },
-              h(P.Text as never, { style: { ...s.body, flex: 1 } }, f.label),
-              h(P.Text as never, { style: s.secondaryStrong }, f.value),
-            ),
-          ),
+          h(ProfileRows, { base: `${base}:profile`, facts }),
+          h(Button, { testID: `${base}:profile:change`, label: 'Change', tone: 'secondary', compact: true, onPress: onProfile }),
         )
       : null,
     // 6. Approvals

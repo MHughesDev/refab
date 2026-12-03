@@ -13,6 +13,19 @@
 
 import { useEffect, useState } from 'react';
 import type { ComponentNode } from '@a2ui/web_core';
+import {
+  catalogHints,
+  chooseCatalog,
+  editField,
+  EXTRUDER_WORDS,
+  isEmptyChange,
+  LEVELING_WORDS,
+  prefillProfileForm,
+  profileChange,
+  SOURCE_WORDS,
+} from '@refab/client/status/profile';
+import type { FormField, FormValues, ProfileForm, ProfileSource } from '@refab/client/status/profile';
+import type { Extruder, Leveling } from '@refab/client/api/types';
 import { MACHINE_PROFILES } from '../catalogs/refab-catalog.ts';
 import { invokeNodeAction } from '../core/actions.ts';
 import { userActivationFromPress } from '../core/human-only.ts';
@@ -24,6 +37,7 @@ import type {
   HumanOnlyFunctionName,
   JobView,
   PressEventLike,
+  PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
   SecretKind,
@@ -231,7 +245,7 @@ type RunState = { phase: 'idle' } | { phase: 'busy' } | { phase: 'done'; message
  */
 function useHumanOnlyRun(): {
   state: RunState;
-  run: <N extends HumanOnlyFunctionName>(event: PressEventLike, name: N, args: HumanOnlyCalls[N], done: string, after?: () => void) => void;
+  run: <N extends HumanOnlyFunctionName>(event: PressEventLike, name: N, args: HumanOnlyCalls[N], done: string, after?: () => void, serverWords?: boolean) => void;
 } {
   const { humanOnly } = useKit();
   const [state, setState] = useState<RunState>({ phase: 'idle' });
@@ -241,6 +255,7 @@ function useHumanOnlyRun(): {
     args: HumanOnlyCalls[N],
     done: string,
     after?: () => void,
+    serverWords?: boolean,
   ): void => {
     if (!humanOnly || state.phase === 'busy') return;
     let activation;
@@ -256,7 +271,12 @@ function useHumanOnlyRun(): {
         setState({ phase: 'done', message: done });
         after?.();
       },
-      () => setState({ phase: 'failed', message: 'That did not go through. Try again.' }),
+      (e: unknown) =>
+        setState({
+          phase: 'failed',
+          // A refused settings change says why, in the server's words (they never hold a secret).
+          message: serverWords && e instanceof Error && typeof (e as { code?: unknown }).code === 'string' && e.message ? e.message : 'That did not go through. Try again.',
+        }),
     );
   };
   return { state, run };
@@ -517,10 +537,10 @@ const SecureInputView: ViewComponent = ({ node, props }: ViewProps) => {
 const SECTION_TITLES: Record<SettingsSection, string> = {
   approval_mode: 'Approval',
   safety_limits: 'Safety limits',
-  machine_profile: 'Machine profile',
+  machine_profile: 'Printer profile',
 };
 
-const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
+const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
   const { primitives: P, humanOnly } = useKit();
   const styles = useCardStyles();
   const printerId = idProp(props, 'printerId');
@@ -534,50 +554,15 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const [ack, setAck] = useState(false);
   const [nozzle, setNozzle] = useState<string | undefined>(undefined);
   const [bed, setBed] = useState<string | undefined>(undefined);
-  // machine_profile: the profile picked, or 'none' ("None of these" opens the safety limits).
-  const [profile, setProfile] = useState<string | undefined>(undefined);
-  if (!humanOnly || !printerId || (section !== 'approval_mode' && section !== 'safety_limits' && section !== 'machine_profile')) {
+  if (!humanOnly || !printerId || (section !== 'approval_mode' && section !== 'safety_limits')) {
     return h(Unavailable, { node, props, what: 'Settings' });
   }
   const s = settings.data;
   const base = testIdOf(node);
   const busy = state.phase === 'busy';
-  const shown: SettingsSection = section === 'machine_profile' && profile === 'none' ? 'safety_limits' : section;
+  const shown: SettingsSection = section;
   let body: unknown = null;
-  if (s && shown === 'machine_profile') {
-    const option = (value: string, label: string): unknown =>
-      h(
-        P.Pressable as never,
-        {
-          key: value,
-          testID: `${base}:profile:${value}`,
-          role: 'radio',
-          accessibilityLabel: label,
-          accessibilityState: { checked: profile === value },
-          style: pressable(profile === value ? styles.optionOn : styles.option),
-          onPress: () => setProfile(value),
-        },
-        h(P.Text as never, { style: styles.text }, label),
-      );
-    const picked = MACHINE_PROFILES.find(p => p.id === profile);
-    body = [
-      h(P.View as never, { key: 'profiles', ...controlProps(node, props, { role: 'radiogroup', label: 'Machine profile' }), style: { gap: 6 } }, [
-        ...MACHINE_PROFILES.map(p => option(p.id, p.label)),
-        option('none', 'None of these'),
-      ]),
-      h(ActionButton, {
-        key: 'save',
-        testID: `${base}:save`,
-        label: 'Save',
-        tone: 'primary',
-        disabled: busy || !picked,
-        onPress: event => {
-          if (!picked) return;
-          run(event, 'saveSettings', { printerId, patch: { section: 'machine_profile', profileId: picked.id } }, 'Saved.', settings.reload);
-        },
-      }),
-    ];
-  } else if (s && shown === 'approval_mode') {
+  if (s && shown === 'approval_mode') {
     const current = mode ?? s.approvalMode;
     const option = (value: ApprovalMode, label: string): unknown =>
       h(
@@ -676,6 +661,217 @@ const SettingsCardView: ViewComponent = ({ node, props }: ViewProps) => {
     h(Status, { state, error: settings.error }),
   );
 };
+
+/** A value's source in plain words, after a dot in its colour (app-ui.md, "This printer"). */
+function SourceMark({ testID, source }: { testID: string; source: ProfileSource | null }): unknown {
+  const { primitives: P } = useKit();
+  const styles = useCardStyles();
+  const { color } = useTheme();
+  if (!source) return h(P.Text as never, { testID, style: styles.detail }, 'Not known');
+  const dot = source === 'detected' ? color.ready : source === 'catalog' ? color.needsYou : color.accent;
+  return h(
+    P.View as never,
+    { testID, style: { flexDirection: 'row', alignItems: 'center', gap: 6 } },
+    h(P.View as never, { accessible: false, style: { width: 8, height: 8, borderRadius: 4, backgroundColor: dot } }),
+    h(P.Text as never, { style: styles.detail }, SOURCE_WORDS[source]),
+  );
+}
+
+/** The text a field's input starts with. */
+function draftOf(form: ProfileForm, key: string): string {
+  const f = form.fields;
+  const v = f.build_volume_mm.value;
+  switch (key) {
+    case 'bed-x':
+      return v ? String(v.x) : '';
+    case 'bed-y':
+      return v ? String(v.y) : '';
+    case 'bed-z':
+      return v ? String(v.z) : '';
+    case 'nozzle-size':
+      return f.nozzle_diameter_mm.value !== null ? String(f.nozzle_diameter_mm.value) : '';
+    case 'nozzle-material':
+      return f.nozzle_material.value ?? '';
+    case 'max-nozzle':
+      return f.max_nozzle_c.value !== null ? String(f.max_nozzle_c.value) : '';
+    case 'max-bed':
+      return f.max_bed_c.value !== null ? String(f.max_bed_c.value) : '';
+    default:
+      return '';
+  }
+}
+
+/** A typed number: `null` when empty, `undefined` when it is not a number above 0 (or not whole, for °C). */
+function parseNumber(text: string, whole: boolean): number | null | undefined {
+  const t = text.trim();
+  if (t === '') return null;
+  const n = Number(t.replace(',', '.'));
+  if (!Number.isFinite(n) || n <= 0 || (whole && !Number.isInteger(n))) return undefined;
+  return n;
+}
+
+const BED_KEYS = ['bed-x', 'bed-y', 'bed-z'] as const;
+const LEVELINGS: readonly Leveling[] = ['none', 'manual', 'abl', 'mesh'];
+const EXTRUDERS: readonly Extruder[] = ['direct', 'bowden'];
+
+/**
+ * The printer profile form (app-ui.md, "The profile form"; ADR-0033): every
+ * value comes from the API by the printer ID, prefilled from the person,
+ * the printer and the matching catalog profile, each with its source; it
+ * saves only from the person's own tap, as one settings change.
+ */
+const ProfileFormView: ViewComponent = ({ node, props }: ViewProps) => {
+  const { primitives: P, humanOnly } = useKit();
+  const styles = useCardStyles();
+  const printerId = idProp(props, 'printerId');
+  const loaded = useApiData<PrinterProfileView>(printerId ? api => api.getPrinterProfile(printerId) : undefined, printerId ?? '');
+  const { state, run } = useHumanOnlyRun();
+  const [edited, setEdited] = useState<ProfileForm | undefined>(undefined);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [note, setNote] = useState<string | undefined>(undefined);
+  if (!humanOnly || !printerId) return h(Unavailable, { node, props, what: 'Settings' });
+  const data = loaded.data;
+  const base = testIdOf(node);
+  const busy = state.phase === 'busy';
+  let body: unknown = null;
+  if (data) {
+    const form = edited ?? prefillProfileForm(data.profile, MACHINE_PROFILES, catalogHints(data.printerName, data.profile));
+    const draft = (key: string): string => drafts[key] ?? draftOf(form, key);
+    const update = (next: ProfileForm): void => {
+      setNote(undefined);
+      setEdited(next);
+    };
+    const set = <K extends FormField>(field: K, value: FormValues[K] | null): void => update(editField(form, field, value));
+    const bedAxes = (read: (k: string) => string): (number | null | undefined)[] => BED_KEYS.map(k => parseNumber(read(k), false));
+    const typed = (key: string, text: string): void => {
+      const next = { ...drafts, [key]: text };
+      setDrafts(next);
+      if (key.startsWith('bed-')) {
+        const axes = bedAxes(k => next[k] ?? draftOf(form, k));
+        if (axes.every(a => a === null)) set('build_volume_mm', null);
+        else if (axes.every(a => typeof a === 'number')) set('build_volume_mm', { x: axes[0] as number, y: axes[1] as number, z: axes[2] as number });
+      } else if (key === 'nozzle-material') {
+        set('nozzle_material', text.trim() === '' ? null : text.trim());
+      } else {
+        const field = key === 'nozzle-size' ? 'nozzle_diameter_mm' : key === 'max-nozzle' ? 'max_nozzle_c' : 'max_bed_c';
+        const n = parseNumber(text, field !== 'nozzle_diameter_mm');
+        if (n !== undefined) set(field, n);
+      }
+    };
+    const axes = bedAxes(draft);
+    const invalid =
+      !(axes.every(a => a === null) || axes.every(a => typeof a === 'number')) ||
+      (['nozzle-size', 'max-nozzle', 'max-bed'] as const).some(k => parseNumber(draft(k), k !== 'nozzle-size') === undefined);
+    const label = (key: string, text: string, field: FormField): unknown =>
+      h(
+        P.View as never,
+        { key: `${key}-label`, style: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+        h(P.Text as never, { style: styles.text }, text),
+        h(SourceMark, { testID: `${base}:mark:${key}`, source: form.fields[field].source }),
+      );
+    const input = (key: string, a11y: string, numeric: boolean, grow?: boolean): unknown =>
+      h(P.TextInput as never, {
+        key,
+        testID: `${base}:${key}`,
+        accessibilityLabel: a11y,
+        value: draft(key),
+        keyboardType: numeric ? 'numeric' : 'default',
+        maxLength: numeric ? 8 : 32,
+        onChangeText: (t: string) => typed(key, t),
+        style: grow ? { ...styles.input, flex: 1 } : styles.input,
+      });
+    const option = (key: string, value: string, text: string, on: boolean, pick: () => void): unknown =>
+      h(
+        P.Pressable as never,
+        {
+          key: value,
+          testID: `${base}:${key}:${value}`,
+          role: 'radio',
+          accessibilityLabel: text,
+          accessibilityState: { checked: on },
+          style: pressable(on ? styles.optionOn : styles.option),
+          onPress: pick,
+        },
+        h(P.Text as never, { style: styles.text }, text),
+      );
+    const choices = (key: string, a11y: string, items: unknown[]): unknown =>
+      h(P.View as never, { key, role: 'radiogroup', accessibilityLabel: a11y, style: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 } }, items);
+    const change = profileChange(form, data.profile, MACHINE_PROFILES);
+    body = [
+      h(P.Text as never, { key: 'model-label', style: styles.text }, 'Model'),
+      choices('model', 'Model', [
+        ...MACHINE_PROFILES.map(c => option('model', c.id, c.label, form.catalogId === c.id, () => update(chooseCatalog(form, MACHINE_PROFILES, c.id)))),
+        option('model', 'none', 'None of these', form.catalogId === null, () => update(chooseCatalog(form, MACHINE_PROFILES, null))),
+      ]),
+      label('bed', 'Bed size (mm)', 'build_volume_mm'),
+      h(
+        P.View as never,
+        { key: 'bed', style: { flexDirection: 'row', gap: 6 } },
+        input('bed-x', 'Bed width (mm)', true, true),
+        input('bed-y', 'Bed depth (mm)', true, true),
+        input('bed-z', 'Bed height (mm)', true, true),
+      ),
+      label('nozzle-size', 'Nozzle (mm)', 'nozzle_diameter_mm'),
+      input('nozzle-size', 'Nozzle size (mm)', true),
+      label('nozzle-material', 'Nozzle material', 'nozzle_material'),
+      input('nozzle-material', 'Nozzle material', false),
+      label('leveling', 'Bed levelling', 'leveling'),
+      choices(
+        'leveling',
+        'Bed levelling',
+        LEVELINGS.map(l => option('leveling', l, LEVELING_WORDS[l], form.fields.leveling.value === l, () => set('leveling', l))),
+      ),
+      label('extruder', 'Extruder', 'extruder'),
+      choices(
+        'extruder',
+        'Extruder',
+        EXTRUDERS.map(e => option('extruder', e, EXTRUDER_WORDS[e], form.fields.extruder.value === e, () => set('extruder', e))),
+      ),
+      label('max-nozzle', 'Hottest nozzle (°C)', 'max_nozzle_c'),
+      input('max-nozzle', 'Hottest nozzle (°C)', true),
+      label('max-bed', 'Hottest bed (°C)', 'max_bed_c'),
+      input('max-bed', 'Hottest bed (°C)', true),
+      invalid ? h(P.Text as never, { key: 'invalid', style: styles.error }, 'Use numbers above 0, and whole degrees.') : null,
+      h(ActionButton, {
+        key: 'save',
+        testID: `${base}:save`,
+        label: 'Save',
+        tone: 'primary',
+        disabled: busy || invalid,
+        onPress: event => {
+          if (isEmptyChange(change)) {
+            setNote('Nothing to change.');
+            return;
+          }
+          run(
+            event,
+            'saveSettings',
+            { printerId, patch: { section: 'machine_profile', set: change.set ?? {}, unset: change.unset ?? [] } },
+            'Saved.',
+            () => {
+              setEdited(undefined);
+              setDrafts({});
+              loaded.reload();
+            },
+            true,
+          );
+        },
+      }),
+    ];
+  }
+  return h(
+    P.View as never,
+    layoutProps(node, props, styles.card),
+    h(P.Text as never, { style: styles.title, role: 'header' }, data ? `${SECTION_TITLES.machine_profile} · ${data.printerName}` : 'Printer profile'),
+    body,
+    note ? h(P.Text as never, { style: styles.detail, accessibilityLiveRegion: 'polite' }, note) : null,
+    h(Status, { state, error: loaded.error }),
+  );
+};
+
+/** SettingsCard: the profile form for `machine_profile`, else approval mode or safety limits. */
+const SettingsCardView: ViewComponent = (viewProps: ViewProps) =>
+  idProp(viewProps.props, 'section') === 'machine_profile' ? h(ProfileFormView as never, viewProps) : h(LimitsSettingsView as never, viewProps);
 
 /** Refab catalog views by component type. */
 export const refabViews: Readonly<Record<string, ViewComponent>> = {
