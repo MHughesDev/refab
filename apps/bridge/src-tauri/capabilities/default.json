@@ -54,6 +54,7 @@
     "allow-save-support-bundle",
     "allow-set-openai-compatible-api-key",
     "allow-remove-model-api-key",
-    "allow-copy-secret-text"
+    "allow-copy-secret-text",
+    "allow-add-to-claude-desktop"
   ]
 }

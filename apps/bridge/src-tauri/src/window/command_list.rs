@@ -67,4 +67,7 @@ pub const COMMANDS: &[&str] = &[
     "set_openai_compatible_api_key",
     "remove_model_api_key",
     "copy_secret_text",
+    // W-07. Acts: `Add to Claude Desktop` saves an extension that holds no
+    // token and makes its grant.
+    "add_to_claude_desktop",
 ];

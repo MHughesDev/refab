@@ -16,6 +16,13 @@
 //! `{"codes": "unavailable"}` answers code requests with `error`
 //! (as `refab-api` does until the Device Hub is in), `{"pair_keys":
 //! "other"}` answers pairing with a key set other than the one in `ready`.
+//!
+//! `refab-fake-api mcp` stands in for the stdio launcher `refab-api mcp`
+//! (`mcp-tools.md`, "Transports"; the W-07 extension test): it needs
+//! `REFAB_AGENT_TOKEN` shaped like a grant token, reads only the port of
+//! `REFAB_LISTEN_ADDR` (default 47100; the address is always 127.0.0.1),
+//! and forwards each line of standard input to `POST /v1/mcp` with the
+//! token as the bearer, writing each answer's body as one line.
 
 use std::collections::HashSet;
 use std::fs::OpenOptions;
@@ -75,8 +82,11 @@ fn say(value: &Value) {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1..) == Some(&["mcp".to_owned()][..]) {
+        return mcp().await;
+    }
     if args.get(1..) != Some(&["serve".to_owned(), "--supervised".to_owned()][..]) {
-        eprintln!("usage: refab-fake-api serve --supervised");
+        eprintln!("usage: refab-fake-api serve --supervised | refab-fake-api mcp");
         std::process::exit(2);
     }
     let data = PathBuf::from(std::env::var("REFAB_DATA_DIR").expect("REFAB_DATA_DIR"));
@@ -291,5 +301,42 @@ async fn serve_http(mut socket: TcpStream, state: Arc<State>) {
             )
             .await
         }
+    }
+}
+
+/// The stdio launcher's stand-in (see the module's documentation).
+async fn mcp() {
+    let token = match std::env::var("REFAB_AGENT_TOKEN") {
+        Ok(t) if t.starts_with("rfa.") && t.len() > 4 => t,
+        _ => {
+            eprintln!("REFAB_AGENT_TOKEN is not set to an agent token");
+            std::process::exit(1);
+        }
+    };
+    let port: u16 = std::env::var("REFAB_LISTEN_ADDR")
+        .ok()
+        .and_then(|a| a.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
+        .unwrap_or(47100);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(mut socket) = TcpStream::connect(addr).await else {
+            eprintln!("Refab is not running on this PC");
+            continue;
+        };
+        let request = format!(
+            "POST /v1/mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{line}",
+            line.len()
+        );
+        if socket.write_all(request.as_bytes()).await.is_err() {
+            continue;
+        }
+        let mut answer = Vec::new();
+        let _ = socket.read_to_end(&mut answer).await;
+        let answer = String::from_utf8_lossy(&answer);
+        let body = answer.split_once("\r\n\r\n").map_or("", |(_, b)| b).trim();
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{body}");
+        let _ = out.flush();
     }
 }
