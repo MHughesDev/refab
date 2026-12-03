@@ -5,14 +5,19 @@
 // the fingerprint, and the native module refuses a call without one.
 //
 // On the device this is our own Expo module (modules/refab-pinned-http,
-// Kotlin, OkHttp); tests use a fake.
+// Kotlin, OkHttp); tests use a fake. ./client.ts adapts it to the shared
+// client's transport (@refab/client), adding the address and the credential.
+
+import { TransportError } from '@refab/client/api/transport';
+import type { HttpMethod, TransportErrorKind } from '@refab/client/api/transport';
+
+export { TransportError };
+export type { HttpMethod, TransportErrorKind };
 
 /** 64 lower-case hex characters: SHA-256 of the server certificate's DER bytes. */
 export type CertificateFingerprint = string;
 
 export const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
-
-export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface PinnedRequest {
   method: HttpMethod;
@@ -59,23 +64,4 @@ export interface PinnedTransport {
   request(request: PinnedRequest): Promise<PinnedResponse>;
   upload(upload: PinnedUpload): Promise<PinnedResponse>;
   openSocket(request: PinnedSocketRequest, handlers: SocketHandlers): PinnedSocket;
-}
-
-/**
- * Why a call never got an HTTP answer.
- * - `certificate_mismatch`: the server's certificate is not the pinned one.
- * - `unreachable`: no connection (wrong network, PC off, address changed).
- * - `timeout`: connected or connecting, no answer in time.
- * - `failed`: anything else below HTTP.
- */
-export type TransportErrorKind = 'certificate_mismatch' | 'unreachable' | 'timeout' | 'failed';
-
-export class TransportError extends Error {
-  readonly kind: TransportErrorKind;
-
-  constructor(kind: TransportErrorKind, message: string) {
-    super(message);
-    this.name = 'TransportError';
-    this.kind = kind;
-  }
 }

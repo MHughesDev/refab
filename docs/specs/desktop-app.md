@@ -21,6 +21,7 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
   - no remote fonts, scripts or images; links to the web open in the default browser;
   - the Tauri capability file lists exactly the commands the window may call.
 - No agent, MCP client or Assistant tool can invoke a window command. The Assistant in the window is the same server-side Assistant as on the phone; it acts only through the tool layer.
+- The window and the phone share `packages/client` (ADR-0035): the typed API client, the status words and the design tokens. It imports nothing platform-specific (no React Native, no Tauri, no DOM beyond an injected `fetch`), and its client takes an injected transport that receives the method, the API path, the headers and the JSON body, and returns the status and body. The transport adds the server's address and the credential; the client never holds either. On the phone the transport is the pinned HTTPS client with the phone's credential. In the window it calls the app's Tauri commands under the rules above: the tray credential stays in Rust, and a human-only action still needs the press's user activation.
 
 ## Layout
 - A window at least 960 × 640, opening at 1280 × 800 or the last size.

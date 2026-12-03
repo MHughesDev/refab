@@ -1,0 +1,305 @@
+// The typed client for the Refab server's API, shared by the phone and the
+// Windows window (ADR-0035). Every request goes through the injected
+// transport (./transport.ts), which adds the server's address and the
+// credential: this client never holds either, so it cannot log or leak them.
+//
+// Human-only actions are called only from a person's own tap or click; the
+// server and the bridge decide every safety rule (safety-policy.md), not
+// this client.
+
+import type { JobId, PrinterId } from '@refab/protocol';
+import type {
+  AccessCodeRequest,
+  ApprovalRequestRecord,
+  ApprovalRequestResponse,
+  ApproveRequest,
+  BedClearRequest,
+  CancelRequest,
+  DenyRequest,
+  JobRecord,
+  JobResponse,
+  KillSwitchRequest,
+  KillSwitchResponse,
+  KillSwitchState,
+  MePendingFields,
+} from './pending.ts';
+import { TransportError } from './transport.ts';
+import type { ApiTransport, HttpMethod } from './transport.ts';
+import type {
+  AddPrinterRequest,
+  AddPrinterResponse,
+  ApiErrorBody,
+  ChangeRequest,
+  ChangeResponse,
+  ControlSentResponse,
+  DeviceRecord,
+  DevicesResponse,
+  HomeRequest,
+  MeResponse,
+  PrinterRecord,
+  PrinterResponse,
+  PrintersResponse,
+  PrinterSettingsDoc,
+  ScanResponse,
+  SecretBody,
+  SecretName,
+  StopResponse,
+  TemperatureRequest,
+} from './types.ts';
+
+/** The server answered with an error. */
+export class RefabApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'RefabApiError';
+    this.status = status;
+    this.code = code;
+  }
+
+  /** The credential is no longer accepted (the phone was removed in the tray). */
+  get unpaired(): boolean {
+    return this.status === 401;
+  }
+}
+
+export const PC_UNREACHABLE_MESSAGE =
+  "Can't reach your PC. Your phone must be on the same network (the same Wi-Fi) as the PC running Refab, and the PC must be on with the Refab tray running.";
+
+export const CERTIFICATE_MISMATCH_MESSAGE =
+  "The PC answered with a different certificate from the one this phone paired with, so Refab refused to talk to it. If you reinstalled Refab on the PC, pair this phone again from the tray.";
+
+/** The PC did not answer: on the phone, nearly always, the phone is not on the PC's network. */
+export class PcUnreachableError extends Error {
+  readonly kind: TransportError['kind'];
+
+  constructor(kind: TransportError['kind']) {
+    super(PC_UNREACHABLE_MESSAGE);
+    this.name = 'PcUnreachableError';
+    this.kind = kind;
+  }
+}
+
+/** The server's certificate is not the one pinned at pairing: nothing was sent past the handshake. */
+export class CertificateMismatchError extends Error {
+  constructor() {
+    super(CERTIFICATE_MISMATCH_MESSAGE);
+    this.name = 'CertificateMismatchError';
+  }
+}
+
+/** Maps a transport's failure to the error the screens show. */
+export function errorFromTransport(e: unknown): Error {
+  if (e instanceof TransportError) {
+    return e.kind === 'certificate_mismatch' ? new CertificateMismatchError() : new PcUnreachableError(e.kind);
+  }
+  return new PcUnreachableError('failed');
+}
+
+/** The server's error body (`{"error": {"code", "message"}}`) as a RefabApiError. */
+export function parseError(status: number, body: string): RefabApiError {
+  try {
+    const parsed = JSON.parse(body) as Partial<ApiErrorBody>;
+    if (parsed.error && typeof parsed.error.code === 'string') {
+      return new RefabApiError(status, parsed.error.code, String(parsed.error.message ?? parsed.error.code));
+    }
+  } catch {
+    // Not JSON: fall through.
+  }
+  return new RefabApiError(status, `http_${status}`, `The PC answered ${status}.`);
+}
+
+/** Path segments are IDs from the API; encode them anyway. */
+function seg(id: string): string {
+  return encodeURIComponent(id);
+}
+
+/** One JSON request through the transport: the answer's body, or a RefabApiError, PcUnreachableError or CertificateMismatchError. */
+export async function requestJson<T>(transport: ApiTransport, method: HttpMethod, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  let encoded: string | undefined;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    encoded = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await transport.request({ method, path, headers, body: encoded });
+  } catch (e) {
+    throw errorFromTransport(e);
+  }
+  if (res.status < 200 || res.status >= 300) throw parseError(res.status, res.body);
+  if (res.status === 204 || res.body.length === 0) return undefined as T;
+  return JSON.parse(res.body) as T;
+}
+
+export class RefabApi {
+  private readonly transport: ApiTransport;
+
+  constructor(transport: ApiTransport) {
+    this.transport = transport;
+  }
+
+  protected call<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+    return requestJson<T>(this.transport, method, path, body);
+  }
+
+  /** Keeps the transport (which may hold a credential) out of `JSON.stringify`. */
+  toJSON(): unknown {
+    return {};
+  }
+
+  // --- Reads -------------------------------------------------------------------
+
+  me(): Promise<MeResponse & MePendingFields> {
+    return this.call('GET', '/v1/me');
+  }
+
+  async listPrinters(): Promise<PrinterRecord[]> {
+    return (await this.call<PrintersResponse>('GET', '/v1/printers')).printers;
+  }
+
+  async getPrinter(printerId: PrinterId): Promise<PrinterRecord> {
+    return (await this.call<PrinterResponse>('GET', `/v1/printers/${seg(printerId)}`)).printer;
+  }
+
+  async listDevices(): Promise<DeviceRecord[]> {
+    return (await this.call<DevicesResponse>('GET', '/v1/devices')).devices;
+  }
+
+  getPrinterSettings(printerId: PrinterId): Promise<PrinterSettingsDoc> {
+    return this.call('GET', `/v1/settings/printer/${seg(printerId)}`);
+  }
+
+  /** PENDING route (M1-10). */
+  async getApprovalRequest(approvalRequestId: string): Promise<ApprovalRequestRecord> {
+    return (await this.call<ApprovalRequestResponse>('GET', `/v1/approvals/${seg(approvalRequestId)}`)).approval_request;
+  }
+
+  /** PENDING route (M1-10). */
+  async getJob(jobId: JobId): Promise<JobRecord> {
+    return (await this.call<JobResponse>('GET', `/v1/jobs/${seg(jobId)}`)).job;
+  }
+
+  /** `GET /v1/jobs?active_only=true`: jobs not yet completed, failed, cancelled or not delivered. */
+  async listActiveJobs(): Promise<JobRecord[]> {
+    return (await this.call<{ jobs: JobRecord[] }>('GET', '/v1/jobs?active_only=true')).jobs;
+  }
+
+  /**
+   * `GET /v1/jobs?printer_id=&active_only=&limit=`: jobs newest first
+   * (jobs-api.md; `limit` 1–200, the server's default 50). The Jobs screen
+   * reads every job; a printer's page reads its own jobs not yet final.
+   */
+  async listJobs(filter: { printerId?: PrinterId; activeOnly?: boolean; limit?: number } = {}): Promise<JobRecord[]> {
+    const query = [
+      filter.printerId ? `printer_id=${encodeURIComponent(filter.printerId)}` : undefined,
+      filter.activeOnly ? 'active_only=true' : undefined,
+      `limit=${filter.limit ?? 100}`,
+    ].filter(Boolean);
+    return (await this.call<{ jobs: JobRecord[] }>('GET', `/v1/jobs?${query.join('&')}`)).jobs;
+  }
+
+  /** `GET /v1/kill-switch`: whether it is engaged. */
+  async getKillSwitch(): Promise<KillSwitchState> {
+    return (await this.call<KillSwitchResponse>('GET', '/v1/kill-switch')).kill_switch;
+  }
+
+  // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----
+  // Not human-only actions (an agent with `control` has its own tools), but
+  // these routes take a person: called only from the person's own buttons.
+
+  /** `job.pause`, sent once; the job shows `paused` when the printer reports it. */
+  pauseJob(jobId: JobId): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/pause`);
+  }
+
+  /** `job.resume`; after a fault pause the server adds the person's token. */
+  resumeJob(jobId: JobId): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/resume`);
+  }
+
+  /** A heater target in °C (0 = off). The server and the bridge decide the caps. */
+  setTemperature(printerId: PrinterId, body: TemperatureRequest): Promise<ControlSentResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/temperature`, body);
+  }
+
+  /** Home the axes. */
+  homePrinter(printerId: PrinterId, body: HomeRequest): Promise<ControlSentResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/home`, body);
+  }
+
+  // --- Human-only actions: called only from a person's tap ----------------------
+
+  /** Human-only. PENDING body (the route answers 501 until M1-10). */
+  approveJob(jobId: JobId, body: ApproveRequest): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/approve`, body);
+  }
+
+  /** Human-only. PENDING body (the route answers 501 until M1-10). */
+  denyJob(jobId: JobId, body: DenyRequest): Promise<unknown> {
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/deny`, body);
+  }
+
+  /** Human-only. PENDING body (the route answers 501 until M1-10). */
+  confirmBedClear(jobId: JobId): Promise<unknown> {
+    const body: BedClearRequest = { confirmed: true };
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/bed-clear`, body);
+  }
+
+  /** Human-only. PENDING body (the route answers 501 until M1-10). */
+  cancelJob(jobId: JobId): Promise<unknown> {
+    const body: CancelRequest = {};
+    return this.call('POST', `/v1/jobs/${seg(jobId)}/cancel`, body);
+  }
+
+  /** Human-only: ask every connected bridge which printers it sees (up to about 3 s). */
+  scanPrinters(): Promise<ScanResponse> {
+    return this.call('POST', '/v1/printers/scan', {});
+  }
+
+  /** Human-only: add a printer to a bridge. */
+  addPrinter(request: AddPrinterRequest): Promise<AddPrinterResponse> {
+    return this.call('POST', '/v1/printers', request);
+  }
+
+  /** Human-only: `printer.emergency_stop`. */
+  stopPrinter(printerId: PrinterId): Promise<StopResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/stop`);
+  }
+
+  /** Human-only. PENDING body (the route answers 501 until M1-10). */
+  engageKillSwitch(): Promise<unknown> {
+    const body: KillSwitchRequest = {};
+    return this.call('POST', '/v1/kill-switch', body);
+  }
+
+  /**
+   * Human-only: release the kill switch (held jobs back into the queue, the
+   * suspended grants get their scopes back; auto-approve stays off). Called
+   * only from a person's tap, with a user activation from its own press.
+   */
+  releaseKillSwitch(): Promise<unknown> {
+    const body: KillSwitchRequest = {};
+    return this.call('POST', '/v1/kill-switch/release', body);
+  }
+
+  /** Human-only: a settings change on a printer's layer. */
+  changePrinterSettings(printerId: PrinterId, change: ChangeRequest): Promise<ChangeResponse> {
+    return this.call('PATCH', `/v1/settings/printer/${seg(printerId)}`, change);
+  }
+
+  /** Human-only: a secret, written and never read back. */
+  async putSecret(name: SecretName, value: string): Promise<void> {
+    const body: SecretBody = { value };
+    await this.call('PUT', `/v1/secrets/${seg(name)}`, body);
+  }
+
+  /** Human-only. PENDING route. */
+  async putAccessCode(printerId: PrinterId, value: string): Promise<void> {
+    const body: AccessCodeRequest = { value };
+    await this.call('PUT', `/v1/printers/${seg(printerId)}/access-code`, body);
+  }
+}

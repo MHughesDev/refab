@@ -53,6 +53,9 @@ importers:
       '@a2ui/web_core':
         specifier: 0.17.0
         version: 0.17.0
+      '@refab/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@refab/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol/ts
@@ -99,6 +102,18 @@ importers:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
+
+  packages/client:
+    devDependencies:
+      '@refab/protocol':
+        specifier: workspace:*
+        version: link:../protocol/ts
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
   packages/protocol/ts:
     devDependencies:

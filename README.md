@@ -72,6 +72,8 @@ packages/
   protocol/                refab-protocol: shared message types (Rust → JSON Schema → TypeScript)
     ts/                    @refab/protocol: generated TypeScript types
   config-schema/           refab-config: settings schema and resolver
+  client/                  @refab/client: what the phone and the Windows window share (ADR-0035): the typed API
+                           client over an injected transport, status words, design tokens; no platform imports
 docs/                      This documentation
 Cargo.toml                 Cargo workspace (Rust toolchain pinned in rust-toolchain.toml)
 package.json               pnpm workspace root (pnpm-workspace.yaml, Node pinned in .nvmrc)
