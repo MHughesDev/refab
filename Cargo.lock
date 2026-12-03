@@ -3701,7 +3701,7 @@ dependencies = [
 
 [[package]]
 name = "refab-api"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3738,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "refab-bridge"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "if-addrs",
@@ -3761,7 +3761,7 @@ dependencies = [
 
 [[package]]
 name = "refab-bridge-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "futures",
  "refab-config",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "refab-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "refab-protocol",
@@ -3796,7 +3796,7 @@ dependencies = [
 
 [[package]]
 name = "refab-driver"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3805,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "refab-driver-marlin-usb"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -3816,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "refab-e2e"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3841,7 +3841,7 @@ dependencies = [
 
 [[package]]
 name = "refab-gate"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "refab-config",
@@ -3852,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "refab-link"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "refab-policy"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "refab-config",
@@ -3884,7 +3884,7 @@ dependencies = [
 
 [[package]]
 name = "refab-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "proptest",

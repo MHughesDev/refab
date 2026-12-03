@@ -30,6 +30,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
     "publisher": "Refab",
     "shortDescription": "Refab: run your 3D printers from your phone",
@@ -38,6 +39,13 @@
       "nsis": {
         "installMode": "currentUser"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REFAB_UPDATER_PUBKEY_PLACEHOLDER",
+      "endpoints": ["https://github.com/MHughesDev/refab/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
     }
   }
 }

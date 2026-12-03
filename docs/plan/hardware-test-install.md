@@ -4,7 +4,7 @@ These are the steps to set up the test builds on your Windows PC and Android pho
 
 The builds are test builds:
 - The Windows installer is **not signed** yet (signing is M4), so Windows warns about it.
-- The Android app is signed with a test key and installed from a file, not from Google Play.
+- The Android app is installed from a file, not from Google Play. A CI build is signed with a test key; a draft release's APK is signed with Refab's app-signing key once the owner has set it. The two cannot update each other: uninstall one before installing the other.
 
 ## What you need
 - The Windows 10 or 11 PC that will stay next to the printer. Its Wi-Fi or Ethernet network must be set to **Private**: *Settings → Network & internet → (your network) → Network profile type → Private network*.
@@ -13,6 +13,14 @@ The builds are test builds:
 - The Ender 3, switched off for now, with its USB cable, and no microSD card inserted.
 
 ## 1. Download the two test builds
+Take them from a draft release if there is one, otherwise from a CI run.
+
+**From a draft release** (once the owner has tagged a version; you need write access to the repository, as drafts are visible only to collaborators):
+1. Open the repository's **Releases** page. Drafts are marked **Draft**; open the newest, **Refab X.Y.Z**.
+2. Download `Refab_X.Y.Z_x64-setup.exe` and `Refab_X.Y.Z.apk`. Read the notes at the bottom of the draft: if they say **Incomplete**, the APK is the test build signed with the debug key, as below.
+3. Optional: download `SHA256SUMS` too and check the files (`sha256sum -c SHA256SUMS`, or `Get-FileHash` in PowerShell).
+
+**From a CI run:**
 1. Open the pull request [MHughesDev/refab#1](https://github.com/MHughesDev/refab/pull/1), then the **Checks** tab. Open the latest **CI** run that finished green.
 2. At the bottom of the run's summary page, under **Artifacts**, download:
    - `refab-tray-installer-unsigned`: a zip holding `Refab_…_x64-setup.exe`;
@@ -21,9 +29,11 @@ The builds are test builds:
    You must be signed in to GitHub. Artifacts are kept for 14 days.
 3. Unzip both.
 
+Do not use the artifacts of a **Release** workflow *dry run*: they are signed with throwaway keys, so a later build signed with the real key cannot update them.
+
 ## 2. Install Refab on the PC
 1. Run `Refab_…_x64-setup.exe`.
-2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the CI run above.
+2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the draft release or the CI run above.
 3. Finish the installer. Refab starts and its icon appears in the system tray, by the clock. Click it to open the Refab window.
 
 ## 3. Enter your API key on the PC
@@ -40,7 +50,7 @@ Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key
 4. A QR code appears under **Phones**. It expires after a few minutes; choose **New code** for a fresh one.
 
 ## 5. Install the app on the phone and pair
-1. Copy `app-release.apk` to the phone (USB, or a cloud drive you already use) and open it.
+1. Copy the APK (`app-release.apk` or `Refab_X.Y.Z.apk`) to the phone (USB, or a cloud drive you already use) and open it.
 2. Android asks to allow installs from that app (Files, Drive or the browser). Allow it for this install, then install **Refab**. You can turn the permission off again afterwards.
 3. Open Refab, give the phone a name (the tray lists it by this name), and allow the camera. The camera is used only to scan the code.
 4. Scan the QR code shown in the Refab window. The phone pairs and opens the chat: a one-line header on top (**☰** for the menu, one chip per printer, and red **Stop** once there is a printer), the conversation below it, and the message box at the bottom.
