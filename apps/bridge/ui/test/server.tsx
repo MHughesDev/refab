@@ -20,11 +20,12 @@ const NOW_S = 1_800_000_000;
 export function profile(): PrinterProfile {
   return {
     printer_id: PRINTER_ID,
-    catalog_profile: { id: "creality_ender3_stock", name: "Creality Ender 3" },
+    catalog_profile: { id: "creality_ender_3", name: "Creality Ender 3" },
     values: {
       build_volume_mm: { value: { x: 220, y: 220, z: 250 }, source: "catalog" },
       nozzle_diameter_mm: { value: 0.6, source: "person" },
       firmware: { value: "Marlin 2.1.2", source: "detected" },
+      machine_type: { value: "Ender-3", source: "detected" },
       leveling: { value: "manual", source: "catalog" },
       probe_offset_mm: { value: null, source: null },
       max_nozzle_c: { value: 260, source: "catalog" },
@@ -45,6 +46,13 @@ export interface World {
   state: "idle" | "printing" | "paused";
   jobs: Record<string, unknown>[];
   autoApproveAvailable: boolean;
+  /** `GET /v1/slicer`, and what `POST /v1/slicer/find` finds (G-01). */
+  slicer?: unknown;
+  foundAgain?: unknown;
+  /** A refusal of `PATCH /v1/printers/{printer_id}` (G-01). */
+  renameError?: { status: number; code: string; message: string };
+  /** The profile `GET …/profile` answers, in place of `profile()`. */
+  profile?: PrinterProfile;
 }
 
 export function world(overrides: Partial<World> = {}): World {
@@ -63,6 +71,15 @@ export function job(overrides: Record<string, unknown> = {}): Record<string, unk
     ...overrides,
   };
 }
+
+/** A slicer found where its installer put it, and none (`GET /v1/slicer`). */
+export const ORCA = {
+  found: { kind: "orcaslicer", name: "OrcaSlicer", version: "2.1.1", path: "C:\\Program Files\\OrcaSlicer\\orca-slicer.exe" },
+  how: "install_folder",
+  chosen: null,
+  override: false,
+};
+export const NO_SLICER = { found: null, how: null, chosen: null, override: false };
 
 /** The server's answers, by method and path. */
 export function answer(w: World, r: WindowRequest): WindowAnswer {
@@ -87,6 +104,19 @@ export function answer(w: World, r: WindowRequest): WindowAnswer {
     },
   };
   const path = r.path;
+  const fail = (e: { status: number; code: string; message: string }): WindowAnswer => ({
+    status: e.status,
+    body: JSON.stringify({ error: { code: e.code, message: e.message } }),
+  });
+  if (r.method === "PATCH" && path === `/v1/printers/${PRINTER_ID}`) {
+    if (w.renameError) return fail(w.renameError);
+    return ok({ printer: { ...printer, name: (JSON.parse(r.body ?? "{}") as { name: string }).name } });
+  }
+  if (r.method === "POST" && path === "/v1/printers") {
+    return ok({ printer: { ...printer, name: (JSON.parse(r.body ?? "{}") as { name: string }).name } });
+  }
+  if (r.method === "POST" && path === "/v1/slicer/find") return ok({ slicer: w.foundAgain ?? NO_SLICER });
+  if (path === "/v1/slicer" && r.method === "GET") return ok({ slicer: w.slicer ?? ORCA });
   if (r.method !== "GET") return ok({});
   if (path === "/v1/printers") return ok({ printers: [printer] });
   if (path === "/v1/devices")
@@ -103,7 +133,7 @@ export function answer(w: World, r: WindowRequest): WindowAnswer {
     });
   if (path.startsWith("/v1/jobs?")) return ok({ jobs: w.jobs });
   if (path === "/v1/kill-switch") return ok({ kill_switch: { engaged: false } });
-  if (path === `/v1/printers/${PRINTER_ID}/profile`) return ok({ profile: profile() });
+  if (path === `/v1/printers/${PRINTER_ID}/profile`) return ok({ profile: w.profile ?? profile() });
   if (path === `/v1/approvals/${APPROVAL_ID}`)
     return ok({
       approval_request: {

@@ -3,18 +3,32 @@
 // one, names it, and adds it. 2. `Is this right?` shows what was read from
 // it, with the sources; `Looks right` saves the ticked catalog profile (its
 // own click) and nothing else. Then the printer page opens. Every write is
-// the person's own click, one press each.
+// the person's own click, one press each. The catalog and the match are the
+// phone's (packages/client; printers-api.md, "Matching a printer to the
+// catalog"; G-01).
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { FoundPrinter, PrinterRecord, ScanResponse } from "@refab/client";
-import { MACHINE_PROFILES, USB_BAUD } from "../catalog";
+import { MACHINE_PROFILES, catalogChange, catalogHints, matchCatalog, type CatalogProfile, type FoundPrinter, type PrinterRecord, type ScanResponse } from "@refab/client";
+import { USB_BAUD } from "../catalog";
 import { useServer } from "../context";
 import { onPress } from "../press";
 import type { PrinterProfile } from "../server";
 import { Panel, Result } from "../ui";
 import { profileLines } from "../words";
 
-const PROFILE = MACHINE_PROFILES[0];
+/** The profile offered, unticked, when the printer matches none. */
+const FALLBACK = MACHINE_PROFILES.find((p) => p.id === "creality_ender_3") ?? MACHINE_PROFILES[0]!;
+
+/** What a catalog profile sets, in words. */
+export function catalogAbout(p: CatalogProfile): string {
+  const v = p.values;
+  const parts: string[] = [];
+  if (v.build_volume_mm) parts.push(`Bed ${v.build_volume_mm.x} × ${v.build_volume_mm.y} × ${v.build_volume_mm.z} mm`);
+  if (v.nozzle_diameter_mm) parts.push(`a ${v.nozzle_diameter_mm} mm nozzle`);
+  if (v.max_nozzle_c) parts.push(`hottest nozzle ${v.max_nozzle_c}°`);
+  if (v.max_bed_c) parts.push(`hottest bed ${v.max_bed_c}°`);
+  return parts.length > 0 ? `${parts.join(", ")}.` : "";
+}
 
 export const NOT_LISTED_HELP =
   "Use a USB data cable (some cables only charge) straight into the PC, and switch the printer on. If Windows does not see it, install the driver for its USB chip (often CH340), then scan again.";
@@ -59,7 +73,8 @@ export function AddPrinter({
   const [picked, setPicked] = useState<FoundPrinter | null>(null);
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [withProfile, setWithProfile] = useState(true);
+  /** The person's tick; `null` until they change it (then: on when the printer matches). */
+  const [withProfile, setWithProfile] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [added, setAdded] = useState<PrinterRecord | null>(null);
@@ -119,7 +134,7 @@ export function AddPrinter({
         discovery_key: picked.discovery_key,
         ...(network && accessCode ? { access_code: accessCode } : {}),
       } as never);
-      setWithProfile(!network);
+      setWithProfile(network ? false : null);
       setAdded(answer.printer);
     } catch (err) {
       setResult({ ok: false, text: messageOf(err) });
@@ -128,16 +143,20 @@ export function AddPrinter({
     }
   };
 
+  const matched = added ? matchCatalog(MACHINE_PROFILES, catalogHints(added.name, profile ?? undefined)) : undefined;
+  const offered = matched ?? FALLBACK;
+  const ticked = withProfile ?? matched !== undefined;
+
   const confirm = async () => {
     if (!added) return;
-    if (!withProfile || added.connection?.kind === "network" || profile?.catalog_profile) {
+    if (!ticked || added.connection?.kind === "network" || profile?.catalog_profile) {
       onDone(added.printer_id, false);
       return;
     }
     setBusy(true);
     setResult(null);
     try {
-      await server.changePrinterSettings(added.printer_id as never, { set: { ...PROFILE.settings } });
+      await server.changePrinterSettings(added.printer_id as never, catalogChange(offered, MACHINE_PROFILES, profile ?? undefined, added.printer_id));
       onDone(added.printer_id, false);
     } catch (err) {
       setResult({ ok: false, text: `The profile was not saved: ${messageOf(err)}` });
@@ -171,12 +190,12 @@ export function AddPrinter({
         {usb && !profile?.catalog_profile && (
           <>
             <label className="tick">
-              <input type="checkbox" checked={withProfile} onChange={(e) => setWithProfile(e.target.checked)} />
-              {PROFILE.label}
+              <input type="checkbox" checked={ticked} onChange={(e) => setWithProfile(e.target.checked)} />
+              {offered.label}
             </label>
             <span className="muted small">
-              {withProfile
-                ? PROFILE.about
+              {ticked
+                ? catalogAbout(offered)
                 : "Without a profile the temperature limits are unknown, so the printer will not heat or print until you set them."}
             </span>
           </>

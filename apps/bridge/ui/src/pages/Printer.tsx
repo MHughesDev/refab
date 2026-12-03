@@ -1,7 +1,8 @@
 // A printer's page (desktop-app.md, "A printer"): two columns. Left: the
 // status, the temperature chart, the controls, Up next and Recent prints.
 // Right: This printer (the profile with its sources), Safety, Connection
-// and Remove printer. Every control is the person's own click.
+// and Remove printer. Every control is the person's own click. `Rename`
+// (G-01) is in the header, beside the name.
 
 import { useEffect, useState, type FormEvent } from "react";
 import { chipOf, isFinal, leftLabel, printerJobs, printersNeedingYou, recentPrints, stateText, type JobRecord } from "@refab/client";
@@ -77,6 +78,61 @@ function HeaterControl({ printerId, heater, label, cap, off }: { printerId: stri
   );
 }
 
+/** The longest name (printers-api.md, "Renaming a printer"). */
+export const NAME_MAX = 64;
+
+/** A name `Save` may send: 1 to 64 characters once trimmed. */
+export function nameSavable(name: string): boolean {
+  const n = name.trim().length;
+  return n >= 1 && n <= NAME_MAX;
+}
+
+/** `Rename`: the name in a field and `Save` (its own press); `Cancel` or Escape leaves it. */
+function RenameForm({ printerId, name, onClose }: { printerId: string; name: string; onClose: () => void }) {
+  const server = useServer();
+  const live = useLive();
+  const [draft, setDraft] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = `rename-${printerId}`;
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (!nameSavable(draft)) return;
+    setBusy(true);
+    setError(null);
+    server
+      .renamePrinter(printerId as never, draft.trim())
+      .then(
+        () => {
+          live.refresh();
+          onClose();
+        },
+        (err: unknown) => setError(messageOf(err)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <form
+      className="row"
+      aria-label="Rename"
+      onSubmit={onPress(save)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <label htmlFor={id}>Name</label>
+      <input id={id} value={draft} autoFocus spellCheck={false} onChange={(e) => setDraft(e.target.value)} />
+      <button type="submit" className="primary" disabled={busy || !nameSavable(draft)}>
+        Save
+      </button>
+      <button type="button" className="outlined" onClick={onClose}>
+        Cancel
+      </button>
+      {error && <span className="error">{error}</span>}
+    </form>
+  );
+}
+
 function JobLine({ job, onCancel }: { job: JobRecord; onCancel?: () => void }) {
   return (
     <tr>
@@ -116,6 +172,7 @@ export function PrinterPage({
   const [profileSeq, setProfileSeq] = useState(0);
   const [editing, setEditing] = useState(editFirst === true);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const controls = useAct();
   const remove = useAct(onRemoved);
   const cancel = useAct();
@@ -180,6 +237,9 @@ export function PrinterPage({
         }
         actions={
           <>
+            <button type="button" className="outlined" aria-expanded={renaming} onClick={() => setRenaming(true)}>
+              Rename
+            </button>
             {running && !isFinal(running.state) && (
               <button
                 type="button"
@@ -198,6 +258,7 @@ export function PrinterPage({
           </>
         }
       />
+      {renaming && <RenameForm printerId={printerId} name={item.name} onClose={() => setRenaming(false)} />}
       <div className="two-col">
         <div className="col">
           <Card title="Status">

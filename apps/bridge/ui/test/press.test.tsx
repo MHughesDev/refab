@@ -58,6 +58,7 @@ const acting: [string, () => Promise<unknown>][] = [
   ["add_scan_engine", () => tauriApi.addScanEngine()],
   ["update_scan_engine", () => tauriApi.updateScanEngine()],
   ["remove_scan_engine", () => tauriApi.removeScanEngine()],
+  ["choose_slicer", () => tauriApi.chooseSlicer()],
 ];
 
 describe("press", () => {

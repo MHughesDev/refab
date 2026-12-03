@@ -315,6 +315,12 @@ export interface TrayApi {
   updateScanEngine(): Promise<EngineStatus>;
   /** `Remove the scan engine`. */
   removeScanEngine(): Promise<EngineStatus>;
+  /**
+   * Settings › Slicer's `Choose…` (G-01): Rust's open dialog for a program,
+   * then `PUT /v1/slicer` with its path; the server's answer, or `null` when
+   * the person cancels. The window never names a path.
+   */
+  chooseSlicer(): Promise<WindowAnswer | null>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -380,6 +386,7 @@ export const PRESS_COMMANDS = [
   "add_scan_engine",
   "update_scan_engine",
   "remove_scan_engine",
+  "choose_slicer",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -456,6 +463,7 @@ export const tauriApi: TrayApi = {
   addScanEngine: () => acting("add_scan_engine"),
   updateScanEngine: () => acting("update_scan_engine"),
   removeScanEngine: () => acting("remove_scan_engine"),
+  chooseSlicer: () => acting("choose_slicer"),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;
