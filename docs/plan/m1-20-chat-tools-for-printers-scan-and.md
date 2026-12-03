@@ -1,6 +1,6 @@
 # M1-20 · Chat tools for printers: scan and add
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M1-14](m1-14-refab-assistant-minimal-claude-api.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M1-14](m1-14-refab-assistant-minimal-claude-api.md), [M1-19](m1-19-add-a-usb-printer-from-the.md)
 
 ## Goal
 Close the one gap between the app's frame and the chat (ADR-0029, parity rule): an agent, the Refab Assistant included, can find USB printers and add one. Add the `scan_for_printers` and `add_printer` tools (scope `prepare`) over the existing fleet services, with the agent-add rules of `printers-api.md` ("An agent adding a found printer": USB only, no access code, `always_ask`, no machine profile, no settings change), and make the Assistant place the human-only `SettingsCard` with the new `machine_profile` section after an add, and for a refused `machine.*` or `identity.*` settings change.

@@ -445,7 +445,7 @@
    "id": "M1-20",
    "title": "Chat tools for printers: scan and add",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-20-chat-tools-for-printers-scan-and.md",
    "depends": [
     "M1-13",
