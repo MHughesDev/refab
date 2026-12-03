@@ -39,7 +39,7 @@ env:
   # and archived reproducibly (tools/engine-pack/lemon_source.py), since the web
   # archive's bytes change on each request.
   LEMON_CHANGESET: "ed2c21cbd6ef"                                  # LEMON, BSL-1.0
-  MERCURIAL_VERSION: "7.2.4"                                       # GPL-2.0-or-later; a CI tool, never shipped
+  MERCURIAL_VERSION: "7.2.6"                                       # GPL-2.0-or-later; a CI tool, never shipped
   # The OCP wheel.
   OCCT_VERSION: "8.0.1"   # LGPL-2.1-only WITH OCCT-exception-1.0 (ADR-0032)
   OCCT_TAG: "V8_0_1"
