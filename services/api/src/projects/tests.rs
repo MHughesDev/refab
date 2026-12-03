@@ -1556,6 +1556,295 @@ async fn raw(
     (status, bytes, headers)
 }
 
+/// No agent deletes a project or a person's note: there is no tool for it
+/// (`request_project_change` answers `human_only`), and every person route
+/// answers an agent `403 human_only` and logs the attempt; nothing changes
+/// (projects spec, "Notes" and "HTTP API"; safety policy, "Designs (P1)").
+#[tokio::test]
+async fn agent_cannot_delete_a_project_or_a_persons_note() {
+    let w = testing::World::new().await;
+    let (agent, token) = w
+        .grant(json!(["view", "design", "prepare", "print", "control"]))
+        .await;
+    let tray = w.tray().to_owned();
+
+    // The agent makes a project and a note (its tools); the person a note.
+    let created = crate::tools::call(&w.app, &agent, "create_project", json!({"name": "Knob"}))
+        .await
+        .unwrap();
+    let id = created.result["project"]["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let agent_note = crate::tools::call(
+        &w.app,
+        &agent,
+        "add_project_note",
+        json!({"project_id": id, "text": "A 6 mm D-shaft."}),
+    )
+    .await
+    .unwrap();
+    let agent_note = agent_note.result["note"]["note_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, res) = call(
+        &w.loopback,
+        Method::POST,
+        &format!("/v1/projects/{id}/notes"),
+        Some(&tray),
+        Some(json!({"text": "Printed in PETG."})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    let person_note = res["note"]["note_id"].as_str().unwrap().to_owned();
+    assert_eq!(res["note"]["author"]["kind"], "person");
+
+    // No tool deletes or edits: the registry has none, and asking answers
+    // human_only with where the person does it.
+    for d in crate::tools::registry() {
+        for word in [
+            "delete", "remove", "edit", "rename", "archive", "export", "import",
+        ] {
+            assert!(
+                !d.name.contains(word),
+                "{} looks like a person's action",
+                d.name
+            );
+        }
+    }
+    for action in [
+        "delete",
+        "delete_note",
+        "edit_note",
+        "rename",
+        "archive",
+        "export",
+    ] {
+        let err = crate::tools::call(
+            &w.app,
+            &agent,
+            "request_project_change",
+            json!({"action": action, "project_id": id}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "human_only", "{action}");
+        let detail = err.detail.unwrap();
+        assert_eq!(detail["where"]["path"], json!(format!("projects/{id}")));
+        assert_eq!(detail["where"]["surfaces"], json!(["app", "tray"]));
+    }
+    let err = crate::tools::call(
+        &w.app,
+        &agent,
+        "request_project_change",
+        json!({"action": "import"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "human_only");
+
+    // Every person route refuses the agent's credential.
+    let routes: Vec<(Method, String, Option<Value>)> = vec![
+        (Method::DELETE, format!("/v1/projects/{id}"), None),
+        (
+            Method::DELETE,
+            format!("/v1/projects/{id}/notes/{person_note}"),
+            None,
+        ),
+        (
+            Method::DELETE,
+            format!("/v1/projects/{id}/notes/{agent_note}"),
+            None,
+        ),
+        (
+            Method::PATCH,
+            format!("/v1/projects/{id}/notes/{person_note}"),
+            Some(json!({"text": "changed"})),
+        ),
+        (
+            Method::PATCH,
+            format!("/v1/projects/{id}/notes/{agent_note}"),
+            Some(json!({"text": "changed"})),
+        ),
+        (
+            Method::PATCH,
+            format!("/v1/projects/{id}"),
+            Some(json!({"name": "Renamed"})),
+        ),
+        (
+            Method::PATCH,
+            format!("/v1/projects/{id}"),
+            Some(json!({"status": "archived"})),
+        ),
+        (
+            Method::POST,
+            format!("/v1/projects/{id}/notes"),
+            Some(json!({"text": "x"})),
+        ),
+        (Method::GET, format!("/v1/projects/{id}/export"), None),
+        (
+            Method::POST,
+            "/v1/projects/import".into(),
+            Some(json!({"file_id": ids::new_id("fil")})),
+        ),
+        (Method::POST, "/v1/projects/rebuild".into(), None),
+    ];
+    for (method, path, body) in &routes {
+        let (status, res) = call(
+            &w.loopback,
+            method.clone(),
+            path,
+            Some(&token),
+            body.clone(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {res}");
+        assert_eq!(res["error"]["code"], "human_only", "{method} {path}");
+    }
+    // The archive as the body, too: refused before it is read.
+    let (status, _, _) = raw(
+        &w.loopback,
+        Method::POST,
+        "/v1/projects/import",
+        &token,
+        "application/zip",
+        b"PK\x03\x04".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Nothing changed.
+    let (status, res) = call(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["project"]["name"], "Knob");
+    assert_eq!(res["project"]["status"], "active");
+    let notes: Vec<&str> = res["project"]["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["note_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(notes, vec![agent_note.as_str(), person_note.as_str()]);
+    assert_eq!(res["project"]["notes"][0]["text"], "A 6 mm D-shaft.");
+    let mut tx = w.app.db.read().await.unwrap();
+    let log = crate::activity::recent(&mut tx, 500).await.unwrap();
+    tx.rollback().await.unwrap();
+    let refusals = log
+        .iter()
+        .filter(|e| e.action == "human_only.refused")
+        .count();
+    assert_eq!(refusals, routes.len() + 1, "every attempt is logged");
+
+    // The person does each of them.
+    let (status, res) = call(
+        &w.loopback,
+        Method::PATCH,
+        &format!("/v1/projects/{id}/notes/{agent_note}"),
+        Some(&tray),
+        Some(json!({"text": "A 6 mm D-shaft, flat at 4.5 mm."})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["note"]["author"]["kind"], "agent", "the author stays");
+    let (status, _) = call(
+        &w.loopback,
+        Method::DELETE,
+        &format!("/v1/projects/{id}/notes/{agent_note}"),
+        Some(&tray),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, res) = call(
+        &w.loopback,
+        Method::PATCH,
+        &format!("/v1/projects/{id}"),
+        Some(&tray),
+        Some(json!({"name": "Amp knob", "status": "archived"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["project"]["status"], "archived");
+    let (status, archive, headers) = raw(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}/export"),
+        &tray,
+        "application/json",
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"Amp_knob.refab\""
+    );
+    assert_eq!(entries_of(&archive)[0].0, "project.json");
+    let (status, body, _) = raw(
+        &w.loopback,
+        Method::POST,
+        "/v1/projects/import",
+        &tray,
+        "application/zip",
+        archive,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let (status, res, _) = raw(
+        &w.loopback,
+        Method::POST,
+        "/v1/projects/import",
+        &tray,
+        "application/zip",
+        b"not a zip".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let res: Value = serde_json::from_slice(&res).unwrap();
+    assert_eq!(res["error"]["code"], "bad_project");
+    let (status, res) = call(
+        &w.loopback,
+        Method::POST,
+        "/v1/projects/rebuild",
+        Some(&tray),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let (status, _) = call(
+        &w.loopback,
+        Method::DELETE,
+        &format!("/v1/projects/{id}"),
+        Some(&tray),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}"),
+        Some(&tray),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 /// Reading takes `view`; no credential gets `401`; the lists and the files
 /// route answer as the spec says.
 #[tokio::test]
@@ -1670,4 +1959,79 @@ async fn reading_routes() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"solid knob");
+}
+
+/// The project tools through the real services: what they return fits
+/// their output schemas, and an agent's create and note record the agent.
+#[tokio::test]
+async fn project_tools_on_the_real_services() {
+    let w = world().await;
+    let agent = w.agent_id();
+    let f = w.upload(FileKind::Mesh, "knob.stl", b"solid knob").await;
+    let out = crate::tools::call(
+        &w.app,
+        &agent,
+        "create_project",
+        json!({"name": "Knob", "file_ids": [f], "note": "A 6 mm D-shaft."}),
+    )
+    .await
+    .unwrap();
+    crate::tools::check_output("create_project", &out.result).unwrap();
+    let id = out.result["project"]["project_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(out.result["project"]["notes"][0]["author"]["kind"], "agent");
+    let note = crate::tools::call(
+        &w.app,
+        &agent,
+        "add_project_note",
+        json!({"project_id": id, "text": "PETG."}),
+    )
+    .await
+    .unwrap();
+    crate::tools::check_output("add_project_note", &note.result).unwrap();
+    let got = crate::tools::call(&w.app, &agent, "get_project", json!({"project_id": id}))
+        .await
+        .unwrap();
+    crate::tools::check_output("get_project", &got.result).unwrap();
+    assert_eq!(
+        got.result["project"]["notes"][0]["text"], "PETG.",
+        "newest first"
+    );
+    let listed = crate::tools::call(&w.app, &agent, "list_projects", json!({}))
+        .await
+        .unwrap();
+    crate::tools::check_output("list_projects", &listed.result).unwrap();
+    assert_eq!(listed.result["projects"].as_array().unwrap().len(), 1);
+
+    // A file of another project is bad_input; an unknown one not_found; an
+    // unknown project not_found.
+    let err = crate::tools::call(
+        &w.app,
+        &agent,
+        "create_project",
+        json!({"name": "B", "file_ids": [f]}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "bad_input");
+    let err = crate::tools::call(
+        &w.app,
+        &agent,
+        "create_project",
+        json!({"name": "B", "file_ids": [ids::new_id("fil")]}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "not_found");
+    let err = crate::tools::call(
+        &w.app,
+        &agent,
+        "get_project",
+        json!({"project_id": ids::new_id("prj")}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "not_found");
 }
