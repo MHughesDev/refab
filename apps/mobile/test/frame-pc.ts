@@ -116,6 +116,7 @@ const ROUTES: readonly [string, RegExp][] = [
   ['POST', /^\/v1\/jobs\/[^/]+\/(pause|resume|cancel)$/],
   ['POST', /^\/v1\/printers\/[^/]+\/(temperature|home)$/],
   ['POST', /^\/v1\/printers\/scan$/],
+  ['POST', /^\/v1\/printers\/probe$/],
   ['GET', /^\/v1\/projects$/],
   ['GET', /^\/v1\/projects\/[^/]+$/],
   ['POST', /^\/v1\/projects\/[^/]+\/notes$/],
@@ -346,6 +347,24 @@ function summaryOf(p: Project): ProjectSummary {
 }
 
 
+/** A network printer a scan or a probe found (M2). */
+export function network(address: string, extra: Partial<FoundPrinter> = {}): FoundPrinter {
+  return {
+    device_id: 'dev_01PC',
+    discovery_key: `net:moonraker:${address}`,
+    transport: 'network',
+    driver: 'moonraker',
+    name: 'voron',
+    model: null,
+    address,
+    source: 'mdns',
+    needs_key: false,
+    checked: true,
+    added_printer_id: null,
+    ...extra,
+  };
+}
+
 export function usb(port: string, extra: Partial<FoundPrinter> = {}): FoundPrinter {
   return {
     device_id: 'dev_01PC',
@@ -403,6 +422,8 @@ export class FramePc extends FakePc {
   scan: PinnedResponse = json(200, {
     found: [usb('COM3', { name: 'USB-SERIAL CH340', model: 'Ender-3' })],
   } satisfies ScanResponse);
+  /** What `POST /v1/printers/probe` answers (M2). */
+  probe: PinnedResponse = json(422, { error: { code: 'probe_failed', message: 'the bridge found no printer it can use at that address', detail: { reason: 'not_a_printer' } } });
   /** Set to refuse an add or a settings change. */
   addError?: PinnedResponse;
   patchError?: PinnedResponse;
@@ -511,9 +532,10 @@ export class FramePc extends FakePc {
       return json(201, { note });
     }
     if (path === '/v1/printers/scan') return this.scan;
+    if (path === '/v1/printers/probe') return this.probe;
     if (path === '/v1/printers') {
       if (this.addError) return this.addError;
-      const body = JSON.parse(r.body ?? '{}') as { name: string; device_id: string; driver: string; connection: never; discovery_key?: string };
+      const body = JSON.parse(r.body ?? '{}') as { name: string; device_id: string; driver: string; connection: never; discovery_key?: string; access_code?: string };
       const printer = {
         printer_id: 'prn_new',
         device_id: body.device_id,
@@ -528,7 +550,7 @@ export class FramePc extends FakePc {
       this.printers.push(printer);
       this.settingsDocs.prn_new = newDoc('prn_new');
       this.reads.set('prn_new', 0);
-      return json(201, { printer, access_code_relayed: false });
+      return json(201, { printer, access_code_relayed: !!body.access_code });
     }
     const job = /^\/v1\/jobs\/([^/]+)\/(cancel|pause|resume)$/.exec(path);
     if (job) {

@@ -8,14 +8,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultName, MACHINE_PROFILES, readUntilReported, USB_BAUD } from '../src/ui/AddPrinter.ts';
+import { addable, defaultName, MACHINE_PROFILES, parseTyped, readUntilReported, USB_BAUD } from '../src/ui/AddPrinter.ts';
 import { PC_UNREACHABLE_MESSAGE } from '../src/api/client.ts';
 import type { PrinterProfile } from '../src/api/types.ts';
 import { mountApp } from '../testkit/app.ts';
 import type { TestApp } from '../testkit/app.ts';
 import type { FakePc } from '../testkit/fake-pc.ts';
 import { fire, isDisabled, press, textOf } from '../testkit/render.ts';
-import { ENDER3_CHANGE, error, FramePc, profileOf, reportedEnder3, usb } from './frame-pc.ts';
+import { ENDER3_CHANGE, error, FramePc, network, profileOf, reportedEnder3, usb } from './frame-pc.ts';
 import { openPrinters } from './nav.ts';
 
 function json(status: number, value: unknown): { status: number; body: string } {
@@ -252,4 +252,95 @@ test('add printer: step 2 reads the profile again until the printer has reported
   let after = 0;
   await readUntilReported({ read: async () => (after++, profileOf('prn_new')), every: 2000, wait: async () => undefined, live: () => after === 0, onProfile: () => undefined });
   assert.equal(after, 1);
+});
+
+test('add printer: a network printer from the scan, with its API key in the secure field', async () => {
+  const pc = addPc();
+  const KEY = 'v0ron-k3y-from-the-phone';
+  pc.scan = json(200, {
+    found: [
+      network('192.168.1.50:7125', { needs_key: true, name: 'voron' }),
+      network('192.168.1.51:7125', { discovery_key: 'net:moonraker:slow', checked: false, name: 'slow' }),
+    ],
+  });
+  const app = await openAdd(pc);
+  const voron = app.view.find('add-printer:port:net:moonraker:192.168.1.50:7125');
+  assert.match(textOf(voron), /voron.*Network · 192\.168\.1\.50:7125.*needs its API key/);
+  // Unchecked: shown, not addable until its address is checked.
+  const slow = app.view.find('add-printer:port:net:moonraker:slow');
+  assert.match(textOf(slow), /type its address/);
+  assert.equal(isDisabled(slow), true);
+
+  // The tap asks for the key first; nothing is sent yet.
+  await press(voron);
+  assert.deepEqual(calls(pc), ['POST /v1/printers/scan']);
+  const field = app.view.find('add-printer:key');
+  assert.equal(field?.props.secureTextEntry, true);
+  assert.equal(field?.props.autoComplete, 'off');
+  assert.equal(isDisabled(app.view.find('add-printer:key-add')), true);
+  await fire(field, 'onChangeText', KEY);
+  await press(app.view.find('add-printer:key-add'));
+
+  // Sent once, inside the add, with the connection from the entry.
+  assert.deepEqual(calls(pc), ['POST /v1/printers/scan', 'POST /v1/printers']);
+  assert.deepEqual(JSON.parse(pc.actions[1].body ?? '{}'), {
+    device_id: 'dev_01PC',
+    name: '3D printer',
+    driver: 'moonraker',
+    connection: { kind: 'network', host: '192.168.1.50', port: 7125 },
+    discovery_key: 'net:moonraker:192.168.1.50:7125',
+    access_code: KEY,
+  });
+  // Then Is this right?, on the network; the key is nowhere on screen.
+  assert.match(textOf(app.view.find('add-printer:confirm')), /on the network/);
+  assert.ok(!textOf(app.view.find('add-printer:screen')).includes(KEY));
+  assert.equal(app.view.find('add-printer:key'), undefined);
+  assert.equal(pc.framesFromApp.length, 0, 'nothing went to the Assistant');
+  await app.view.unmount();
+});
+
+test('add printer: a typed address is checked by the PC, then added like a found one', async () => {
+  const pc = addPc();
+  pc.scan = json(200, { found: [] });
+  const app = await openAdd(pc);
+  await press(app.view.find('add-printer:help'));
+
+  // Not an address: said so, nothing sent.
+  await fire(app.view.find('add-printer:address'), 'onChangeText', 'http://192.168.1.60/');
+  await press(app.view.find('add-printer:check'));
+  assert.match(textOf(app.view.find('add-printer:error')), /Type the printer's address/);
+  assert.deepEqual(calls(pc), ['POST /v1/printers/scan']);
+
+  // Refused by the PC: its words.
+  pc.probe = error(422, 'invalid_value', 'only an address on your private local network is allowed');
+  await fire(app.view.find('add-printer:address'), 'onChangeText', '8.8.8.8');
+  await press(app.view.find('add-printer:check'));
+  assert.equal(textOf(app.view.find('add-printer:error')), 'only an address on your private local network is allowed');
+
+  // Found: a typed, checked entry that needs no key, added at once.
+  pc.probe = json(200, { found: network('192.168.1.60:7125', { discovery_key: 'net:moonraker:typed', source: 'typed', name: 'ender-klipper' }) });
+  await fire(app.view.find('add-printer:address'), 'onChangeText', '192.168.1.60');
+  await press(app.view.find('add-printer:check'));
+  const probe = pc.actions.at(-1);
+  assert.equal(`${probe?.method} ${probe?.path}`, 'POST /v1/printers/probe');
+  assert.deepEqual(JSON.parse(probe?.body ?? '{}'), { device_id: 'dev_01PC', host: '192.168.1.60' });
+  const row = app.view.find('add-printer:port:net:moonraker:typed');
+  assert.match(textOf(row), /ender-klipper.*Network · 192\.168\.1\.60:7125.*New/);
+  await press(row);
+  const add = JSON.parse(pc.actions.at(-1)?.body ?? '{}');
+  assert.deepEqual(add.connection, { kind: 'network', host: '192.168.1.60', port: 7125 });
+  assert.equal(add.access_code, undefined);
+  assert.ok(app.view.find('add-printer:confirm'));
+  await app.view.unmount();
+});
+
+test('add printer: typed addresses', () => {
+  assert.deepEqual(parseTyped('192.168.1.50'), { host: '192.168.1.50' });
+  assert.deepEqual(parseTyped(' voron.local:7125 '), { host: 'voron.local', port: 7125 });
+  assert.deepEqual(parseTyped('[fd12::50]:80'), { host: 'fd12::50', port: 80 });
+  assert.deepEqual(parseTyped('fd12::50'), { host: 'fd12::50' });
+  for (const bad of ['', 'http://x', 'a/b', 'u@h', 'h:0', 'h:70000', 'h:x']) assert.equal(parseTyped(bad), undefined, bad);
+  assert.equal(addable(network('192.168.1.50:7125', { checked: false })), false);
+  assert.equal(addable(network('192.168.1.50:7125', { added_printer_id: 'prn_x' })), false);
+  assert.equal(addable(network('192.168.1.50:7125')), true);
 });

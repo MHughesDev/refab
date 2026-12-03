@@ -73,6 +73,10 @@ export interface PrinterRecord {
   /** Last reported bridge-local settings (the tray's "Allow auto-approve" tick). */
   local_settings: LocalSettings | null;
   telemetry: Telemetry | null;
+  /** M2: held until a person confirms it is the same machine ("Is this still <name>?"). Sent by an M2 server. */
+  identity_check?: boolean;
+  /** M2: a scan found this printer at this `host:port`; the app offers "Use new address". Sent by an M2 server. */
+  address_changed_to?: string | null;
 }
 
 /** `GET /v1/printers`. */
@@ -122,8 +126,41 @@ export interface FoundPrinter {
   model: string | null;
   /** The COM port, or `host:port`. */
   address: string | null;
+  /** M2: how the bridge found it: a USB port, an mDNS answer, or an address the person typed. */
+  source?: 'usb' | 'mdns' | 'typed' | null;
+  /** M2, network only: the printer needs an API key. */
+  needs_key?: boolean | null;
+  /** M2, network only: the bridge identified it. An unchecked entry cannot be added until a probe succeeds. */
+  checked?: boolean | null;
   /** A printer on this install already uses it. */
   added_printer_id: PrinterId | null;
+}
+
+/** `POST /v1/printers/probe` (human-only, M2): an address the person typed. */
+export interface ProbeRequest {
+  device_id: DeviceId;
+  host: string;
+  port?: number;
+  tls?: boolean;
+  driver?: 'moonraker' | 'octoprint';
+}
+
+/** `200` answer to `POST /v1/printers/probe`. */
+export interface ProbeResponse {
+  found: FoundPrinter;
+}
+
+/** `200` answer to `PUT /v1/printers/{printer_id}/access-code` (human-only, M2). Never holds the key. */
+export interface AccessCodeResponse {
+  relayed: boolean;
+  check: 'ok' | 'refused' | 'unreachable';
+}
+
+/** `POST /v1/printers/{printer_id}/connection` (human-only, M2): the person's "Use new address". */
+export interface ConnectionRequest {
+  host: string;
+  port?: number;
+  tls?: boolean;
 }
 
 /** `200` answer to `POST /v1/printers/scan` (human-only). */
@@ -133,7 +170,7 @@ export interface ScanResponse {
   note?: string;
 }
 
-/** `POST /v1/printers` (human-only). Never carries an access code from this screen. */
+/** `POST /v1/printers` (human-only). */
 export interface AddPrinterRequest {
   device_id: DeviceId;
   /** 1 to 64 characters. */
@@ -141,6 +178,11 @@ export interface AddPrinterRequest {
   driver: string;
   connection: Connection;
   discovery_key?: string;
+  /**
+   * M2: a network printer's API key, typed only in the secure field. Sent once in this request,
+   * never stored, logged or shown by the app or the server.
+   */
+  access_code?: string;
 }
 
 /** `201` answer to `POST /v1/printers`. */
