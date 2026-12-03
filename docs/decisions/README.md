@@ -48,3 +48,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0042 | [One administrator prompt at install, for the workers' firewall rules](0042-one-administrator-prompt-for-the-workers-firewall-rules.md) | Accepted |
 | 0043 | [The engine pack and Open CASCADE's source are separate files on each release](0043-engine-pack-and-occt-source-as-release-files.md) | Accepted |
 | 0044 | [The data folder is `%LOCALAPPDATA%\Refab Data`, not the install folder](0044-data-folder-beside-the-install-folder.md) | Accepted |
+| 0045 | [Time zones come from the IANA database built into the server](0045-time-zones-from-the-bundled-iana-database.md) | Proposed |
