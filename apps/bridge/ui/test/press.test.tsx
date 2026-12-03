@@ -55,6 +55,9 @@ const acting: [string, () => Promise<unknown>][] = [
   ["remove_model_api_key", () => tauriApi.removeModelApiKey("model-api-key")],
   ["copy_secret_text", () => tauriApi.copySecretText("text")],
   ["add_to_claude_desktop", () => tauriApi.addToClaudeDesktop("Claude Desktop", ["view"], null)],
+  ["add_scan_engine", () => tauriApi.addScanEngine()],
+  ["update_scan_engine", () => tauriApi.updateScanEngine()],
+  ["remove_scan_engine", () => tauriApi.removeScanEngine()],
 ];
 
 describe("press", () => {

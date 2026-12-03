@@ -69,6 +69,9 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "remove_model_api_key",
     "copy_secret_text",
     "add_to_claude_desktop",
+    "add_scan_engine",
+    "update_scan_engine",
+    "remove_scan_engine",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

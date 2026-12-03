@@ -29,6 +29,7 @@ use crate::commands::{
     self, GrantWithToken, PhoneAccessChange, PrinterRow, QrView, StopResult, TrayStatus, UiError,
     WindowSettings,
 };
+use crate::engine_pack::{Action, EngineStatus, ScanEngine};
 use crate::host::{BridgeStatus, Host, HostConfig, Notifier};
 use crate::http::{Grant, Phone};
 use crate::updater::settings::UpdaterSettingsStore;
@@ -168,6 +169,15 @@ fn server_program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("refab-api.exe"))
 }
 
+/// The install folder: the one holding the tray's program (and the
+/// server's, `engines\` and `workers\`).
+fn install_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// `Stop everything` from the tray menu: the kill switch, a person's click
 /// on the tray's own menu (no agent reaches it).
 fn stop_everything(app: &AppHandle) {
@@ -282,6 +292,9 @@ pub fn run() {
             app.manage(updater);
             app.manage(ActivationGuard::new());
             app.manage(AssistantLink::new());
+            // The scan engine (P1-26): this build's values and this
+            // version's release only.
+            app.manage(Arc::new(ScanEngine::for_install(&install_dir())));
 
             let open = MenuItem::with_id(app, "open", "Open Refab", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop everything", true, None::<&str>)?;
@@ -402,6 +415,10 @@ pub fn run() {
             remove_model_api_key,
             copy_secret_text,
             add_to_claude_desktop,
+            scan_engine,
+            add_scan_engine,
+            update_scan_engine,
+            remove_scan_engine,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1127,4 +1144,49 @@ async fn add_to_claude_desktop(
     )
     .await
     .map(Some)
+}
+
+// --- The scan engine (P1-26, Settings › Scanning) ----------------------------
+
+/// What the build offers, what is installed and the progress (a read).
+#[tauri::command]
+async fn scan_engine(engine: State<'_, Arc<ScanEngine>>) -> UiResult<EngineStatus> {
+    Ok(engine.status())
+}
+
+/// `Add the scan engine`: from this version's release, in the background;
+/// the window reads `scan_engine` for its progress.
+#[tauri::command]
+async fn add_scan_engine(
+    host: State<'_, Host>,
+    engine: State<'_, Arc<ScanEngine>>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<EngineStatus> {
+    pressed(&guard, "add_scan_engine", activation.as_ref())?;
+    Ok(engine.start(Action::Add, host.client())?)
+}
+
+/// `Update the scan engine`: this build's pack in place of the one there.
+#[tauri::command]
+async fn update_scan_engine(
+    host: State<'_, Host>,
+    engine: State<'_, Arc<ScanEngine>>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<EngineStatus> {
+    pressed(&guard, "update_scan_engine", activation.as_ref())?;
+    Ok(engine.start(Action::Update, host.client())?)
+}
+
+/// `Remove the scan engine` (after the window asked first).
+#[tauri::command]
+async fn remove_scan_engine(
+    host: State<'_, Host>,
+    engine: State<'_, Arc<ScanEngine>>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<EngineStatus> {
+    pressed(&guard, "remove_scan_engine", activation.as_ref())?;
+    Ok(engine.start(Action::Remove, host.client())?)
 }

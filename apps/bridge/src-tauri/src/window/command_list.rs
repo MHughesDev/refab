@@ -73,4 +73,11 @@ pub const COMMANDS: &[&str] = &[
     // W-07. Acts: `Add to Claude Desktop` saves an extension that holds no
     // token and makes its grant.
     "add_to_claude_desktop",
+    // P1-26, Settings › Scanning. A read: what the build offers, what is
+    // installed and the progress (no path, no secret). Then the three
+    // actions, each with its own press.
+    "scan_engine",
+    "add_scan_engine",
+    "update_scan_engine",
+    "remove_scan_engine",
 ];

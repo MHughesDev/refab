@@ -19,6 +19,8 @@
 //! - [`logging`]: the redacted log file; [`data_folder`]: where the data
 //!   lives, beside the install folder, and the one-time move (ADR-0044);
 //! - [`updater`]: signed updates, never mid-print;
+//! - [`engine_pack`]: the scan engine, added from this version's release,
+//!   checked against the values built into the app (P1-26);
 //! - [`window`]: the window's commands, the press behind the ones that
 //!   act, its one way to the server, and closing and quitting.
 //!
@@ -29,6 +31,7 @@ pub mod clipboard;
 pub mod commands;
 pub mod data;
 pub mod data_folder;
+pub mod engine_pack;
 pub mod host;
 pub mod http;
 pub mod ids;

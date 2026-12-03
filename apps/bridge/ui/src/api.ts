@@ -212,6 +212,19 @@ export interface StagedRestore {
   bytes: number;
 }
 
+/** The scan engine as `scan_engine` reports it (src-tauri/src/engine_pack). */
+export interface EngineStatus {
+  /** This build has the built-in values, so it offers a download. */
+  offered: boolean;
+  file: string | null;
+  /** The download's size in bytes. */
+  size: number | null;
+  installed: { version: string; from_this_build: boolean } | null;
+  update_offered: boolean;
+  working: { action: "add" | "update" | "remove"; step: "downloading" | "checking" | "moving"; done: number; total: number } | null;
+  last: { ok: boolean; message: string } | null;
+}
+
 /** The model keys Settings › Assistant may remove. */
 export type ModelKeyName = "model-api-key" | "openai-compatible-api-key";
 
@@ -294,6 +307,14 @@ export interface TrayApi {
    * holds no token, then the grant. `null` when the person cancels.
    */
   addToClaudeDesktop(name: string, scopes: string[], printers: string[] | null): Promise<AddedToClaudeDesktop | null>;
+  /** The scan engine (P1-26): what this build offers, what is installed, the progress (a read). */
+  scanEngine(): Promise<EngineStatus>;
+  /** `Add the scan engine`: starts the download from this version's release. */
+  addScanEngine(): Promise<EngineStatus>;
+  /** `Update the scan engine`: this build's pack in place of the one there. */
+  updateScanEngine(): Promise<EngineStatus>;
+  /** `Remove the scan engine`. */
+  removeScanEngine(): Promise<EngineStatus>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -356,6 +377,9 @@ export const PRESS_COMMANDS = [
   "remove_model_api_key",
   "copy_secret_text",
   "add_to_claude_desktop",
+  "add_scan_engine",
+  "update_scan_engine",
+  "remove_scan_engine",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -428,6 +452,10 @@ export const tauriApi: TrayApi = {
   removeModelApiKey: (name) => acting("remove_model_api_key", { name }),
   copySecretText: (text) => acting("copy_secret_text", { text }),
   addToClaudeDesktop: (name, scopes, printers) => acting("add_to_claude_desktop", { name, scopes, printers }),
+  scanEngine: () => invoke("scan_engine"),
+  addScanEngine: () => acting("add_scan_engine"),
+  updateScanEngine: () => acting("update_scan_engine"),
+  removeScanEngine: () => acting("remove_scan_engine"),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

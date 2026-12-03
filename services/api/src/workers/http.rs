@@ -2,6 +2,11 @@
 //! `view`; the pin and a new detection are a person's own (an agent gets
 //! `403 human_only` before the body is read, and the attempt is logged).
 //! The tray and the app's Settings use them.
+//!
+//! The engine pack's hold and reload (`worker-protocol.md`, "Adding,
+//! updating and removing it"; P1-26) are the tray's own: a phone gets
+//! `403 tray_only` and an agent `403 human_only`, both logged; while a scan
+//! runs, `409 scan_running`.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,9 +17,11 @@ use refab_protocol::worker::Tier;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::engine_gate::ScanRunning;
 use super::tier::parse_tier;
+use crate::activity::{self, ActorRef, Entry, Outcome};
 use crate::http::error::ApiError;
-use crate::principal::{Person, Principal};
+use crate::principal::{Person, PersonVia, Principal};
 use crate::state::AppState;
 
 type ApiResult<T> = Result<T, ApiError>;
@@ -26,6 +33,8 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/compute", get(status))
         .route("/v1/compute/pin", put(pin))
         .route("/v1/compute/detect", post(detect))
+        .route("/v1/compute/engine/hold", post(engine_hold))
+        .route("/v1/compute/engine/reload", post(engine_reload))
 }
 
 fn host(app: &AppState) -> ApiResult<std::sync::Arc<super::WorkerHost>> {
@@ -87,4 +96,49 @@ async fn detect(
     let host = host(&app)?;
     let compute = host.detect();
     Ok((StatusCode::ACCEPTED, Json(json!({ "compute": compute }))))
+}
+
+/// Only the person at the PC, in the tray: a phone is refused and the
+/// refusal logged.
+async fn tray_only(app: &AppState, person: &Person, route: &str) -> ApiResult<()> {
+    if *person.via() == PersonVia::Tray {
+        return Ok(());
+    }
+    let entry = Entry::new(
+        ActorRef::from(person),
+        "tray_only.refused",
+        Outcome::Refused,
+    )
+    .subject(route.to_owned())
+    .detail(json!({"code": "tray_only"}));
+    if let Err(e) = activity::record_alone(&app.db, entry).await {
+        tracing::error!(error = %e, "could not log a refused tray-only request");
+    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "tray_only",
+        "The scan engine is added and removed in Refab on the PC.",
+    ))
+}
+
+fn scan_running(e: ScanRunning) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "scan_running", e.to_string())
+}
+
+/// `POST /v1/compute/engine/hold`: the tray is about to change the engine
+/// pack's folder.
+async fn engine_hold(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
+    tray_only(&app, &person, "POST /v1/compute/engine/hold").await?;
+    let host = host(&app)?;
+    let compute = host.hold_engine().map_err(scan_running)?;
+    Ok(Json(json!({ "compute": compute })))
+}
+
+/// `POST /v1/compute/engine/reload`: the tray changed the engine pack's
+/// folder; read its manifest again and end the hold.
+async fn engine_reload(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
+    tray_only(&app, &person, "POST /v1/compute/engine/reload").await?;
+    let host = host(&app)?;
+    let compute = host.reload_engine().map_err(scan_running)?;
+    Ok(Json(json!({ "compute": compute })))
 }
