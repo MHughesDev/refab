@@ -30,7 +30,7 @@ use crate::jobs::{self, JobState, QueueJob};
 // --- Models -------------------------------------------------------------------
 
 /// A binary STL of one triangle per corner pair of a box `x × y × z` mm.
-fn binary_stl(x: f32, y: f32, z: f32) -> Vec<u8> {
+pub(crate) fn binary_stl(x: f32, y: f32, z: f32) -> Vec<u8> {
     let tris = [
         [[0.0, 0.0, 0.0], [x, 0.0, 0.0], [x, y, 0.0]],
         [[0.0, 0.0, z], [x, y, z], [0.0, y, z]],
@@ -430,7 +430,7 @@ fn slicer_figures_read_from_comments() {
 
 /// What the stand-in slicer does on one run.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
+pub(crate) enum Mode {
     Ok,
     Hot,
     Outside,
@@ -443,14 +443,14 @@ enum Mode {
 
 /// An in-process slicer: answers `--help` like PrusaSlicer and writes
 /// G-code from the `refab.ini` it was given.
-struct FakeRunner {
+pub(crate) struct FakeRunner {
     modes: Mutex<VecDeque<Mode>>,
     runs: Mutex<Vec<RunSpec>>,
     started: tokio::sync::Notify,
 }
 
 impl FakeRunner {
-    fn new(modes: &[Mode]) -> Arc<FakeRunner> {
+    pub(crate) fn new(modes: &[Mode]) -> Arc<FakeRunner> {
         Arc::new(FakeRunner {
             modes: Mutex::new(modes.iter().copied().collect()),
             runs: Mutex::default(),
@@ -533,7 +533,7 @@ impl Runner for FakeRunner {
 }
 
 /// Slicing on `t`'s install through `runner`, with short retry waits.
-fn use_runner(t: &T, runner: Arc<FakeRunner>) {
+pub(crate) fn use_runner(t: &T, runner: Arc<FakeRunner>) {
     register(
         &t.app.install.install_id.to_string(),
         SlicerConfig {
@@ -560,7 +560,7 @@ fn no_slicer(t: &T) {
     );
 }
 
-async fn upload(t: &T, kind: FileKind, name: &str, bytes: Vec<u8>) -> String {
+pub(crate) async fn upload(t: &T, kind: FileKind, name: &str, bytes: Vec<u8>) -> String {
     crate::files::store(
         &t.app,
         &t.tray(),
