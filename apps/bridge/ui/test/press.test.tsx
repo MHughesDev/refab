@@ -35,6 +35,9 @@ const acting: [string, () => Promise<unknown>][] = [
   ["set_autostart", () => tauriApi.setAutostart(true)],
   ["set_keep_running", () => tauriApi.setKeepRunning(false)],
   ["quit_app", () => tauriApi.quitApp()],
+  ["export_project", () => tauriApi.exportProject("prj_1", "Knob")],
+  ["import_project", () => tauriApi.importProject()],
+  ["show_in_folder", () => tauriApi.showInFolder("prj_1", "fil_1")],
 ];
 
 describe("press", () => {
