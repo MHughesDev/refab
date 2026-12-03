@@ -145,6 +145,9 @@ pub fn router(state: AppState) -> Router {
         // Designs (P1-09, jobs-api spec "Designs"): reading with `view`;
         // photos, capture, abandon and approval are a person's own.
         .merge(designs::routes())
+        // Back-up and restore (W-04, jobs-api spec "Back-up and restore"):
+        // tray only; the restore is staged, and the tray applies it.
+        .merge(crate::backup::http::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

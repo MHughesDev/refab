@@ -21,6 +21,7 @@ pub mod app_config;
 pub mod approvals;
 pub mod assistant;
 pub mod auth;
+pub mod backup;
 pub mod clock;
 pub mod config;
 pub mod db;
