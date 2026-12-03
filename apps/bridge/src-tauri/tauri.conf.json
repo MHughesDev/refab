@@ -32,6 +32,7 @@
     "targets": ["nsis"],
     "createUpdaterArtifacts": false,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "resources": { "../../../target/workers/": "workers/" },
     "publisher": "Refab",
     "shortDescription": "Refab: run your 3D printers from your phone",
     "windows": {

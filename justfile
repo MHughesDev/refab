@@ -75,9 +75,10 @@ test-bridge:
     cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-link -p refab-bridge-core
 
 # The tray app's unsigned Windows installer (NSIS) with the refab-api server
-# as its sidecar: target/release/bundle/nsis/*-setup.exe (apps/bridge/README.md)
+# as its sidecar and the workers folder (workers-package) as a resource:
+# target/release/bundle/nsis/*-setup.exe (apps/bridge/README.md)
 [windows]
-tray-installer:
+tray-installer: workers-package
     cargo build --locked --release -p refab-api
     Copy-Item target/release/refab-api.exe apps/bridge/src-tauri/binaries/refab-api-x86_64-pc-windows-msvc.exe
     pnpm install --frozen-lockfile
