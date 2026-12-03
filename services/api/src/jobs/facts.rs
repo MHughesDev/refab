@@ -402,7 +402,7 @@ mod tests {
                     material: "PLA".into(),
                     nozzle_c: 210,
                     bed_c: 60,
-                    duration_s: 2 * 3600,
+                    duration_s: Some(2 * 3600),
                     extents_mm: Some(BuildVolume {
                         x: 100.0,
                         y: 100.0,
@@ -423,6 +423,13 @@ mod tests {
             now: &str,
         ) -> Decision {
             let now = at(now);
+            // The acknowledgment is a day old at `now`, inside its 7 days
+            // (ADR-0047), so only the time zone and the hours decide.
+            let mut settings = settings.clone();
+            if let Some(ack) = settings.auto_approve.bed_clear_ack.as_mut() {
+                ack.at = Timestamp::from_unix_seconds(now.unix_seconds() - 86_400).unwrap();
+            }
+            let settings = &settings;
             let install = install_facts_at(false, tz, now);
             let local = LocalPrinterSettings {
                 allow_auto_approve: true,
@@ -436,6 +443,7 @@ mod tests {
                     settings,
                     local: &local,
                     state: &PrinterState::Idle,
+                    standing_starts_24h: 0,
                 }),
                 action: &start(),
                 now,
@@ -450,7 +458,7 @@ mod tests {
         /// Outside auto-approve's allowed hours: a person must approve.
         fn outside_hours(d: &Decision) -> bool {
             d.is_needs_human()
-                && d.reason().map(refab_policy::Reason::code) == Some("auto_approve_limit")
+                && d.reason().map(refab_policy::Reason::code) == Some("outside_allowed_hours")
                 && d.reason().and_then(refab_policy::Reason::limit)
                     == Some("auto_approve.allowed_hours")
         }
@@ -510,8 +518,9 @@ mod tests {
         }
 
         /// A zone the database does not know is no time zone: allowed hours
-        /// cannot hold, and a printer's schedule refuses every start, even
-        /// a person's.
+        /// cannot hold (`outside_allowed_hours`, ADR-0047, naming
+        /// `time_zone`), and a printer's schedule refuses every start, even
+        /// a person's (`time_zone_unknown`).
         #[test]
         fn unknown_zone_still_fails_closed() {
             let all_day = window(hm(0, 0), hm(23, 59));
@@ -528,7 +537,7 @@ mod tests {
                 assert!(d.is_needs_human(), "{tz:?}: {d:?}");
                 assert_eq!(
                     d.reason().map(refab_policy::Reason::code),
-                    Some("time_zone_unknown"),
+                    Some("outside_allowed_hours"),
                     "{tz:?}"
                 );
                 assert_eq!(
