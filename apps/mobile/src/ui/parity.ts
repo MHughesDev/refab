@@ -41,6 +41,10 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
   { row: 'See projects: files, photos, renders, versions, notes, print jobs', controls: [], cards: [] },
   { row: 'Add a note to a project', controls: [/^project:[^:]+:note:(input|add)$/], cards: [] },
+  // The project page's Rename, Archive, Export, Delete and each note's Edit and Delete are ProjectCard's (P1-17).
+  { row: 'Edit or delete a note; rename, archive, export or delete a project', controls: [], cards: ['ProjectCard'] },
+  // Settings' scan tier: the pin and Detect again are ComputeTierCard's (P1-17).
+  { row: 'Pin a lower scan tier, detect again', controls: [], cards: ['ComputeTierCard'] },
 ];
 
 /** Actions that are not from the chat, each named in the spec's "Not from the chat" line. */

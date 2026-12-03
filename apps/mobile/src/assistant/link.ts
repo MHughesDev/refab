@@ -4,10 +4,12 @@
 //
 // Only conversation goes out on it: the person's chat text, uploaded file
 // IDs, and A2UI events from agent cards. Human-only cards never use it: their
-// taps go through the renderer's HumanOnlyGate to the HTTP API.
+// taps go through the renderer's HumanOnlyGate to the HTTP API. The design,
+// project and scan tier cards get their kits here (P1-11, P1-17); a
+// `design.progress` frame goes straight to the open cards of its design.
 
-import { RefabA2uiSession } from '#a2ui';
-import type { HumanOnlyApi, RendererToAgentMessage, TransportMetadata } from '#a2ui';
+import { DesignProgressHub, RefabA2uiSession } from '#a2ui';
+import type { ComputeKit, DesignKit, HumanOnlyApi, ProjectKit, RendererToAgentMessage, TransportMetadata } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { AppEvent, AppFrame, AssistantUnavailableReason, ServerFrame } from '../api/pending.ts';
 import type { PinnedSocket, TransportError } from '../api/transport.ts';
@@ -39,6 +41,12 @@ export interface AppLinkOptions {
   client: RefabClient;
   humanOnlyApi: HumanOnlyApi;
   openUrl: (url: string) => void;
+  /** The design cards' kit (P1-11); without it they say they are not available. */
+  design?: DesignKit;
+  /** The project cards' kit (P1-17). */
+  projects?: ProjectKit;
+  /** The scan tier card's kit (P1-17). */
+  compute?: ComputeKit;
   newId?: () => string;
   reconnectMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -69,6 +77,8 @@ function defaultId(): string {
 
 export class AppLink {
   readonly session: RefabA2uiSession;
+  /** The socket's `design.progress` frames, for the open design cards. */
+  readonly designProgress = new DesignProgressHub();
   private readonly client: RefabClient;
   private readonly newId: () => string;
   private readonly reconnectMs: number;
@@ -90,6 +100,9 @@ export class AppLink {
       agent: { send: (message, metadata) => this.sendA2ui(message, metadata) },
       humanOnlyApi: options.humanOnlyApi,
       openUrl: options.openUrl,
+      design: options.design ? { ...options.design, progress: this.designProgress } : undefined,
+      projects: options.projects,
+      compute: options.compute,
     });
   }
 
@@ -166,6 +179,9 @@ export class AppLink {
       }
       case 'assistant.status':
         this.update({ assistant: { available: frame.available === true, reason: frame.reason, message: frame.message } });
+        return;
+      case 'design.progress':
+        this.designProgress.publish(frame);
         return;
       case 'event':
         if (frame.event && typeof frame.event.event_id === 'string') {

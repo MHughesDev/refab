@@ -5,7 +5,8 @@
 
 import { createContext, createElement, useContext } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import type { NativePrimitives } from '#a2ui';
+import type { CaptureDevice, ExportedFile, NativePrimitives } from '#a2ui';
+import type { PinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedTransport } from '../api/transport.ts';
 import type { SecureStorage } from '../pairing/store.ts';
 import type { StatusMark } from '../status/strip.ts';
@@ -44,6 +45,12 @@ export interface Platform {
   now: () => number;
   /** How often the frame (chips, approval card, Stop) reads the API again, in milliseconds; 0: never (tests). */
   refreshMs?: number;
+  /** The pinned module's bounded downloads (P1-11; to a file from P1-17): pictures, 3D models, exports. Absent: none of them. */
+  downloader?: PinnedFileDownloader;
+  /** Android's share sheet for a downloaded file (a project's export). */
+  share?: (file: ExportedFile) => Promise<void>;
+  /** The camera, the 3D view and the print sheet for the design cards (P1-11). */
+  captureDevice?: CaptureDevice;
 }
 
 export const PlatformContext = createContext<Platform | null>(null);

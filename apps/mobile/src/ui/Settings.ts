@@ -2,7 +2,8 @@
 // printer page's Settings for one printer), reachable even when the
 // Assistant is down: each printer's profile, approval mode and safety
 // limits (the Refab SettingsCard), its access code for a network printer (SecureInput),
-// and the model API key the Assistant uses. At the bottom, the link to the
+// and the model API key the Assistant uses; from P1 the scan tier
+// (ComputeTierCard, P1-17). At the bottom, the link to the
 // open-source licences. Taps go to the PC's API with the
 // phone's credential; a typed secret lives only in the input's own state
 // until it is sent, and never in the chat or any A2UI data model.
@@ -113,6 +114,8 @@ export function SettingsBody({
     h(ModelApiKeyInput, { client }),
     printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId) })),
     printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
+    // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
+    h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(GroupLabel, { text: 'Scans' }), h(LocalCardView, { session, card: { component: 'ComputeTierCard' } })),
     h(
       P.Text as never,
       { style: styles.secondary },
