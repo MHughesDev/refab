@@ -1,6 +1,11 @@
-// The tray window's only way to act: the tray app's own commands
-// (apps/bridge/src-tauri/src/shell). The window never talks to the server,
-// a printer or the internet (ADR-0019).
+// The window's only way to act: the app's own Tauri commands
+// (apps/bridge/src-tauri/src/shell, listed in src/window/command_list.rs).
+// The window never talks to the server, a printer or the internet itself
+// (ADR-0019, ADR-0035): the server's routes go through the `api` command,
+// which adds the tray credential in Rust. The credential never comes here.
+//
+// Every command that acts carries the press of its own control (press.ts);
+// without one it is refused here, and again in Rust.
 //
 // Secrets typed here (a printer access code, the model API key) are passed
 // to their command and nowhere else: nothing in this window logs, stores or
@@ -8,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { NOT_ACTIVATED, takePress } from "./press";
 
 export type ServerState =
   | { state: "starting" }
@@ -40,6 +46,8 @@ export interface TrayStatus {
   phone_access: PhoneAccess;
   printing: boolean;
   update_waiting: string | null;
+  /** The app's version (`0.1.0`). */
+  version?: string;
 }
 
 export interface PrinterRow {
@@ -89,6 +97,29 @@ export interface GrantWithToken {
   token: string;
 }
 
+export interface WindowSettings {
+  keep_running_when_closed: boolean;
+}
+
+/** The question before Refab quits (lifecycle.rs). */
+export interface QuitQuestion {
+  printers: string[];
+  title: string;
+  body: string;
+}
+
+/** One request to the server, through Rust: no address, no header. */
+export interface WindowRequest {
+  method: "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
+  path: string;
+  body?: string;
+}
+
+export interface WindowAnswer {
+  status: number;
+  body: string;
+}
+
 /** An error from a tray command. Never holds a secret. */
 export interface UiError {
   code: string;
@@ -110,18 +141,28 @@ export interface TrayApi {
   enablePhoneAccess(ip: string): Promise<PhoneAccessChange>;
   phones(): Promise<Phone[]>;
   removePhone(phoneId: string): Promise<void>;
+  renamePhone(phoneId: string, name: string): Promise<void>;
   grants(): Promise<Grant[]>;
   createGrant(name: string, scopes: string[], printers: string[] | null): Promise<GrantWithToken>;
   rotateGrantToken(agentId: string): Promise<string>;
   revokeGrant(agentId: string): Promise<Grant>;
   setModelApiKey(value: string): Promise<void>;
+  /** The kill switch: `POST /v1/kill-switch` through `api`. */
   killSwitch(): Promise<void>;
   logs(lines: number): Promise<string[]>;
   pairBridge(): Promise<BridgeStatus>;
   autostartEnabled(): Promise<boolean>;
   setAutostart(on: boolean): Promise<boolean>;
+  windowSettings(): Promise<WindowSettings>;
+  setKeepRunning(on: boolean): Promise<WindowSettings>;
+  /** `Quit anyway`: stops the server and the bridge, then exits. */
+  quitApp(): Promise<void>;
+  /** A server route through Rust; a route that acts takes the pending press. */
+  api(request: WindowRequest): Promise<WindowAnswer>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
+  /** The quit question (from the tray menu or the close button). */
+  onConfirmQuit(handler: (q: QuitQuestion) => void): Promise<() => void>;
 }
 
 /** What to tell the person about a failed command. */
@@ -141,27 +182,73 @@ export function errorCode(e: unknown): string | null {
   return null;
 }
 
+/**
+ * The commands that act (each needs the press of its own control). The
+ * `api` command needs it for every route but a read.
+ */
+export const PRESS_COMMANDS = [
+  "stop_printer",
+  "set_access_code",
+  "set_allow_auto_approve",
+  "enable_phone_access",
+  "remove_phone",
+  "rename_phone",
+  "create_grant",
+  "rotate_grant_token",
+  "revoke_grant",
+  "set_model_api_key",
+  "pair_bridge",
+  "set_autostart",
+  "set_keep_running",
+  "quit_app",
+] as const;
+
+type PressCommand = (typeof PRESS_COMMANDS)[number];
+
+/** A command that acts, with the pending press; refused here without one. */
+function acting<T>(command: PressCommand, args: Record<string, unknown> = {}): Promise<T> {
+  const activation = takePress();
+  if (!activation || !activation.trusted) return Promise.reject({ ...NOT_ACTIVATED });
+  return invoke<T>(command, { ...args, activation });
+}
+
+/** A server route through Rust; anything but a read takes the pending press. */
+function viaApi(request: WindowRequest): Promise<WindowAnswer> {
+  if (request.method === "GET") return invoke<WindowAnswer>("api", { request });
+  const activation = takePress();
+  if (!activation || !activation.trusted) return Promise.reject({ ...NOT_ACTIVATED });
+  return invoke<WindowAnswer>("api", { request, activation });
+}
+
 /** The real commands, over Tauri's IPC. Argument names are camelCase. */
 export const tauriApi: TrayApi = {
   status: () => invoke("status"),
   printers: () => invoke("printers"),
-  setAccessCode: (printerId, code) => invoke("set_access_code", { printerId, code }),
-  setAllowAutoApprove: (printerId, on) => invoke("set_allow_auto_approve", { printerId, on }),
-  stopPrinter: (printerId) => invoke("stop_printer", { printerId }),
+  setAccessCode: (printerId, code) => acting("set_access_code", { printerId, code }),
+  setAllowAutoApprove: (printerId, on) => acting("set_allow_auto_approve", { printerId, on }),
+  stopPrinter: (printerId) => acting("stop_printer", { printerId }),
   pairingQr: () => invoke("pairing_qr"),
-  enablePhoneAccess: (ip) => invoke("enable_phone_access", { ip }),
+  enablePhoneAccess: (ip) => acting("enable_phone_access", { ip }),
   phones: () => invoke("phones"),
-  removePhone: (phoneId) => invoke("remove_phone", { phoneId }),
+  removePhone: (phoneId) => acting("remove_phone", { phoneId }),
+  renamePhone: (phoneId, name) => acting("rename_phone", { phoneId, name }),
   grants: () => invoke("grants"),
-  createGrant: (name, scopes, printers) => invoke("create_grant", { name, scopes, printers }),
-  rotateGrantToken: (agentId) => invoke("rotate_grant_token", { agentId }),
-  revokeGrant: (agentId) => invoke("revoke_grant", { agentId }),
-  setModelApiKey: (value) => invoke("set_model_api_key", { value }),
-  killSwitch: () => invoke("kill_switch"),
+  createGrant: (name, scopes, printers) => acting("create_grant", { name, scopes, printers }),
+  rotateGrantToken: (agentId) => acting("rotate_grant_token", { agentId }),
+  revokeGrant: (agentId) => acting("revoke_grant", { agentId }),
+  setModelApiKey: (value) => acting("set_model_api_key", { value }),
+  killSwitch: async () => {
+    const answer = await viaApi({ method: "POST", path: "/v1/kill-switch", body: "{}" });
+    if (answer.status >= 300) throw errorOfAnswer(answer);
+  },
   logs: (lines) => invoke("logs", { lines }),
-  pairBridge: () => invoke("pair_bridge"),
+  pairBridge: () => acting("pair_bridge"),
   autostartEnabled: () => invoke("autostart_enabled"),
-  setAutostart: (on) => invoke("set_autostart", { on }),
+  setAutostart: (on) => acting("set_autostart", { on }),
+  windowSettings: () => invoke("window_settings"),
+  setKeepRunning: (on) => acting("set_keep_running", { on }),
+  quitApp: () => acting("quit_app"),
+  api: viaApi,
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;
@@ -169,4 +256,18 @@ export const tauriApi: TrayApi = {
     });
     return stop;
   },
+  onConfirmQuit: async (handler) => listen<QuitQuestion>("refab://confirm-quit", (event) => handler(event.payload)),
 };
+
+/** The server's error body as a UiError. */
+export function errorOfAnswer(answer: WindowAnswer): UiError {
+  try {
+    const parsed = JSON.parse(answer.body) as { error?: { code?: unknown; message?: unknown } };
+    if (parsed.error && typeof parsed.error.code === "string") {
+      return { code: parsed.error.code, message: String(parsed.error.message ?? parsed.error.code) };
+    }
+  } catch {
+    // Not JSON.
+  }
+  return { code: `http_${answer.status}`, message: "That did not go through. Try again." };
+}
