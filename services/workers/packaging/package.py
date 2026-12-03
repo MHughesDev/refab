@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Build the workers folder of the Windows install (P1-05, ADR-0032).
+
+    python package.py [--out target/workers] [--cache target/workers-cache]
+    python package.py --wheels-only --out target/workers-wheels
+
+The folder ships as ``<install>\\workers`` (``tauri.conf.json`` bundles
+``target/workers``) and holds:
+
+    python\\                 the Windows embeddable CPython (runtime.toml), checked
+      python.exe …           by its pinned SHA-256 or, until one is pinned, by
+                             Sigstore against the release manager's identity
+      python3NN._pth         our path file: the zipped standard library, this
+                             folder and Lib\\site-packages, nothing else (no site,
+                             never the working folder)
+      Lib\\site-packages\\    refab_workers and its dependencies: the win_amd64
+                             wheels pinned with their hashes in uv.lock
+                             (`uv export --no-dev`), installed with uv for
+                             Windows from any OS
+
+The server starts ``python\\python.exe -I -B -X utf8 -m refab_workers``
+(``docs/specs/worker-protocol.md``). ``--wheels-only`` builds only
+``python\\Lib\\site-packages``, without downloading the runtime: what
+``just licenses`` checks on Linux. The native-file licence check
+(``check_licenses.py native``) runs on the result in the ``just`` recipes.
+
+Needs ``uv`` on PATH; standard library otherwise. Runs on Linux and Windows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+RUNTIME_FILE = HERE / "runtime.toml"
+PLATFORM = "x86_64-pc-windows-msvc"
+PACKAGE = "refab-workers"
+
+
+class PackagingError(Exception):
+    pass
+
+
+def load_runtime(path: Path = RUNTIME_FILE) -> dict:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    python, sigstore = data["python"], data["sigstore"]
+    version = python["version"]
+    parts = version.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise PackagingError(f"runtime.toml: version {version!r} is not an exact X.Y.Z")
+    return {
+        "version": version,
+        "tag": parts[0] + parts[1],
+        "minor": f"{parts[0]}.{parts[1]}",
+        "url": python["url"].format(version=version),
+        "sha256": python.get("sha256", "").strip().lower(),
+        "identity": sigstore["identity"],
+        "issuer": sigstore["issuer"],
+        "tool": sigstore["tool"],
+    }
+
+
+def pth_text(tag: str) -> str:
+    """The path file: the standard library zip, the runtime folder and
+    site-packages. Relative to the file; no ``import site``, so no ``.pth``
+    file runs, and never the working folder (the run folder)."""
+    return f"python{tag}.zip\r\n.\r\nLib\\site-packages\r\n"
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    print(f"download {url}", file=sys.stderr)
+    with urllib.request.urlopen(url, timeout=120) as response, open(part, "wb") as f:  # noqa: S310 - https, pinned
+        shutil.copyfileobj(response, f)
+    part.replace(dest)
+
+
+def verify(zip_path: Path, runtime: dict, cache: Path, run=subprocess.run) -> str:
+    """The SHA-256 of a checked download. Pinned: it must match. Not pinned:
+    Sigstore verification must pass, and the hash is printed to pin."""
+    actual = sha256_of(zip_path)
+    if runtime["sha256"]:
+        if actual != runtime["sha256"]:
+            raise PackagingError(f"{zip_path.name}: SHA-256 {actual} is not the pinned {runtime['sha256']}")
+        return actual
+    bundle = cache / (zip_path.name + ".sigstore")
+    if not bundle.is_file():
+        download(runtime["url"] + ".sigstore", bundle)
+    cmd = ["uvx", "--from", runtime["tool"], "sigstore", "verify", "identity",
+           "--bundle", str(bundle), "--cert-identity", runtime["identity"],
+           "--cert-oidc-issuer", runtime["issuer"], str(zip_path)]
+    if run(cmd).returncode != 0:
+        raise PackagingError(f"{zip_path.name}: Sigstore verification failed")
+    print(f"{zip_path.name}: Sigstore OK; pin it in runtime.toml: sha256 = \"{actual}\"", file=sys.stderr)
+    return actual
+
+
+def add_runtime(out: Path, runtime: dict, cache: Path) -> None:
+    zip_path = cache / runtime["url"].rsplit("/", 1)[-1]
+    if not zip_path.is_file():
+        download(runtime["url"], zip_path)
+    verify(zip_path, runtime, cache)
+    python = out / "python"
+    with zipfile.ZipFile(zip_path) as z:
+        for name in z.namelist():
+            if name.startswith(("/", "\\")) or ".." in Path(name).parts:
+                raise PackagingError(f"{zip_path.name}: unsafe member {name!r}")
+        z.extractall(python)
+    (python / "pythonw.exe").unlink(missing_ok=True)  # the workers have no window
+    (python / f"python{runtime['tag']}._pth").write_text(pth_text(runtime["tag"]), encoding="utf-8", newline="")
+    if not (python / "python.exe").is_file() or not (python / f"python{runtime['tag']}.zip").is_file():
+        raise PackagingError(f"{zip_path.name}: not an embeddable CPython {runtime['minor']}")
+
+
+def uv(*args: str) -> None:
+    cmd = ["uv", *args]
+    print("+ " + " ".join(cmd), file=sys.stderr)
+    res = subprocess.run(cmd, cwd=REPO)
+    if res.returncode != 0:
+        raise PackagingError(f"failed ({res.returncode}): {' '.join(cmd)}")
+
+
+def add_wheels(out: Path, minor: str) -> None:
+    """refab_workers and its locked dependencies, win_amd64 wheels only."""
+    site = out / "python" / "Lib" / "site-packages"
+    site.mkdir(parents=True, exist_ok=True)
+    target = ["--target", str(site), "--python-platform", PLATFORM, "--python-version", minor,
+              "--only-binary", ":all:", "--no-deps", "--compile-bytecode"]
+    with tempfile.TemporaryDirectory() as tmp:
+        requirements = Path(tmp) / "requirements.txt"
+        uv("export", "--locked", "--package", PACKAGE, "--no-dev", "--no-emit-workspace",
+           "--format", "requirements.txt", "--quiet", "--output-file", str(requirements))
+        uv("pip", "install", *target, "--require-hashes", "--requirement", str(requirements))
+        uv("build", "--package", PACKAGE, "--wheel", "--quiet", "--out-dir", tmp)
+        [wheel] = Path(tmp).glob("refab_workers-*.whl")
+        uv("pip", "install", *target, str(wheel))
+    shutil.rmtree(site / "bin", ignore_errors=True)  # console scripts: not used
+    (site / ".lock").unlink(missing_ok=True)  # uv's own lock file
+    if not (site / "refab_workers" / "__main__.py").is_file():
+        raise PackagingError("refab_workers is missing from site-packages")
+
+
+def build(out: Path, cache: Path, wheels_only: bool) -> None:
+    runtime = load_runtime()
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    if not wheels_only:
+        add_runtime(out, runtime, cache)
+    add_wheels(out, runtime["minor"])
+    print(f"workers folder: {out}", file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", default=str(REPO / "target" / "workers"))
+    ap.add_argument("--cache", default=str(REPO / "target" / "workers-cache"))
+    ap.add_argument("--wheels-only", action="store_true", help="only Lib/site-packages, no runtime download")
+    args = ap.parse_args(argv)
+    try:
+        build(Path(args.out).resolve(), Path(args.cache).resolve(), args.wheels_only)
+    except PackagingError as e:
+        print(f"package: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

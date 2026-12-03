@@ -85,18 +85,35 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @refab/bridge-ui build
+      # The workers folder (P1-05): the embeddable CPython and the locked
+      # win_amd64 wheels, checked (runtime pin or Sigstore; native-file
+      # licences, ADR-0034). tauri.conf.json bundles it, and Tauri's build
+      # step needs it to exist, so it comes before the tray app's build.
+      - name: Workers folder (embeddable CPython, pinned wheels, native licences)
+        run: just workers-package
+      - name: Smoke run of the no-op worker on the packaged runtime
+        run: just workers-smoke
       - name: Tray app clippy and tests on Windows
         run: |
           cargo clippy --locked -p refab-bridge --all-targets -- -D warnings
           cargo test --locked -p refab-bridge
       - name: Unsigned installer (NSIS) with the server sidecar
         run: just tray-installer
-      - name: The installer holds the tray app and the server
+      - name: The installer holds the tray app, the server and the workers
         run: |
           installer="$(ls target/release/bundle/nsis/*-setup.exe)"
           7z l "$installer" > contents.txt
           grep -i "refab-bridge.exe" contents.txt
           grep -i "refab-api.exe" contents.txt
+          grep -iE 'workers[\\/]python[\\/]python\.exe' contents.txt
+          grep -iE 'workers[\\/]python[\\/]python3[0-9]+\._pth' contents.txt
+          grep -iE 'site-packages[\\/]refab_workers[\\/]__main__\.py' contents.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-workers-native-licences
+          path: target/workers/licences-native.md
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: refab-tray-installer-unsigned

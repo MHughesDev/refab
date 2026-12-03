@@ -36,6 +36,11 @@ Do not use the artifacts of a **Release** workflow *dry run*: they are signed wi
 2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the draft release or the CI run above.
 3. Finish the installer. Refab starts and its icon appears in the system tray, by the clock. Click it to open the Refab window.
 
+What the installer puts in Refab's install folder (the folder it showed; it installs for your user only):
+- `refab-bridge.exe`, the tray app and the bridge;
+- `refab-api.exe`, the local server the tray starts;
+- `workers\`, the Photos → CAD workers: their own Python runtime (`workers\python\`, the Windows embeddable Python 3.13 with the `refab_workers` code and its pinned libraries) and `workers\licences-native.md`, the licence of every native file in it. Nothing in it runs until a design task starts one, and this hardware test does not use it. The CAD kernel and the optional photogrammetry engine pack are not in this build yet.
+
 ## 3. Enter your API key on the PC
 1. In the Refab window, find **Refab Assistant**.
 2. Paste your key into **Model API key** and choose **Save**.

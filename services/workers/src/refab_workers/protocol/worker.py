@@ -4,7 +4,7 @@
 (``WorkerMessage`` from the worker, ``WorkerHostMessage`` from the server, and
 each task's params and data) are generated from the Rust types in
 ``models.py``. They ignore fields they do not know; an unknown ``type`` or a
-``v`` other than 1 is refused. The protocol loop itself is P1-05's.
+``v`` other than 1 is refused. The protocol loop is ``refab_workers.runtime``.
 """
 
 from __future__ import annotations
