@@ -201,7 +201,8 @@ pub async fn run<S>(
                     if let Some(m) = encode(&ServerFrame::Error(Refused::too_large())) {
                         let _ = sink.send(m).await;
                     }
-                    break;
+                    close_after_too_large(&mut sink, &mut stream).await;
+                    return;
                 }
                 Some(Err(_)) | None => break,
             },
@@ -226,6 +227,39 @@ pub async fn run<S>(
     }
     let _ = sink.close().await;
 }
+
+/// End the socket after a frame over the limit. The rest of that frame is
+/// still unread, and dropping a TCP socket with unread input resets the
+/// connection, which on Windows discards the `too_large` error the app has
+/// not read yet. So send a Close (1009, too big), then read and throw away
+/// what the app still sends, for at most [`DRAIN_FOR`] and [`DRAIN_MAX`]
+/// reads, before dropping the socket.
+async fn close_after_too_large<K, R>(sink: &mut K, stream: &mut R)
+where
+    K: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream + Unpin,
+{
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    let close = Message::Close(Some(CloseFrame {
+        code: CloseCode::Size,
+        reason: "too large".into(),
+    }));
+    let _ = sink.send(close).await;
+    let _ = tokio::time::timeout(DRAIN_FOR, async {
+        for _ in 0..DRAIN_MAX {
+            if stream.next().await.is_none() {
+                break;
+            }
+        }
+    })
+    .await;
+}
+
+/// How long [`close_after_too_large`] waits for the app to finish closing.
+const DRAIN_FOR: std::time::Duration = std::time::Duration::from_secs(1);
+/// How many reads it throws away at most.
+const DRAIN_MAX: usize = 256;
 
 fn event_frame(event: AppEvent) -> ServerFrame {
     ServerFrame::Event { event }

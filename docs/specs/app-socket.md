@@ -13,7 +13,7 @@ The socket **never carries a human-only action or a secret** (`safety-policy.md`
 
 ## Framing and limits
 - One JSON object per WebSocket **text** message, UTF-8. Every object has a `type`. Binary messages are refused.
-- App → server: a message is at most **64 KiB**; a larger one gets an `error` frame with code `too_large`, and the server then ends the socket. `user.text` text is 1–8000 characters; `message_id` is 1–64 of `A-Z a-z 0-9 _ -`.
+- App → server: a message is at most **64 KiB**; a larger one gets an `error` frame with code `too_large`, and the server then ends the socket: it sends a WebSocket Close with code 1009 (too big), then reads and discards what the app still sends for at most one second before dropping the connection, so the `error` frame is not lost to a TCP reset. `user.text` text is 1–8000 characters; `message_id` is 1–64 of `A-Z a-z 0-9 _ -`.
 - Server → app: a message is at most **1 MiB**.
 - A frame that does not parse, has an unknown `type`, or breaks a limit gets an `error` frame and is otherwise ignored: it never reaches the conversation or the model. The socket stays open.
 
