@@ -16,15 +16,20 @@ use refab_protocol::events::TransportKind;
 use refab_protocol::{CommandBody, DeviceId, Secret, Timestamp};
 use serde_json::{Map, Value, json};
 
-use super::backend::{Backend, SettingsAsk, SettingsVerdict};
+use super::backend::{Backend, SettingsAsk, SettingsRead, SettingsVerdict};
 use super::*;
 use crate::activity::Record;
 use crate::clock::{Clock, FixedClock};
 use crate::config::{ChangeRequest, SettingsDoc};
 use crate::files::{NewFile, UploadUrl};
 use crate::fleet::discovery::{AddFound, FoundPrinter, ScanResult};
+use crate::fleet::logbook::{
+    Author as LogAuthor, Counters, Kind as LogKind, LogEntry, LogEvent, LogFilter, LogPage,
+    Source as LogSource,
+};
 use crate::fleet::profile::PrinterProfile;
 use crate::fleet::relay::{CommandRelay, RelayError};
+use crate::fleet::setup::{SetupChange, SetupResult};
 use crate::fleet::{
     AddPrinter, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest,
 };
@@ -271,6 +276,29 @@ impl Fake {
     }
 }
 
+/// A `told` logbook entry by `agent`.
+fn fake_entry(p: &PrinterId, agent: &AgentId) -> LogEntry {
+    LogEntry {
+        entry_id: ids::new_id("pev"),
+        printer_id: p.to_string(),
+        at: 1_800_000_000,
+        recorded_at: 1_800_000_000,
+        kind: LogKind::Levelled,
+        text: "Relevelled after moving it".into(),
+        source: LogSource::Told,
+        author: LogAuthor {
+            kind: "agent".into(),
+            id: agent.to_string(),
+            name: "Assistant".into(),
+        },
+        detected: None,
+        question: None,
+        answer: None,
+        changes: Vec::new(),
+        edited: None,
+    }
+}
+
 fn agent_of(who: &Principal) -> Value {
     match who {
         Principal::Agent(a) => json!(a.agent_id()),
@@ -456,31 +484,36 @@ impl Backend for Fake {
         &self,
         who: &Principal,
         target: Target,
-    ) -> Result<SettingsDoc, ServiceError> {
+    ) -> Result<SettingsRead, ServiceError> {
         self.record(
             "get_settings",
             json!({"who": agent_of(who), "scope": target.scope_name(), "id": target.scope_id()}),
         )?;
-        Ok(SettingsDoc {
-            scope: target.scope_name(),
-            id: target.scope_id(),
-            version: 3,
-            layer: Map::new(),
-            resolved: json!({"approval_mode": "always_ask"}),
-            violations: Vec::new(),
-            local: Some(json!({"allow_auto_approve": false})),
+        Ok(SettingsRead {
+            doc: SettingsDoc {
+                scope: target.scope_name(),
+                id: target.scope_id(),
+                version: 3,
+                layer: Map::new(),
+                resolved: json!({"approval_mode": "always_ask"}),
+                violations: Vec::new(),
+                local: Some(json!({"allow_auto_approve": false})),
+            },
+            marks: Some(Map::new()),
         })
     }
 
     async fn decide_settings_request(
         &self,
+        who: &Principal,
         agent: &refab_config::AgentGrant,
         ask: SettingsAsk,
         changes: Map<String, Value>,
+        reason: Option<String>,
     ) -> Result<SettingsVerdict, ServiceError> {
         self.record(
             "decide_settings_request",
-            json!({"who": agent.agent_id, "ask": format!("{ask:?}"), "changes": changes}),
+            json!({"who": agent_of(who), "grant": agent.agent_id, "ask": format!("{ask:?}"), "changes": changes, "reason": reason}),
         )?;
         let key = changes.keys().next().cloned().unwrap_or_default();
         Ok(SettingsVerdict {
@@ -494,6 +527,75 @@ impl Backend for Fake {
                     key,
                 },
             }),
+            proposal_id: None,
+            secret: false,
+            invalid: None,
+        })
+    }
+
+    async fn update_printer_setup(
+        &self,
+        who: &Principal,
+        req: SetupChange,
+    ) -> Result<Vec<SetupResult>, ServiceError> {
+        self.record(
+            "update_printer_setup",
+            json!({"who": agent_of(who), "printer_ids": req.printer_ids, "changes": req.changes, "reason": req.reason, "entry_id": req.entry_id}),
+        )?;
+        Ok(req
+            .printer_ids
+            .iter()
+            .map(|p| SetupResult {
+                printer_id: p.to_string(),
+                version: 4,
+                entry_id: ids::new_id("pev"),
+                writes: req
+                    .changes
+                    .iter()
+                    .map(|(k, v)| crate::fleet::logbook::SetupWrite {
+                        version: 4,
+                        key: k.clone(),
+                        before: Value::Null,
+                        after: v.clone(),
+                        undone: false,
+                    })
+                    .collect(),
+            })
+            .collect())
+    }
+
+    async fn log_printer_event(
+        &self,
+        who: &Principal,
+        ev: LogEvent,
+    ) -> Result<LogEntry, ServiceError> {
+        self.record(
+            "log_printer_event",
+            json!({"who": agent_of(who), "printer_id": ev.printer_id, "entry_id": ev.entry_id, "kind": ev.kind, "source": ev.source, "text": ev.text, "answer": ev.answer}),
+        )?;
+        Ok(fake_entry(&self.printer, &self.agent))
+    }
+
+    async fn get_printer_log(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        filter: LogFilter,
+    ) -> Result<LogPage, ServiceError> {
+        self.record(
+            "get_printer_log",
+            json!({"who": agent_of(who), "printer_id": printer, "kinds": filter.kinds, "open_questions": filter.open_questions, "limit": filter.limit}),
+        )?;
+        Ok(LogPage {
+            entries: vec![fake_entry(printer, &self.agent)],
+            counters: Counters {
+                prints_since_levelling: Some(3),
+                nozzle_hours: Some(12.5),
+                prints_since_nozzle_change: Some(7),
+                days_since_cleaned: None,
+            },
+            due: vec!["relevel"],
+            next_before: None,
         })
     }
 
@@ -681,6 +783,9 @@ fn tool_registry_is_stable() {
         ("get_settings", json!("view")),
         ("request_settings_change", json!("view")),
         ("get_activity_log", json!("view")),
+        ("update_printer_setup", json!("prepare")),
+        ("log_printer_event", json!("prepare")),
+        ("get_printer_log", json!("view")),
         ("list_projects", json!("view")),
         ("get_project", json!("view")),
         ("create_project", json!("design")),
@@ -781,6 +886,12 @@ fn registry_has_no_human_only_tool() {
         ("create_project", GrantScope::Design),
         ("add_project_note", GrantScope::Design),
         ("request_project_change", GrantScope::View),
+        // The set-up and logbook tools (mcp-tools spec, ADR-0037).
+        ("update_printer_setup", GrantScope::Prepare),
+        ("log_printer_event", GrantScope::Prepare),
+        ("get_printer_log", GrantScope::View),
+        ("search_setup_guides", GrantScope::View),
+        ("read_setup_guide", GrantScope::View),
     ];
     for d in registry() {
         assert!(
@@ -790,9 +901,12 @@ fn registry_has_no_human_only_tool() {
             d.scope
         );
     }
-    // The settings tools are read-only by scope.
+    // `get_settings` and `request_settings_change` hold `view`; the one
+    // tool that writes settings, `update_printer_setup` (`prepare`), writes
+    // only set-up keys (`agent_cannot_write_any_safety_key`).
     assert_eq!(def("get_settings").scope, GrantScope::View);
     assert_eq!(def("request_settings_change").scope, GrantScope::View);
+    assert_eq!(def("update_printer_setup").scope, GrantScope::Prepare);
     // The only tool that resumes is `resume_job` (Control), never a fault
     // resume (ADR-0023): no other name says "resume".
     for d in registry() {
@@ -946,6 +1060,9 @@ const NOT_SERVED_YET: &[&str] = &[
     "get_compute_status",
     "slice",
     "get_slice",
+    // M1-28 serves the guide tools.
+    "search_setup_guides",
+    "read_setup_guide",
 ];
 
 /// The schemas are the spec's, word for word (mcp-tools spec, "Slice
@@ -959,14 +1076,20 @@ fn schemas_match_spec() {
     let spec = include_str!("../../../../docs/specs/mcp-tools.md").replace("\r\n", "\n");
     let slice = spec_blocks(&spec, "Slice tools: schemas");
     let design = spec_blocks(&spec, "Design tools: schemas");
+    let setup = spec_blocks(&spec, "Set-up and logbook tools: schemas");
     let shared = [
         "Shared definitions",
         "Shared definitions (design tools)",
         "Shared definitions (project tools)",
+        "Shared definitions (set-up and logbook tools)",
     ];
     let mut defs = Map::new();
     for name in shared {
-        let block = slice.get(name).or_else(|| design.get(name)).unwrap();
+        let block = slice
+            .get(name)
+            .or_else(|| design.get(name))
+            .or_else(|| setup.get(name))
+            .unwrap();
         for (k, v) in block["$defs"].as_object().unwrap() {
             assert!(
                 defs.insert(k.clone(), v.clone()).is_none(),
@@ -977,10 +1100,10 @@ fn schemas_match_spec() {
     let doc = schema::document();
     assert_eq!(doc["$defs"], Value::Object(defs), "shared definitions");
     let mut tools: std::collections::BTreeMap<String, Value> = slice;
-    for (k, v) in design {
+    for (k, v) in design.into_iter().chain(setup) {
         assert!(
             tools.insert(k.clone(), v).is_none(),
-            "{k} is in both sections"
+            "{k} is in two sections"
         );
     }
     for name in shared {
@@ -1151,6 +1274,27 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             required: &["changes"],
             method: "decide_settings_request",
             args: json!({"who": agent, "changes": {"approval_mode": "auto_approve"}}),
+        },
+        Case {
+            tool: "update_printer_setup",
+            input: json!({"printer_ids": [p], "changes": {"machine.nozzle_diameter_mm": 0.6}, "reason": "I put a 0.6 nozzle on"}),
+            required: &["printer_ids", "changes", "reason"],
+            method: "update_printer_setup",
+            args: json!({"who": agent, "printer_ids": [p], "changes": {"machine.nozzle_diameter_mm": 0.6}, "reason": "I put a 0.6 nozzle on"}),
+        },
+        Case {
+            tool: "log_printer_event",
+            input: json!({"printer_id": p, "kind": "levelled", "source": "told", "text": "Relevelled after moving it"}),
+            required: &[],
+            method: "log_printer_event",
+            args: json!({"who": agent, "printer_id": p, "kind": "levelled", "source": "told"}),
+        },
+        Case {
+            tool: "get_printer_log",
+            input: json!({"printer_id": p, "kinds": ["levelled"], "open_questions": true, "limit": 20}),
+            required: &["printer_id"],
+            method: "get_printer_log",
+            args: json!({"who": agent, "printer_id": p, "kinds": ["levelled"], "open_questions": true, "limit": 20}),
         },
         Case {
             tool: "get_activity_log",
@@ -1336,6 +1480,9 @@ per_tool!(
     get_settings,
     request_settings_change,
     get_activity_log,
+    update_printer_setup,
+    log_printer_event,
+    get_printer_log,
     list_projects,
     get_project,
     create_project,
@@ -1430,6 +1577,8 @@ async fn tool_without_scope_refused() {
         "home",
         "create_project",
         "add_project_note",
+        "update_printer_setup",
+        "log_printer_event",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -1448,7 +1597,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 12);
+    assert_eq!(not_view, 14);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
@@ -1879,7 +2028,10 @@ async fn request_settings_change_never_writes() {
         .unwrap_err();
     assert_ne!(err.code, "ok");
     assert_eq!(before, w.settings(Target::Printer(p.clone())).await);
-    // The install layer: refused too.
+    // The install layer: refused too. A value the person's own change
+    // would be refused for answers that code, and nothing is proposed
+    // (mcp-tools spec, `request_settings_change`, "Proposals").
+    let install = w.settings(Target::Install).await;
     let err = w
         .real(
             &agent,
@@ -1888,7 +2040,12 @@ async fn request_settings_change_never_writes() {
         )
         .await
         .unwrap_err();
-    assert_eq!(err.code, "settings_change_refused");
+    assert_eq!(err.code, "settings_change_refused", "{err:?}");
+    assert!(err.message.contains("Nothing was changed"));
+    let detail = err.detail.unwrap();
+    assert!(detail.get("proposal_id").is_none());
+    assert_eq!(detail["invalid"], "invalid_value");
+    assert_eq!(install, w.settings(Target::Install).await);
     let err = w
         .real(
             &agent,

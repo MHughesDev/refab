@@ -6,8 +6,8 @@
 //! transaction open and close it here; that is plumbing, not a rule.
 
 use async_trait::async_trait;
-use refab_config::{AgentGrant, Layer, LayerStack, Scope, Write};
-use refab_policy::{Actor, InstallFacts, Reason, SettingsRequest};
+use refab_config::AgentGrant;
+use refab_policy::{Actor, Reason};
 use refab_protocol::{AgentId, JobId, PrinterId};
 use serde_json::{Map, Value};
 
@@ -16,7 +16,9 @@ use crate::config::{self, SettingsDoc, Target};
 use crate::error::ServiceError;
 use crate::files::{self, NewFile, UploadUrl};
 use crate::fleet::discovery::{self, AddFound, ScanResult};
+use crate::fleet::logbook::{self, LogEntry, LogEvent, LogFilter, LogPage};
 use crate::fleet::profile::PrinterProfile;
+use crate::fleet::setup::{self, Proposed, SetupChange, SetupResult};
 use crate::fleet::{self, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
 use crate::grants;
 use crate::jobs::{self, JobView, ListJobs, QueueJob};
@@ -36,16 +38,34 @@ pub(crate) enum SettingsAsk {
     Grant(AgentId),
 }
 
-/// The policy's answer to an agent's settings request. Nothing is ever
-/// stored from it: `request_settings_change` changes nothing.
+/// The answer to an agent's settings request. No setting is ever changed
+/// by it: `request_settings_change` at most stores a proposal the person
+/// can save (ADR-0037).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SettingsVerdict {
     /// The first key the answer is about.
     pub key: String,
-    /// `Err` with the policy's reason (normally `settings_change_refused`
-    /// with a link), or `Ok` if the policy would have let the agent write
-    /// it (an `agent_bounded` field, within bounds).
+    /// `Err` with the reason (normally `settings_change_refused` with a
+    /// link, or `invalid_setting` with the person's check's code), or `Ok`
+    /// if the policy would have let the agent write it (never returned once
+    /// proposals are stored: kept for the grant path).
     pub outcome: Result<(), Reason>,
+    /// The proposal stored for the person, if any.
+    pub proposal_id: Option<String>,
+    /// The key named a secret: nothing was stored, the value was dropped.
+    pub secret: bool,
+    /// The code of the person's check a value failed, for a key the agent
+    /// may not write (`detail.invalid`).
+    pub invalid: Option<&'static str>,
+}
+
+/// What `get_settings` reads: the layer and, for a printer, its marks.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SettingsRead {
+    /// The settings document.
+    pub doc: SettingsDoc,
+    /// Who set each key, for a printer.
+    pub marks: Option<Map<String, Value>>,
 }
 
 /// One method per application-service call a tool makes.
@@ -108,20 +128,42 @@ pub(crate) trait Backend: Send + Sync {
         printer: &PrinterId,
         req: HomeRequest,
     ) -> Result<SentCommand, ServiceError>;
-    /// `config::get`.
+    /// `config::get`, with `fleet::setup::marks` for a printer.
     async fn get_settings(
         &self,
         who: &Principal,
         target: Target,
-    ) -> Result<SettingsDoc, ServiceError>;
-    /// `refab_policy::decide_settings_change` or `decide_grant_change` for
-    /// the agent, against the stored settings; never stores anything.
+    ) -> Result<SettingsRead, ServiceError>;
+    /// `fleet::setup::propose` for the install or a printer (stores at most
+    /// a proposal, never a setting), or `refab_policy::decide_grant_change`
+    /// for a grant (stores nothing).
     async fn decide_settings_request(
         &self,
+        who: &Principal,
         agent: &AgentGrant,
         ask: SettingsAsk,
         changes: Map<String, Value>,
+        reason: Option<String>,
     ) -> Result<SettingsVerdict, ServiceError>;
+    /// `fleet::setup::update`.
+    async fn update_printer_setup(
+        &self,
+        who: &Principal,
+        req: SetupChange,
+    ) -> Result<Vec<SetupResult>, ServiceError>;
+    /// `fleet::logbook::log_event`.
+    async fn log_printer_event(
+        &self,
+        who: &Principal,
+        ev: LogEvent,
+    ) -> Result<LogEntry, ServiceError>;
+    /// `fleet::logbook::get_log`.
+    async fn get_printer_log(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        filter: LogFilter,
+    ) -> Result<LogPage, ServiceError>;
     /// `activity::recent`.
     async fn activity(&self, who: &Principal, limit: u32) -> Result<Vec<Record>, ServiceError>;
     /// `projects::list`.
@@ -263,82 +305,100 @@ impl Backend for AppBackend<'_> {
         &self,
         _who: &Principal,
         target: Target,
-    ) -> Result<SettingsDoc, ServiceError> {
+    ) -> Result<SettingsRead, ServiceError> {
         let mut tx = self.0.db.read().await?;
         let doc = config::get(&mut tx, &target).await?;
+        let marks = match &target {
+            Target::Printer(p) => Some(setup::marks(&mut tx, p).await?),
+            _ => None,
+        };
         tx.rollback().await?;
-        Ok(doc)
+        Ok(SettingsRead { doc, marks })
+    }
+
+    async fn update_printer_setup(
+        &self,
+        who: &Principal,
+        req: SetupChange,
+    ) -> Result<Vec<SetupResult>, ServiceError> {
+        setup::update(self.0, who, req).await
+    }
+
+    async fn log_printer_event(
+        &self,
+        who: &Principal,
+        ev: LogEvent,
+    ) -> Result<LogEntry, ServiceError> {
+        logbook::log_event(self.0, who, ev).await
+    }
+
+    async fn get_printer_log(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        filter: LogFilter,
+    ) -> Result<LogPage, ServiceError> {
+        logbook::get_log(self.0, who, printer, &filter).await
     }
 
     async fn decide_settings_request(
         &self,
+        who: &Principal,
         agent: &AgentGrant,
         ask: SettingsAsk,
         changes: Map<String, Value>,
+        reason: Option<String>,
     ) -> Result<SettingsVerdict, ServiceError> {
-        let actor = Actor::Agent(agent.clone());
-        let first = changes.keys().next().cloned().unwrap_or_default();
-        let mut tx = self.0.db.read().await?;
-        let verdict = match ask {
+        let (target, printer) = match ask {
+            SettingsAsk::Install => (Target::Install, None),
+            SettingsAsk::Printer(p) => (Target::Printer(p.clone()), Some(p)),
             SettingsAsk::Grant(target) => {
-                let grant = grants::get(&mut tx, &target)
-                    .await?
-                    .ok_or(ServiceError::NotFound("agent grant"))?;
-                // Each field in turn; the first refusal is the answer.
-                let mut verdict = SettingsVerdict {
-                    key: first,
-                    outcome: Ok(()),
-                };
-                for (key, value) in changes {
-                    let d = refab_policy::decide_grant_change(
-                        &actor,
-                        &grant.grant,
-                        &key,
-                        value.clone(),
-                    );
-                    if let Err(reason) = d.outcome {
-                        verdict = SettingsVerdict {
-                            key,
-                            outcome: Err(reason),
-                        };
-                        break;
-                    }
-                }
-                verdict
-            }
-            SettingsAsk::Install | SettingsAsk::Printer(_) => {
-                let (scope, stack) = stored_stack(&mut tx, &ask).await?;
-                let writes: Vec<Write> = changes
-                    .into_iter()
-                    .map(|(key, value)| Write {
-                        key,
-                        value: Some(value),
-                    })
-                    .collect();
-                let install = InstallFacts {
-                    kill_switch: false,
-                    utc_offset_s: None,
-                };
-                let d = refab_policy::decide_settings_change(&SettingsRequest {
-                    actor: &actor,
-                    install: &install,
-                    stack: &stack,
-                    target: scope,
-                    writes: &writes,
-                    now: self.0.clock.now(),
-                });
-                let key = match &d.outcome {
-                    Err(Reason::SettingsChangeRefused { key, .. }) => key.clone(),
-                    _ => first,
-                };
-                SettingsVerdict {
-                    key,
-                    outcome: d.outcome.map(|_| ()),
-                }
+                return grant_verdict(self.0, agent, &target, changes).await;
             }
         };
-        tx.rollback().await?;
-        Ok(verdict)
+        let verdict = |key: String, outcome, proposal_id, secret| SettingsVerdict {
+            key,
+            outcome: Err(outcome),
+            proposal_id,
+            secret,
+            invalid: None,
+        };
+        Ok(
+            match setup::propose(self.0, who, &target, changes, reason).await? {
+                Proposed::Stored { key, proposal_id } => {
+                    let link = setup::link(printer.as_ref(), &key);
+                    let reason = Reason::SettingsChangeRefused {
+                        key: key.clone(),
+                        link,
+                    };
+                    verdict(key, reason, Some(proposal_id), false)
+                }
+                Proposed::Secret { key } => {
+                    let link = setup::link(printer.as_ref(), &key);
+                    let reason = Reason::SettingsChangeRefused {
+                        key: key.clone(),
+                        link,
+                    };
+                    verdict(key, reason, None, true)
+                }
+                Proposed::NotProposable {
+                    key,
+                    reason,
+                    invalid,
+                } => SettingsVerdict {
+                    invalid,
+                    ..verdict(key, reason, None, false)
+                },
+                Proposed::Invalid(r) => {
+                    let reason = Reason::InvalidSetting {
+                        key: r.key.clone(),
+                        code: r.code(),
+                        detail: r.to_string(),
+                    };
+                    verdict(r.key, reason, None, false)
+                }
+            },
+        )
     }
 
     async fn activity(&self, _who: &Principal, limit: u32) -> Result<Vec<Record>, ServiceError> {
@@ -391,38 +451,35 @@ impl Backend for AppBackend<'_> {
     }
 }
 
-/// The layers that apply to the install or a printer, as stored now
-/// (install; install, bridge and printer), read through `config::get`.
-async fn stored_stack(
-    tx: &mut crate::db::Tx,
-    ask: &SettingsAsk,
-) -> Result<(Scope, LayerStack), ServiceError> {
-    let layer = |scope: Scope, printer: Option<PrinterId>, doc: SettingsDoc| {
-        Layer::from_map(scope, printer, doc.layer)
-            .map_err(|r| ServiceError::Internal(format!("stored layer is invalid: {r}")))
+/// The policy's answer to an agent asking to change a grant's fields: each
+/// field in turn, the first refusal is the answer. Nothing is stored or
+/// proposed (grants are the tray's).
+async fn grant_verdict(
+    app: &AppState,
+    agent: &AgentGrant,
+    target: &AgentId,
+    changes: Map<String, Value>,
+) -> Result<SettingsVerdict, ServiceError> {
+    let actor = Actor::Agent(agent.clone());
+    let mut tx = app.db.read().await?;
+    let grant = grants::get(&mut tx, target)
+        .await?
+        .ok_or(ServiceError::NotFound("agent grant"))?;
+    tx.rollback().await?;
+    let mut verdict = SettingsVerdict {
+        key: changes.keys().next().cloned().unwrap_or_default(),
+        outcome: Ok(()),
+        proposal_id: None,
+        secret: false,
+        invalid: None,
     };
-    let mut layers = vec![layer(
-        Scope::Install,
-        None,
-        config::get(tx, &Target::Install).await?,
-    )?];
-    let scope = match ask {
-        SettingsAsk::Printer(p) => {
-            let device = config::printer_device(tx, p).await?;
-            layers.push(layer(
-                Scope::Bridge,
-                None,
-                config::get(tx, &Target::Bridge(device)).await?,
-            )?);
-            layers.push(layer(
-                Scope::Printer,
-                Some(p.clone()),
-                config::get(tx, &Target::Printer(p.clone())).await?,
-            )?);
-            Scope::Printer
+    for (key, value) in changes {
+        let d = refab_policy::decide_grant_change(&actor, &grant.grant, &key, value);
+        if let Err(reason) = d.outcome {
+            verdict.key = key;
+            verdict.outcome = Err(reason);
+            break;
         }
-        _ => Scope::Install,
-    };
-    let stack = LayerStack::new(layers).map_err(ServiceError::internal)?;
-    Ok((scope, stack))
+    }
+    Ok(verdict)
 }
