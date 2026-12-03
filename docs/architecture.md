@@ -16,7 +16,7 @@ Refab is local only (ADR-0028): one install on the user's Windows control PC, no
 | D6 | **One rule set for every agent** | The in-app Assistant and outside MCP agents use one tool layer with identical powers; human-only controls never pass through any agent (ADR-0021, ADR-0022). |
 | D7 | **Local only** | Prints, approvals and the Assistant work from one install on the PC, through the same three safety layers. The user's data stays on the PC, apart from the conversation sent to the model API (ADR-0028). |
 
-**Constraints:** one developer; v1 is Android + Windows; commercial product; everything we ship is distributed, so nothing GPL, LGPL or AGPL ships (`docs/licensing.md`); Bambu can change third-party access rules; remote MCP connectors (claude.ai, ChatGPT) need a public URL, so they are out of scope.
+**Constraints:** one developer; v1 is Android + Windows; open source under MIT (ADR-0030); everything we ship is distributed, so nothing GPL, LGPL or AGPL ships (`docs/licensing.md`); Bambu can change third-party access rules; remote MCP connectors (claude.ai, ChatGPT) need a public URL, so they are out of scope.
 
 ## 2. Style
 **Modular monolith server + bridge, both on the user's PC, in two processes.** The server is a modular monolith. Microservices would be too much for one developer. The bridge is a separate process so that layer 1 (the server's policy) and layer 2 (the bridge's gate) never share a process: one bug or crash cannot affect both (ADR-0028). Modules have clean boundaries so any can be split out later.

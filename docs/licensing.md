@@ -1,6 +1,6 @@
 # Licensing and dependency policy
 
-Refab is a commercial product. How it is sold without accounts is an open owner decision (ADR-0028). This doc records which licences are safe, and the status of each planned dependency. It is a working engineering record, **not legal advice**; get a lawyer's review before launch.
+Refab is open source under the **MIT licence** (`LICENSE`, ADR-0030). This doc records which licences are safe for the dependencies we ship, and the status of each planned dependency. The rules below keep everything we ship compatible with distributing Refab under MIT. It is a working engineering record, **not legal advice**; get a lawyer's review before launch.
 
 ## Where code runs matters
 Refab is local only (ADR-0028). Everything we ship runs on the user's own devices, so **everything we ship is distributed**:
@@ -19,7 +19,7 @@ Software the user installed themselves is not ours to ship. Refab may call a sli
 2. **Never shipped:** LGPL, GPL. Not in the Windows install and not in the app.
 3. **Never shipped, never linked:** AGPL. The only AGPL software Refab touches is a slicer the user installed themselves, called unmodified through its command line as a separate process (see above). Refab never modifies, bundles or downloads it.
 4. **Never:** non-commercial licences (e.g. CC-BY-NC), "source-available" licences that forbid competing services, unknown licences.
-5. **Third-party APIs** need written commercial or business terms that allow use inside a paid product. This includes the model API the Assistant calls with the user's own key.
+5. **Third-party APIs** need written terms that allow this use, including any later paid offering. This includes the model API the Assistant calls with the user's own key.
 6. CI checks licences on every push and PR (`just licenses`, the `licenses` job in `.github/workflows/ci.yml`). The allow-list is `.github/license-allowlists/permissive.txt`: the SPDX ids MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, MPL-2.0, Unicode-3.0, Unicode-DFS-2016, CC0-1.0 and Unlicense. Licences are read as SPDX expressions (`A OR B` passes if either side is allowed); anything else, including an unknown licence, fails.
    - **Rust** (whole workspace: the bridge and the server): `cargo-deny` (`cargo deny check licenses bans sources`, config in `deny.toml`). `deny.toml`'s allow-list must equal `permissive.txt`; the check fails if they differ.
    - **npm** (`apps/mobile`, `apps/bridge/ui`, dependencies and dev dependencies): `pnpm licenses list --json`, checked against `permissive.txt` by `.github/license-allowlists/check_licenses.py`.

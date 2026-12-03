@@ -62,5 +62,8 @@ pyproject.toml             uv workspace root (Python pinned in .python-version)
 justfile                   Tasks: `just check`, `just fmt`, `just lint`, `just test`, `just schema`
 ```
 
+## Licence
+Open source under the [MIT licence](LICENSE) (ADR-0030). Third-party dependencies follow [docs/licensing.md](docs/licensing.md).
+
 ## Status
-Pre-development. Start with the [roadmap](docs/roadmap.md), milestone M1 (vertical slice).
+M1 (the vertical slice) is code-complete and waits on the hardware test. Start with the [roadmap](docs/roadmap.md).

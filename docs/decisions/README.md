@@ -16,7 +16,7 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0010 | [Layered, versioned configuration with field ownership](0010-layered-versioned-configuration.md) | Accepted |
 | 0011 | [One printer driver interface in the bridge](0011-printer-driver-trait.md) | Accepted |
 | 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
-| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted; amended by 0028 |
+| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted; amended by 0028 and 0030 |
 | 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted |
 | 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted; bed-clear clause superseded by 0023; amended by 0028 |
 | 0016 | [Command lifetime is bounded, dedupe is persistent, and clock skew blocks physical commands](0016-command-lifetime-bounds-and-persistent-dedupe.md) | Accepted |
@@ -31,5 +31,6 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Superseded by 0028 |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
 | 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Superseded by 0028 |
-| 0028 | [Local only: one install on the control PC, no cloud, no accounts](0028-local-only-single-install-no-accounts.md) | Accepted |
+| 0028 | [Local only: one install on the control PC, no cloud, no accounts](0028-local-only-single-install-no-accounts.md) | Accepted; amended by 0030 |
 | 0029 | [Chat-first app with a minimal UI around the chat](0029-chat-first-app-with-a-minimal-ui.md) | Accepted |
+| 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |

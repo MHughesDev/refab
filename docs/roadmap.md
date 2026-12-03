@@ -48,9 +48,9 @@ Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow 
 - The Play Store listing.
 - A privacy policy: the data stays on the PC, and the conversation goes to the model API.
 - Third-party notices, data export and backup, support diagnostics, and a legal review of licensing.
-- How Refab is sold without accounts (an owner decision).
 
 ## Later
+- **A Refab cloud server, as a later build.** The local install stays complete on its own and keeps working with no internet; a cloud server would be optional and come with its own ADR (ADR-0028 keeps v1 local only).
 - PrusaLink and Bambu drivers; Elegoo, Flashforge, Anycubic and Creality.
 - Photos → CAD (needs a capture and reconstruction service; ADR-0028 removed it from v1).
 - Access from away from home (guidance for the user's own VPN).
