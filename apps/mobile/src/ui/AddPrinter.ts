@@ -24,6 +24,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
+import { networkConnection, parseTyped } from '@refab/client/api/address';
 import type { ChangeRequest, FoundPrinter, PrinterProfile, PrinterRecord } from '../api/types.ts';
 import { catalogHints, hasDetected, isEmptyChange, matchCatalog, prefillProfileForm, profileChange, readProfileForm } from '../status/profile.ts';
 import { pressable, SPACE, useTheme } from '../theme/index.ts';
@@ -61,25 +62,8 @@ export function addable(f: FoundPrinter): boolean {
   return f.transport === 'network' && f.checked === true;
 }
 
-/** `host`, `host:port` or `[fd12::50]:port`, as typed; `undefined` if it is not one. The PC checks the rules. */
-export function parseTyped(text: string): { host: string; port?: number } | undefined {
-  const t = text.trim();
-  if (!t || /[\s/@]/.test(t) || t.includes('://')) return undefined;
-  const v6 = /^\[([0-9a-fA-F:.]+)\](?::(\d{1,5}))?$/.exec(t);
-  if (v6) return v6[2] ? { host: v6[1], port: Number(v6[2]) } : { host: v6[1] };
-  if ((t.match(/:/g) ?? []).length > 1) return { host: t };
-  const [host, port] = t.split(':');
-  if (!host) return undefined;
-  if (port === undefined) return { host };
-  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return undefined;
-  return { host, port: Number(port) };
-}
-
-/** A network entry's connection, from its `host:port`. */
-export function networkConnection(address: string): { kind: 'network'; host: string; port?: number } {
-  const p = parseTyped(address);
-  return p ? { kind: 'network', ...p } : { kind: 'network', host: address };
-}
+// A typed address's shape, shared with the Windows window.
+export { networkConnection, parseTyped } from '@refab/client/api/address';
 
 /** The name a found printer is added with: the model of the catalog profile it matches, else the model it reports, else `3D printer` (never a model's name, so no catalog profile is suggested from a guess). */
 export function defaultName(f: FoundPrinter): string {
