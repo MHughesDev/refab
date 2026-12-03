@@ -128,6 +128,15 @@ def test_non_manifold_edges_and_wrong_winding_are_repaired() -> None:
     assert solid.volume() == pytest.approx(1000.0, rel=1e-3)
 
 
+def test_each_piece_is_turned_outward() -> None:
+    a = arrays(mf.Manifold.cube([10.0, 10.0, 10.0]))
+    b = arrays(mf.Manifold.cube([20.0, 20.0, 20.0]).translate([30.0, 0.0, 0.0]))
+    mesh = Mesh(np.concatenate([a.vertices, b.vertices]),
+                np.concatenate([a.faces[:, ::-1], b.faces + len(a.vertices)]))  # the small one inside out
+    solid, _ = repair.repair(mesh, bottom=False)
+    assert solid.volume() == pytest.approx(1000.0 + 8000.0)
+
+
 def test_simplify_keeps_the_mesh_closed_under_its_limit() -> None:
     sphere = mf.Manifold.sphere(20.0, 256)
     assert sphere.num_tri() > 20000

@@ -325,14 +325,27 @@ def close(mesh: Mesh, *, bottom: bool) -> tuple[Mesh, Repairs]:
     return Mesh(v, np.concatenate(faces)), repairs
 
 
+def orient_outward(mesh: Mesh) -> Mesh:
+    """Turns each closed piece inside out if it encloses a negative volume."""
+    labels = components(mesh.faces)
+    tri = mesh.vertices[mesh.faces]
+    per_face = np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2]))
+    inverted = np.bincount(labels, weights=per_face) < 0
+    if not inverted.any():
+        return mesh
+    faces = mesh.faces.copy()
+    flip = inverted[labels]
+    faces[flip] = faces[flip][:, ::-1]
+    return Mesh(mesh.vertices, faces)
+
+
 def to_manifold(mesh: Mesh):
     """The mesh as a manifold3d ``Manifold``, outward-facing; ``RepairError`` if it is not closed."""
     import manifold3d
 
     if len(mesh.faces) < 4:
         raise RepairError("repair_failed", "The mesh could not be made watertight.")
-    if signed_volume(mesh) < 0:
-        mesh = Mesh(mesh.vertices, mesh.faces[:, ::-1])
+    mesh = orient_outward(mesh)
     m = manifold3d.Manifold(
         manifold3d.Mesh(
             vert_properties=np.ascontiguousarray(mesh.vertices, dtype=np.float32),
