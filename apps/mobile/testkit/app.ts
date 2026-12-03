@@ -27,7 +27,7 @@ export async function pairedStorage(pc: FakePc): Promise<MemoryStorage> {
   return storage;
 }
 
-export async function mountApp(options: { paired: boolean; pc?: FakePc; storage?: MemoryStorage; file?: PickedFile }): Promise<TestApp> {
+export async function mountApp(options: { paired: boolean; pc?: FakePc; storage?: MemoryStorage; file?: PickedFile; openUrl?: (url: string) => void }): Promise<TestApp> {
   const pc = options.pc ?? new FakePc();
   const storage = options.storage ?? (options.paired ? await pairedStorage(pc) : new MemoryStorage());
   const picked: PickedFile[] = [];
@@ -40,7 +40,7 @@ export async function mountApp(options: { paired: boolean; pc?: FakePc; storage?
       if (options.file) picked.push(options.file);
       return options.file;
     },
-    openUrl: () => undefined,
+    openUrl: options.openUrl ?? (() => undefined),
     defaultPhoneName: 'Test phone',
     now: () => NOW_S * 1000,
     refreshMs: 0,
