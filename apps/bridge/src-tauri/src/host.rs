@@ -244,6 +244,8 @@ impl Host {
 
         let settings = SettingsStore::open(config.bridge_dir.join("tray.json"));
         let lan_addr = lan::resolve_saved(settings.get().lan_addr, &lan::private_addresses());
+        // Refab's own listeners are never a printer (ADR-0045).
+        core.set_server_listeners(own_listeners(config.listen_addr, lan_addr));
         let mut server = ServerConfig::new(&config.server_program, &config.data_dir);
         server.listen_addr = config.listen_addr;
         server.lan_addr = lan_addr;
@@ -491,7 +493,7 @@ impl Host {
         let mut config = LinkConfig::new(Hello {
             bridge_version: env!("CARGO_PKG_VERSION").into(),
             os: std::env::consts::OS.into(),
-            capabilities: vec!["usb".into()],
+            capabilities: vec!["usb".into(), "network".into()],
         });
         config.clock = self.inner.clock.clone();
         let core = Arc::new(self.inner.core.clone());
@@ -545,6 +547,15 @@ impl Host {
         self.inner.supervisor.shutdown().await;
         self.inner.core.shutdown().await;
     }
+}
+
+/// The server's listeners, loopback and (when phone access is on) the
+/// local-network one: addresses the bridge never treats as a printer.
+pub(crate) fn own_listeners(
+    loopback: std::net::SocketAddr,
+    lan: Option<std::net::SocketAddr>,
+) -> Vec<std::net::SocketAddr> {
+    std::iter::once(loopback).chain(lan).collect()
 }
 
 #[cfg(test)]

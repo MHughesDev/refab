@@ -283,6 +283,10 @@ pub async fn enable_phone_access(host: &Host, ip: &str) -> UiResult<PhoneAccessC
         .settings
         .update(|s| s.lan_addr = Some(addr))
         .map_err(|e| UiError::new("not_saved", e.to_string()))?;
+    host.core().set_server_listeners(crate::host::own_listeners(
+        host.inner.config.listen_addr,
+        Some(addr),
+    ));
     let busy = printing(&host.core().snapshot_now());
     host.supervisor()
         .request(Change::PhoneAccess(Some(addr)))

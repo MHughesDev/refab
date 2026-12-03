@@ -125,6 +125,13 @@ impl Hub {
         lock(&self.sessions).contains_key(device)
     }
 
+    /// Did `device` say in its `hello` that it can do `capability`?
+    pub fn has_capability(&self, device: &DeviceId, capability: &str) -> bool {
+        lock(&self.capabilities)
+            .get(device)
+            .is_some_and(|c| c.iter().any(|x| x == capability))
+    }
+
     /// Every live session.
     pub fn sessions(&self) -> Vec<SessionInfo> {
         let mut out: Vec<SessionInfo> = lock(&self.sessions)
@@ -301,6 +308,7 @@ impl Hub {
                 return Err(End::Violation);
             };
             conn.got_hello = true;
+            lock(&self.capabilities).insert(device.clone(), hello.capabilities.clone());
             tracing::info!(device_id = %device, bridge_version = %hello.bridge_version, os = %hello.os, "hello");
             self.prune_events().await;
         }

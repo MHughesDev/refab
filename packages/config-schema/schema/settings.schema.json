@@ -775,6 +775,11 @@
             "string",
             "null"
           ]
+        },
+        "tls": {
+          "default": false,
+          "description": "Network: `https` with a checked certificate (M2; default `false`).",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2598,6 +2603,16 @@
       "class": "safety",
       "default": null,
       "key": "connection.port",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": false,
+      "key": "connection.tls",
       "owner": "user",
       "scopes": [
         "printer"

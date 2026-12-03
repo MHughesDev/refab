@@ -155,7 +155,9 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
 
   async submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void> {
     if (secret !== 'access_code') throw new Error('Unknown secret.');
-    await this.client.putAccessCode(printerId, value);
+    const { check } = await this.client.putAccessCode(printerId, value);
+    if (check === 'refused') throw new Error('The printer refused that API key. Check it and try again.');
+    if (check === 'unreachable') throw new Error('The key was saved, but the printer did not answer. Check that it is on.');
   }
 
   async getPrinterSettings(printerId: string): Promise<PrinterSettingsView> {

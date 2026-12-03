@@ -28,6 +28,7 @@ pub const COMMANDS: &[&str] = &[
     "assistant_send",
     "stop_printer",
     "set_access_code",
+    "add_network_printer",
     "set_allow_auto_approve",
     "enable_phone_access",
     "remove_phone",

@@ -17,8 +17,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ack::{Ack, CommandResult};
 use crate::commands::{
-    CameraRequestSnapshot, CameraStreamStart, ConfigSync, Empty, Home, JobPrepare, JobRef,
-    JobResume, JobStart, Move, Pong, PrinterAdd, PrinterUpdate, RawGcode, SetTemperature,
+    CameraRequestSnapshot, CameraStreamStart, ConfigSync, DiscoveryProbe, Empty, Home, JobPrepare,
+    JobRef, JobResume, JobStart, Move, Pong, PrinterAdd, PrinterUpdate, RawGcode, SetTemperature,
     UpdateAvailable,
 };
 use crate::events::{
@@ -230,6 +230,8 @@ body_enum! {
         "config.sync", Device => ConfigSync(ConfigSync),
         /// Run discovery now.
         "discovery.scan", Device => DiscoveryScan(Empty),
+        /// M2: identify the printer at one typed address (read-only).
+        "discovery.probe", Device => DiscoveryProbe(DiscoveryProbe),
         /// Prompt an update (never applied mid-print).
         "bridge.update_available", Device => BridgeUpdateAvailable(UpdateAvailable),
     }

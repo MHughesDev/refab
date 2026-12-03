@@ -277,7 +277,11 @@ fn is_lost(state: &DriverState) -> bool {
     match state {
         DriverState::Offline => true,
         DriverState::Error { code, .. } => {
-            code == error_code::DISCONNECTED || code == error_code::TIMEOUT
+            code == error_code::DISCONNECTED
+                || code == error_code::TIMEOUT
+                // A network printer refused at connect (ADR-0045) is tried
+                // again later; nothing is sent to it meanwhile.
+                || crate::network::is_connection_refusal(code)
         }
         _ => false,
     }
@@ -802,7 +806,16 @@ impl Actor {
             Err(e) => {
                 tracing::debug!(printer = %self.st.id, error = %e, "printer not reachable");
                 self.drain_events();
-                self.st.driver_state = DriverState::Offline;
+                // A network refusal (an address outside the private ranges,
+                // a redirect, a refused key, another printer at the address)
+                // is the printer's `error` state with its code; anything
+                // else is `offline` (ADR-0045).
+                let code = crate::network::failure_code(&e);
+                self.st.driver_state = if crate::network::is_connection_refusal(code) {
+                    DriverState::error(code, e.to_string())
+                } else {
+                    DriverState::Offline
+                };
                 self.st.next_connect = Some(Instant::now() + RECONNECT_INTERVAL);
             }
         }
@@ -826,6 +839,17 @@ impl Actor {
             let view = view.lock().unwrap_or_else(|e| e.into_inner());
             match refab_gate::check_query(line, Some(&view.state), view.job.is_some()) {
                 Ok(()) => true,
+                // A network driver's read-only detection request, under the
+                // same rule: idle, no job (see `drivers::is_network_query`).
+                Err(refab_gate::QueryRefusal::NotAQuery(_))
+                    if crate::drivers::is_network_query(line) =>
+                {
+                    let ok = view.state == PrinterState::Idle && view.job.is_none();
+                    if !ok {
+                        tracing::warn!(printer = %id, line, "detection query refused: not idle");
+                    }
+                    ok
+                }
                 Err(refusal) => {
                     tracing::warn!(printer = %id, line, %refusal, "detection query refused by the gate");
                     false

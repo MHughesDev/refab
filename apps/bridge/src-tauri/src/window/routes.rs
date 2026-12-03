@@ -137,6 +137,13 @@ pub const ROUTES: &[Route] = &[
         true,
         (PRINTERS, "`POST /v1/printers`"),
     ),
+    // `Enter its address` (M2-04): the bridge identifies it, read-only.
+    act(
+        "POST",
+        "/v1/printers/probe",
+        true,
+        (PRINTERS, "`POST /v1/printers/probe`"),
+    ),
     act(
         "DELETE",
         "/v1/printers/{printer_id}",

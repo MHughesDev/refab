@@ -334,6 +334,12 @@ where
     };
     let creds = Arc::new(creds);
     let loopback_local = loopback.local_addr().map_err(|e| e.to_string())?;
+    // Refab's own listeners are never a network printer (ADR-0045).
+    crate::fleet::network::set_own_listeners(
+        std::iter::once(loopback_local)
+            .chain(pairing.lan_addr())
+            .collect(),
+    );
     let (stop_tx, stop_rx) = watch::channel(false);
     let stop_tx = Arc::new(stop_tx);
 

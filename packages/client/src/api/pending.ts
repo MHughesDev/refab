@@ -115,8 +115,8 @@ export interface JobResponse {
 // --- Secrets ------------------------------------------------------------------
 
 /**
- * PENDING (no route yet). `PUT /v1/printers/{printer_id}/access-code` → `204`.
- * The value goes to the bridge's DPAPI store and is never read back.
+ * `PUT /v1/printers/{printer_id}/access-code` (M2) → `200 {relayed, check}`.
+ * The value goes once to the bridge's DPAPI store and is never read back.
  */
 export interface AccessCodeRequest {
   value: string;

@@ -1,10 +1,14 @@
-// Add a USB printer from the phone (app-ui.md, "Add printer"; printers-api.md,
-// "Finding printers", "Printer profile"). Two steps.
+// Add a printer from the phone (app-ui.md, "Add printer"; printers-api.md,
+// "Finding printers", "Network printers (M2)", "Printer profile"). Two steps.
 //
 // 1. `Find your printer`: the scan of the PC's bridges starts when the screen
-//    opens; each found printer is a row (`USB · COM3`) marked `New` or
-//    `Added`, and `Not listed?` opens short help. A tap on a new one adds it
-//    at once with a default name.
+//    opens; each found printer is a row (`USB · COM3`, `Network ·
+//    192.168.1.50:7125`) marked `New` or `Added`, and `Not listed?` opens
+//    short help and `Type its address` (the PC checks the address it is
+//    given, read-only, before it can be added). A tap on a new one adds it
+//    with a default name; a network printer that needs its API key first
+//    asks for it in a secure field. The key goes once to the PC, inside the
+//    add, and the app keeps no copy.
 // 2. `Is this right?`: the new printer's profile as the printer reported it
 //    (read again until it has), prefilled from the matching catalog profile,
 //    each value with its source, and its name, editable. `Looks right` saves
@@ -20,6 +24,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
+import { networkConnection, parseTyped } from '@refab/client/api/address';
 import type { ChangeRequest, FoundPrinter, PrinterProfile, PrinterRecord } from '../api/types.ts';
 import { catalogHints, hasDetected, isEmptyChange, matchCatalog, prefillProfileForm, profileChange, readProfileForm } from '../status/profile.ts';
 import { pressable, SPACE, useTheme } from '../theme/index.ts';
@@ -44,25 +49,32 @@ const FAILED = 'That did not go through. Try again.';
 
 /** `Not listed?`: what to check. */
 export const NOT_LISTED_HELP =
-  'Use a USB data cable (some cables only charge) straight into the PC, and switch the printer on. If Windows does not see it, install the driver for its USB chip (often CH340), then scan again.';
+  'Use a USB data cable (some cables only charge) straight into the PC, and switch the printer on. If Windows does not see it, install the driver for its USB chip (often CH340), then scan again. A network printer must be on the same home network as the PC.';
 
 function messageOf(e: unknown): string {
   return e instanceof Error && e.message ? e.message : FAILED;
 }
 
-/** A found port the person can add: USB, with a port and a driver, not yet on this install. */
+/** A found printer the person can add: with an address and a driver, not yet on this install, and for a network printer checked by the PC. */
 export function addable(f: FoundPrinter): boolean {
-  return f.transport === 'usb' && !!f.address && !!f.driver && !f.added_printer_id;
+  if (!f.address || !f.driver || f.added_printer_id) return false;
+  if (f.transport === 'usb') return true;
+  return f.transport === 'network' && f.checked === true;
 }
+
+// A typed address's shape, shared with the Windows window.
+export { networkConnection, parseTyped } from '@refab/client/api/address';
 
 /** The name a found printer is added with: the model of the catalog profile it matches, else the model it reports, else `3D printer` (never a model's name, so no catalog profile is suggested from a guess). */
 export function defaultName(f: FoundPrinter): string {
   return matchCatalog(MACHINE_PROFILES, [f.model, f.name])?.model ?? f.model ?? DEFAULT_PRINTER_NAME;
 }
 
-/** Its connection: `USB · COM3`. */
+/** Its connection: `USB · COM3`, `Network · 192.168.1.50:7125`. */
 function whereOf(f: FoundPrinter): string {
-  return f.transport === 'usb' && f.address ? `USB · ${f.address}` : (f.address ?? f.discovery_key);
+  if (f.transport === 'usb' && f.address) return `USB · ${f.address}`;
+  if (f.transport === 'network' && f.address) return `Network · ${f.address}`;
+  return f.address ?? f.discovery_key;
 }
 
 /** The row's words: its name where known, else its connection. */
@@ -72,14 +84,15 @@ function foundLabel(f: FoundPrinter): string {
 
 function foundMark(f: FoundPrinter): string {
   if (f.added_printer_id) return 'Added';
+  if (f.transport === 'network' && f.checked !== true) return 'Did not answer: type its address';
   if (!addable(f)) return 'Not supported yet';
-  return 'New';
+  return f.needs_key ? 'New · needs its API key' : 'New';
 }
 
 type Phase =
   | { kind: 'scanning' }
   | { kind: 'failed' }
-  | { kind: 'results'; found: FoundPrinter[]; note?: string; adding?: string }
+  | { kind: 'results'; found: FoundPrinter[]; note?: string; adding?: string; key?: FoundPrinter }
   | { kind: 'confirm'; printer: PrinterRecord };
 
 /**
@@ -272,6 +285,10 @@ export function AddPrinterScreen({
   const [phase, setPhase] = useState<Phase>({ kind: 'scanning' });
   const [help, setHelp] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  // The API key, typed only here, in a secure field; cleared once sent.
+  const [apiKey, setApiKey] = useState('');
+  const [typed, setTyped] = useState('');
+  const [probing, setProbing] = useState(false);
   const live = useRef(true);
 
   const scan = (): void => {
@@ -296,34 +313,114 @@ export function AddPrinterScreen({
     };
   }, []);
 
-  // A tap on a new printer adds it with a default name (the person's action).
-  const add = (event: PressEvent, chosen: FoundPrinter): void => {
+  // A tap on a new printer adds it with a default name (the person's action);
+  // a network printer that needs its key asks for it first.
+  const add = (event: PressEvent, chosen: FoundPrinter, key?: string): void => {
     try {
       userActivationFromPress(event);
     } catch {
       return;
     }
     if (phase.kind !== 'results' || phase.adding || !addable(chosen)) return;
-    const listed = phase;
+    const listed = { kind: 'results' as const, found: phase.found, note: phase.note };
     setError(undefined);
+    if (chosen.transport === 'network' && chosen.needs_key && !key) {
+      setApiKey('');
+      setPhase({ ...listed, key: chosen });
+      return;
+    }
     setPhase({ ...listed, adding: chosen.discovery_key });
+    const connection =
+      chosen.transport === 'network'
+        ? networkConnection(chosen.address as string)
+        : { kind: 'usb' as const, port: chosen.address as string, baud: USB_BAUD };
     client
       .addPrinter({
         device_id: chosen.device_id,
         name: defaultName(chosen),
         driver: chosen.driver as string,
-        connection: { kind: 'usb', port: chosen.address as string, baud: USB_BAUD },
+        connection,
         discovery_key: chosen.discovery_key,
+        ...(key ? { access_code: key } : {}),
       })
       .then(
-        res => live.current && setPhase({ kind: 'confirm', printer: res.printer }),
+        res => {
+          setApiKey('');
+          if (live.current) setPhase({ kind: 'confirm', printer: res.printer });
+        },
         (e: unknown) => {
+          setApiKey('');
           if (!live.current) return;
           setError(messageOf(e));
-          setPhase({ kind: 'results', found: listed.found, note: listed.note });
+          setPhase(chosen.transport === 'network' && chosen.needs_key ? { ...listed, key: chosen } : listed);
         },
       );
   };
+
+  // `Check address`: the PC identifies what answers there, read-only, then it is a row like any other.
+  const probe = (): void => {
+    const where = parseTyped(typed);
+    if (!where) {
+      setError('Type the printer\'s address, like 192.168.1.50 or voron.local, with :port if it is not the usual one.');
+      return;
+    }
+    const listed = phase.kind === 'results' ? phase : { kind: 'results' as const, found: [] as FoundPrinter[] };
+    setError(undefined);
+    setProbing(true);
+    const device = listed.found[0]?.device_id;
+    (device ? Promise.resolve(device) : client.listDevices().then(d => d.find(x => x.online)?.device_id))
+      .then(deviceId => {
+        if (!deviceId) throw new Error('The Refab tray on your PC is not connected. Make sure it is running, then try again.');
+        return client.probePrinter({ device_id: deviceId, ...where });
+      })
+      .then(
+        res => {
+          if (!live.current) return;
+          setProbing(false);
+          setTyped('');
+          const found = [...listed.found.filter(f => f.discovery_key !== res.found.discovery_key), res.found];
+          setPhase({ kind: 'results', found, note: listed.note });
+        },
+        (e: unknown) => {
+          if (!live.current) return;
+          setProbing(false);
+          setError(messageOf(e));
+        },
+      );
+  };
+
+  const keyFor = phase.kind === 'results' ? phase.key : undefined;
+  if (keyFor) {
+    const listed = phase as Extract<Phase, { kind: 'results' }>;
+    return h(
+      Screen,
+      { testID: 'add-printer', title: 'Its API key', onBack: () => { setApiKey(''); setPhase({ kind: 'results', found: listed.found, note: listed.note }); } },
+      h(P.Text as never, { testID: 'add-printer:key-for', style: s.secondary }, `${foundLabel(keyFor)} (${whereOf(keyFor)}) needs its API key. Find it in the printer's own web page (${keyFor.driver === 'octoprint' ? 'OctoPrint: Settings › API' : 'Moonraker: its API key'}). It goes once to your PC, which keeps it encrypted.`),
+      h(GroupLabel, { text: 'API key' }),
+      h(P.TextInput as never, {
+        testID: 'add-printer:key',
+        accessibilityLabel: 'Printer API key',
+        value: apiKey,
+        onChangeText: setApiKey,
+        secureTextEntry: true,
+        autoCorrect: false,
+        autoCapitalize: 'none',
+        autoComplete: 'off',
+        importantForAutofill: 'no',
+        spellCheck: false,
+        textContentType: 'password',
+        style: s.input,
+      }),
+      error ? h(P.Text as never, { testID: 'add-printer:error', style: s.error, accessibilityLiveRegion: 'polite' }, error) : null,
+      h(Button, {
+        testID: 'add-printer:key-add',
+        label: listed.adding ? 'Checking…' : 'Add printer',
+        tone: 'primary',
+        disabled: !!listed.adding || apiKey.trim().length === 0,
+        onPress: (event: PressEvent) => add(event, keyFor, apiKey.trim()),
+      }),
+    );
+  }
 
   if (phase.kind === 'confirm') {
     return h(Confirm, { client, printer: phase.printer, onClose, onDone, profileForm });
@@ -335,7 +432,7 @@ export function AddPrinterScreen({
   return h(
     Screen,
     { testID: 'add-printer', title: 'Find your printer', onBack: onClose },
-    h(P.Text as never, { style: s.secondary }, 'Plug it in by USB and switch it on.'),
+    h(P.Text as never, { style: s.secondary }, 'Plug it in by USB, or have it on your home network, and switch it on.'),
     phase.kind === 'scanning' ? h(P.Text as never, { testID: 'add-printer:looking', style: s.body, accessibilityLiveRegion: 'polite' }, 'Looking…') : null,
     results?.note ? h(Notice, { testID: 'add-printer:note', text: results.note }) : null,
     results && results.found.length === 0 && !results.note
@@ -384,5 +481,32 @@ export function AddPrinterScreen({
       h(Button, { testID: 'add-printer:help', label: 'Not listed?', tone: 'secondary', compact: true, onPress: () => setHelp(v => !v) }),
     ),
     help ? h(P.Text as never, { testID: 'add-printer:help-text', style: s.secondary }, NOT_LISTED_HELP) : null,
+    help ? h(GroupLabel, { text: 'Type its address' }) : null,
+    help
+      ? h(
+          P.View as never,
+          { style: { gap: SPACE.s } },
+          h(P.Text as never, { style: s.secondary }, 'A Klipper or OctoPrint printer on your home network: type its address. The PC only asks it what it is.'),
+          h(P.TextInput as never, {
+            testID: 'add-printer:address',
+            accessibilityLabel: 'Printer address',
+            value: typed,
+            onChangeText: setTyped,
+            autoCorrect: false,
+            autoCapitalize: 'none',
+            keyboardType: 'url',
+            placeholder: '192.168.1.50',
+            style: s.input,
+          }),
+          h(Button, {
+            testID: 'add-printer:check',
+            label: probing ? 'Checking…' : 'Check address',
+            tone: 'secondary',
+            compact: true,
+            disabled: probing || busy || typed.trim().length === 0,
+            onPress: probe,
+          }),
+        )
+      : null,
   );
 }

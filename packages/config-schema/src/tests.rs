@@ -208,6 +208,7 @@ fn defaults_match_spec() {
         ("connection.driver", json!(null)),
         ("connection.host", json!(null)),
         ("connection.port", json!(null)),
+        ("connection.tls", json!(false)),
         ("connection.send_mode", json!("stream")),
         // Printer: capabilities
         ("capabilities.firmware", json!(null)),
@@ -2193,13 +2194,15 @@ fn capability_writes_follow_the_report() {
     let s = commit(&s, Scope::Printer, &Actor::Detection, &writes);
     assert_eq!(printer(&s).capabilities.mesh_saved, None);
 
-    // A detected max lowers the caps; one out of range is left out.
+    // A detected max alone sets no cap (ADR-0045); one out of range is
+    // left out.
     let mut hot = report.clone();
     hot.max_nozzle_c = Some(280);
     hot.max_bed_c = Some(900);
     let s = detect(&s, &hot);
     let p = printer(&s);
-    assert_eq!(p.nozzle_cap_c(), Some(280));
+    assert_eq!(p.capabilities.max_nozzle_c, Some(280));
+    assert_eq!(p.nozzle_cap_c(), None);
     assert_eq!(p.bed_cap_c(), None);
     // Manual levelling cannot be detected.
     assert_refused(

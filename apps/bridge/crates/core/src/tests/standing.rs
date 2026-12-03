@@ -175,6 +175,7 @@ async fn standing_token_ack_before_last_interruption_rejected() {
             port: "COM4".into(),
             baud: None,
         }),
+        access_code: None,
     }))
     .await;
     h.wait_state(PrinterState::Idle).await;

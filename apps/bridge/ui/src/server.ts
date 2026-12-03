@@ -10,7 +10,7 @@
 
 import { RefabApi } from "@refab/client";
 import type { AddPrinterRequest, AddPrinterResponse, AppEvent, ApiRequest, ApiResponse, ApiTransport, JobRecord, PrinterProfile, Sourced } from "@refab/client";
-import type { WindowRequest } from "./api";
+import type { WindowAnswer, WindowRequest } from "./api";
 import type { TrayApi } from "./api";
 
 /** Words for a command Rust refused, or one that never got an answer. */
@@ -23,11 +23,16 @@ function errorBody(code: string, message: string): string {
 
 /** A transport over the `api` command. */
 export function createWindowTransport(tray: Pick<TrayApi, "api">): ApiTransport {
+  return transportOver((request) => tray.api(request));
+}
+
+/** A transport over one of the app's commands that answers like `api`. */
+function transportOver(send: (request: WindowRequest) => Promise<WindowAnswer>): ApiTransport {
   return {
     async request(r: ApiRequest): Promise<ApiResponse> {
       const request: WindowRequest = { method: r.method, path: r.path, body: r.body };
       try {
-        return await tray.api(request);
+        return await send(request);
       } catch (e) {
         // A refusal from Rust (no press, a route the window may not call)
         // or no answer: shown as an error from the server, in our words.
@@ -60,12 +65,6 @@ export interface ActivityRecord {
   subject: string | null;
   result: string;
   detail: unknown;
-}
-
-/** The finished job's fields the window reads beyond the shared client's. */
-export interface AddPrinterWithCode extends AddPrinterRequest {
-  /** A network printer's access code, typed at the PC: sent once, never shown. */
-  access_code?: string;
 }
 
 /** `GET /v1/activity`'s filters (jobs-api.md, "Activity"). */
@@ -170,11 +169,20 @@ export class WindowApi extends RefabApi {
   removePrinter(printerId: string): Promise<unknown> {
     return this.call("DELETE", `/v1/printers/${encodeURIComponent(printerId)}`);
   }
+}
 
-  /** Human-only: add a printer, with a network printer's access code when one was typed. */
-  addPrinterWithCode(request: AddPrinterWithCode): Promise<AddPrinterResponse> {
-    return this.call("POST", "/v1/printers", request);
-  }
+/**
+ * Human-only: add a network printer with the API key from the window's own
+ * secret field, through `add_network_printer` (never the `api` command,
+ * which refuses a body with a key). The key is handed to Rust and not kept.
+ */
+export function addNetworkPrinter(
+  tray: Pick<TrayApi, "addNetworkPrinter">,
+  request: AddPrinterRequest,
+  key: string,
+): Promise<AddPrinterResponse> {
+  const keyed = new RefabApi(transportOver((r) => tray.addNetworkPrinter(r.body ?? "{}", key)));
+  return keyed.addPrinter(request);
 }
 
 /** The window's client over the app's commands. */

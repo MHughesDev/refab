@@ -1,6 +1,7 @@
 //! The driver's settings and its secrets.
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +34,9 @@ pub struct OctoPrintConfig {
     pub max_chamber_c: f32,
     /// Build volume when the printer profile gives none.
     pub default_volume: BuildVolume,
+    /// Never connected to although private (ADR-0045): the bridge core puts
+    /// Refab's own server listener here (its local-network address and port).
+    pub refused_addresses: Vec<SocketAddr>,
 }
 
 impl Default for OctoPrintConfig {
@@ -54,6 +58,7 @@ impl Default for OctoPrintConfig {
                 y_mm: 220.0,
                 z_mm: 250.0,
             },
+            refused_addresses: Vec::new(),
         }
     }
 }

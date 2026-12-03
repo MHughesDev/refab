@@ -254,6 +254,12 @@ export interface TrayApi {
   status(): Promise<TrayStatus>;
   printers(): Promise<PrinterRow[]>;
   setAccessCode(printerId: string, code: string): Promise<void>;
+  /**
+   * Add a network printer with the API key from the window's own secret
+   * field: `request` is the add's JSON body without a key; Rust puts the key
+   * in and sends it once. The answer never holds the key (ADR-0045).
+   */
+  addNetworkPrinter(request: string, key: string): Promise<WindowAnswer>;
   setAllowAutoApprove(printerId: string, on: boolean): Promise<boolean>;
   stopPrinter(printerId: string): Promise<StopResult>;
   pairingQr(): Promise<QrView>;
@@ -381,6 +387,7 @@ export function errorCode(e: unknown): string | null {
 export const PRESS_COMMANDS = [
   "stop_printer",
   "set_access_code",
+  "add_network_printer",
   "set_allow_auto_approve",
   "enable_phone_access",
   "remove_phone",
@@ -443,6 +450,7 @@ export const tauriApi: TrayApi = {
   status: () => invoke("status"),
   printers: () => invoke("printers"),
   setAccessCode: (printerId, code) => acting("set_access_code", { printerId, code }),
+  addNetworkPrinter: (request, key) => acting("add_network_printer", { request, key }),
   setAllowAutoApprove: (printerId, on) => acting("set_allow_auto_approve", { printerId, on }),
   stopPrinter: (printerId) => acting("stop_printer", { printerId }),
   pairingQr: () => invoke("pairing_qr"),

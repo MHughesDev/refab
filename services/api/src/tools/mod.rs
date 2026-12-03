@@ -151,7 +151,7 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
     (
         "add_printer",
         GrantScope::Prepare,
-        "Add a USB printer that scan_for_printers found, by its device_id and discovery_key, with a name. It starts in always_ask with no machine profile: nothing can heat it or start a print until the person picks its profile or sets its limits in the settings card. Never takes an access code; a network printer is added by the person in the app.",
+        "Add a printer that scan_for_printers found, by its device_id and discovery_key, with a name: a USB printer, or a network printer the bridge found by mDNS and checked that needs no key. It starts in always_ask with no machine profile: nothing can heat it or start a print until the person picks its profile or sets its limits in the settings card. Never takes an address or an access code; a network printer that needs its API key, or one at a typed address, is added by the person in the app.",
     ),
     (
         "upload_file",

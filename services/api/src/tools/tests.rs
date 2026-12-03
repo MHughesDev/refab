@@ -232,6 +232,8 @@ fn printer_record(printer: &PrinterId) -> PrinterRecord {
         state: Some(json!({"status": "idle"})),
         local_settings: Some(json!({"allow_auto_approve": false})),
         telemetry: None,
+        identity_check: false,
+        address_changed_to: None,
     }
 }
 
@@ -360,6 +362,9 @@ impl Backend for Fake {
                 name: Some("USB-SERIAL CH340".into()),
                 model: None,
                 address: Some("COM3".into()),
+                source: Some(crate::fleet::discovery::FoundSource::Usb),
+                needs_key: None,
+                checked: None,
                 added_printer_id: None,
             }],
             note: None,

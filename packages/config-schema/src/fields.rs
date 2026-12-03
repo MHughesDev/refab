@@ -164,6 +164,7 @@ pub static FIELDS: &[FieldSpec] = &[
     printer("connection.driver", USER, SAFETY),
     printer("connection.host", USER, SAFETY),
     printer("connection.port", USER, SAFETY),
+    printer("connection.tls", USER, SAFETY),
     printer("connection.send_mode", USER, SAFETY),
     // Printer: capabilities
     printer("capabilities.firmware", DETECTED, SETUP),

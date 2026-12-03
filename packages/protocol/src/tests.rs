@@ -75,7 +75,8 @@ fn command_bodies() -> Vec<BoxedStrategy<CommandBody>> {
         JobCancel(JobRef), PrinterEmergencyStop(Empty), PrinterSetTemperature(SetTemperature),
         PrinterHome(Home), PrinterMove(Move), PrinterGcode(RawGcode),
         CameraRequestSnapshot(CameraRequestSnapshot), CameraStreamStart(CameraStreamStart),
-        ConfigSync(ConfigSync), DiscoveryScan(Empty), BridgeUpdateAvailable(UpdateAvailable),
+        ConfigSync(ConfigSync), DiscoveryScan(Empty), DiscoveryProbe(DiscoveryProbe),
+        BridgeUpdateAvailable(UpdateAvailable),
     )
 }
 
@@ -384,8 +385,10 @@ fn samples() -> Vec<Sample> {
             "printer_events",
             B2C,
             "printer.discovered",
-            json!({"discovery_key": "usb:1a86:7523:A1", "transport": "usb", "driver": "marlin_usb",
-                 "name": "Ender-3", "model": "Ender-3 V2", "address": "COM3"}),
+            json!({"discovery_key": "net:octoprint:192.168.1.60:80", "transport": "network",
+                 "driver": "octoprint", "name": "Ender-3", "model": "Ender-3 V2",
+                 "address": "192.168.1.60:80", "source": "typed", "needs_key": true,
+                 "checked": true, "command_id": id("cmd")}),
             &["discovery_key", "transport"],
         ),
         s(
@@ -480,7 +483,9 @@ fn samples() -> Vec<Sample> {
             "printer_config",
             C2B,
             "printer.update",
-            json!({"name": "Ender-3 left", "connection": {"kind": "network", "host": "192.168.1.20", "port": 7125}}),
+            json!({"name": "Ender-3 left",
+                 "connection": {"kind": "network", "host": "192.168.1.20", "port": 7125, "tls": true},
+                 "access_code": "NEW-KEY"}),
             &["connection.kind", "connection.host"],
         ),
         s("printer_config", C2B, "printer.remove", json!({}), &[]),
@@ -573,6 +578,13 @@ fn samples() -> Vec<Sample> {
             ],
         ),
         s("device_commands", C2B, "discovery.scan", json!({}), &[]),
+        s(
+            "device_commands",
+            C2B,
+            "discovery.probe",
+            json!({"host": "192.168.1.50", "port": 7125, "tls": true, "driver": "moonraker"}),
+            &["host"],
+        ),
         s(
             "device_commands",
             C2B,

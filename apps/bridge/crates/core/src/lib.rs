@@ -16,6 +16,7 @@ pub mod drivers;
 pub mod keep_awake;
 pub mod local;
 pub mod logging;
+pub mod network;
 pub mod pause;
 mod persist;
 mod printer;

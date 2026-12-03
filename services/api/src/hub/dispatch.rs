@@ -171,6 +171,22 @@ impl Hub {
         if !self.is_online(device) {
             return Err(DispatchError::NotConnected);
         }
+        // A network printer held for an identity check gets no start,
+        // resume, heat, move or raw G-code, whoever asks (printers-api
+        // spec, "A changed address"); a backstop behind the services' own
+        // refusals.
+        if let Some(p) = printer
+            && crate::fleet::network::held_back(&body)
+        {
+            let mut tx = self.db.read().await?;
+            let held = crate::fleet::network::identity_check(&mut tx, p).await?;
+            tx.rollback().await?;
+            if held {
+                return Err(DispatchError::Invalid(
+                    "identity_check: confirm in the app that it is still the same printer".into(),
+                ));
+            }
+        }
         let secs = lifetime_secs(lifetime);
         let ts = self.clock.now();
         let expires_at = ts

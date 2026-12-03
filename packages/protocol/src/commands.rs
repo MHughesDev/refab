@@ -44,7 +44,15 @@ pub enum Connection {
         /// Port; the driver's default when absent.
         #[serde(skip_serializing_if = "Option::is_none")]
         port: Option<u16>,
+        /// M2: `https`, with the certificate checked against the system's
+        /// trust store and the host name; `false` (default) is `http`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        tls: bool,
     },
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// `printer.add`. The access code travels here once and is stored only on
@@ -76,6 +84,28 @@ pub struct PrinterUpdate {
     /// New connection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection: Option<Connection>,
+    /// M2: a network printer's new API key, relayed once and stored by the
+    /// bridge with DPAPI. Redacted in Debug.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_code: Option<Secret>,
+}
+
+/// `discovery.probe` (M2): identify the printer at one address a person
+/// typed, with the drivers' read-only identification and nothing else.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct DiscoveryProbe {
+    /// Host name or IP address.
+    pub host: String,
+    /// Port; each driver's default when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// `https` instead of `http`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tls: bool,
+    /// The driver to try; else `moonraker`, then `octoprint`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver: Option<DriverName>,
 }
 
 /// An empty payload (`{}`).

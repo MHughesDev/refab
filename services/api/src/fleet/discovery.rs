@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use refab_config::GrantScope;
 use refab_protocol::commands::{Connection, Empty};
-use refab_protocol::events::{PrinterDiscovered, TransportKind};
+use refab_protocol::events::{DiscoverySource, PrinterDiscovered, TransportKind};
 use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId, DriverName, PrinterId};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -38,6 +38,8 @@ use crate::state::AppState;
 
 /// How long a scan waits for the bridges (spec: 3 s).
 pub const SCAN_WAIT: Duration = Duration::from_secs(3);
+/// How long it waits when a bridge also looks on the network (spec: 6 s).
+pub const NETWORK_SCAN_WAIT: Duration = Duration::from_secs(6);
 
 /// What a person sees when no bridge is connected.
 pub const NO_BRIDGE_NOTE: &str = "The Refab tray on your PC is not connected, so no USB ports could be listed. Make sure the tray is running on the PC, then scan again.";
@@ -59,8 +61,49 @@ pub struct FoundPrinter {
     pub model: Option<String>,
     /// The COM port, or `host:port`.
     pub address: Option<String>,
+    /// M2: how the bridge found it (`usb`, `mdns`, `typed`).
+    pub source: Option<FoundSource>,
+    /// M2, network only: the printer needs an API key.
+    pub needs_key: Option<bool>,
+    /// M2, network only: the bridge identified it (read-only).
+    pub checked: Option<bool>,
     /// A printer on this install that already uses it.
     pub added_printer_id: Option<String>,
+}
+
+/// How a bridge found a printer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FoundSource {
+    /// A USB serial port.
+    Usb,
+    /// An mDNS answer.
+    Mdns,
+    /// The address a person typed (`POST /v1/printers/probe`).
+    Typed,
+}
+
+/// A bridge's report as a found printer.
+pub(crate) fn found_from(device: &DeviceId, d: PrinterDiscovered) -> FoundPrinter {
+    let source = match (d.source, d.transport) {
+        (Some(DiscoverySource::Mdns), _) => Some(FoundSource::Mdns),
+        (Some(DiscoverySource::Typed), _) => Some(FoundSource::Typed),
+        (None, TransportKind::Usb) => Some(FoundSource::Usb),
+        (None, _) => None,
+    };
+    FoundPrinter {
+        device_id: device.to_string(),
+        discovery_key: d.discovery_key,
+        transport: d.transport,
+        driver: d.driver.map(|v| v.as_str().to_owned()),
+        name: d.name,
+        model: d.model,
+        address: d.address,
+        source,
+        needs_key: d.needs_key,
+        checked: d.checked,
+        added_printer_id: None,
+    }
 }
 
 /// The answer to a scan.
@@ -134,6 +177,16 @@ async fn scan_bridges(
         })
         .unwrap_or_default();
 
+    // A bridge that also looks on the network gets longer (spec: 6 s).
+    let wait = if wait == SCAN_WAIT
+        && hub
+            .as_ref()
+            .is_some_and(|h| devices.iter().any(|d| h.has_capability(d, "network")))
+    {
+        NETWORK_SCAN_WAIT
+    } else {
+        wait
+    };
     let mut waiting: Vec<(DeviceId, mpsc::UnboundedReceiver<Delivery>)> = Vec::new();
     let mut unfinished = 0usize;
     if let Some(hub) = &hub {
@@ -179,6 +232,7 @@ async fn scan_bridges(
 
     let mut found = reports.into_found();
     mark_added(app, &mut found).await?;
+    super::network::remember(&found);
     let note = if devices.is_empty() {
         Some(NO_BRIDGE_NOTE.to_owned())
     } else if unfinished > 0 {
@@ -258,6 +312,8 @@ impl Reports {
             ..
         } = event
             && self.asked.contains(&device_id)
+            // A probe's report belongs to the probe, not to a scan.
+            && d.command_id.is_none()
         {
             self.found.insert((device_id, d.discovery_key.clone()), d);
         }
@@ -267,16 +323,7 @@ impl Reports {
         let mut out: Vec<FoundPrinter> = self
             .found
             .into_iter()
-            .map(|((device, _), d)| FoundPrinter {
-                device_id: device.to_string(),
-                discovery_key: d.discovery_key,
-                transport: d.transport,
-                driver: d.driver.map(|v| v.as_str().to_owned()),
-                name: d.name,
-                model: d.model,
-                address: d.address,
-                added_printer_id: None,
-            })
+            .map(|((device, _), d)| found_from(&device, d))
             .collect();
         out.sort_by(|a, b| {
             (&a.device_id, &a.address, &a.discovery_key).cmp(&(
@@ -289,13 +336,22 @@ impl Reports {
     }
 }
 
-/// Is `printer` (as stored) the port `found` names on the same bridge?
+/// Is `printer` (as stored) the port or network printer `found` names on
+/// the same bridge? The same discovery key (for a Moonraker, its identity,
+/// at any address), a USB connection on the same port, or a network
+/// connection with the same driver, host and port.
 fn same_port(printer: &super::PrinterRecord, found: &FoundPrinter) -> bool {
     if printer.device_id != found.device_id {
         return false;
     }
     if printer.discovery_key.as_deref() == Some(found.discovery_key.as_str()) {
         return true;
+    }
+    if found.transport == TransportKind::Network {
+        return found.driver.as_deref() == Some(printer.driver.as_str())
+            && super::network::connection_address(&printer.driver, &printer.connection)
+                .zip(found.address.as_deref())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
     }
     let usb_port = match (&printer.connection["kind"], &printer.connection["port"]) {
         (Value::String(kind), Value::String(port)) if kind == "usb" => Some(port.as_str()),
@@ -307,7 +363,13 @@ fn same_port(printer: &super::PrinterRecord, found: &FoundPrinter) -> bool {
             .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
-async fn mark_added(app: &AppState, found: &mut [FoundPrinter]) -> Result<(), ServiceError> {
+/// Mark each entry a printer on this install already uses. A network
+/// printer found by its identity at another address gets that address as
+/// its `address_changed_to` offer; nothing else changes (the person taps).
+pub(crate) async fn mark_added(
+    app: &AppState,
+    found: &mut [FoundPrinter],
+) -> Result<(), ServiceError> {
     if found.is_empty() {
         return Ok(());
     }
@@ -315,10 +377,20 @@ async fn mark_added(app: &AppState, found: &mut [FoundPrinter]) -> Result<(), Se
     let printers = super::list_printers(&mut tx).await?;
     tx.rollback().await?;
     for f in found.iter_mut() {
-        f.added_printer_id = printers
-            .iter()
-            .find(|p| same_port(p, f))
-            .map(|p| p.printer_id.clone());
+        let Some(p) = printers.iter().find(|p| same_port(p, f)) else {
+            continue;
+        };
+        f.added_printer_id = Some(p.printer_id.clone());
+        if f.transport == TransportKind::Network
+            && f.checked == Some(true)
+            && let (Some(now), Some(stored)) = (
+                f.address.as_deref(),
+                super::network::connection_address(&p.driver, &p.connection),
+            )
+            && !now.eq_ignore_ascii_case(&stored)
+        {
+            super::network::offer_address(&p.printer_id, now.to_owned());
+        }
     }
     Ok(())
 }
@@ -329,7 +401,7 @@ async fn mark_added(app: &AppState, found: &mut [FoundPrinter]) -> Result<(), Se
 pub const USB_BAUD: u32 = 115_200;
 
 /// What a person reads when an entry cannot be added from the chat.
-const NOT_FROM_THE_CHAT: &str = "only a USB printer the bridge has a driver for can be added from the chat; the person can add this one from Printers in the Refab app";
+const NOT_FROM_THE_CHAT: &str = "only a USB printer the bridge has a driver for, or a network printer it found and checked that needs no key, can be added from the chat; the person can add this one from Printers in the Refab app";
 
 /// A request to add a printer a scan found (printers-api spec, "An agent
 /// adding a found printer"). It names the entry only: the driver and the
@@ -393,25 +465,43 @@ pub(crate) async fn add_found_within(
             message: format!("this printer is already added on this install as {id}"),
         });
     }
-    let (TransportKind::Usb, Some(driver), Some(port)) =
-        (entry.transport, entry.driver, entry.address)
-    else {
-        return Err(ServiceError::BadRequest(NOT_FROM_THE_CHAT.into()));
+    let not_here = || ServiceError::BadRequest(NOT_FROM_THE_CHAT.into());
+    let (Some(driver), Some(address)) = (entry.driver, entry.address) else {
+        return Err(not_here());
     };
-    let driver = DriverName::parse(&driver)
-        .map_err(|_| ServiceError::BadRequest(NOT_FROM_THE_CHAT.into()))?;
+    let driver = DriverName::parse(&driver).map_err(|_| not_here())?;
+    let connection = match entry.transport {
+        TransportKind::Usb => Connection::Usb {
+            port: address,
+            baud: Some(USB_BAUD),
+        },
+        // Only what the bridge found by mDNS and checked, with no key: an
+        // agent never names an address, probes, or gives a key.
+        TransportKind::Network
+            if entry.source == Some(FoundSource::Mdns)
+                && entry.checked == Some(true)
+                && entry.needs_key == Some(false) =>
+        {
+            let (host, port) = super::network::split_address(&address).ok_or_else(not_here)?;
+            Connection::Network {
+                host,
+                port: Some(port),
+                tls: false,
+            }
+        }
+        _ => return Err(not_here()),
+    };
     let add = super::AddPrinter {
         device_id: req.device_id,
         name,
         driver,
-        connection: Connection::Usb {
-            port,
-            baud: Some(USB_BAUD),
-        },
+        connection,
         access_code: None,
         discovery_key: Some(entry.discovery_key),
     };
-    super::add_as(app, ActorRef::from(who), add).await
+    super::add_as(app, ActorRef::from(who), add)
+        .await
+        .map_err(super::network::NetError::into_service)
 }
 
 #[cfg(test)]
@@ -430,6 +520,9 @@ mod allow_list_tests {
             name: None,
             model: None,
             address: Some(key.trim_start_matches("usb:").into()),
+            source: Some(super::FoundSource::Usb),
+            needs_key: None,
+            checked: None,
             added_printer_id: added.map(str::to_owned),
         }
     }
@@ -472,7 +565,7 @@ mod allow_list_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Scans, adding a found port and the Ender 3 profile, against the
     //! Device Hub with fake bridges that speak `refab-protocol` over an
     //! in-memory socket (the bridge's own crates are not a server
@@ -528,22 +621,26 @@ mod tests {
             name: product.map(str::to_owned),
             model: None,
             address: Some(port.to_owned()),
+            source: None,
+            needs_key: None,
+            checked: None,
+            command_id: None,
         }
     }
 
-    struct S {
-        w: World,
-        hub: Arc<Hub>,
+    pub(crate) struct S {
+        pub(crate) w: World,
+        pub(crate) hub: Arc<Hub>,
         /// The tray, on 127.0.0.1.
-        loopback: Router,
+        pub(crate) loopback: Router,
         /// Phones, on the local network.
-        lan: Router,
+        pub(crate) lan: Router,
         /// A paired phone's credential.
-        phone: String,
+        pub(crate) phone: String,
     }
 
     impl S {
-        async fn new() -> S {
+        pub(crate) async fn new() -> S {
             let mut w = World::new().await;
             let hub = Hub::with_timing(
                 w.app.install.clone(),
@@ -575,14 +672,14 @@ mod tests {
             }
         }
 
-        fn tray(&self) -> Principal {
+        pub(crate) fn tray(&self) -> Principal {
             Principal::Person(Person::new(
                 PersonVia::Tray,
                 self.w.app.install.person_id.clone(),
             ))
         }
 
-        fn agent(scopes: Vec<GrantScope>) -> Principal {
+        pub(crate) fn agent(scopes: Vec<GrantScope>) -> Principal {
             Principal::Agent(AgentPrincipal::new(
                 crate::ids::agent(),
                 AgentKind::Mcp,
@@ -592,7 +689,7 @@ mod tests {
         }
 
         /// A request from the paired phone.
-        async fn phone(
+        pub(crate) async fn phone(
             &self,
             method: Method,
             path: &str,
@@ -603,7 +700,7 @@ mod tests {
 
         /// `POST /v1/printers/scan` from the phone, in the background, so
         /// the test can play the bridges meanwhile.
-        fn scan_from_phone(&self) -> tokio::task::JoinHandle<(StatusCode, Value)> {
+        pub(crate) fn scan_from_phone(&self) -> tokio::task::JoinHandle<(StatusCode, Value)> {
             let lan = self.lan.clone();
             let phone = self.phone.clone();
             tokio::spawn(async move {
@@ -632,7 +729,12 @@ mod tests {
         }
 
         /// Pair a fake bridge and connect it: hello, an empty snapshot.
-        async fn bridge(&self, name: &str) -> Bridge {
+        pub(crate) async fn bridge(&self, name: &str) -> Bridge {
+            self.bridge_with(name, &["usb"]).await
+        }
+
+        /// [`Self::bridge`], saying `capabilities` in its `hello`.
+        pub(crate) async fn bridge_with(&self, name: &str, capabilities: &[&str]) -> Bridge {
             let code = crate::hub::BridgePairingCodes::issue(self.hub.as_ref()).unwrap();
             let mut seed = [0u8; 32];
             getrandom::fill(&mut seed).unwrap();
@@ -679,7 +781,7 @@ mod tests {
                 .send(BridgeBody::Hello(Hello {
                     bridge_version: "0.0.0".into(),
                     os: "test".into(),
-                    capabilities: vec!["usb".into()],
+                    capabilities: capabilities.iter().map(|c| (*c).to_owned()).collect(),
                 }))
                 .await;
             bridge
@@ -717,7 +819,7 @@ mod tests {
 
         /// Activity entries with this action: (who: `tray`, `phone` or
         /// `agent`; result; detail).
-        async fn activity(&self, action: &str) -> Vec<(String, String, Value)> {
+        pub(crate) async fn activity(&self, action: &str) -> Vec<(String, String, Value)> {
             let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
                 "SELECT CASE WHEN actor_id LIKE 'phone:%' THEN 'phone'
                              WHEN actor_kind = 'person' THEN actor_id ELSE actor_kind END,
@@ -738,16 +840,21 @@ mod tests {
     }
 
     /// The bridge's end of a session.
-    struct Bridge {
-        ws: WebSocketStream<DuplexStream>,
-        device_id: DeviceId,
+    pub(crate) struct Bridge {
+        pub(crate) ws: WebSocketStream<DuplexStream>,
+        pub(crate) device_id: DeviceId,
         clock: Arc<dyn crate::clock::Clock>,
     }
 
     impl Bridge {
-        async fn send(&mut self, body: BridgeBody) {
+        pub(crate) async fn send(&mut self, body: BridgeBody) {
+            self.send_for(None, body).await;
+        }
+
+        /// Send a report, printer-scoped when `printer` is given.
+        pub(crate) async fn send_for(&mut self, printer: Option<&PrinterId>, body: BridgeBody) {
             let id = MessageId::parse(&crate::ids::new_id("evt")).unwrap();
-            let message = BridgeMessage::new(id, self.clock.now(), None, body).unwrap();
+            let message = BridgeMessage::new(id, self.clock.now(), printer.cloned(), body).unwrap();
             self.ws
                 .send(Message::text(serde_json::to_string(&message).unwrap()))
                 .await
@@ -756,7 +863,7 @@ mod tests {
 
         /// The next command of `kind`, acking `config.sync` and passing
         /// over anything else on the way.
-        async fn command_of(&mut self, kind: &str) -> Command {
+        pub(crate) async fn command_of(&mut self, kind: &str) -> Command {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             loop {
                 let frame = tokio::time::timeout_at(deadline, self.ws.next())
@@ -778,7 +885,7 @@ mod tests {
             }
         }
 
-        async fn ack(&mut self, c: &Command, status: AckStatus) {
+        pub(crate) async fn ack(&mut self, c: &Command, status: AckStatus) {
             self.send(BridgeBody::Ack(Ack {
                 command_id: c.id().clone(),
                 status,
@@ -789,7 +896,7 @@ mod tests {
 
         /// Answer the next `discovery.scan` as the bridge core does: one
         /// `printer.discovered` per port, its `result`, then its ack.
-        async fn answer_scan(&mut self, ports: &[PrinterDiscovered]) -> Command {
+        pub(crate) async fn answer_scan(&mut self, ports: &[PrinterDiscovered]) -> Command {
             let scan = self.command_of("discovery.scan").await;
             for p in ports {
                 self.send(BridgeBody::PrinterDiscovered(p.clone())).await;
@@ -847,6 +954,9 @@ mod tests {
                 "name": "USB-SERIAL CH340",
                 "model": null,
                 "address": "COM3",
+                "source": "usb",
+                "needs_key": null,
+                "checked": null,
                 "added_printer_id": null,
             })
         );
@@ -1329,6 +1439,10 @@ mod tests {
             name: Some("Voron 2.4".into()),
             model: None,
             address: Some(format!("{host}:7125")),
+            source: None,
+            needs_key: None,
+            checked: None,
+            command_id: None,
         }
     }
 
@@ -1454,12 +1568,14 @@ mod tests {
                 {
                     "device_id": bridge.device_id, "discovery_key": "usb:COM3", "transport": "usb",
                     "driver": "marlin_usb", "name": null, "model": null, "address": "COM3",
+                    "source": "usb", "needs_key": null, "checked": null,
                     "added_printer_id": taken,
                 },
                 {
                     "device_id": bridge.device_id, "discovery_key": "usb:COM4", "transport": "usb",
                     "driver": "marlin_usb", "name": "USB-SERIAL CH340", "model": null,
-                    "address": "COM4", "added_printer_id": null,
+                    "address": "COM4", "source": "usb", "needs_key": null, "checked": null,
+                    "added_printer_id": null,
                 },
             ])
         );

@@ -11,6 +11,7 @@
 mod capabilities;
 mod faults;
 mod jobs;
+mod network;
 mod safety;
 mod settings;
 mod spy;

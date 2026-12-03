@@ -60,8 +60,12 @@ import type { AssistantCheck, AssistantDocument, AssistantModelsResponse, Assist
 import { TransportError } from './transport.ts';
 import type { ApiTransport, HttpMethod } from './transport.ts';
 import type {
+  AccessCodeResponse,
   AddPrinterRequest,
   AddPrinterResponse,
+  ConnectionRequest,
+  ProbeRequest,
+  ProbeResponse,
   ApiErrorBody,
   ChangeRequest,
   ChangeResponse,
@@ -432,9 +436,24 @@ export class RefabApi {
     return this.call('POST', '/v1/printers/scan', {});
   }
 
-  /** Human-only: add a printer to a bridge. */
+  /** Human-only: add a printer to a bridge. A network printer needs a recent scan or probe (M2). */
   addPrinter(request: AddPrinterRequest): Promise<AddPrinterResponse> {
     return this.call('POST', '/v1/printers', request);
+  }
+
+  /** Human-only (M2): the bridge identifies the printer at an address the person typed (up to about 8 s). */
+  probePrinter(request: ProbeRequest): Promise<ProbeResponse> {
+    return this.call('POST', '/v1/printers/probe', request);
+  }
+
+  /** Human-only (M2): the person's "Use new address" for a network printer. */
+  changePrinterConnection(printerId: PrinterId, request: ConnectionRequest): Promise<PrinterResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/connection`, request);
+  }
+
+  /** Human-only (M2): "It's the same printer", lifting the identity check. */
+  confirmPrinterIdentity(printerId: PrinterId): Promise<PrinterResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/identity/confirm`, {});
   }
 
   /** Human-only: `printer.emergency_stop`. */
@@ -605,9 +624,12 @@ export class RefabApi {
     await this.call('DELETE', `/v1/secrets/${seg(name)}`);
   }
 
-  /** Human-only. PENDING route. */
-  async putAccessCode(printerId: PrinterId, value: string): Promise<void> {
+  /**
+   * Human-only (M2): replace a network printer's API key. The key is relayed once to the bridge
+   * and never stored or answered; the answer is the bridge's check.
+   */
+  putAccessCode(printerId: PrinterId, value: string): Promise<AccessCodeResponse> {
     const body: AccessCodeRequest = { value };
-    await this.call('PUT', `/v1/printers/${seg(printerId)}/access-code`, body);
+    return this.call('PUT', `/v1/printers/${seg(printerId)}/access-code`, body);
   }
 }

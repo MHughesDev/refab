@@ -47,6 +47,17 @@
             "null"
           ],
           "description": "Last telemetry (temperatures, progress)."
+        },
+        "identity_check": {
+          "type": "boolean",
+          "description": "Held until the person confirms in the app that it is the same machine: no start, heating, moving or raw G-code until then."
+        },
+        "address_changed_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A scan found this network printer at this host:port; only the person can switch to it."
         }
       },
       "required": [
@@ -58,7 +69,9 @@
         "discovery_key",
         "state",
         "local_settings",
-        "telemetry"
+        "telemetry",
+        "identity_check",
+        "address_changed_to"
       ],
       "additionalProperties": false
     },
@@ -109,6 +122,33 @@
           ],
           "description": "The COM port, or host:port."
         },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "usb",
+            "mdns",
+            "typed",
+            null
+          ],
+          "description": "How the bridge found it: a USB port, an mDNS answer, or an address the person typed."
+        },
+        "needs_key": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Network only: the printer needs an API key, so only the person can add it, in the app."
+        },
+        "checked": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Network only: the bridge identified it with a read-only request."
+        },
         "added_printer_id": {
           "type": [
             "string",
@@ -125,6 +165,9 @@
         "name",
         "model",
         "address",
+        "source",
+        "needs_key",
+        "checked",
         "added_printer_id"
       ],
       "additionalProperties": false

@@ -151,6 +151,20 @@ pub async fn store_capabilities(
     for (event, detail) in super::logbook::capability_events(&before, &after) {
         super::logbook::detected(tx, printer, event, detail, ts(now)).await?;
     }
+    // An OctoPrint is known by its address alone: another machine there
+    // must not inherit this printer's profile. A changed firmware name,
+    // machine type or build volume holds it until a person confirms.
+    let driver: Option<(String,)> =
+        sqlx::query_as("SELECT driver FROM printers WHERE printer_id = ?")
+            .bind(printer.as_str())
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some((driver,)) = driver {
+        let changed = super::network::identity_changes(&driver, &before, &after);
+        if !changed.is_empty() {
+            super::network::hold_for_identity(tx, printer, &changed).await?;
+        }
+    }
     let syncs = config::bump_and_build_syncs(tx, &Target::Printer(printer.clone())).await?;
     Ok(Some(syncs))
 }

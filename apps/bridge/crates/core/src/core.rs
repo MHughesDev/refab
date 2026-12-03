@@ -15,9 +15,12 @@
 //! (M1-06) calls: the local "Allow auto-approve" tick, access codes typed on
 //! the PC, PC sleep and wake, the pending update.
 
+mod network_ops;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -28,8 +31,8 @@ use refab_driver::{Axes, Heater as DriverHeater, RelativeMove};
 use refab_gate::{Context, FileStore, Gate, PreparedJob as GatePreparedJob, SyncedConfig};
 use refab_link::{CommandHandler, DeviceKeyStore, LinkStatus, SnapshotProvider};
 use refab_protocol::commands::{
-    Axis, ConfigSync, JobPrepare, LOCAL_ONLY_FIELDS, PrinterAdd, PrinterUpdate, Settings,
-    UpdateAvailable,
+    Axis, ConfigSync, Connection, JobPrepare, LOCAL_ONLY_FIELDS, PrinterAdd, PrinterUpdate,
+    Settings, UpdateAvailable,
 };
 use refab_protocol::events::{CapabilitiesReport, Heater, PrinterSnapshot, StateSnapshot};
 use refab_protocol::token::TokenVerifier;
@@ -45,6 +48,7 @@ use crate::cache::{Downloader, JobCache};
 use crate::drivers::DriverFactory;
 use crate::keep_awake::{KeepAwake, PowerControl};
 use crate::local::{LocalSettingsError, LocalSettingsStore};
+use crate::network::{self, ConnectionChanges};
 use crate::printer::{
     Action, Actor, DEFAULT_FEEDRATE_MM_MIN, Env, Op, PreparedInfo, PrinterView, Restore, SleepWatch,
 };
@@ -148,6 +152,7 @@ struct Inner {
     printers: Mutex<BTreeMap<PrinterId, PrinterHandle>>,
     update: Mutex<Option<UpdateAvailable>>,
     cloud_connected: AtomicBool,
+    changes: ConnectionChanges,
 }
 
 /// The bridge core. Cheap to clone; every clone is the same core.
@@ -242,6 +247,7 @@ impl BridgeCore {
             printers: Mutex::new(BTreeMap::new()),
             update: Mutex::new(None),
             cloud_connected: AtomicBool::new(false),
+            changes: ConnectionChanges::open(config.data_dir.join("connection_changes.json")),
         });
         let core = BridgeCore { inner };
         core.reload_identity();
@@ -489,10 +495,11 @@ impl BridgeCore {
                 return Ok(());
             }
             CommandBody::DiscoveryScan(_) => {
-                for found in self.inner.drivers.discover() {
-                    self.send(None, BridgeBody::PrinterDiscovered(found));
-                }
-                self.result(None, command_id, Outcome::Ok);
+                self.scan(command_id);
+                return Ok(());
+            }
+            CommandBody::DiscoveryProbe(probe) => {
+                self.probe(command_id, probe);
                 return Ok(());
             }
             CommandBody::BridgeUpdateAvailable(update) => {
@@ -509,6 +516,19 @@ impl BridgeCore {
         }
         let view = view.ok_or("unknown printer")?;
         let tx = self.sender(&printer).ok_or("unknown printer")?;
+        // A network printer refused at its address (another printer there,
+        // an address no longer allowed, a refused key) is never driven:
+        // only stopping, and changing or removing it, go through.
+        if let refab_protocol::events::PrinterState::Error { code, .. } = &view.state
+            && network::is_connection_refusal(code)
+            && refab_gate::ActionClass::of(&body) != refab_gate::ActionClass::Stop
+            && !matches!(
+                body,
+                CommandBody::PrinterUpdate(_) | CommandBody::PrinterRemove(_)
+            )
+        {
+            return Err(format!("the printer is not driven: {code}"));
+        }
         let running = view.job.as_ref().map(|j| &j.job_id);
         // Interruptions the bridge records itself (ADR-0047): an emergency
         // stop (from the server or the tray), a cancel of a print that had
@@ -585,6 +605,7 @@ impl BridgeCore {
             CommandBody::PrinterAdd(_)
             | CommandBody::ConfigSync(_)
             | CommandBody::DiscoveryScan(_)
+            | CommandBody::DiscoveryProbe(_)
             | CommandBody::BridgeUpdateAvailable(_) => unreachable!("handled above"),
         };
         tx.send(Op::Exec { command_id, action })
@@ -658,6 +679,11 @@ impl BridgeCore {
         if view.is_some_and(|v| v.job.is_some()) {
             return Err("the printer has a job; it cannot be replaced now".into());
         }
+        if matches!(add.connection, Connection::Network { .. }) {
+            // Checked against the printer before anything is kept.
+            self.add_network(command_id, printer, add);
+            return Ok(());
+        }
         let config = PrinterConfig {
             name: add.name,
             driver: add.driver,
@@ -694,6 +720,12 @@ impl BridgeCore {
             .get(&printer)
             .ok_or("unknown printer")?
             .config;
+        let network = matches!(config.connection, Connection::Network { .. })
+            || matches!(update.connection, Some(Connection::Network { .. }));
+        if update.access_code.is_some() || (network && update.connection.is_some()) {
+            self.update_network(command_id, printer, update, config);
+            return Ok(());
+        }
         if let Some(name) = update.name {
             config.name = name;
         }
@@ -717,31 +749,7 @@ impl BridgeCore {
         tokio::spawn(async move {
             let outcome = async {
                 stored?;
-                core.stop_printer(&printer).await;
-                core.inner
-                    .env
-                    .registry
-                    .update(&printer, |_| {
-                        Some(PrinterRecord {
-                            config: config.clone(),
-                            job: None,
-                            prepared: None,
-                        })
-                    })
-                    .map_err(|e| e.to_string())?;
-                core.spawn_printer(
-                    &printer,
-                    &config,
-                    Restore {
-                        job: None,
-                        prepared: None,
-                    },
-                )?;
-                core.send(
-                    Some(printer.clone()),
-                    BridgeBody::PrinterLocalSettings(core.local_report(&printer)),
-                );
-                Ok::<(), String>(())
+                core.reinstall(&printer, &config).await
             }
             .await;
             let outcome = match outcome {
@@ -753,6 +761,35 @@ impl BridgeCore {
             };
             core.result(Some(printer), command_id, outcome);
         });
+    }
+
+    /// Save `config` and restart the printer's task with a new driver.
+    async fn reinstall(&self, printer: &PrinterId, config: &PrinterConfig) -> Result<(), String> {
+        self.stop_printer(printer).await;
+        self.inner
+            .env
+            .registry
+            .update(printer, |_| {
+                Some(PrinterRecord {
+                    config: config.clone(),
+                    job: None,
+                    prepared: None,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        self.spawn_printer(
+            printer,
+            config,
+            Restore {
+                job: None,
+                prepared: None,
+            },
+        )?;
+        self.send(
+            Some(printer.clone()),
+            BridgeBody::PrinterLocalSettings(self.local_report(printer)),
+        );
+        Ok(())
     }
 
     fn remove_printer(
@@ -779,6 +816,7 @@ impl BridgeCore {
                 errors.push(e.to_string());
             }
             core.inner.standing.remove(&printer);
+            core.inner.changes.forget(&printer);
             if let Some(p) = prepared {
                 core.inner.cache.remove(&p.path);
             }
@@ -970,13 +1008,39 @@ impl BridgeCore {
         self.inner.local.get(printer).allow_auto_approve
     }
 
-    /// Store an access code typed into the tray. It takes effect when the
-    /// printer's driver is next created (`printer.update` or a restart).
+    /// Store an access code (a network printer's API key) typed into the
+    /// tray. Straight to the secret store, never through the server. A
+    /// printer without a job gets a new driver with it now; otherwise it
+    /// takes effect when the driver is next created.
     pub fn set_access_code(&self, printer: &PrinterId, code: &Secret) -> Result<(), TrayError> {
         self.inner
             .codes
             .set(printer, code)
-            .map_err(|e| TrayError::Secret(e.to_string()))
+            .map_err(|e| TrayError::Secret(e.to_string()))?;
+        let idle = self.view(printer).is_some_and(|v| v.job.is_none());
+        if let Some(record) = self.inner.env.registry.get(printer).filter(|_| idle) {
+            let core = self.clone();
+            let printer = printer.clone();
+            tokio::spawn(async move {
+                if let Err(e) = core.reinstall(&printer, &record.config).await {
+                    tracing::warn!(printer = %printer, error = %e, "cannot rebuild the driver with the new key");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// The addresses of Refab's own server listeners (the local-network
+    /// listener the tray set), which are never a printer (ADR-0045). The
+    /// tray calls this whenever it changes the listener.
+    pub fn set_server_listeners(&self, addrs: Vec<SocketAddr>) {
+        network::set_server_listeners(addrs);
+    }
+
+    /// When the printer's connection last changed (`printer.update`), for
+    /// the bridge's interruption record (M2-06).
+    pub fn last_connection_change(&self, printer: &PrinterId) -> Option<refab_protocol::Timestamp> {
+        self.inner.changes.last(printer)
     }
 
     /// A PC power change. A USB printer lost while the PC sleeps (or just
