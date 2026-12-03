@@ -12,6 +12,8 @@ pub mod logbook;
 pub mod profile;
 pub mod relay;
 pub mod setup;
+#[cfg(test)]
+mod setup_tests;
 
 use refab_policy::Action;
 use refab_protocol::commands::{Axis, Connection, Empty, Home, PrinterAdd, SetTemperature};
