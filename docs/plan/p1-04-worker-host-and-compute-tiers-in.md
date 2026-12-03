@@ -1,6 +1,6 @@
 # P1-04 · Worker host and compute tiers in the server
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md)
 
 ## Goal
 In the server: detect the PC's graphics and record the compute tier; start each worker run as a separate process with time and memory limits (a Windows job object; a portable fallback for Linux CI), a folder per job and no network; speak the worker protocol; cancel, retry and report. Expose the tier to the app and the tray.

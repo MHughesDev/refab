@@ -1,6 +1,6 @@
 # M1-26 · Server: set-up changes by the Assistant, proposals, and the logbook
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-25](m1-25-specs-the-assistant-as-set-up.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-25](m1-25-specs-the-assistant-as-set-up.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
 
 ## Goal
 Build M1-25's specs in the server: the key classes in the config schema and policy (`decide_settings_change` lets an agent write only set-up keys, with history, the reason and the person's Undo); `update_printer_setup`; `request_settings_change` placing the filled-in human-only `SettingsCard`; the logbook store and routes; `log_printer_event` and `get_printer_log`; detected events from capability reports (firmware, mesh, probe, steps, limits, port, power cycle, runout) with the `Did you…?` confirmation; maintenance counters; the auto-approve confirmation rule.

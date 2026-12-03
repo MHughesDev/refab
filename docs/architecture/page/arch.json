@@ -83,7 +83,7 @@
    "name": "Camera Capture Card",
    "group": "Refab catalog",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0031): guides the photos round the object with the printed scale card in view, and sends them to the PC over the paired connection. The Assistant places it when a design starts from photos.",
    "specs": [
     "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
@@ -95,7 +95,7 @@
    "name": "3D Preview Card",
    "group": "Refab catalog",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0031): shows a design version in 3D (a GLB from the CAD worker) with key dimensions; the user asks for changes in chat (\"deeper grip ridges\", \"add a gusset\") and approves a version for printing.",
    "specs": [
     "specs/job-lifecycle.md#Design states",
@@ -3496,7 +3496,7 @@
    "name": "Worker Host",
    "group": "Worker",
    "where": "services/workers",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0031): the server starts each worker run as a separate process on the embedded Python runtime, in a Windows job object with time and memory limits, a folder per job and no network; it talks to it through the worker protocol and records the PC's compute tier (CUDA, other GPU, CPU only).",
    "specs": [
     "specs/job-lifecycle.md#Rules"
@@ -7644,7 +7644,7 @@
    "name": "Printer Profile Form",
    "group": "Human-only card",
    "where": "apps/mobile",
-   "state": "t",
+   "state": "b",
    "text": "Shown while adding a printer and in its settings (ADR-0033): build volume, nozzle, levelling and the temperature caps, prefilled from what the printer reported and the catalog, each with its source. Saving is one settings change by the person.",
    "specs": [
     "decisions/0033-saved-projects-and-detected-printer-profiles.md",

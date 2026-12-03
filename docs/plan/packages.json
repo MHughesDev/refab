@@ -499,7 +499,7 @@
    "id": "M1-23",
    "title": "App: the printer profile form",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-23-app-the-printer-profile-form.md",
    "depends": [
     "M1-21",
@@ -523,7 +523,7 @@
    "id": "M1-26",
    "title": "Server: set-up changes by the Assistant, proposals, and the logbook",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-26-server-set-up-changes-by-the.md",
    "depends": [
     "M1-25",
@@ -623,7 +623,7 @@
    "id": "P1-04",
    "title": "Worker host and compute tiers in the server",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-04-worker-host-and-compute-tiers-in.md",
    "depends": [
     "P1-01",
@@ -726,7 +726,7 @@
    "id": "P1-11",
    "title": "App: capture and 3D preview cards",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-11-app-capture-and-3d-preview-cards.md",
    "depends": [
     "P1-01",
