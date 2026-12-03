@@ -4230,7 +4230,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 16,
-            "description": "One piece of a split version (with design_id and version)."
+            "description": "One piece of a split version (with design_id and version). Without it a split version's plate is sliced; when the plate does not fit the printer (plate_too_large), slice each piece with its index instead."
           },
           "file_id": {
             "type": "string",

@@ -327,7 +327,7 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
     (
         "slice",
         GrantScope::Prepare,
-        "Make a print job from an uploaded STL, 3MF or STEP model (file_id) or an approved design version (design_id and version), sliced for a printer with the slicer installed on the PC (OrcaSlicer or PrusaSlicer) and that printer's profile: build volume, nozzle, levelling. material (PLA, PETG, ABS, ASA, TPU) and quality (draft, standard, fine, strong) default to the printer's loaded material and the install's default quality. Returns at once with the job slicing; poll get_job until it is ready (or failed), then read get_slice. Refused with slicer_missing when no slicer is installed, model_too_large when it does not fit the printer, profile_incomplete when the printer's build volume or nozzle is unknown. It never starts a print: request_print does, under the printer's approval policy.",
+        "Make a print job from an uploaded STL, 3MF or STEP model (file_id) or an approved design version (design_id and version), sliced for a printer with the slicer installed on the PC (OrcaSlicer or PrusaSlicer) and that printer's profile: build volume, nozzle, levelling. material (PLA, PETG, ABS, ASA, TPU) and quality (draft, standard, fine, strong) default to the printer's loaded material and the install's default quality. Returns at once with the job slicing; poll get_job until it is ready (or failed), then read get_slice. For a split version, piece slices one piece as its own job; without piece the plate (every piece laid out) is sliced, and a plate that does not fit the printer is refused with plate_too_large: then slice each piece instead, one call per piece (piece 1 to n), never the plate. Refused with slicer_missing when no slicer is installed, model_too_large when a model or piece does not fit the printer, profile_incomplete when the printer's build volume or nozzle is unknown. It never starts a print: request_print does, under the printer's approval policy.",
     ),
     (
         "get_slice",
@@ -486,7 +486,7 @@ fn internal(e: impl std::fmt::Display) -> ToolError {
 
 /// A service's error as the agent sees it. Database and internal errors
 /// are not described to the agent.
-fn service_error(e: ServiceError) -> ToolError {
+pub(crate) fn service_error(e: ServiceError) -> ToolError {
     match e {
         ServiceError::Sql(_) | ServiceError::Internal(_) => internal(e),
         ServiceError::BadRequest(message) => ToolError::new("bad_input", message),
