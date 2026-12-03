@@ -42,7 +42,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `bed_clear_required` | bool | The printer's `safety.require_bed_clear`, resolved. |
 | `created_at` | timestamp | |
 
-**Event** (`AppEvent`): `{event_id, at, kind, title, detail?, job_id?, printer_id?, approval_request_id?}`. `kind` is one of `job.awaiting_approval`, `job.awaiting_bed_clear`, `job.started`, `job.completed`, `job.failed` (also not delivered), `job.cancelled`, `job.needs_attention` (a fault pause, with the reason), `printer.changed`, `settings.changed` (also the kill switch released), `kill_switch.engaged`. Events never carry a secret, and never tell an agent what a person did.
+**Event** (`AppEvent`): `{event_id, at, kind, title, detail?, job_id?, printer_id?, approval_request_id?}`. `kind` is one of `job.awaiting_approval`, `job.awaiting_bed_clear`, `job.started`, `job.completed`, `job.failed` (also not delivered), `job.cancelled`, `job.needs_attention` (a fault pause, with the reason), `printer.changed`, `settings.changed` (also the kill switch released), `kill_switch.engaged`. Design events (`design.*`, P1) are listed in "Designs". Events never carry a secret, and never tell an agent what a person did.
 
 ## Jobs
 | Route | Who | Body | Answer |
@@ -115,3 +115,31 @@ Once allowed, the command goes to the printer's bridge once, as a new command wi
 | `GET /v1/notifications?after=<event_id>` | `view` | `200 {events: [event]}`: the last 200 events, oldest first; with `after`, only those after it (an unknown `after` gives all 200) |
 
 While the app is open it gets the same events live on its socket (`GET /v1/app/socket`, M1-14). On the PC, the server sends the tray a `notification` message (`supervision-channel.md`) for the events `notifications.windows` lists, outside the printer's quiet hours with `no_notifications`.
+
+## Designs
+Photos → CAD (P1; `photos-to-cad.md`, `job-lifecycle.md` "Design states"). P1-09 builds these routes over the same services as the design tools (`mcp-tools.md`, "Design tools"); P1-04 the compute routes; P1-07 the scale card's PDF. Projects, which hold every design, have their own routes in `projects.md`, "HTTP API".
+
+**Objects.** A **design** (`{design}`) and a **version** (`{version}`) are exactly the `Design` and `DesignVersion` of `mcp-tools.md`, "Design tools: schemas": the same service builds them for both. **Compute** (`{compute}`) is its `ComputeStatus`. A **photo** is `{file_id, index, bytes, width_px, height_px, sha256, created_at}`.
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `GET /v1/designs?project_id=&state=&limit=` | `view` | | `200 {designs: [design]}`, newest first; `state` one state or `active` (not final, the default) or `all`; `limit` 1–200, default 50 |
+| `GET /v1/designs/{design_id}` | `view` | | `200 {design, version}`: `version` is the latest, or `null` |
+| `GET /v1/design-versions/{version_id}` | `view` | | `200 {version}` |
+| `GET /v1/designs/{design_id}/photos` | `view` | | `200 {photos: [photo]}`, in order |
+| `POST /v1/designs/{design_id}/photos` | person | the JPEG (`Content-Type: image/jpeg`) | `201 {photo, photos: <count>}`; the same bytes again answer `200` with the stored photo (a retried upload is stored once); `409 not_capturing`, `409 too_many_photos` (200), `413 too_large` (20 MiB), `422 bad_photo` |
+| `DELETE /v1/designs/{design_id}/photos/{file_id}` | person | | `200 {photos: <count>}`; `409 not_capturing` |
+| `POST /v1/designs/{design_id}/capture/finish` | person | `{scale_bar_mm}`, 90–110 | `202 {design}` (`reconstructing`); `409 not_capturing`, `409 not_enough_photos` (20), `409 engine_missing`, `400 bad_request` |
+| `POST /v1/designs/{design_id}/abandon` | person | `{}` or none | `200 {design}` (`abandoned`); `409 design_final`. Agents abandon with `abandon_design` (`design`) |
+| `POST /v1/design-versions/{version_id}/approve` | **human-only** | `{}` or none | `200 {design, version}` (`approved`); `409 version_not_built`, `409 version_not_latest`, `409 design_not_in_review` |
+| `GET /v1/scale-card.pdf?paper=a4\|letter` | `view` | | `200`, `application/pdf` (`photos-to-cad.md`, "The scale card"); `paper` defaults to `a4` |
+| `GET /v1/compute` | `view` | | `200 {compute}` |
+| `PUT /v1/compute/pin` | person | `{tier: "other_gpu" \| "cpu" \| null}` | `200 {compute}`; `null` removes the pin |
+| `POST /v1/compute/detect` | person | `{}` or none | `202 {compute}` (`detecting: true`); a detection already running is joined |
+
+- **Approving a design version is human-only** (`safety-policy.md`, "Designs (P1)"): an agent credential gets `403 human_only` before the body is read, and the attempt is logged. The server records the person (`tray` or `phone:<id>`), the time, and the SHA-256 of the version's STL, 3MF and each piece's STL. It is not an approval to print: every print job from the version needs its own approval.
+- **Photos, capture, abandon, the pin and detection are person routes**, like pause (above): a person's own buttons in the capture card, the 3D preview card, the tray and the app's Settings. An agent gets `403 human_only`. Agents never send photos; they abandon with `abandon_design` and read the pin with `get_compute_status`.
+- The pin is not a safety setting (`photos-to-cad.md`, "A pinned lower tier"); each change is logged as `compute.pin_changed` with the person and the old and new values.
+- Photos are checked from the JPEG header (format, 1600–8192 px on the long edge) and stored as files of role `photo` in the design's project; location fields the app missed are removed before storing.
+
+**Events.** Design events are `AppEvent`s (above) with `design_id` and `project_id` added: `design.needs_photos` (back to `capturing` with `more_photos_needed`, and why), `design.ready_for_intake` (the scan or model is clean), `design.version_built` (a version is ready for review, with its number), `design.approved` (a person approved a version), `design.failed` (with the reason). Progress is not an event: the app gets `design.progress` on its socket (`app-socket.md`), and anyone else polls `GET /v1/designs/{design_id}`.
