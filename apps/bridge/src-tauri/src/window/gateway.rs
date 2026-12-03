@@ -36,7 +36,10 @@ pub async fn add_network_printer(
     key: &refab_bridge_core::protocol::Secret,
 ) -> Result<WindowAnswer, UiError> {
     let k = key.expose();
-    if k.is_empty() || k.chars().count() > 256 || k.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if k.is_empty()
+        || k.chars().count() > 256
+        || k.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(refuse(
             "bad_request",
             "The API key must be 1 to 256 characters, with no spaces.",
@@ -46,14 +49,20 @@ pub async fn add_network_printer(
         Ok(serde_json::Value::Object(map)) if request.len() <= MAX_BODY => map,
         _ => return Err(refuse("bad_request", "The request's body is not valid.")),
     };
-    if body.contains_key(SECRET_FIELD) || body.get("connection").and_then(|c| c.get("kind")) != Some(&serde_json::json!("network")) {
-        return Err(refuse("bad_request", "Only a network printer is added this way."));
+    if body.contains_key(SECRET_FIELD)
+        || body.get("connection").and_then(|c| c.get("kind")) != Some(&serde_json::json!("network"))
+    {
+        return Err(refuse(
+            "bad_request",
+            "Only a network printer is added this way.",
+        ));
     }
     body.insert(SECRET_FIELD.into(), serde_json::Value::String(k.to_owned()));
     let Some(client) = client else {
         return Ok(server_down());
     };
-    let bytes = serde_json::to_vec(&body).map_err(|_| refuse("bad_request", "The request's body is not valid."))?;
+    let bytes = serde_json::to_vec(&body)
+        .map_err(|_| refuse("bad_request", "The request's body is not valid."))?;
     drop(body);
     let (status, answer) = client
         .raw(Method::POST, "/v1/printers", Some(bytes))

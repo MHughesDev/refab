@@ -385,9 +385,7 @@ async fn network_key_never_reaches_the_web_view() {
 
     // 3. With a press: the key goes to the server once, inside the add; the
     //    answer the web view reads does not hold it.
-    let answer = add_network_printer(Some(&client), add, &key)
-        .await
-        .unwrap();
+    let answer = add_network_printer(Some(&client), add, &key).await.unwrap();
     assert_eq!(answer.status, 201);
     assert!(!serde_json::to_string(&answer).unwrap().contains(KEY));
     let sent = bodies.lock().unwrap().clone();
@@ -409,7 +407,10 @@ async fn network_key_never_reaches_the_web_view() {
     let api = read(&repo_root().join("apps/bridge/ui/src/api.ts"));
     assert!(api.contains(r#"acting("add_network_printer""#));
     let server = read(&repo_root().join("apps/bridge/ui/src/server.ts"));
-    assert!(!server.contains("access_code"), "the window's API client never sends a key");
+    assert!(
+        !server.contains("access_code"),
+        "the window's API client never sends a key"
+    );
 }
 
 // --- The press behind every command that acts -------------------------------
