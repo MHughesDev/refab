@@ -32,8 +32,8 @@ Every tool calls the same application services as the app's human actions (ADR-0
 | `get_settings` | view | Read a printer's settings, including its approval mode, limits and both auto-approve switches |
 | `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, scopes), with a pointer to the setting in the app or the tray; nothing changes |
 
-### Later: design tools (not in v1)
-These come back with Photos → CAD (ADR-0028 removed it from v1). They are not served in v1.
+### Design tools (P1, ADR-0031)
+Photos → CAD is in v1, milestone P1. These tools are not served until P1 builds them; P1's specs package defines their inputs over the design document (ADR-0031).
 
 | Tool | Scope | Purpose |
 |---|---|---|

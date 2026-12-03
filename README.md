@@ -13,7 +13,7 @@ The product has three parts:
 | **Refab Assistant + local MCP server** | One tool layer, two ways in: the Assistant in the app, on the user's own model API key, and agents on the PC (Claude Desktop, Claude Code, any MCP client) with a grant created in the tray; same tools, same rules | Part of the server |
 
 ## What makes it different
-Agents get real printers with safety built in: every physical action passes the server's policy, the bridge's own local gate and the printer's firmware, and the user stays in control of every approval. Nothing is reachable from the internet. Later, Refab goes further: **photos → measured model → editable CAD → printed part** (roadmap, "Later").
+Agents get real printers with safety built in: every physical action passes the server's policy, the bridge's own local gate and the printer's firmware, and the user stays in control of every approval. Nothing is reachable from the internet. And it goes from **photos → measured model → editable CAD → printed part**, on the PC (ADR-0031, roadmap P1).
 
 ## Documentation
 - [Product overview](docs/product-overview.md): vision, users, v1 scope
@@ -50,7 +50,7 @@ services/
   api/                     refab-api: the server, run on the PC by the tray app: REST/WebSocket API, MCP server, Device Hub
     crates/
       policy/              refab-policy: layer-1 server policy checks (pure)
-  workers/                 refab-workers: Python workers (not in v1, ADR-0028)
+  workers/                 refab-workers: Python workers for Photos → CAD (ADR-0031)
 packages/
   protocol/                refab-protocol: shared message types (Rust → JSON Schema → TypeScript)
     ts/                    @refab/protocol: generated TypeScript types

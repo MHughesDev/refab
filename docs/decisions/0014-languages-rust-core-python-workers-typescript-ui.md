@@ -1,7 +1,7 @@
 # Languages: Rust core, Python where needed, TypeScript + React for UIs
 
 ## Status
-Accepted (2026-12-02)
+Accepted (2026-12-02). Amended by ADR-0031 (the Python workers ship in v1, for Photos → CAD).
 
 ## Context and Problem Statement
 The system spans a cloud backend (API, MCP server, Device Hub), a Windows bridge, geometry/photogrammetry workers and user interfaces. We need a language split a solo developer can sustain.
