@@ -20,7 +20,8 @@ package it reports:
 `native` lists every DLL, .pyd, EXE and shared object under the workers folder and
 fails unless each matches a reviewed rule in that file with a licence ADR-0034
 allows there (docs/licensing.md item 6): permissive.txt, the notice-only licences,
-EPL-1.0, and by file name only Open CASCADE's LGPL, the GCC runtime exception in
+EPL-1.0, ADR-0041's Qhull, BSD-3-Clause-LBNL and Apache-2.0 WITH LLVM-exception
+(SciPy's modules), and by file name only Open CASCADE's LGPL, the GCC runtime exception in
 OpenBLAS and the Microsoft C++ runtime. A file a wheel installed must be reviewed
 for that package and version.
 `deny-sync` fails unless deny.toml [licenses].allow equals permissive.txt.
@@ -401,6 +402,13 @@ NATIVE_ALLOWED = NOTICE_ONLY + (
     "LicenseRef-Public-Domain",  # docs/licensing.md item 1 (SQLite, liblzma)
 )
 
+# ADR-0041: notice-only licences of the code SciPy builds into its modules,
+# allowed in the workers' native files only (not in permissive.txt, and not in
+# the engine pack's list, which has no need of them): Qhull in scipy/spatial,
+# and xsf's qd (BSD-3-Clause-LBNL) and kokkos mdspan (the LLVM exception) in
+# scipy/special. Their notices ship in the workers' licenses folder.
+WORKERS_NATIVE_ALLOWED = ("Qhull", "BSD-3-Clause-LBNL", "Apache-2.0 WITH LLVM-exception")
+
 # Licences ADR-0032 and ADR-0034 allow only for named files (patterns on the path
 # relative to the workers folder). Any other GPL, LGPL or AGPL fails.
 NATIVE_RESTRICTED = {
@@ -455,7 +463,7 @@ def path_matches(rel: str, patterns) -> bool:
 
 
 def native_licence_ok(text: str, rel: str, permissive: list[str]) -> tuple[bool, str]:
-    base = {i.lower() for i in permissive} | {i.lower() for i in NATIVE_ALLOWED}
+    base = {i.lower() for i in (*permissive, *NATIVE_ALLOWED, *WORKERS_NATIVE_ALLOWED)}
     restricted = {k.lower(): v for k, v in NATIVE_RESTRICTED.items()}
 
     def allowed(lid: str) -> bool:
@@ -893,6 +901,49 @@ class Native(unittest.TestCase):
             with self.subTest(licence=licence):
                 rules = [{"pattern": "python/python313.dll", "licence": licence, "source": "x"}] + RULES
                 self.assertEqual(self.check(make_workers(self.dir / licence), rules)[1], [])
+
+    def test_scipys_modules_pass_by_adr_0041(self):
+        """SciPy 1.18.1's modules pass with the committed rule (Qhull, xsf);
+        an unknown licence, GPL or another SciPy version still fails."""
+        rules = read_native_rules(WORKERS_REVIEWED_FILE)
+        modules = ["scipy/spatial/_qhull.cp313-win_amd64.pyd", "scipy/special/_ufuncs.cp313-win_amd64.pyd",
+                   "scipy/_cyutility.cp313-win_amd64.pyd"]
+        root = make_workers(self.dir / "ok", files=(), wheel=("scipy", "1.18.1", modules))
+        rows, problems = self.check(root, rules)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all("Qhull" in lic and "BSD-3-Clause-LBNL" in lic for _, lic, _ in rows))
+        for licence in ("Qhull", "BSD-3-Clause-LBNL", "Apache-2.0 WITH LLVM-exception",
+                        "BSD-3-Clause AND MIT AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception"):
+            with self.subTest(licence=licence):
+                self.assertTrue(native_licence_ok(licence, "python/Lib/site-packages/scipy/x.pyd", POLICY)[0])
+        for licence in ("Qhull AND GPL-3.0-only", "Qhull AND LicenseRef-Unknown", "UNKNOWN",
+                        "BSD-3-Clause-LBNL AND AGPL-3.0-only", "GPL-2.0-only WITH LLVM-exception"):
+            with self.subTest(licence=licence):
+                bad = [{"pattern": "**/scipy/**/*.pyd", "licence": licence, "source": "x",
+                        "package": "scipy", "version": "1.18.1"}]
+                _, problems = self.check(make_workers(self.dir / licence.replace(" ", "_"), files=(),
+                                                      wheel=("scipy", "1.18.1", modules[:1])), bad)
+                self.assertEqual(len(problems), 1, problems)
+        _, problems = self.check(make_workers(self.dir / "next", files=(), wheel=("scipy", "1.19.0", modules[:1])),
+                                 rules)
+        self.assertIn("reviewed for scipy 1.18.1, found scipy 1.19.0", problems[0])
+        # Only the workers' native files: not the phone's, Rust's or the Python
+        # packages' list. (Apache-2.0 WITH LLVM-exception passes there already,
+        # as Apache-2.0: an exception only adds permissions.)
+        for licence in ("Qhull", "BSD-3-Clause-LBNL"):
+            with self.subTest(permissive=licence):
+                self.assertFalse(evaluate(licence, permissive_predicate(read_list(PERMISSIVE_FILE) + list(NOTICE_ONLY))))
+
+    def test_pillows_avif_module_has_no_rule(self):
+        """package.py leaves _avif out; if it came back, the check fails."""
+        rules = read_native_rules(WORKERS_REVIEWED_FILE)
+        root = make_workers(self.dir, files=(), wheel=("pillow", "13.0.0", ["PIL/_avif.cp313-win_amd64.pyd",
+                                                                           "PIL/_imaging.cp313-win_amd64.pyd"]))
+        rows, problems = self.check(root, rules)
+        self.assertEqual([r[0] for r in rows], ["python/Lib/site-packages/PIL/_imaging.cp313-win_amd64.pyd"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("PIL/_avif.cp313-win_amd64.pyd: no reviewed licence", problems[0])
 
     def test_restricted_licences_only_for_their_files(self):
         occt = "LGPL-2.1-only WITH OCCT-exception-1.0"

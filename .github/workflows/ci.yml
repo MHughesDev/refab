@@ -54,6 +54,9 @@ jobs:
   bridge-windows:
     name: Bridge crates on Windows
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read # engine-pack.yml's OCP wheel artifact (tools/release/ocp_wheel.py)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +92,13 @@ jobs:
       # win_amd64 wheels, checked (runtime pin or Sigstore; native-file
       # licences, ADR-0034). tauri.conf.json bundles it, and Tauri's build
       # step needs it to exist, so it comes before the tray app's build.
+      # With Refab's OCP wheel (P1-19), the newest from engine-pack.yml on
+      # main, it holds the CAD worker's packages too. Without one yet, CI warns
+      # and builds without them; a release fails instead (release.yml).
+      - name: Refab's OCP wheel (engine-pack.yml's artifact from main)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel --github-env "$GITHUB_ENV"
       - name: Workers folder (embeddable CPython, pinned wheels, native licences)
         run: just workers-package
       - name: Smoke run of the no-op worker on the packaged runtime

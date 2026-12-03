@@ -106,6 +106,103 @@ def test_add_runtime_refuses_an_unsafe_zip(tmp_path: Path) -> None:
         package.add_runtime(tmp_path / "out", r, cache)
 
 
+def fake_site(tmp_path: Path, wheels: dict[str, list[str]]) -> Path:
+    """site-packages with each `name-version` wheel's files and RECORD."""
+    site = tmp_path / "out" / "python" / "Lib" / "site-packages"
+    for dist, files in wheels.items():
+        info = site / f"{dist}.dist-info"
+        info.mkdir(parents=True)
+        for rel in files:
+            (site / rel).parent.mkdir(parents=True, exist_ok=True)
+            (site / rel).write_bytes(b"MZ")
+        (info / "RECORD").write_text("".join(f"{f},sha256=x,2\n" for f in files) + f"{info.name}/RECORD,,\n")
+    return site
+
+
+def test_pillows_avif_module_is_left_out(tmp_path: Path) -> None:
+    site = fake_site(tmp_path, {"pillow-13.0.0": ["PIL/_avif.cp313-win_amd64.pyd", "PIL/AvifImagePlugin.py",
+                                                  "PIL/_imaging.cp313-win_amd64.pyd", "PIL/_avif.pyi"]})
+    assert package.prune_pillow_avif(site) == ["PIL/_avif.cp313-win_amd64.pyd"]
+    left = sorted(p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file())
+    assert not any(n.startswith("PIL/_avif.") and n.endswith((".pyd", ".so")) for n in left)
+    assert "PIL/_imaging.cp313-win_amd64.pyd" in left and "PIL/AvifImagePlugin.py" in left
+    record = (site / "pillow-13.0.0.dist-info" / "RECORD").read_text()
+    assert "_avif.cp313" not in record and "PIL/_imaging.cp313-win_amd64.pyd" in record
+    assert package.prune_pillow_avif(site) == []
+
+
+def test_pillow_opens_and_saves_images_without_its_avif_module(tmp_path: Path) -> None:
+    """The installed Pillow (this platform's wheel), copied without _avif:
+    `from PIL import Image` and every plugin still load, and AVIF is off."""
+    import shutil
+    import subprocess
+
+    pil = importlib.util.find_spec("PIL")
+    if pil is None or not pil.submodule_search_locations:
+        pytest.skip("Pillow is not installed here (the workers' dev group brings it)")
+    copy = tmp_path / "site"
+    installed = Path(next(iter(pil.submodule_search_locations)))
+    shutil.copytree(installed, copy / "PIL")
+    if (installed.parent / "pillow.libs").is_dir():  # Linux and macOS wheels' shared libraries
+        shutil.copytree(installed.parent / "pillow.libs", copy / "pillow.libs")
+    removed = package.prune_pillow_avif(copy)
+    if not removed:
+        pytest.skip("this Pillow has no _avif module to leave out")
+    code = (
+        "import io, sys; sys.path.insert(0, sys.argv[1])\n"
+        "from PIL import Image, AvifImagePlugin, features\n"
+        "assert Image.__file__.startswith(sys.argv[1]), Image.__file__\n"
+        "assert not AvifImagePlugin.SUPPORTED and not features.check('avif')\n"
+        "Image.init()\n"
+        "buf = io.BytesIO(); Image.new('RGB', (4, 3), 'red').save(buf, 'PNG')\n"
+        "assert Image.open(io.BytesIO(buf.getvalue())).size == (4, 3)\n"
+        "assert 'AVIF' not in Image.SAVE\n"
+    )
+    res = subprocess.run([sys.executable, "-I", "-c", code, str(copy)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+def test_scipys_notices_ship_in_licenses(tmp_path: Path) -> None:
+    site = fake_site(tmp_path, {"scipy-1.18.1": [package.QHULL_COPYING]})
+    (site / package.QHULL_COPYING).write_text("Qhull, Copyright (c) 1993-2020\n")
+    out = tmp_path / "out"
+    package.add_notices(out, site)
+    qhull = out / "licenses" / "qhull"
+    assert (qhull / "COPYING.txt").read_text() == "Qhull, Copyright (c) 1993-2020\n"
+    source = (qhull / "SOURCE.txt").read_text()
+    assert "www.qhull.org" in source and "v1.18.1" in source
+    names = sorted(p.name for p in (out / "licenses" / "scipy").iterdir())
+    assert names == ["LICENSES_bundled.txt", "xsf-LICENSE.txt", "xsf-LICENSES_bundled.txt"]
+    bundled = (out / "licenses" / "scipy" / "LICENSES_bundled.txt").read_text()
+    assert "License: Qhull" in bundled and "BSD-3-Clause-LBNL" in bundled
+
+
+def test_the_committed_scipy_notices_match_the_reviewed_version() -> None:
+    assert package.SCIPY_NOTICES.is_dir()
+    xsf = (package.SCIPY_NOTICES / "xsf-LICENSES_bundled.txt").read_text()
+    assert "License: BSD-3-Clause-LBNL" in xsf and "License: Apache-2.0 WITH LLVM-exception" in xsf
+
+
+def test_another_scipy_or_no_qhull_licence_fails(tmp_path: Path) -> None:
+    site = fake_site(tmp_path / "a", {"scipy-1.19.0": [package.QHULL_COPYING]})
+    with pytest.raises(package.PackagingError, match="reviewed for 1.18.1"):
+        package.add_notices(tmp_path / "a" / "out", site)
+    site = fake_site(tmp_path / "b", {"scipy-1.18.1": ["scipy/__init__.py"]})
+    with pytest.raises(package.PackagingError, match="COPYING_QHULL"):
+        package.add_notices(tmp_path / "b" / "out", site)
+    site = fake_site(tmp_path / "c", {"numpy-2.5.5": ["numpy/__init__.py"]})
+    package.add_notices(tmp_path / "c" / "out", site)
+    assert not (tmp_path / "c" / "out" / "licenses").exists()
+
+
+def test_the_release_build_requires_the_ocp_wheel(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("REFAB_OCP_WHEEL", raising=False)
+    monkeypatch.setenv("REFAB_REQUIRE_OCP_WHEEL", "1")
+    assert package.main(["--wheels-only", "--out", str(tmp_path / "w")]) == 1
+    assert "no OCP wheel" in capsys.readouterr().err
+    assert not (tmp_path / "w").exists()
+
+
 def test_smoke_run_of_the_noop_worker(capsys) -> None:
     assert smoke.main(["--python", sys.executable]) == 0
     assert "smoke: OK" in capsys.readouterr().out
