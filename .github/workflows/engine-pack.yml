@@ -76,7 +76,10 @@ jobs:
     # run cut off by the 6-hour limit continues where it stopped.
     name: Engine pack dependencies (vcpkg)
     needs: selftest
-    runs-on: windows-latest
+    # nvcc from CUDA 12.9 refuses Visual Studio 18, which windows-latest now has;
+    # windows-2022 has Visual Studio 2022. vcpkg's ABI hash includes the compiler,
+    # so nothing built with Visual Studio 18 is reused from the cache.
+    runs-on: windows-2022
     timeout-minutes: 350
     defaults:
       run:
@@ -123,7 +126,7 @@ jobs:
   engine-pack:
     name: Engine pack (AliceVision, assembly, licence list, smoke test)
     needs: engine-deps
-    runs-on: windows-latest
+    runs-on: windows-2022 # the same compiler as engine-deps (CUDA 12.9 and VS 2022)
     timeout-minutes: 350
     defaults:
       run:
