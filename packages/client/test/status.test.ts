@@ -19,6 +19,7 @@ import {
   printersCount,
   printersNeedingYou,
   recentPrints,
+  routingNote,
   stateText,
   stopPlan,
   suggestions,
@@ -214,6 +215,17 @@ test('status: jobs grouped, a printer\'s queue in order, recent prints', () => {
   assert.deepEqual(queued.map(j => j.job_id), ['job_q1', 'job_q2', 'job_d']);
   assert.deepEqual(recentPrints([job('a', 'completed'), job('b', 'printing'), job('c', 'failed')]).map(j => j.job_id), ['a', 'c']);
   assert.deepEqual(jobsCount([job('a', 'printing'), job('b', 'awaiting_approval'), job('c', 'queued')]), { line: '1 printing · 1 waiting · 1 up next', badge: 1 });
+});
+
+test('status: routing in words: picked, moved, waiting for a printer', () => {
+  assert.equal(routingNote(job('a', 'queued')), undefined);
+  assert.equal(routingNote(job('a', 'queued', { routing: 'fixed', routed: null })), undefined);
+  const picked = { at: '2026-12-02T15:00:00Z', from_printer_id: null, reason: 'picked' };
+  assert.equal(routingNote(job('a', 'ready', { routing: 'best', routed: picked })), 'Picked for you');
+  const moved = { at: '2026-12-02T15:00:00Z', from_printer_id: 'prn_a' as never, reason: 'printer_offline' };
+  assert.equal(routingNote(job('a', 'awaiting_approval', { routing: 'best', routed: moved, routed_from_name: 'Ender 3' })), 'Moved from Ender 3');
+  assert.equal(routingNote(job('a', 'awaiting_approval', { routing: 'best', routed: moved, routed_from_name: null })), 'Moved from a removed printer');
+  assert.equal(routingNote(job('a', 'queued', { routing: 'best', routed: picked, waiting_for: 'printer' })), 'Waiting for a printer');
 });
 
 test('status: suggestions follow what exists', () => {

@@ -43,6 +43,10 @@ export interface ApprovalRequestRecord {
   requested_by: { kind: 'agent' | 'person'; name: string };
   /** The printer's `safety.require_bed_clear`, resolved. */
   bed_clear_required: boolean;
+  /** M2: the G-code this request approves; with `printer_id`, what the approval is bound to (ADR-0046). */
+  gcode_sha256?: string | null;
+  /** M2: the router chose the printer: the card says `Picked for you`. */
+  routed?: boolean;
 }
 
 export interface ApprovalRequestResponse {
@@ -90,10 +94,30 @@ export interface JobRecord {
   approval_request_id?: string | null;
   /** 1 = next on its printer; only while `queued`. */
   queue_position?: number | null;
+  /** M2 (jobs-api.md, "Routing (M2)"): it named its printer, or the router chose it. */
+  routing?: 'fixed' | 'best';
+  /** M2: the last time the router placed or moved it. */
+  routed?: JobRouted | null;
+  /** M2: `printer` while a job to re-route finds no other printer. */
+  waiting_for?: 'printer' | null;
+  /** M2: the slicer profile its G-code was made with; `null` for uploaded G-code. */
+  slice_profile_sha256?: string | null;
+  /** M2: the name of the printer it was moved from, for `Moved from <printer>`. */
+  routed_from_name?: string | null;
   /** RFC 3339. */
   created_at?: string;
   /** RFC 3339. */
   updated_at?: string;
+}
+
+/** M2: where the router placed or moved a job (jobs-api.md, "Job"). */
+export interface JobRouted {
+  /** RFC 3339. */
+  at: string;
+  /** The printer it was on before, when it was moved. */
+  from_printer_id?: PrinterId | null;
+  /** `picked`, or why it was moved (`printer_offline`, `printer_disabled`, …). */
+  reason: string;
 }
 
 /** `GET /v1/kill-switch` → `{kill_switch}` (jobs-api.md, "Kill switch"). */

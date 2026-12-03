@@ -387,6 +387,7 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
           [formatDuration(r.estimatedSeconds), r.material, `nozzle ${r.nozzleTempC} °C, bed ${r.bedTempC} °C`].filter(Boolean).join(' · '),
         )
       : null,
+    r?.routed ? h(P.Text as never, { testID: `${base}:picked`, style: styles.label }, 'Picked for you') : null,
     r ? h(P.Text as never, { style: styles.detail }, `Asked by ${r.requestedBy}`) : null,
     r && r.status !== 'pending' ? h(P.Text as never, { style: styles.detail }, `This request is ${r.status}.`) : null,
     r && pending && r.bedClearRequired

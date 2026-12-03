@@ -83,6 +83,7 @@ export function ApprovalBand({ jobId, approvalRequestId, jobName, printerName }:
     <div className="band" aria-label={`${jobName} needs your OK`}>
       <div className="band-text">
         <strong>{jobName}</strong> <span className="muted">on {printerName}</span>
+        {request?.routed && <span className="muted"> · Picked for you</span>}
         <div className="muted small">{request ? approvalFacts(request) : (loadError ?? "Loading the details…")}</div>
       </div>
       {needsTick && (

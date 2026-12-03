@@ -7,6 +7,7 @@ import { PrinterPage } from "../src/pages/Printer";
 import { PrintersPage } from "../src/pages/Printers";
 import { SettingsPage, ConnectionsPage } from "../src/pages/Other";
 import { QuitDialog } from "../src/shell/QuitDialog";
+import { JobsPage } from "../src/pages/Jobs";
 import { Sidebar } from "../src/shell/Sidebar";
 import { pageForKey } from "../src/App";
 import { profileChange } from "../src/pages/ProfileForm";
@@ -209,6 +210,23 @@ describe("window", () => {
       path: `/v1/jobs/${JOB_ID}/approve`,
       body: JSON.stringify({ approval_request_id: APPROVAL_ID, bed_clear_confirmed: true }),
     });
+  });
+
+  test("routed_jobs_say_picked_for_you_and_moved_from", async () => {
+    const moved = { at: "2027-01-15T10:00:00Z", from_printer_id: "prn_01JD7X8K3M5N6P7Q8R9S0T1V2X", reason: "printer_offline" };
+    const { show } = await setUp(
+      world({
+        approvalRouted: true,
+        jobs: [job({ routing: "best", routed: moved, routed_from_name: "MK4" })],
+      }),
+    );
+    show(<Home onOpenPrinter={() => {}} />);
+    const band = await screen.findByLabelText("Benchy needs your OK");
+    await within(band).findByText(/Picked for you/);
+    cleanup();
+    show(<JobsPage />);
+    const table = await screen.findByRole("table", { name: "Jobs" });
+    expect(table.textContent).toContain("Moved from MK4");
   });
 
   test("sidebar_shows_counts_and_stop_everything", async () => {
