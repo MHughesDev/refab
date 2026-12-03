@@ -8,6 +8,8 @@
 //   action: it shows what the API says (app-socket.md, "Cards").
 // - Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
 //   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton).
+//   SettingsCard's `proposal` section shows a change an agent proposed
+//   (ADR-0037), read from the API by its proposal ID.
 //   The agent may only place them by
 //   referring to an ID. The renderer fetches everything they show from the
 //   Refab API by that ID, and their buttons run the human-only functions
@@ -51,6 +53,9 @@ export const MACHINE_PROFILES: readonly CatalogProfile[] = [
 
 export type MachineProfile = CatalogProfile;
 
+/** The SettingsCard's sections (app-socket.md, "Cards"; `proposal` from M1-27). */
+export const SETTINGS_SECTIONS = ['approval_mode', 'safety_limits', 'machine_profile', 'proposal'] as const;
+
 const ENTITY_ID = {
   type: 'string',
   pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$',
@@ -60,6 +65,7 @@ function humanOnlyComponent(
   name: string,
   description: string,
   idProps: Record<string, Record<string, unknown>>,
+  optional: readonly string[] = [],
 ): Record<string, unknown> {
   return {
     type: 'object',
@@ -68,7 +74,7 @@ function humanOnlyComponent(
       component: { const: name },
       ...idProps,
     },
-    required: ['component', ...Object.keys(idProps)],
+    required: ['component', ...Object.keys(idProps).filter(k => !optional.includes(k))],
   };
 }
 
@@ -76,8 +82,9 @@ function humanOnlyFunction(
   name: string,
   description: string,
   args: Record<string, Record<string, unknown>>,
+  optional: readonly string[] = [],
 ): Record<string, unknown> {
-  const argNames = Object.keys(args);
+  const argNames = Object.keys(args).filter(k => !optional.includes(k));
   return {
     type: 'object',
     description: `${description} Human-only: runs only from a tap on its own card, never from an agent message.`,
@@ -193,10 +200,16 @@ const components: Record<string, Record<string, unknown>> = {
     'Approve a built design version for printing (each print still needs its own approval).',
     { designVersionId: { ...ENTITY_ID, description: 'Refab design version ID.' } },
   ),
-  SettingsCard: humanOnlyComponent('SettingsCard', "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog).", {
-    printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
-    section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'], description: 'Which settings section to show.' },
-  }),
+  SettingsCard: humanOnlyComponent(
+    'SettingsCard',
+    "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog); or a change an agent proposed (proposal: each value now and proposed, and the agent's reason), which only the person's Save applies.",
+    {
+      printerId: { ...ENTITY_ID, description: 'Refab printer ID. Required for every section but a proposal; a proposal for a printer names it, one for the install does not.' },
+      section: { type: 'string', enum: SETTINGS_SECTIONS, description: 'Which settings section to show.' },
+      proposalId: { ...ENTITY_ID, description: 'Refab proposal ID (spr_…), for the proposal section only.' },
+    },
+    ['printerId', 'proposalId'],
+  ),
 };
 
 const functions: Record<string, Record<string, unknown>> = {
@@ -212,10 +225,17 @@ const functions: Record<string, Record<string, unknown>> = {
     printerId: ENTITY_ID,
     secret: { type: 'string', enum: ['access_code'] },
   }),
-  saveSettings: humanOnlyFunction('saveSettings', 'Saves a SettingsCard section.', {
-    printerId: ENTITY_ID,
-    section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'] },
-  }),
+  saveSettings: humanOnlyFunction(
+    'saveSettings',
+    'Saves a SettingsCard section; for a proposal, the values on screen as one change by the person.',
+    {
+      printerId: ENTITY_ID,
+      section: { type: 'string', enum: SETTINGS_SECTIONS },
+      proposalId: ENTITY_ID,
+    },
+    ['printerId', 'proposalId'],
+  ),
+  dismissProposal: humanOnlyFunction('dismissProposal', "Not now on a proposed change: it is closed and nothing changes.", { proposalId: ENTITY_ID }),
   openScaleCard: humanOnlyFunction('openScaleCard', "Opens the scale card's PDF in the phone's print sheet.", {
     paper: { type: 'string', enum: ['a4', 'letter'] },
   }),
@@ -262,7 +282,8 @@ export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new
   ['StopPrinterButton', ['printerId']],
   ['KillSwitch', []],
   ['SecureInput', ['printerId', 'secret']],
-  ['SettingsCard', ['printerId', 'section']],
+  // printerId for a printer's section, and for a proposal on a printer's layer; proposalId for a proposal.
+  ['SettingsCard', ['printerId', 'section', 'proposalId']],
   ['CaptureCard', ['designId']],
   ['ApproveDesignButton', ['designVersionId']],
 ]);

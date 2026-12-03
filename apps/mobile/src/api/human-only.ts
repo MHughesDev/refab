@@ -5,11 +5,13 @@
 
 import type {
   ApprovalRequestView,
+  CurrentSettingsView,
   HumanOnlyApi,
   JobView,
   PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
+  ProposalView,
   SecretKind,
   SettingsPatch,
 } from '#a2ui';
@@ -124,7 +126,56 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     return { printerId: printer.printer_id, printerName: printer.name, profile };
   }
 
-  async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
+  async getProposal(proposalId: string): Promise<ProposalView> {
+    const proposal = await this.client.getProposal(proposalId);
+    if (proposal.scope !== 'printer') return { proposal };
+    const printer = await this.client.getPrinter(proposal.id).catch(() => undefined);
+    return { proposal, printerName: printer?.name };
+  }
+
+  async getCurrentSettings(scope: 'printer' | 'install', printerId: string | undefined): Promise<CurrentSettingsView> {
+    if (scope === 'printer') {
+      if (!printerId) throw new Error('Which printer?');
+      const doc = await this.client.getPrinterSettings(printerId);
+      return { version: doc.version, resolved: doc.resolved };
+    }
+    const doc = await this.client.getInstallSettings();
+    return { version: doc.version, resolved: doc.resolved };
+  }
+
+  async dismissProposal(proposalId: string): Promise<void> {
+    await this.client.dismissProposal(proposalId);
+  }
+
+  /** The standing bed-clear acknowledgment, signed by this phone's person now. */
+  private async bedClearAck(printerId: string): Promise<{ user: string; printer: string; at: string }> {
+    const me = await this.client.me();
+    if (!me.user_id) throw new Error('This PC cannot take an acknowledgment from the phone yet.');
+    return { user: me.user_id, printer: printerId, at: this.now().toISOString() };
+  }
+
+  async saveSettings(printerId: string | undefined, patch: SettingsPatch): Promise<void> {
+    if (patch.section === 'proposal') {
+      // The values on the card's screen, as one change by the person with
+      // the proposal's ID and the version the card showed (app-socket.md,
+      // "Proposals"). Never applied without this tap.
+      const change: ChangeRequest = { base_version: patch.baseVersion, proposal_id: patch.proposalId };
+      if (Object.keys(patch.set).length > 0) change.set = { ...patch.set };
+      if (patch.unset.length > 0) change.unset = [...patch.unset];
+      if (patch.scope === 'printer') {
+        if (!printerId) throw new Error('Which printer?');
+        if (change.set?.approval_mode === 'auto_approve') {
+          // The person ticked the acknowledgment in the card; a proposal never carries it.
+          if (!patch.standingBedClearAck) throw new Error('Auto-approve needs the standing bed-clear acknowledgment.');
+          change.set['auto_approve.bed_clear_ack'] = await this.bedClearAck(printerId);
+        }
+        await this.client.changePrinterSettings(printerId, change);
+      } else {
+        await this.client.changeInstallSettings(change);
+      }
+      return;
+    }
+    if (!printerId) throw new Error('Which printer?');
     if (patch.section === 'machine_profile') {
       // The profile form's one change by the person, as the card built it
       // from the form (app-ui.md, "The profile form"), with no version to
@@ -141,12 +192,10 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     if (patch.section === 'approval_mode') {
       if (patch.approvalMode === 'auto_approve') {
         if (!patch.standingBedClearAck) throw new Error('Auto-approve needs the standing bed-clear acknowledgment.');
-        const me = await this.client.me();
-        if (!me.user_id) throw new Error('This PC cannot take an acknowledgment from the phone yet.');
         change = {
           set: {
             approval_mode: 'auto_approve',
-            'auto_approve.bed_clear_ack': { user: me.user_id, printer: printerId, at: this.now().toISOString() },
+            'auto_approve.bed_clear_ack': await this.bedClearAck(printerId),
           },
         };
       } else {
