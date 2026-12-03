@@ -1,6 +1,6 @@
 # W-07 · Optional: a one-click Claude Desktop extension
 
-**Milestone:** W · **Status:** planned · **Depends on:** [W-04](w-04-windows-app-jobs-activity-phones-agents.md)
+**Milestone:** W · **Status:** done · **Depends on:** [W-04](w-04-windows-app-jobs-activity-phones-agents.md)
 
 ## Goal
 ADR-0038: from Phones & agents, `Add to Claude Desktop` makes a grant and saves a Claude Desktop extension (`.mcpb`) that starts Refab's stdio MCP server; Claude Desktop asks for the token in its own secure field, so the file holds no secret. Confirm the current extension format first and spec it in `desktop-app.md`; if the format cannot keep the token out of the file, stop and report.

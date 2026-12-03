@@ -1,6 +1,6 @@
 # P1-18 · Photos → CAD wiring: engine.json, the scale card route, the shipped CAD worker, design events
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-06](p1-06-photogrammetry-worker-alicevision.md), [P1-08](p1-08-cad-worker-the-design-document-on.md), [P1-09](p1-09-designs-in-the-server-state-machine.md), [P1-15](p1-15-build-the-engine-pack-and-the.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-06](p1-06-photogrammetry-worker-alicevision.md), [P1-08](p1-08-cad-worker-the-design-document-on.md), [P1-09](p1-09-designs-in-the-server-state-machine.md), [P1-15](p1-15-build-the-engine-pack-and-the.md)
 
 ## Goal
 Close the gaps the P1 packages left between them, so a real install can run Photos → CAD end to end: the engine pack writes `engine.json` as photos-to-cad.md describes it (build, programs_dir, pipelines per tier, CUDA minimums) and the server and worker read the same file; the server serves `GET /v1/scale-card.pdf?paper=a4|letter` from the committed PDFs; the Windows worker pack installs build123d and Refab's own OCP wheel (P1-15), never the PyPI OCP wheel; design notification events (photos needed, ready for intake, version built, approved, failed) and the paced `design.progress` reach the app socket; a GPU-failure CPU retry drops the full-pipeline image size; deleting a project removes its design rows; docs/licensing.md lists CCTag's cctag3.txt and the CAD worker's packages.

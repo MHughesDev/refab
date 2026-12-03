@@ -767,7 +767,7 @@
    "id": "P1-18",
    "title": "Photos → CAD wiring: engine.json, the scale card route, the shipped CAD worker, design events",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-18-photos-cad-wiring-engine-json-the.md",
    "depends": [
     "P1-06",
@@ -931,7 +931,7 @@
    "id": "W-07",
    "title": "Optional: a one-click Claude Desktop extension",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-07-optional-a-one-click-claude-desktop.md",
    "depends": [
     "W-04"
