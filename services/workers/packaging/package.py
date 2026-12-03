@@ -268,7 +268,10 @@ def build(out: Path, cache: Path, wheels_only: bool, ocp_wheel: Path | None = No
     if ocp_wheel is None:
         if require_ocp:
             raise PackagingError("no OCP wheel: pass --ocp-wheel or set REFAB_OCP_WHEEL")
-        print("package: WARNING no OCP wheel (--ocp-wheel, REFAB_OCP_WHEEL): the CAD worker's "
+        # A warning only for a folder meant to ship; --wheels-only (the licence
+        # check in `just licenses`) just says what it left out.
+        level = "note:" if wheels_only else "WARNING"
+        print(f"package: {level} no OCP wheel (--ocp-wheel, REFAB_OCP_WHEEL): the CAD worker's "
               "packages (build123d) are left out, so it cannot build a part from this folder", file=sys.stderr)
     if out.exists():
         shutil.rmtree(out)
