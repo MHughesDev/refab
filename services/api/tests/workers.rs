@@ -5,7 +5,8 @@
 //! `stalled`, `crashed`, the time, memory and disk limits, output checks,
 //! reuse by input hash, the retry table, `interrupted` after a restart, the
 //! lanes, `busy`, the environment built from nothing, the GPU fallback, the
-//! compute routes, and the network block.
+//! compute routes, the network block, and the check of the workers'
+//! firewall rules before a run (P1-22, against rules held in memory).
 
 mod common;
 
@@ -17,6 +18,7 @@ use axum::http::{Method, StatusCode};
 use common::{Harness, call};
 use refab_api::workers::attempt::Timing;
 use refab_api::workers::detect::{Detector, FixedAdapters};
+use refab_api::workers::firewall::{FixedRules, MISSING_MESSAGE, NetworkFence, rule_list};
 use refab_api::workers::tier::{Adapter, MajorMinor, VENDOR_NVIDIA};
 use refab_api::workers::{
     HostConfig, InputFile, InputFiles, RunEvent, RunOutcome, RunRequest, RunState, SubmitError,
@@ -51,6 +53,9 @@ fn config(h: &Harness, args: &[&str]) -> HostConfig {
     };
     cfg.timing = quick_timing();
     cfg.retry_delays = [Duration::from_millis(100), Duration::from_millis(100)];
+    // The fake worker is not an installed program, so no firewall rule can
+    // name it; the fence's own tests are below ("the firewall rules").
+    cfg.fence = NetworkFence::Unchecked;
     cfg
 }
 
@@ -483,7 +488,9 @@ async fn fake_worker_time_limit() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-#[cfg(target_os = "linux")]
+// Linux: the host's check of the group's memory. Windows: the job object's
+// memory limit (P1-22; CI's Windows job runs it).
+#[cfg(any(target_os = "linux", windows))]
 #[tokio::test]
 async fn fake_worker_memory_limit() {
     let h = Harness::new().await;
@@ -947,6 +954,110 @@ async fn compute_routes_read_for_view_and_pin_for_people_only() {
     assert_eq!(again.compute_status().pinned_tier, Some(Tier::OtherGpu));
 }
 
+// ------------------------------------------------------------ the firewall rules
+
+/// A host whose worker is the fake worker copied to where the install's
+/// Python is, with `rules` as the PC's firewall.
+async fn fenced_host(h: &Harness, rules: FixedRules) -> Arc<WorkerHost> {
+    let install = h.data.0.join("install");
+    let python = install.join("workers/python/python.exe");
+    std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+    std::fs::copy(fake(), &python).unwrap();
+    let mut cfg = config(h, &["--tasks", "noop.echo,photogrammetry.reconstruct"]);
+    cfg.command.program = python;
+    cfg.fence = NetworkFence::Firewall {
+        install_dir: install,
+        rules: Arc::new(rules),
+    };
+    cfg.limits = Some(limits());
+    start(h, cfg).await
+}
+
+fn scan_request() -> RunRequest {
+    RunRequest {
+        task: Task::PhotogrammetryReconstruct,
+        inputs: Default::default(),
+        params: json!({"max_image_px": 3000, "scale_card": "v1", "scale_bar_mm": 100.0})
+            .as_object()
+            .unwrap()
+            .clone(),
+        design_id: Some("dsg_scan".into()),
+        limits: None,
+    }
+}
+
+async fn run_count(h: &Harness) -> i64 {
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM worker_runs")
+        .fetch_one(h.app.db.pool())
+        .await
+        .unwrap();
+    n
+}
+
+#[tokio::test]
+async fn fence_runs_with_every_rule_in_place() {
+    let h = Harness::new().await;
+    let install = h.data.0.join("install");
+    add_engine_pack(&install);
+    let bin = install.join("engines/alicevision/bin");
+    std::fs::write(bin.join("aliceVision_cameraInit.exe"), b"").unwrap();
+    let host = fenced_host(&h, FixedRules::all(&rule_list(&install))).await;
+    let outcome = run(&host, echo(json!({"progress_steps": 1}))).await;
+    assert_eq!(outcome.state, RunState::Succeeded, "{outcome:?}");
+    // A scan passes the check too (whatever the fake worker then makes of
+    // it).
+    let id = host.submit(scan_request()).await.expect("queued");
+    let outcome = wait(&host, &id).await;
+    assert_ne!(outcome.code, Some(ErrorCode::Internal), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn fence_refuses_every_run_without_the_workers_rule() {
+    let h = Harness::new().await;
+    let install = h.data.0.join("install");
+    let mut rules = FixedRules::all(&rule_list(&install));
+    rules
+        .0
+        .retain(|(name, _)| !name.ends_with(r"workers\python\python.exe"));
+    let host = fenced_host(&h, rules).await;
+    match host.submit(echo(json!({}))).await {
+        Err(SubmitError::Unavailable(m)) => assert_eq!(m, MISSING_MESSAGE),
+        other => panic!("expected the rules' refusal, got {other:?}"),
+    }
+    // Nothing queued or recorded.
+    assert_eq!(run_count(&h).await, 0);
+    assert!(work_folders(&h).is_empty());
+
+    // A rule that allows instead of blocking is no rule.
+    let mut rules = FixedRules::all(&rule_list(&install));
+    rules.0[0].1.block = false;
+    let host = fenced_host(&h, rules).await;
+    assert!(matches!(
+        host.submit(echo(json!({}))).await,
+        Err(SubmitError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn fence_refuses_a_scan_when_an_engine_program_has_no_rule() {
+    let h = Harness::new().await;
+    let install = h.data.0.join("install");
+    add_engine_pack(&install);
+    let bin = install.join("engines/alicevision/bin");
+    std::fs::write(bin.join("aliceVision_cameraInit.exe"), b"").unwrap();
+    // A program the list does not hold: never covered.
+    std::fs::write(bin.join("aliceVision_somethingNew.exe"), b"").unwrap();
+    let host = fenced_host(&h, FixedRules::all(&rule_list(&install))).await;
+    match host.submit(scan_request()).await {
+        Err(SubmitError::Unavailable(m)) => assert_eq!(m, MISSING_MESSAGE),
+        other => panic!("expected the rules' refusal, got {other:?}"),
+    }
+    assert_eq!(run_count(&h).await, 0);
+    // Other runs still go: their worker's rule is in place.
+    let outcome = run(&host, echo(json!({}))).await;
+    assert_eq!(outcome.state, RunState::Succeeded, "{outcome:?}");
+}
+
 // ------------------------------------------------------------ the real worker
 
 /// The repository's Python environment (`uv sync`), if it exists.
@@ -996,4 +1107,40 @@ async fn real_worker_runs_noop_echo_and_cannot_reach_the_network() {
             Some("The network is blocked for workers.")
         );
     }
+}
+
+/// The job object's memory limit with the real worker (P1-22): Python's
+/// allocation fails inside the job, and the run is `memory_exceeded`. CI's
+/// Windows job makes the Python environment so this runs.
+#[cfg(windows)]
+#[tokio::test]
+async fn real_worker_memory_limit_on_windows() {
+    let Some(python) = real_python() else {
+        eprintln!("skipped: no .venv (run `uv sync`)");
+        return;
+    };
+    let h = Harness::new().await;
+    let mut cfg = config(&h, &[]);
+    cfg.command = WorkerCommand {
+        program: python,
+        args: ["-I", "-B", "-X", "utf8", "-m", "refab_workers"]
+            .map(String::from)
+            .to_vec(),
+    };
+    cfg.timing.hello = Duration::from_secs(20);
+    let host = start(&h, cfg).await;
+    // Enough for the worker to start, not for what it is asked to hold.
+    let request = echo_limited(
+        json!({"allocate_mb": 1024, "sleep_s": 30}),
+        Limits {
+            memory_mb: 256,
+            ..limits()
+        },
+    );
+    let outcome = run(&host, request).await;
+    assert_failed(&outcome, ErrorCode::MemoryExceeded, 1);
+    assert!(
+        outcome.worker_version.is_some(),
+        "the worker started: {outcome:?}"
+    );
 }

@@ -1,0 +1,43 @@
+; Refab's NSIS installer hooks (tauri.conf.json, bundle > windows > nsis >
+; installerHooks; Tauri inserts them into its own installer.nsi).
+;
+; The workers' Windows Firewall rules (P1-22; docs/specs/worker-protocol.md,
+; "The firewall rules"): the install is per user, without administrator
+; rights, so the rules are added by `refab-api firewall add` through Windows'
+; administrator prompt, and only when `refab-api firewall check` (which needs
+; no administrator) finds them missing. An update into the same folder finds
+; them in place and asks nothing. The program run as administrator is the
+; one just installed, in $INSTDIR, and it acts only on the folder it runs
+; from. The rule list itself is in Rust (services/api/src/workers/firewall.rs),
+; never here.
+
+!macro NSIS_HOOK_POSTINSTALL
+  Push $0
+  nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'
+  Pop $0
+  ${If} $0 != 0
+    ClearErrors
+    ExecShellWait "runas" "$INSTDIR\refab-api.exe" "firewall add" SW_HIDE
+    nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'
+    Pop $0
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Refab is installed, but its firewall rules that keep its workers off the network were not added, so designs and scans stay off. Printing works as usual. To turn them on, run this installer again and allow the administrator prompt." /SD IDOK
+    ${EndIf}
+  ${EndIf}
+  Pop $0
+!macroend
+
+; Not when the uninstaller runs as part of an update ($UpdateMode): the new
+; version keeps the same rules. A declined prompt leaves rules for programs
+; that no longer exist, which is harmless.
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    Push $0
+    nsExec::Exec '"$INSTDIR\refab-api.exe" firewall present'
+    Pop $0
+    ${If} $0 == 0
+      ExecShellWait "runas" "$INSTDIR\refab-api.exe" "firewall remove" SW_HIDE
+    ${EndIf}
+    Pop $0
+  ${EndIf}
+!macroend

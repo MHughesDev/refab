@@ -10,6 +10,10 @@
 //! `refab-api mcp` is the stdio MCP launcher an agent on the PC starts, with
 //! its grant token in `REFAB_AGENT_TOKEN`: it forwards to the running server
 //! over 127.0.0.1 and never opens the data folder (`refab_api::mcp::stdio`).
+//!
+//! `refab-api firewall add | remove | check | present` adds, removes or
+//! checks the workers' Windows Firewall rules for the install this program
+//! is in (`refab_api::workers::firewall`); the installer's hooks run it.
 
 use std::process::ExitCode;
 
@@ -36,11 +40,16 @@ async fn main() -> ExitCode {
             [] => refab_api::mcp::stdio::main().await,
             other => Err(format!("unknown options {other:?}; use mcp")),
         },
+        // The workers' firewall rules (worker-protocol.md, "The firewall
+        // rules"), run by the installer's hooks: add | remove | check | present.
+        "firewall" => refab_api::workers::firewall::command(&options),
         "--version" | "version" => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        other => Err(format!("unknown command {other}; use serve or mcp")),
+        other => Err(format!(
+            "unknown command {other}; use serve, mcp or firewall"
+        )),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

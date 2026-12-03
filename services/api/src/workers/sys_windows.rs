@@ -4,10 +4,11 @@
 //! The job kills every process when its handle closes (the server holds the
 //! only one), limits the whole tree's memory and its process count, runs at
 //! below-normal priority and has the UI limits. The memory limit is
-//! reported through the job's completion port.
+//! reported through the job's completion port, read whenever the host asks
+//! (so the message, queued before the worker dies of it, is always seen
+//! when the worker's output ends).
 //!
-//! Built and type-checked for Windows; tested on a Windows PC only (CI runs
-//! the Linux side, `sys_unix`).
+//! The memory limit is tested in CI's Windows job (`tests/workers.rs`).
 //
 // Job objects, Toolhelp and completion ports are FFI calls, so this module
 // allows `unsafe` (the workspace denies it by default). Each call is one
@@ -17,7 +18,6 @@
 use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
@@ -57,8 +57,10 @@ const MAX_PROCESSES: u32 = 32;
 pub struct Containment {
     /// The job's handle, as an integer so the struct is `Send`.
     job: isize,
-    memory_hit: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
+    /// The job's completion port (0 until it is made), likewise.
+    port: isize,
+    /// The job has reported its memory limit (sticky).
+    memory_hit: AtomicBool,
 }
 
 /// Create the process suspended, at below-normal priority, without a
@@ -85,10 +87,10 @@ impl Containment {
         if job.is_null() {
             return Err(last_error("CreateJobObjectW"));
         }
-        let containment = Containment {
+        let mut containment = Containment {
             job: job as isize,
-            memory_hit: Arc::new(AtomicBool::new(false)),
-            stop: Arc::new(AtomicBool::new(false)),
+            port: 0,
+            memory_hit: AtomicBool::new(false),
         };
 
         // SAFETY: JOBOBJECT_EXTENDED_LIMIT_INFORMATION is plain old data.
@@ -149,15 +151,17 @@ impl Containment {
         Ok(containment)
     }
 
-    /// A completion port for the job's messages, read on its own thread:
-    /// the memory limit's message sets a flag the host polls.
-    fn watch_memory(&self) -> std::io::Result<()> {
+    /// A completion port for the job's messages, read by
+    /// [`Containment::memory_limit_hit`].
+    fn watch_memory(&mut self) -> std::io::Result<()> {
         // SAFETY: a new completion port, not tied to any file.
         let port =
             unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 1) };
         if port.is_null() {
             return Err(last_error("CreateIoCompletionPort"));
         }
+        // Kept at once, so Drop closes it whatever happens next.
+        self.port = port as isize;
         let assoc = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
             CompletionKey: std::ptr::null_mut(),
             CompletionPort: port,
@@ -172,44 +176,38 @@ impl Containment {
             )
         };
         if ok == 0 {
-            // SAFETY: the port is ours and no one else uses it.
-            unsafe { CloseHandle(port) };
             return Err(last_error("job completion port"));
         }
-        let port = port as isize;
-        let hit = self.memory_hit.clone();
-        let stop = self.stop.clone();
-        std::thread::Builder::new()
-            .name("worker-job-port".into())
-            .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    let mut code = 0u32;
-                    let mut key = 0usize;
-                    let mut overlapped: *mut OVERLAPPED = std::ptr::null_mut();
-                    // SAFETY: the port stays open until this thread closes it
-                    // below; the out-pointers are valid locals.
-                    let ok = unsafe {
-                        GetQueuedCompletionStatus(
-                            handle(port),
-                            &mut code,
-                            &mut key,
-                            &mut overlapped,
-                            250,
-                        )
-                    };
-                    if ok != 0 && code == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT {
-                        hit.store(true, Ordering::Relaxed);
-                    }
-                }
-                // SAFETY: only this thread holds the port.
-                unsafe { CloseHandle(handle(port)) };
-            })
-            .map_err(std::io::Error::other)?;
         Ok(())
     }
 
-    /// Whether the job reported a process over its memory limit.
+    /// Whether the job reported a process over its memory limit: every
+    /// message queued on the port so far is read, without waiting.
     pub fn memory_limit_hit(&self) -> bool {
+        if self.port != 0 {
+            loop {
+                let mut code = 0u32;
+                let mut key = 0usize;
+                let mut overlapped: *mut OVERLAPPED = std::ptr::null_mut();
+                // SAFETY: the port is open until Drop; the out-pointers are
+                // valid locals; a zero wait never blocks.
+                let ok = unsafe {
+                    GetQueuedCompletionStatus(
+                        handle(self.port),
+                        &mut code,
+                        &mut key,
+                        &mut overlapped,
+                        0,
+                    )
+                };
+                if ok == 0 {
+                    break;
+                }
+                if code == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT {
+                    self.memory_hit.store(true, Ordering::Relaxed);
+                }
+            }
+        }
         self.memory_hit.load(Ordering::Relaxed)
     }
 
@@ -229,11 +227,16 @@ impl Containment {
 
 impl Drop for Containment {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
         // SAFETY: the job handle is ours and closed once; with
         // KILL_ON_JOB_CLOSE this ends any process left in the job.
         unsafe {
             CloseHandle(handle(self.job));
+        }
+        if self.port != 0 {
+            // SAFETY: the port is ours and closed once.
+            unsafe {
+                CloseHandle(handle(self.port));
+            }
         }
     }
 }
