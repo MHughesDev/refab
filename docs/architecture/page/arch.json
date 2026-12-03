@@ -3430,17 +3430,18 @@
    "group": "Worker",
    "where": "services/workers",
    "state": "t",
-   "text": "P1 (ADR-0032): runs AliceVision's command-line pipeline for the PC's compute tier: full quality on CUDA, an OpenCL path for AMD and Intel once it passes its checks, a coarse draft on the CPU. AliceVision ships as an optional engine pack after a licence audit.",
+   "text": "P1 (ADR-0032, ADR-0034): runs AliceVision's command-line pipeline for the PC's compute tier: full quality on CUDA; a coarse draft on the CPU, which is also what AMD and Intel GPUs get until an allowed GPU engine exists. AliceVision ships as our own engine pack, built in CI without GPL or LGPL parts.",
    "specs": [
     "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
-    "licensing.md#Planned dependencies"
+    "licensing.md#Planned dependencies",
+    "research/photos-to-cad-licences.md#Recommendation"
    ],
    "decided": [
-    "AliceVision, MPL-2.0, as separate processes (0032). Not: an online service (0031); OpenMVS (AGPL)."
+    "AliceVision, MPL-2.0, as separate processes, from our own build (0032, 0034). Not: an online service (0031); OpenMVS (AGPL); the official release as published (GPL and LGPL inside); MeshroomCL (no licence)."
    ],
    "weighing": [
-    "Which libraries the official AliceVision Windows release bundles, and whether the CUDA runtime may be redistributed (P1 audit).",
-    "Whether MeshroomCL passes the licence and quality checks for AMD and Intel GPUs."
+    "How much slower bundle adjustment is without SuiteSparse, and how good draft meshing is (measure on the test scans).",
+    "AliceVision's SYCL depth maps, when released, as a GPU path for AMD and Intel."
    ],
    "package": "P1-06"
   },
@@ -3470,7 +3471,7 @@
     "specs/mcp-tools.md#Design tools (P1, ADR-0031)"
    ],
    "decided": [
-    "build123d on Open CASCADE, OCCT as replaceable DLLs (0032).",
+    "build123d on Open CASCADE, from our own OCP build with Open CASCADE as replaceable DLLs (0032, 0034).",
     "The model describes parts as data; it never writes code that runs (0031)."
    ],
    "never": [

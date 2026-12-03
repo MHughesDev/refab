@@ -16,7 +16,7 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0010 | [Layered, versioned configuration with field ownership](0010-layered-versioned-configuration.md) | Accepted |
 | 0011 | [One printer driver interface in the bridge](0011-printer-driver-trait.md) | Accepted |
 | 0012 | [MCP server is a thin layer inside the main backend](0012-mcp-as-thin-layer.md) | Accepted |
-| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted; amended by 0028, 0030 and 0032 |
+| 0013 | [Dependency licensing policy for a subscription product](0013-dependency-licensing-policy.md) | Accepted; amended by 0028, 0030, 0032 and 0034 |
 | 0014 | [Languages: Rust core, Python where needed, TypeScript + React for UIs](0014-languages-rust-core-python-workers-typescript-ui.md) | Accepted; amended by 0031 |
 | 0015 | [Approval tokens are signed by the cloud and minted at start time](0015-cloud-signed-approval-tokens-minted-at-start.md) | Accepted; bed-clear clause superseded by 0023; amended by 0028 |
 | 0016 | [Command lifetime is bounded, dedupe is persistent, and clock skew blocks physical commands](0016-command-lifetime-bounds-and-persistent-dedupe.md) | Accepted |
@@ -35,5 +35,6 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0029 | [Chat-first app with a minimal UI around the chat](0029-chat-first-app-with-a-minimal-ui.md) | Accepted |
 | 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |
 | 0031 | [Photos → CAD is a core v1 feature, on the PC](0031-photos-to-cad-is-core-on-the-pc.md) | Accepted |
-| 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted |
+| 0032 | [Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools](0032-photos-to-cad-engines-and-licences.md) | Accepted; amended by 0034 |
 | 0033 | [Saved projects, and printer profiles detected from the printer](0033-saved-projects-and-detected-printer-profiles.md) | Accepted |
+| 0034 | [Our own engine pack, and the licences allowed in native libraries](0034-engine-pack-and-native-library-licences.md) | Accepted |

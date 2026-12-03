@@ -1,6 +1,6 @@
 # P1-06 · Photogrammetry worker (AliceVision)
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md)
+**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md), [P1-15](p1-15-build-the-engine-pack-and-the.md)
 
 ## Goal
 The worker that turns photos into a mesh with AliceVision's command-line pipeline for the compute tier, locates the engine pack, reports progress per stage, and falls back to the CPU tier once on a GPU failure. Tested with a fake AliceVision that writes known outputs; one optional slow test on a real engine pack.

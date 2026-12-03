@@ -509,7 +509,7 @@
    "id": "P1-02",
    "title": "Photos → CAD licence audit and GPU research",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-02-photos-cad-licence-audit-and-gpu.md",
    "depends": [],
    "parts": []
@@ -560,7 +560,8 @@
    "file": "p1-06-photogrammetry-worker-alicevision.md",
    "depends": [
     "P1-02",
-    "P1-05"
+    "P1-05",
+    "P1-15"
    ],
    "parts": [
     "photo-mesh"
@@ -589,7 +590,8 @@
    "depends": [
     "P1-02",
     "P1-03",
-    "P1-05"
+    "P1-05",
+    "P1-15"
    ],
    "parts": [
     "cad-agent",
@@ -683,6 +685,17 @@
    "parts": [
     "app-projects"
    ]
+  },
+  {
+   "id": "P1-15",
+   "title": "Build the engine pack and the OCP wheel in CI",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-15-build-the-engine-pack-and-the.md",
+   "depends": [
+    "P1-02"
+   ],
+   "parts": []
   }
  ]
 }

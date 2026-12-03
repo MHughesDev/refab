@@ -1,7 +1,7 @@
 # Photos → CAD engines: AliceVision, build123d on Open CASCADE, permissive mesh tools
 
 ## Status
-Accepted (2026-12-03). Owner's choice of engines. Amends ADR-0013 and ADR-0028 with one licence exception (Open CASCADE, below). Follows ADR-0031.
+Accepted (2026-12-03). Owner's choice of engines. Amends ADR-0013 and ADR-0028 with one licence exception (Open CASCADE, below). Follows ADR-0031. Amended by ADR-0034 (our own engine pack and OCP build; no allowed GPU engine for AMD and Intel yet).
 
 ## Context and Problem Statement
 ADR-0031 puts Photos → CAD in v1, on the PC. Everything Refab ships is distributed (ADR-0028), so every engine we ship has to fit `docs/licensing.md`, and it has to run on whatever graphics the PC has. Which engines, how do they reach the PC, and which licence terms do we accept?

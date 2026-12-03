@@ -3,7 +3,7 @@
 **Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md)
 
 ## Goal
-Make `services/workers` a real worker: the protocol loop, job folder handling and a command per worker kind; package the Windows embeddable CPython with pinned wheels into the install; tighten the Python licence check so `workers-copyleft.txt` may name only Open CASCADE's packages and GPL is always refused.
+Make `services/workers` a real worker: the protocol loop, job folder handling and a command per worker kind; package the Windows embeddable CPython with pinned wheels into the install; tighten the Python licence check so `workers-copyleft.txt` may name only Open CASCADE's packages and GPL is always refused; add the native-file licence check of ADR-0034 (every DLL and `.pyd` in the workers' environment mapped to a reviewed licence) and the licences ADR-0034 allows in native code.
 
 ## Owns (may create and change)
 - services/workers/** (except the worker modules of P1-06, P1-07 and P1-08)
@@ -28,6 +28,7 @@ Make `services/workers` a real worker: the protocol loop, job folder handling an
 - [ADR-0026](../decisions/0026-allow-psf-and-python-licences.md)
 - [ADR-0031](../decisions/0031-photos-to-cad-is-core-on-the-pc.md)
 - [ADR-0032](../decisions/0032-photos-to-cad-engines-and-licences.md)
+- [ADR-0034](../decisions/0034-engine-pack-and-native-library-licences.md)
 
 ## Done when (proof)
 Every item is a test or command that must pass, run by the orchestrator on review.

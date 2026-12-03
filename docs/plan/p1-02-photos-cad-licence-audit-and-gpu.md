@@ -1,6 +1,6 @@
 # P1-02 · Photos → CAD licence audit and GPU research
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** nothing
+**Milestone:** P1 · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Find out, with sources, what ADR-0032 needs before anything ships: what the official AliceVision Windows release bundles and under which licences; whether NVIDIA's CUDA runtime libraries it uses may be redistributed; MeshroomCL's licence, state and quality for AMD/Intel; what the cadquery-ocp and build123d wheels contain and how pip-licenses reports them; the Windows embeddable CPython; trimesh, manifold3d, Open3D and their native dependencies; and how to detect GPUs and CUDA capability on Windows (DXGI, NVML) from Rust.
