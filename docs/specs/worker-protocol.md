@@ -11,7 +11,7 @@ A **run** is one task on one set of inputs; an **attempt** is one process for it
 |---|---|
 | Program | `<install>\workers\python\python.exe`, the embeddable CPython shipped with the install (ADR-0032), with the arguments `-I -B -X utf8 -m refab_workers`. `-I` ignores every `PYTHON*` variable and the user's site folder. |
 | Working folder | The attempt's run folder (see "Job folder"). |
-| Environment | Built from nothing, never inherited: `SystemRoot`; `PATH` (the Python folder, the engine pack's programs folder for a photogrammetry run, `%SystemRoot%\System32`); `TEMP` and `TMP` set to the run's `tmp\`; `PYTHONUTF8=1`; `REFAB_WORKER_RUN` (the run ID); for a CUDA run, `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES` (the chosen GPU). Never a proxy variable, a credential, a token, a key or any other `REFAB_*` value. |
+| Environment | Built from nothing, never inherited: `SystemRoot`; `PATH` (the Python folder, the engine pack's programs folder for a photogrammetry run, `%SystemRoot%\System32`); `TEMP` and `TMP` set to the run's `tmp\`; `PYTHONUTF8=1`; `REFAB_WORKER_RUN` (the run ID); for a CUDA run, `CUDA_DEVICE_ORDER=PCI_BUS_ID` and `CUDA_VISIBLE_DEVICES` (the chosen GPU, as its index among the NVIDIA GPUs in PCI bus order: CUDA takes an index or a UUID there, not a bus ID). Never a proxy variable, a credential, a token, a key or any other `REFAB_*` value. |
 | Pipes | Standard input and output carry the protocol (below). Standard error is the worker's log. |
 | Priority | Below normal, so the bridge's USB streaming and the server stay responsive while a scan runs. |
 
