@@ -57,3 +57,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0051 | [The phone app ships no Google Play services and no ML Kit](0051-no-google-services-in-the-phone-app.md) | Accepted |
 | 0052 | [AliceVision in the engine pack is built with OpenCV, because CCTag needs it](0052-alicevision-built-with-opencv-for-cctag.md) | Accepted |
 | 0053 | [An allowed macro's `TARGET` parameters are held to a heater's cap](0053-allowed-macro-target-parameters-checked.md) | Accepted |
+| 0054 | [The engine pack's OpenCV includes contrib (for `optflow`), from the vcpkg registry](0054-opencv-contrib-for-alicevision-optflow.md) | Accepted |

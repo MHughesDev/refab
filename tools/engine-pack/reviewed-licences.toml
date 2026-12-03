@@ -130,7 +130,7 @@ minizip-ng = { licence = "Zlib" }
 nanoflann = { licence = "BSD-2-Clause" }
 openblas = { licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI", note = "Refab overlay: OpenBLAS with its C translation of netlib LAPACK (lapack-netlib/LICENSE, the BSD-3-Clause text with Open MPI's header lines)" }
 opencolorio = { licence = "BSD-3-Clause" }
-opencv4 = { licence = "Apache-2.0", note = "AliceVision's overlay port, no default features: no contrib, nonfree, CUDA, dnn, FFmpeg or IPP (needed by CCTag)" }
+opencv4 = { licence = "Apache-2.0", note = "the registry port 4.11.0#9, no default features, contrib only (optflow, ADR-0054): no nonfree, CUDA, dnn, FFmpeg, IPP, HDF5 or Tesseract (needed by CCTag)" }
 openexr = { licence = "BSD-3-Clause" }
 openimageio = { licence = "Apache-2.0", note = "features opencolorio, gif, openjpeg only: no LibRaw, FFmpeg, FreeType or OpenCV" }
 openjpeg = { licence = "BSD-2-Clause" }

@@ -3,8 +3,8 @@
     "The engine pack's native dependencies (P1-15, ADR-0034). Derived from AliceVision v3.3.7's own vcpkg.json,",
     "with what the P1 audit (docs/research/photos-to-cad-licences.md) does not allow left out:",
     "ceres without suitesparse (and without lapack); no onnxruntime, usd, swig or python;",
-    "openimageio without libraw, ffmpeg, freetype, opencv and pybind11; opencv4 (needed by CCTag) without",
-    "contrib, nonfree, cuda, dnn, ffmpeg or ipp (default features off); no libe57format.",
+    "openimageio without libraw, ffmpeg, freetype, opencv and pybind11; opencv4 (needed by CCTag; ADR-0052) with",
+    "only contrib (for optflow, ADR-0054): no nonfree, cuda, dnn, ffmpeg, ipp, hdf, text, sfm or freetype; no libe57format.",
     "LAPACK comes from OpenBLAS (overlay-ports/lapack), never from lapack-reference and MinGW gfortran.",
     "Versions: the registry baseline in vcpkg-configuration.json plus the overrides AliceVision v3.3.7 pins."
   ],
@@ -63,7 +63,8 @@
     },
     {
       "name": "opencv4",
-      "default-features": false
+      "default-features": false,
+      "features": ["contrib"]
     },
     {
       "name": "minizip-ng",
@@ -82,6 +83,6 @@
     { "name": "popsift", "version": "0.9" },
     { "name": "cctag", "version": "1.0.4" },
     { "name": "eigen3", "version": "3.4.1#1" },
-    { "name": "opencv4", "version": "4.11.0" }
+    { "name": "opencv4", "version": "4.11.0", "port-version": 9 }
   ]
 }

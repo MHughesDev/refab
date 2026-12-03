@@ -19,11 +19,15 @@ P1-15. The overlay folder holds, in this order of precedence:
          kuba--/zip#388), so the tag's archive no longer matched the pinned
          hash. A commit cannot move; the hash below is of that commit's archive.
   3. AliceVision's own overlay ports (vcpkg/overlay_ports in its v3.3.7 tag):
-     cctag, popsift and opencv4 unchanged; liblemon takes a local archive
+     cctag and popsift unchanged; liblemon takes a local archive
      instead of its download (LIBLEMON_DOWNLOAD below): Mercurial's web server
      builds that zip on each request, so its pinned SHA512 stopped matching.
      CI clones the changeset, checks its ID and archives it reproducibly
      (lemon_source.py); the port checks the file's SHA512, given here.
+opencv4 is not taken from AliceVision's overlay (4.11.0#4, whose `contrib`
+feature pulls in HDF5 and Tesseract): it comes from the vcpkg registry at
+4.11.0#9 (vcpkg.json's override), where those are features of their own that
+stay off (ADR-0054).
 Standard library only.
 """
 
@@ -38,7 +42,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OWN_PORTS = HERE / "overlay-ports"
-ALICEVISION_PORTS = ("cctag", "popsift", "liblemon", "opencv4")
+ALICEVISION_PORTS = ("cctag", "popsift", "liblemon")
 
 # geogram 1.9.3's bundled PoissonRecon includes <hash_map> on Windows, which
 # current MSVC no longer has (error C1083). Before configuring, its Hash.h gets
