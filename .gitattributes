@@ -1,0 +1,2 @@
+# The set-up guides are embedded in the server with include_str!: the same bytes on every OS.
+docs/guides/** text eol=lf

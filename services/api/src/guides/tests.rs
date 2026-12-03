@@ -32,7 +32,11 @@ fn every_guide_has_title_applies_to_and_sources() {
         for s in &g.sources {
             assert!(s.url.starts_with("https://"), "{id}: {}", s.url);
         }
-        assert!(text.contains("\nlicence: MIT\n"), "{id}: licence");
+        // Line by line, so a Windows checkout's CRLF reads the same.
+        assert!(
+            text.lines().any(|l| l.trim_end() == "licence: MIT"),
+            "{id}: licence"
+        );
         assert!(!g.sections.is_empty(), "{id}: sections");
         assert!(g.body.split_whitespace().count() <= MAX_WORDS, "{id}");
     }
