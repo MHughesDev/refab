@@ -16,7 +16,7 @@ use refab_protocol::{
 use crate::action::ActionClass;
 use crate::config::{PrinterSettings, SyncedConfig};
 use crate::dedupe::{DedupeKey, DedupeStore, RETENTION_SECS, StoreStart};
-use crate::scan::{self, ScanPolicy, TempLimits};
+use crate::scan::{self, MotionLimits, ScanPolicy, TempLimits};
 use crate::verdict::{Rule, Verdict};
 
 /// Largest clock offset from hub time at which physical commands may run, s
@@ -543,6 +543,39 @@ fn caps(printer: &ResolvedPrinter) -> TempLimits {
     }
 }
 
+/// The lowest of the known values.
+fn lowest(values: &[Option<f64>]) -> Option<f64> {
+    values.iter().flatten().copied().reduce(f64::min)
+}
+
+/// The printer's motion limits for Klipper's `SET_VELOCITY_LIMIT`
+/// (ADR-0050): the lower of what the printer reported for X and Y and the
+/// machine profile's value, where known. Either only lowers the limit.
+fn motion(printer: &ResolvedPrinter) -> MotionLimits {
+    let xy = |l: &Option<refab_config::AxisLimits>| l.map(|l| l.x.min(l.y));
+    MotionLimits {
+        max_velocity_mm_s: lowest(&[
+            xy(&printer.capabilities.max_feedrate_mm_s),
+            printer.machine.max_speed_mm_s.map(f64::from),
+        ]),
+        max_accel_mm_s2: lowest(&[
+            xy(&printer.capabilities.max_accel_mm_s2),
+            printer.machine.max_accel_mm_s2.map(f64::from),
+        ]),
+    }
+}
+
+/// The scan's policy for `printer` with temperature `limits`.
+fn policy(printer: &ResolvedPrinter, limits: TempLimits, opt_in: bool) -> ScanPolicy {
+    ScanPolicy {
+        limits,
+        opt_in,
+        allowed_macros: Vec::new(),
+        motion: motion(printer),
+    }
+    .with_allowed_macros(&printer.safety.allowed_macros)
+}
+
 /// Rule 9: requested temperatures within the caps. A start needs both caps
 /// known; a raw line is checked like a file line.
 fn rule9_caps(cmd: &Command, settings: Option<PrinterSettings<'_>>) -> RuleResult {
@@ -578,11 +611,8 @@ fn rule9_caps(cmd: &Command, settings: Option<PrinterSettings<'_>>) -> RuleResul
             _ => Err(over("nozzle or bed cap unknown".into())),
         },
         CommandBody::PrinterGcode(raw) => {
-            let policy = ScanPolicy {
-                limits,
-                // Rule 5 has already required raw G-code on.
-                opt_in: true,
-            };
+            // Rule 5 has already required raw G-code on.
+            let policy = policy(printer, limits, true);
             match scan::check_line(raw.line.as_str().as_bytes(), &policy) {
                 Ok(()) => Ok(()),
                 Err(v) if v.is_temperature() => Err(over(v.to_string())),
@@ -640,10 +670,7 @@ fn rule10_scan(
         limits.nozzle_c = Some(nozzle.min(token_limits.max_nozzle_c));
         limits.bed_c = Some(bed.min(token_limits.max_bed_c));
     }
-    let policy = ScanPolicy {
-        limits,
-        opt_in: printer.safety.raw_gcode_allowed,
-    };
+    let policy = policy(printer, limits, printer.safety.raw_gcode_allowed);
     let file = ctx
         .job_file
         .as_mut()

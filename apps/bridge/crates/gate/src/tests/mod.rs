@@ -4,6 +4,7 @@
 //! `dedupe.rs`.
 
 mod auto_approve;
+mod klipper;
 mod rules;
 mod scenarios;
 
@@ -416,6 +417,7 @@ fn pure_modules_do_no_io() {
         ("action.rs", include_str!("../action.rs")),
         ("config.rs", include_str!("../config.rs")),
         ("gate.rs", include_str!("../gate.rs")),
+        ("klipper.rs", include_str!("../klipper.rs")),
         ("lib.rs", include_str!("../lib.rs")),
         ("scan.rs", include_str!("../scan.rs")),
         ("verdict.rs", include_str!("../verdict.rs")),

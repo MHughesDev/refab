@@ -14,6 +14,7 @@ fn strict() -> ScanPolicy {
     ScanPolicy {
         limits: CAPS,
         opt_in: false,
+        ..ScanPolicy::default()
     }
 }
 
@@ -21,6 +22,7 @@ fn opted_in() -> ScanPolicy {
     ScanPolicy {
         limits: CAPS,
         opt_in: true,
+        ..ScanPolicy::default()
     }
 }
 
@@ -123,6 +125,7 @@ fn chamber_and_unknown_caps() {
             ..CAPS
         },
         opt_in: false,
+        ..ScanPolicy::default()
     };
     assert_eq!(line("M141 S60", &chamber), Ok(()));
     assert!(line("M141 S61", &chamber).is_err());
@@ -323,14 +326,14 @@ fn bytes_that_are_not_utf8() {
 proptest! {
     #[test]
     fn random_bytes_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..2048), opt_in in any::<bool>()) {
-        let policy = ScanPolicy { limits: CAPS, opt_in };
+        let policy = ScanPolicy { limits: CAPS, opt_in, ..ScanPolicy::default() };
         let _ = check_line(&bytes, &policy);
         let _ = scan_file(&mut &bytes[..], &sha(&bytes), &policy);
     }
 
     #[test]
     fn random_gcode_never_panics(text in "([GMTSRBIENXYZ*;() .+-]|[0-9]{1,6}|\r|\n){0,200}", opt_in in any::<bool>()) {
-        let policy = ScanPolicy { limits: CAPS, opt_in };
+        let policy = ScanPolicy { limits: CAPS, opt_in, ..ScanPolicy::default() };
         let _ = check_line(text.as_bytes(), &policy);
         let _ = file(&text, &policy);
     }

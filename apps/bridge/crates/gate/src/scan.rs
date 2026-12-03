@@ -8,12 +8,16 @@
 //!
 //! Lines are read the strict way round: anything the scanner cannot read for
 //! sure (a temperature that is not a plain number, an over-long line) fails.
+//! Klipper's extended commands and macros are read by [`crate::klipper`]
+//! (ADR-0050).
 
 use std::fmt;
 use std::io::{ErrorKind, Read};
 
 use refab_protocol::Sha256Hex;
 use sha2::{Digest, Sha256};
+
+use crate::klipper;
 
 /// M-codes refused in a job file and on a raw line, whatever the settings:
 /// firmware update, writing, deleting or logging to files on the printer's
@@ -74,14 +78,41 @@ impl TempLimits {
     }
 }
 
+/// The printer's motion limits where known, for Klipper's
+/// `SET_VELOCITY_LIMIT` (ADR-0050). `None` = unknown: no limit of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct MotionLimits {
+    /// Highest `VELOCITY`, mm/s.
+    pub max_velocity_mm_s: Option<f64>,
+    /// Highest `ACCEL` and `ACCEL_TO_DECEL`, mm/s².
+    pub max_accel_mm_s2: Option<f64>,
+}
+
 /// What the scan allows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct ScanPolicy {
     /// Temperature limits.
     pub limits: TempLimits,
     /// The user turned on raw G-code (`safety.raw_gcode_allowed`): the
     /// [`NEEDS_OPT_IN`] codes are allowed.
     pub opt_in: bool,
+    /// Klipper extended commands and macros the person allowed by name
+    /// (`safety.allowed_macros`), upper case.
+    pub allowed_macros: Vec<String>,
+    /// Motion limits for `SET_VELOCITY_LIMIT`.
+    pub motion: MotionLimits,
+}
+
+impl ScanPolicy {
+    /// The person's `safety.allowed_macros`, upper-cased for the
+    /// case-insensitive comparison.
+    pub fn with_allowed_macros<S: AsRef<str>>(mut self, names: &[S]) -> Self {
+        self.allowed_macros = names
+            .iter()
+            .map(|n| n.as_ref().to_ascii_uppercase())
+            .collect();
+        self
+    }
 }
 
 /// Why a line or a file failed.
@@ -113,6 +144,36 @@ pub enum Violation {
         /// The M-code.
         code: u16,
     },
+    /// A Klipper extended command or macro that is refused: not on the
+    /// list and not allowed by the person, never allowed, outside its own
+    /// limits, or not readable for sure (ADR-0050).
+    ExtendedRefused {
+        /// The command, upper case.
+        command: String,
+        /// Why.
+        why: String,
+    },
+    /// A heater target in a Klipper extended command over its limit, or
+    /// above 0 for a chamber or another heater, or with the cap unknown.
+    ExtendedOverCap {
+        /// The command, upper case.
+        command: String,
+        /// Which heater (a chamber or any heater that is not a nozzle or the
+        /// bed is `Chamber`).
+        heater: Heater,
+        /// Requested, °C.
+        value_c: f64,
+        /// Limit, °C (`None` = unknown or none).
+        limit_c: Option<u16>,
+    },
+    /// A temperature in a Klipper extended command that is missing or not a
+    /// plain number.
+    ExtendedUnreadableTemp {
+        /// The command, upper case.
+        command: String,
+        /// The parameter.
+        key: String,
+    },
     /// A command part over [`MAX_LINE_BYTES`].
     LineTooLong,
     /// The reader failed.
@@ -126,7 +187,10 @@ impl Violation {
     pub fn is_temperature(&self) -> bool {
         matches!(
             self,
-            Violation::OverCap { .. } | Violation::UnreadableTemp { .. }
+            Violation::OverCap { .. }
+                | Violation::UnreadableTemp { .. }
+                | Violation::ExtendedOverCap { .. }
+                | Violation::ExtendedUnreadableTemp { .. }
         )
     }
 }
@@ -152,6 +216,33 @@ impl fmt::Display for Violation {
             } => write!(f, "M{code}: {heater:?} {value_c} °C with the cap unknown"),
             Violation::UnreadableTemp { code } => {
                 write!(f, "M{code}: temperature is not a plain number")
+            }
+            Violation::ExtendedRefused { command, why } => {
+                write!(f, "{command} is refused: {why}")
+            }
+            Violation::ExtendedOverCap {
+                command,
+                heater,
+                value_c,
+                limit_c: Some(limit),
+            } => write!(f, "{command}: {heater:?} {value_c} °C is over {limit} °C"),
+            Violation::ExtendedOverCap {
+                command,
+                heater: Heater::Chamber,
+                value_c,
+                limit_c: None,
+            } => write!(
+                f,
+                "{command}: {value_c} °C for a chamber or another heater is refused"
+            ),
+            Violation::ExtendedOverCap {
+                command,
+                heater,
+                value_c,
+                limit_c: None,
+            } => write!(f, "{command}: {heater:?} {value_c} °C with the cap unknown"),
+            Violation::ExtendedUnreadableTemp { command, key } => {
+                write!(f, "{command}: {key} is missing or not a plain number")
             }
             Violation::LineTooLong => write!(f, "line over {MAX_LINE_BYTES} bytes"),
             Violation::ReadError => f.write_str("the job file could not be read"),
@@ -198,6 +289,14 @@ pub fn scan_file<R: Read + ?Sized>(
     let mut buf = vec![0u8; 64 * 1024];
     let mut line_buf: Vec<u8> = Vec::with_capacity(256);
     let mut in_comment = false;
+    // Klipper ends a line at LF only, so a CR inside a line joins what
+    // Marlin reads as two lines: that whole line is checked too (a CR is
+    // white space to Klipper).
+    let mut lf_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut lf_comment = false;
+    let mut after_cr = false;
+    let mut interior_cr = false;
+    let mut lf_line_no: u64 = 1;
     let mut line_no: u64 = 1;
     let fail = |line, violation| Err(ScanError { line, violation });
     loop {
@@ -209,6 +308,37 @@ pub fn scan_file<R: Read + ?Sized>(
         };
         hasher.update(&buf[..n]);
         for &byte in &buf[..n] {
+            match byte {
+                b'\n' => {
+                    if interior_cr && let Err(v) = check_line(&lf_buf, policy) {
+                        return fail(lf_line_no, v);
+                    }
+                    lf_buf.clear();
+                    lf_comment = false;
+                    after_cr = false;
+                    interior_cr = false;
+                    lf_line_no = line_no + 1;
+                }
+                b'\r' => after_cr = true,
+                _ => {
+                    if after_cr {
+                        interior_cr = true;
+                    }
+                    if !lf_comment {
+                        if byte == b';' {
+                            lf_comment = true;
+                        } else if lf_buf.len() >= MAX_LINE_BYTES {
+                            return fail(lf_line_no, Violation::LineTooLong);
+                        } else {
+                            if after_cr && !lf_buf.is_empty() {
+                                lf_buf.push(b'\r');
+                            }
+                            lf_buf.push(byte);
+                        }
+                    }
+                    after_cr = false;
+                }
+            }
             match byte {
                 b'\n' | b'\r' => {
                     if let Err(v) = check_line(&line_buf, policy) {
@@ -231,6 +361,9 @@ pub fn scan_file<R: Read + ?Sized>(
     }
     if let Err(v) = check_line(&line_buf, policy) {
         return fail(line_no, v);
+    }
+    if interior_cr && let Err(v) = check_line(&lf_buf, policy) {
+        return fail(lf_line_no, v);
     }
     if hex(&hasher.finalize()) != expected.as_str() {
         return fail(0, Violation::HashMismatch);
@@ -268,7 +401,7 @@ fn is_separator(c: u8) -> bool {
 }
 
 /// A plain decimal: `[+-]? (digits [. digits*] | . digits)`.
-fn plain_decimal(s: &[u8]) -> Option<f64> {
+pub(crate) fn plain_decimal(s: &[u8]) -> Option<f64> {
     let digits = s
         .strip_prefix(b"+")
         .or_else(|| s.strip_prefix(b"-"))
@@ -288,25 +421,35 @@ fn plain_decimal(s: &[u8]) -> Option<f64> {
     std::str::from_utf8(s).ok()?.parse().ok()
 }
 
-fn check_temp(code: u16, heater: Heater, value: f64, policy: &ScanPolicy) -> Result<(), Violation> {
-    if !value.is_finite() {
-        return Err(Violation::UnreadableTemp { code });
-    }
+/// `value` against `heater`'s limit: `Err` with the limit when it is over
+/// it, or above 0 with the limit unknown.
+pub(crate) fn check_temp_value(
+    heater: Heater,
+    value: f64,
+    policy: &ScanPolicy,
+) -> Result<(), Option<u16>> {
     let limit = policy.limits.get(heater);
     let over = match limit {
         Some(limit) => value > f64::from(limit),
         None => value > 0.0,
     };
-    if over {
-        Err(Violation::OverCap {
-            code,
-            heater,
-            value_c: value,
-            limit_c: limit,
-        })
+    if over || !value.is_finite() {
+        Err(limit)
     } else {
         Ok(())
     }
+}
+
+fn check_temp(code: u16, heater: Heater, value: f64, policy: &ScanPolicy) -> Result<(), Violation> {
+    if !value.is_finite() {
+        return Err(Violation::UnreadableTemp { code });
+    }
+    check_temp_value(heater, value, policy).map_err(|limit_c| Violation::OverCap {
+        code,
+        heater,
+        value_c: value,
+        limit_c,
+    })
 }
 
 fn finish(segment: Option<Segment>, policy: &ScanPolicy) -> Result<(), Violation> {
@@ -339,13 +482,28 @@ fn check_code(code: u16, policy: &ScanPolicy) -> Result<(), Violation> {
 
 /// Check one line (its text after `;` is a comment and is ignored). Every
 /// `G` and `M` code on the line is checked, so a second command on a line
-/// cannot hide.
+/// cannot hide. A line that is a Klipper extended command or macro is
+/// checked by its own rules instead (ADR-0050).
 pub fn check_line(line: &[u8], policy: &ScanPolicy) -> Result<(), Violation> {
     let end = line.iter().position(|&c| c == b';').unwrap_or(line.len());
     if end > MAX_LINE_BYTES {
         return Err(Violation::LineTooLong);
     }
-    let text: Vec<u8> = line[..end].to_ascii_uppercase();
+    match klipper::read(&line[..end]) {
+        klipper::Line::Traditional => {}
+        klipper::Line::Extended { name, params } => return klipper::check(&name, &params, policy),
+        klipper::Line::Unreadable { name, why } => {
+            return Err(Violation::ExtendedRefused {
+                command: name,
+                why: why.into(),
+            });
+        }
+    }
+    // Upper case the way Klipper does (Unicode: `ſ` is `S`), so no letter
+    // Klipper reads is skipped here.
+    let text: Vec<u8> = String::from_utf8_lossy(&line[..end])
+        .to_uppercase()
+        .into_bytes();
     let n = text.len();
     let mut i = 0;
     let mut segment: Option<Segment> = None;
