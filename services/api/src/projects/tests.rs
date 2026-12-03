@@ -1,14 +1,19 @@
 //! Tests of saved projects (P1-13; projects spec, "Tests"; ADR-0033).
 //!
 //! The service against a real data folder and database; the import's
-//! refusals against archives made here, one per rule.
+//! refusals against archives made here, one per rule; the routes through
+//! the loopback listener with the tray's and an agent's credentials.
 
 use std::io::{Cursor, Write};
 use std::sync::Arc;
 
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
 use bytes::Bytes;
+use http_body_util::BodyExt;
 use refab_protocol::{AgentId, Timestamp};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -19,7 +24,7 @@ use super::manifest::{
 use super::*;
 use crate::clock::FixedClock;
 use crate::files::{FileKind, NewFile};
-use crate::listen::testing::{self, TempDir};
+use crate::listen::testing::{self, TempDir, call};
 use crate::principal::AgentKind;
 use crate::secrets::MemorySecretStore;
 
@@ -1524,4 +1529,145 @@ async fn import_never_trusts_approvals_or_jobs() {
         ));
     }
     assert!(refused(w.import(&rezip(&entries)).await).contains("design document"));
+}
+
+// --- Who may do what ---------------------------------------------------------
+
+/// An HTTP request through the loopback listener with a raw body.
+async fn raw(
+    router: &axum::Router,
+    method: Method,
+    path: &str,
+    token: &str,
+    content_type: &str,
+    body: Vec<u8>,
+) -> (StatusCode, Vec<u8>, axum::http::HeaderMap) {
+    let req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(body))
+        .unwrap();
+    let res = router.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, bytes, headers)
+}
+
+/// Reading takes `view`; no credential gets `401`; the lists and the files
+/// route answer as the spec says.
+#[tokio::test]
+async fn reading_routes() {
+    let w = testing::World::new().await;
+    let tray = w.tray().to_owned();
+    let (_, viewer) = w.grant(json!(["view"])).await;
+    let (status, _) = call(&w.loopback, Method::GET, "/v1/projects", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, res, _) = raw(
+        &w.loopback,
+        Method::POST,
+        "/v1/files?kind=mesh&name=knob.stl",
+        &tray,
+        "model/stl",
+        b"solid knob".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let file: Value = serde_json::from_slice(&res).unwrap();
+    let file_id = file["file"]["file_id"].as_str().unwrap().to_owned();
+    let person = Person::new(PersonVia::Tray, w.app.install.person_id.clone());
+    let p = create(
+        &w.app,
+        &Principal::Person(person),
+        NewProject {
+            name: "Knob".into(),
+            file_ids: vec![file_id.clone()],
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = p.manifest.project_id;
+
+    let (status, res) = call(
+        &w.loopback,
+        Method::GET,
+        "/v1/projects?status=all&limit=5",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let s = &res["projects"][0];
+    assert_eq!(s["project_id"], json!(id));
+    assert_eq!(
+        (s["files"].as_u64(), s["notes"].as_u64(), s["jobs"].as_u64()),
+        (Some(1), Some(0), Some(0))
+    );
+    let (status, _) = call(
+        &w.loopback,
+        Method::GET,
+        "/v1/projects?limit=500",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, res) = call(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}/files?role=model"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["files"][0]["file_id"], json!(file_id));
+    assert_eq!(res["files"][0]["path"], "models/knob.stl");
+    let (status, res) = call(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}/files?role=photo"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(res["files"], json!([]));
+    let (status, _) = call(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/projects/{id}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for missing in [ids::new_id("prj"), "prj_../x".into(), "x".into()] {
+        let (status, _) = call(
+            &w.loopback,
+            Method::GET,
+            &format!("/v1/projects/{missing}"),
+            Some(&viewer),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+    // The file is still served by its ID.
+    let (status, body, _) = raw(
+        &w.loopback,
+        Method::GET,
+        &format!("/v1/files/{file_id}/content"),
+        &viewer,
+        "",
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"solid knob");
 }
