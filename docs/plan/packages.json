@@ -781,7 +781,7 @@
    "id": "P1-12",
    "title": "Photos → CAD end to end",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-12-photos-cad-end-to-end.md",
    "depends": [
     "P1-06",

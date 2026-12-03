@@ -1,6 +1,6 @@
 # P1-12 · Photos → CAD end to end
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-06](p1-06-photogrammetry-worker-alicevision.md), [P1-07](p1-07-mesh-worker-cleanup-repair-and-scale.md), [P1-08](p1-08-cad-worker-the-design-document-on.md), [P1-09](p1-09-designs-in-the-server-state-machine.md), [P1-10](p1-10-slicing-with-the-user-s-installed.md), [P1-11](p1-11-app-capture-and-3d-preview-cards.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-06](p1-06-photogrammetry-worker-alicevision.md), [P1-07](p1-07-mesh-worker-cleanup-repair-and-scale.md), [P1-08](p1-08-cad-worker-the-design-document-on.md), [P1-09](p1-09-designs-in-the-server-state-machine.md), [P1-10](p1-10-slicing-with-the-user-s-installed.md), [P1-11](p1-11-app-capture-and-3d-preview-cards.md)
 
 ## Goal
 End-to-end tests of P1's exit criteria against the real server and workers with the fake engines, and a hardware checklist for the owner: a description-and-measurements bracket and a scanned object, on their PC's tier, printed on the Ender 3.
