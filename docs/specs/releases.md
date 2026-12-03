@@ -4,7 +4,7 @@ How a Refab version is built, published on GitHub and Google Play, and updated o
 
 ## For the user
 1. Open the repository on GitHub and choose **Releases** (the README's **Download for Windows** link opens the latest).
-2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user (no administrator prompt), then opens.
+2. Download `Refab_X.Y.Z_x64-setup.exe` and run it. Refab installs for the current user, then opens. Windows asks once for an administrator's permission, to add the firewall rules that keep Refab's workers off the network (`worker-protocol.md`, "The firewall rules"); everything else needs none. Without them Refab still installs and runs printers, but designs and scans stay off until the installer is run again and the prompt allowed.
 3. On the phone, install **Refab** from Google Play, or `Refab_X.Y.Z.apk` from the same release.
 4. In the Refab window on the PC, choose **Phones & agents → Turn on phone access**, then scan the QR code with the phone.
 5. Add a printer, on the phone or the PC.
@@ -30,7 +30,7 @@ Runs on a pushed `v*` tag (a **release**), and as a **dry run** that publishes n
 2. **CI.** The whole `ci.yml`, called as a reusable workflow on the tagged commit (release only). Any failure stops the release.
 3. **Build Windows** (`windows-latest`):
    - Refab's OCP wheel, for the CAD worker in the workers folder: the newest unexpired artifact of `.github/workflows/engine-pack.yml` (job "OCP wheel") from a run on `main` of this repository, fetched by `tools/release/ocp_wheel.py` with the job's token (`actions: read`) and handed to the build as `REFAB_OCP_WHEEL`. A release fails without one (`--require`, and `REFAB_REQUIRE_OCP_WHEEL` makes `package.py` fail too): run `engine-pack.yml` by hand first if its last artifact is older than its 30 days. A dry run, and CI's own Windows job, warn and build without the CAD worker's packages;
-   - `just tray-installer`, the same recipe CI uses: `tauri build` with the NSIS bundle, per-user install (`installMode: currentUser`), the server as a sidecar, the worker runtime and the engine pack (as P1 adds them), and WebView2 bootstrapping;
+   - `just tray-installer`, the same recipe CI uses: `tauri build` with the NSIS bundle, per-user install (`installMode: currentUser`), the server as a sidecar, the worker runtime and the engine pack (as P1 adds them), the installer hooks that add and remove the workers' firewall rules (`apps/bridge/src-tauri/windows/hooks.nsh`), and WebView2 bootstrapping;
    - code signing runs only when signing is configured (`RELEASE_SIGNING` in the repository variables: `none`, `signpath` or `certificate`; GitHub variable names allow only letters, digits and `_`). Unset or `none` leaves the installer unsigned. `signpath` and `certificate` fail the job with one line until the owner's choice is wired in (owner-setup item 2);
    - then the update signature: `tauri signer sign --app-version X.Y.Z` over the final installer, with `TAURI_SIGNING_PRIVATE_KEY` and its password from Actions secrets. This is the same signature `createUpdaterArtifacts` makes, but in its own step after the build, so the key is never in the environment of the build (pnpm, Vite, Cargo build scripts). `createUpdaterArtifacts` is therefore `false` in `tauri.conf.json`;
    - the signature is checked against the updater public key in `tauri.conf.json` (in a dry run, the throwaway key's).
@@ -74,6 +74,7 @@ Every action in both workflows is pinned to a full commit SHA. The workflows' to
   5. It runs the installer in passive mode, and the new version starts.
   6. Migrations run at the new server's start, never mid-print (M1-06).
 - **Data:** the data folder (`%LOCALAPPDATA%\Refab`) is never touched by an install, update or uninstall. Uninstall leaves it, and says so.
+- **Firewall rules** (P1-22; `worker-protocol.md`, "The firewall rules"): the installer's post-install hook checks the workers' outbound block rules and asks for the administrator prompt only when they are missing or name another folder, so an update into the same folder asks nothing. The uninstaller removes them (one administrator prompt), but not when it runs as part of an update.
 - **No downgrade** through the updater. Installing an older version by hand keeps the data. A database newer than the server refuses to start with one plain line, and the person can restore a back-up.
 
 ### As built (W-05)
