@@ -29,6 +29,12 @@ pub const HUMAN_ONLY_COMPONENTS: &[(&str, &[&str])] = &[
     ("KillSwitch", &[]),
     ("SecureInput", &["printerId", "secret"]),
     ("SettingsCard", &["printerId", "section"]),
+    // P1-11 and P1-17 (app-socket.md, "Cards").
+    ("CaptureCard", &["designId"]),
+    ("ApproveDesignButton", &["designVersionId"]),
+    ("ComputeTierCard", &[]),
+    ("ProjectCard", &["projectId"]),
+    ("ProjectImportCard", &["fileId"]),
 ];
 
 /// Functions only a person's tap may run (the catalog's
@@ -41,6 +47,21 @@ pub const HUMAN_ONLY_FUNCTIONS: &[&str] = &[
     "engageKillSwitch",
     "submitSecret",
     "saveSettings",
+    // P1-11 and P1-17 (app-socket.md, "Cards").
+    "openScaleCard",
+    "uploadPhoto",
+    "removePhoto",
+    "finishCapture",
+    "approveDesign",
+    "setComputePin",
+    "detectCompute",
+    "renameProject",
+    "archiveProject",
+    "exportProject",
+    "deleteProject",
+    "editProjectNote",
+    "deleteProjectNote",
+    "importProject",
 ];
 
 /// One placed card.

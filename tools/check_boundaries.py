@@ -249,7 +249,7 @@ CLIENT_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", 
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _LINE_COMMENT = re.compile(r"(^|[^:\\])//.*$", re.M)
 _IMPORT_FROM = re.compile(r"""\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]""", re.S)
-_IMPORT_BARE = re.compile(r"""\bimport\s*['"]([^'"]+)['"]""")
+_IMPORT_BARE = re.compile(r"""(?:^|;)\s*import\s*['"]([^'"]+)['"]""", re.M)
 _IMPORT_CALL = re.compile(r"""\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)""")
 _GLOBAL_USE = re.compile(r"(?<![.\w$])(" + "|".join(CLIENT_PLATFORM_GLOBALS) + r")\s*(?=[.(\[])")
 

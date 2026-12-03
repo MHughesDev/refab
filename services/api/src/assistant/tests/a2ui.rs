@@ -380,21 +380,19 @@ fn refab_catalog() -> Value {
     );
     let section =
         json!({"type": "string", "enum": ["approval_mode", "safety_limits", "machine_profile"]});
-    for (name, ids) in [
-        ("ApprovalCard", json!({"approvalRequestId": entity})),
-        ("CancelJobButton", json!({"jobId": entity})),
-        ("StopPrinterButton", json!({"printerId": entity})),
-        ("KillSwitch", json!({})),
-        (
-            "SecureInput",
-            json!({"printerId": entity, "secret": {"type": "string", "enum": ["access_code"]}}),
-        ),
-        (
-            "SettingsCard",
-            json!({"printerId": entity, "section": section}),
-        ),
-    ] {
-        defs.insert(name.into(), human(name, ids));
+    // Every human-only component, with its ID properties (the server's list,
+    // which `human_only_lists_match_the_app_catalog` holds equal to the app's).
+    for (name, ids) in HUMAN_ONLY_COMPONENTS {
+        let mut props = Map::new();
+        for k in *ids {
+            let v = match *k {
+                "secret" => json!({"type": "string", "enum": ["access_code"]}),
+                "section" => section.clone(),
+                _ => entity.clone(),
+            };
+            props.insert((*k).to_owned(), v);
+        }
+        defs.insert((*name).into(), human(name, Value::Object(props)));
     }
     let any: Vec<Value> = defs
         .keys()
@@ -840,4 +838,53 @@ async fn settings_refused_for_machine_key_places_machine_profile_card() {
         only_root(&placed),
         json!({"id": "root", "component": "SettingsCard", "printerId": "prn_01J", "section": "machine_profile"})
     );
+}
+
+/// The server's human-only lists equal the phone catalog's (app-socket.md,
+/// "Cards"): a card or function the app treats as human-only is refused on
+/// the socket too, and the two lists cannot drift apart.
+#[test]
+fn human_only_lists_match_the_app_catalog() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/mobile/src/a2ui/catalogs/refab-catalog.ts"
+    );
+    let catalog = std::fs::read_to_string(path).expect("the app catalog");
+    // `name: humanOnlyFunction('name', …`
+    let app_functions: std::collections::BTreeSet<&str> = catalog
+        .split("humanOnlyFunction('")
+        .skip(1)
+        .filter_map(|rest| rest.split('\'').next())
+        .collect();
+    // The `HUMAN_ONLY_COMPONENTS` map: `['Name', [ids]],` lines.
+    let block = catalog
+        .split("export const HUMAN_ONLY_COMPONENTS")
+        .nth(1)
+        .and_then(|rest| rest.split("]);").next())
+        .expect("HUMAN_ONLY_COMPONENTS in the app catalog");
+    let app_components: std::collections::BTreeMap<&str, Vec<&str>> = block
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim().strip_prefix("['")?;
+            let (name, rest) = line.split_once('\'')?;
+            let ids = rest
+                .split('[')
+                .nth(1)?
+                .split(']')
+                .next()?
+                .split(',')
+                .map(|s| s.trim().trim_matches('\''))
+                .filter(|s| !s.is_empty())
+                .collect();
+            Some((name, ids))
+        })
+        .collect();
+    let server_functions: std::collections::BTreeSet<&str> =
+        HUMAN_ONLY_FUNCTIONS.iter().copied().collect();
+    assert_eq!(server_functions, app_functions, "human-only functions");
+    let server_components: std::collections::BTreeMap<&str, Vec<&str>> = HUMAN_ONLY_COMPONENTS
+        .iter()
+        .map(|(n, ids)| (*n, ids.to_vec()))
+        .collect();
+    assert_eq!(server_components, app_components, "human-only components");
 }
