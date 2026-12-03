@@ -24,7 +24,7 @@ pub enum ActionClass {
     Camera,
     /// Configuration and housekeeping that moves nothing: `printer.add`,
     /// `printer.update`, `printer.remove`, `job.prepare`, `config.sync`,
-    /// `discovery.scan`, `bridge.update_available`.
+    /// `discovery.scan`, `discovery.probe` (M2), `bridge.update_available`.
     Manage,
 }
 
@@ -50,6 +50,7 @@ impl ActionClass {
             | CommandBody::JobPrepare(_)
             | CommandBody::ConfigSync(_)
             | CommandBody::DiscoveryScan(_)
+            | CommandBody::DiscoveryProbe(_)
             | CommandBody::BridgeUpdateAvailable(_) => ActionClass::Manage,
         }
     }

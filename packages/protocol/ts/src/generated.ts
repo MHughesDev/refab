@@ -182,6 +182,10 @@ export type Heater = "nozzle" | "bed" | "chamber";
  */
 export type DriverName = string;
 /**
+ * How the bridge found a network printer (M2).
+ */
+export type DiscoverySource = "mdns" | "typed";
+/**
  * How a printer is reached.
  */
 export type TransportKind = "usb" | "network";
@@ -389,6 +393,10 @@ export type Command1 =
       type: "discovery.scan";
     }
   | {
+      payload: DiscoveryProbe;
+      type: "discovery.probe";
+    }
+  | {
       payload: UpdateAvailable;
       type: "bridge.update_available";
     };
@@ -421,6 +429,11 @@ export type Connection =
        * Port; the driver's default when absent.
        */
       port?: number | null;
+      /**
+       * M2: `https`, with the certificate checked against the system's
+       * trust store and the host name; `false` (default) is `http`.
+       */
+      tls?: boolean;
     };
 /**
  * ID of an account: "acc_" followed by a ULID.
@@ -1291,6 +1304,15 @@ export interface PrinterDiscovered {
    */
   address?: string | null;
   /**
+   * M2, network only: the bridge identified the service with the
+   * driver's read-only request.
+   */
+  checked?: boolean | null;
+  /**
+   * M2: the `discovery.probe` this answers.
+   */
+  command_id?: MessageId | null;
+  /**
    * Stable key for this physical printer on this bridge.
    */
   discovery_key: string;
@@ -1306,6 +1328,14 @@ export interface PrinterDiscovered {
    * Name the printer reports.
    */
   name?: string | null;
+  /**
+   * M2, network only: the printer answered that it needs an API key.
+   */
+  needs_key?: boolean | null;
+  /**
+   * M2, network only: how the bridge found it.
+   */
+  source?: DiscoverySource | null;
   /**
    * USB or network.
    */
@@ -1578,6 +1608,11 @@ export interface PrinterAdd {
  */
 export interface PrinterUpdate {
   /**
+   * M2: a network printer's new API key, relayed once and stored by the
+   * bridge with DPAPI. Redacted in Debug.
+   */
+  access_code?: Secret | null;
+  /**
    * New connection.
    */
   connection?: Connection | null;
@@ -1843,6 +1878,28 @@ export interface PrinterSettings {
    * Its resolved settings.
    */
   settings: Settings;
+}
+/**
+ * `discovery.probe` (M2): identify the printer at one address a person
+ * typed, with the drivers' read-only identification and nothing else.
+ */
+export interface DiscoveryProbe {
+  /**
+   * The driver to try; else `moonraker`, then `octoprint`.
+   */
+  driver?: DriverName | null;
+  /**
+   * Host name or IP address.
+   */
+  host: string;
+  /**
+   * Port; each driver's default when absent.
+   */
+  port?: number | null;
+  /**
+   * `https` instead of `http`.
+   */
+  tls?: boolean;
 }
 /**
  * `bridge.update_available`: prompt an update (never applied mid-print).

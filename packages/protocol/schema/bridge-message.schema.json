@@ -388,6 +388,21 @@
         }
       ]
     },
+    "DiscoverySource": {
+      "description": "How the bridge found a network printer (M2).",
+      "oneOf": [
+        {
+          "const": "mdns",
+          "description": "An mDNS answer during `discovery.scan`.",
+          "type": "string"
+        },
+        {
+          "const": "typed",
+          "description": "The address a person typed (`discovery.probe`).",
+          "type": "string"
+        }
+      ]
+    },
     "DriverName": {
       "description": "Printer driver module name, e.g. marlin_usb.",
       "pattern": "^[a-z0-9_]{1,32}$",
@@ -655,6 +670,24 @@
             "null"
           ]
         },
+        "checked": {
+          "description": "M2, network only: the bridge identified the service with the\ndriver's read-only request.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "command_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "M2: the `discovery.probe` this answers."
+        },
         "discovery_key": {
           "description": "Stable key for this physical printer on this bridge.",
           "type": "string"
@@ -683,6 +716,24 @@
             "string",
             "null"
           ]
+        },
+        "needs_key": {
+          "description": "M2, network only: the printer answered that it needs an API key.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DiscoverySource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "M2, network only: how the bridge found it."
         },
         "transport": {
           "allOf": [

@@ -694,6 +694,23 @@
           "type": "object"
         },
         {
+          "description": "M2: identify the printer at one typed address (read-only).",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/DiscoveryProbe"
+            },
+            "type": {
+              "const": "discovery.probe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Prompt an update (never applied mid-print).",
           "properties": {
             "payload": {
@@ -843,6 +860,10 @@
                 "integer",
                 "null"
               ]
+            },
+            "tls": {
+              "description": "M2: `https`, with the certificate checked against the system's\ntrust store and the host name; `false` (default) is `http`.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -857,6 +878,44 @@
       "description": "ID of a paired bridge device: \"dev_\" followed by a ULID.",
       "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
+    },
+    "DiscoveryProbe": {
+      "description": "`discovery.probe` (M2): identify the printer at one address a person\ntyped, with the drivers' read-only identification and nothing else.",
+      "properties": {
+        "driver": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DriverName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The driver to try; else `moonraker`, then `octoprint`."
+        },
+        "host": {
+          "description": "Host name or IP address.",
+          "type": "string"
+        },
+        "port": {
+          "description": "Port; each driver's default when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tls": {
+          "description": "`https` instead of `http`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "type": "object"
     },
     "DriverName": {
       "description": "Printer driver module name, e.g. marlin_usb.",
@@ -1235,6 +1294,17 @@
     "PrinterUpdate": {
       "description": "`printer.update`.",
       "properties": {
+        "access_code": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Secret"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "M2: a network printer's new API key, relayed once and stored by the\nbridge with DPAPI. Redacted in Debug."
+        },
         "connection": {
           "anyOf": [
             {

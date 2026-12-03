@@ -283,6 +283,7 @@ async fn secrets_never_logged() {
     let update = PrinterUpdate {
         name: Some("Ender 3 V2".into()),
         connection: None,
+        access_code: None,
     };
     assert_eq!(
         run.run(Some(&printer), CommandBody::PrinterUpdate(update))

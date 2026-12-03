@@ -179,6 +179,11 @@ class ConnectionNetwork(BaseModel):
     """
     Port; the driver's default when absent.
     """
+    tls: bool | None = None
+    """
+    M2: `https`, with the certificate checked against the system's
+    trust store and the host name; `false` (default) is `http`.
+    """
 
 
 class Connection(RootModel[ConnectionUsb | ConnectionNetwork]):
@@ -715,6 +720,21 @@ class DeviceSignature(RootModel[str]):
     """
 
 
+class DiscoverySource(StrEnum):
+    """
+    How the bridge found a network printer (M2).
+    """
+
+    mdns = 'mdns'
+    """
+    An mDNS answer during `discovery.scan`.
+    """
+    typed = 'typed'
+    """
+    The address a person typed (`discovery.probe`).
+    """
+
+
 class DriverName(RootModel[str]):
     root: Annotated[str, Field(pattern='^[a-z0-9_]{1,32}$')]
     """
@@ -1079,21 +1099,6 @@ class PrinterStateChanged(BaseModel):
     state: PrinterState
     """
     The new state.
-    """
-
-
-class PrinterUpdate(BaseModel):
-    """
-    `printer.update`.
-    """
-
-    connection: Connection | None = None
-    """
-    New connection.
-    """
-    name: str | None = None
-    """
-    New display name.
     """
 
 
@@ -2602,35 +2607,6 @@ class ChallengeRequest(BaseModel):
     """
 
 
-class CommandPrinterUpdate(BaseModel):
-    """
-    Change a printer's name or connection.
-    """
-
-    expires_at: Timestamp
-    """
-    When it expires; `expires_at − ts` is at most 600 s (default 60 s).
-    """
-    id: MessageId
-    """
-    Message ID (`cmd_…`).
-    """
-    printer_id: PrinterId | None = None
-    """
-    Required on printer-scoped types, absent on device-scoped ones.
-    """
-    ts: Timestamp
-    """
-    When the cloud created it.
-    """
-    v: Literal[0]
-    """
-    Protocol major version, `0`.
-    """
-    payload: PrinterUpdate
-    type: Literal['printer.update']
-
-
 class CommandPrinterRemove(BaseModel):
     """
     Remove a printer.
@@ -3153,6 +3129,30 @@ class DesignReference(BaseModel):
     """
 
 
+class DiscoveryProbe(BaseModel):
+    """
+    `discovery.probe` (M2): identify the printer at one address a person
+    typed, with the drivers' read-only identification and nothing else.
+    """
+
+    driver: DriverName | None = None
+    """
+    The driver to try; else `moonraker`, then `octoprint`.
+    """
+    host: str
+    """
+    Host name or IP address.
+    """
+    port: Annotated[int | None, Field(ge=0, le=65535)] = None
+    """
+    Port; each driver's default when absent.
+    """
+    tls: bool | None = None
+    """
+    `https` instead of `http`.
+    """
+
+
 class JobFailed(BaseModel):
     """
     `job.failed`.
@@ -3339,6 +3339,15 @@ class PrinterDiscovered(BaseModel):
     """
     COM port or host:port.
     """
+    checked: bool | None = None
+    """
+    M2, network only: the bridge identified the service with the
+    driver's read-only request.
+    """
+    command_id: MessageId | None = None
+    """
+    M2: the `discovery.probe` this answers.
+    """
     discovery_key: str
     """
     Stable key for this physical printer on this bridge.
@@ -3354,6 +3363,14 @@ class PrinterDiscovered(BaseModel):
     name: str | None = None
     """
     Name the printer reports.
+    """
+    needs_key: bool | None = None
+    """
+    M2, network only: the printer answered that it needs an API key.
+    """
+    source: DiscoverySource | None = None
+    """
+    M2, network only: how the bridge found it.
     """
     transport: TransportKind
     """
@@ -3373,6 +3390,26 @@ class PrinterSettings(BaseModel):
     settings: Settings
     """
     Its resolved settings.
+    """
+
+
+class PrinterUpdate(BaseModel):
+    """
+    `printer.update`.
+    """
+
+    access_code: Secret | None = None
+    """
+    M2: a network printer's new API key, relayed once and stored by the
+    bridge with DPAPI. Redacted in Debug.
+    """
+    connection: Connection | None = None
+    """
+    New connection.
+    """
+    name: str | None = None
+    """
+    New display name.
     """
 
 
@@ -4260,6 +4297,35 @@ class CommandPrinterAdd(BaseModel):
     type: Literal['printer.add']
 
 
+class CommandPrinterUpdate(BaseModel):
+    """
+    Change a printer's name or connection.
+    """
+
+    expires_at: Timestamp
+    """
+    When it expires; `expires_at − ts` is at most 600 s (default 60 s).
+    """
+    id: MessageId
+    """
+    Message ID (`cmd_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones.
+    """
+    ts: Timestamp
+    """
+    When the cloud created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: PrinterUpdate
+    type: Literal['printer.update']
+
+
 class CommandJobPrepare(BaseModel):
     """
     Download G-code into the local cache.
@@ -4287,6 +4353,35 @@ class CommandJobPrepare(BaseModel):
     """
     payload: JobPrepare
     type: Literal['job.prepare']
+
+
+class CommandDiscoveryProbe(BaseModel):
+    """
+    M2: identify the printer at one typed address (read-only).
+    """
+
+    expires_at: Timestamp
+    """
+    When it expires; `expires_at − ts` is at most 600 s (default 60 s).
+    """
+    id: MessageId
+    """
+    Message ID (`cmd_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones.
+    """
+    ts: Timestamp
+    """
+    When the cloud created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: DiscoveryProbe
+    type: Literal['discovery.probe']
 
 
 class CommandBridgeUpdateAvailable(BaseModel):
@@ -4695,6 +4790,7 @@ class Command(
         | CommandCameraStreamStart
         | CommandConfigSync
         | CommandDiscoveryScan
+        | CommandDiscoveryProbe
         | CommandBridgeUpdateAvailable
     ]
 ):
@@ -4716,6 +4812,7 @@ class Command(
         | CommandCameraStreamStart
         | CommandConfigSync
         | CommandDiscoveryScan
+        | CommandDiscoveryProbe
         | CommandBridgeUpdateAvailable
     )
     """

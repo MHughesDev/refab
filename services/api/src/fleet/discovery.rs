@@ -528,6 +528,10 @@ mod tests {
             name: product.map(str::to_owned),
             model: None,
             address: Some(port.to_owned()),
+            source: None,
+            needs_key: None,
+            checked: None,
+            command_id: None,
         }
     }
 
@@ -1329,6 +1333,10 @@ mod tests {
             name: Some("Voron 2.4".into()),
             model: None,
             address: Some(format!("{host}:7125")),
+            source: None,
+            needs_key: None,
+            checked: None,
+            command_id: None,
         }
     }
 

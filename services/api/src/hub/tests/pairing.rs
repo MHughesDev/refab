@@ -213,6 +213,7 @@ async fn pairing_code_and_session_token_never_logged() {
                 connection: Connection::Network {
                     host: "192.168.1.30".into(),
                     port: None,
+                    tls: false,
                 },
                 access_code: Some(Secret::new(access_code)),
                 discovery_key: None,

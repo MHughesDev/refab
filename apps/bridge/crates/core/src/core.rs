@@ -433,6 +433,17 @@ impl BridgeCore {
                 self.result(None, command_id, Outcome::Ok);
                 return Ok(());
             }
+            CommandBody::DiscoveryProbe(_) => {
+                self.result(
+                    None,
+                    command_id,
+                    Outcome::Error {
+                        code: "not_a_printer".into(),
+                        message: "this bridge cannot probe network printers yet".into(),
+                    },
+                );
+                return Ok(());
+            }
             CommandBody::BridgeUpdateAvailable(update) => {
                 tracing::info!(version = %update.version, "update available; applied only when no printer is printing");
                 *lock(&self.inner.update) = Some(update);
@@ -512,6 +523,7 @@ impl BridgeCore {
             CommandBody::PrinterAdd(_)
             | CommandBody::ConfigSync(_)
             | CommandBody::DiscoveryScan(_)
+            | CommandBody::DiscoveryProbe(_)
             | CommandBody::BridgeUpdateAvailable(_) => unreachable!("handled above"),
         };
         tx.send(Op::Exec { command_id, action })

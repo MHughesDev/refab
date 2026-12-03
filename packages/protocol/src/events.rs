@@ -183,6 +183,30 @@ pub struct PrinterDiscovered {
     /// COM port or host:port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// M2, network only: how the bridge found it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<DiscoverySource>,
+    /// M2, network only: the printer answered that it needs an API key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_key: Option<bool>,
+    /// M2, network only: the bridge identified the service with the
+    /// driver's read-only request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
+    /// M2: the `discovery.probe` this answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_id: Option<MessageId>,
+}
+
+/// How the bridge found a network printer (M2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoverySource {
+    /// An mDNS answer during `discovery.scan`.
+    Mdns,
+    /// The address a person typed (`discovery.probe`).
+    Typed,
 }
 
 /// `printer.local_settings`: the read-only report of `local`-owned settings

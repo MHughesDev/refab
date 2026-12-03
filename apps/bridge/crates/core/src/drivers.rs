@@ -83,6 +83,10 @@ impl DriverFactory for StandardDrivers {
                 name: p.product,
                 model: None,
                 address: Some(p.name),
+                source: None,
+                needs_key: None,
+                checked: None,
+                command_id: None,
             })
             .collect()
     }
@@ -114,6 +118,7 @@ mod tests {
         config.connection = Connection::Network {
             host: "192.168.1.2".into(),
             port: None,
+            tls: false,
         };
         assert!(f.create(&printer(), &config, None).is_err());
         config.driver = DriverName::parse("bambu").unwrap();
