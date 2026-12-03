@@ -24,6 +24,7 @@ import { schemeOf, SPACE, ThemeContext, themeFor, useTheme } from '../theme/inde
 import { BottomSheet, Button, h, Notice, PlatformContext, Screen, setActiveTheme, usePlatform } from './kit.ts';
 import type { Platform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
+import { LogbookBody } from './Logbook.ts';
 import { JobsBody } from './Jobs.ts';
 import { AddPrinterButton, MenuBody, PrintersBody } from './Menu.ts';
 import { NoticesScreen } from './Notices.ts';
@@ -49,6 +50,8 @@ type View =
   | { kind: 'printer'; printerId: string }
   | { kind: 'printer-settings'; printerId: string }
   | { kind: 'printer-profile'; printerId: string }
+  | { kind: 'logbook'; printerId: string }
+  | { kind: 'proposal'; printerId: string; proposalId: string }
   | { kind: 'stop' };
 
 const CERT_TEXT =
@@ -256,6 +259,15 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         { testID: 'screen:printer-profile', title: 'This printer', onBack: back },
         h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', printerId: item.printerId, section: 'machine_profile' } }),
       );
+    } else if (top.kind === 'logbook') {
+      content = h(Screen, { testID: 'screen:logbook', title: `${item.name} logbook`, onBack: back }, h(LogbookBody, { client, printerId: item.printerId, tick, nowS, onChanged: reload }));
+    } else if (top.kind === 'proposal') {
+      // A suggested change: the SettingsCard proposal view, by its ID, saved only by the person's tap.
+      content = h(
+        Screen,
+        { testID: 'screen:proposal', title: 'Suggested change', onBack: back },
+        h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', section: 'proposal', proposalId: top.proposalId, printerId: item.printerId } }),
+      );
     } else if (top.kind === 'printer-settings') {
       content = h(
         Screen,
@@ -278,6 +290,9 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         onChanged: reload,
         onSettings: () => push({ kind: 'printer-settings', printerId: item.printerId }),
         onProfile: () => push({ kind: 'printer-profile', printerId: item.printerId }),
+        onProposal: proposalId => push({ kind: 'proposal', printerId: item.printerId, proposalId }),
+        onLogbook: () => push({ kind: 'logbook', printerId: item.printerId }),
+        settings: frame.settings.get(item.printerId),
         onAsk: () => {
           setDraft(askAbout(item.name));
           home();

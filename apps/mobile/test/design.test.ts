@@ -21,7 +21,7 @@ import { NOW_S } from '../testkit/fake-pc.ts';
 import type { FakePc } from '../testkit/fake-pc.ts';
 import { createElement, flush, mount, press, TEST_PRIMITIVES, textOf } from '../testkit/render.ts';
 import type { Mounted } from '../testkit/render.ts';
-import { FramePc } from './frame-pc.ts';
+import { FramePc, withLogbook } from './frame-pc.ts';
 import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
@@ -82,6 +82,22 @@ async function walk(view: Mounted, visit: (where: string) => void): Promise<void
   for (const row of view.byTestId(/^printers:prn_[^:]+$/).map(r => String(r.props.testID).slice('printers:'.length))) {
     await openPrinter(view, row);
     visit(`printer ${row}`);
+    // The logbook's sheet and screen, and a suggested change.
+    await press(view.find(`printer:${row}:log:add`));
+    visit(`log a change on ${row}`);
+    await press(view.find('log-change:earlier'));
+    visit(`log a change earlier on ${row}`);
+    await press(view.find('log-change:scrim'));
+    if (view.find(`printer:${row}:log:see-all`)) {
+      await press(view.find(`printer:${row}:log:see-all`));
+      visit(`logbook of ${row}`);
+      await openPrinter(view, row);
+    }
+    for (const p of view.byTestId(new RegExp(`^printer:${row}:proposal:[^:]+$`)).map(r => String(r.props.testID))) {
+      await press(view.find(p));
+      visit(`suggested change on ${row}`);
+      await openPrinter(view, row);
+    }
   }
   await openJobs(view);
   visit('jobs');
@@ -101,7 +117,7 @@ async function walk(view: Mounted, visit: (where: string) => void): Promise<void
 
 /** Every frame the walk covers: printing, waiting, offline, paused by a fault, heating, an error. */
 function states(): FramePc[] {
-  const base = new FramePc();
+  const base = withLogbook(new FramePc());
   const fault = new FramePc();
   fault.printers[0].state = { kind: 'paused', reason: 'runout' };
   fault.printers[1].state = { kind: 'offline' };

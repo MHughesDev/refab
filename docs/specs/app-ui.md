@@ -136,12 +136,12 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | See a design version in 3D (P1) | `render_preview` places `DesignPreview` |
 | Approve a design version for printing (P1) | `ApproveDesignButton`, pinned to `DesignPreview` |
 | Pin a lower scan tier, detect again (P1) | `get_compute_status` places `ComputeTierCard` |
-| See a printer's logbook, its questions and reminders (M1-27) | `get_printer_log` |
-| Log a change (M1-27) | `log_printer_event` (the entry is marked `You, told the Assistant`), with `update_printer_setup` for the set-up it changed |
-| Answer a `Did you…?` question (M1-27) | `log_printer_event` (`answer`) |
-| Undo a change the Assistant made (M1-27) | `update_printer_setup` (the earlier values, read with `get_printer_log`) |
-| Confirm a value the Assistant set (M1-27) | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is; saving it makes it the person's |
-| Save or dismiss a suggested change (M1-27) | `request_settings_change` places `SettingsCard` (`proposal`) |
+| See a printer's logbook, its questions and reminders | `get_printer_log` |
+| Log a change | `log_printer_event` (the entry is marked `You, told the Assistant`), with `update_printer_setup` for the set-up it changed |
+| Answer a `Did you…?` question | `log_printer_event` (`answer`) |
+| Undo a change the Assistant made | `update_printer_setup` (the earlier values, read with `get_printer_log`) |
+| Confirm a value the Assistant set | `request_settings_change` places `SettingsCard` (`proposal`) with the value as it is; saving it makes it the person's |
+| Save or dismiss a suggested change | `request_settings_change` places `SettingsCard` (`proposal`) |
 
 Not from the chat: the OpenAI-compatible key, and from M1-31 the Anthropic key too (a secure field in Settings → Assistant only; ADR-0038), releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), editing or deleting a logbook entry a person or detection wrote (an agent corrects only its own entries with `log_printer_event`, and never deletes one; ADR-0037), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-27)`) is planned, and the package removes the tag.
 

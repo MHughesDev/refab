@@ -14,7 +14,7 @@ import { classifyControl, FRAME_ACTIONS, NOT_FROM_CHAT } from '../src/ui/parity.
 import { mountApp } from '../testkit/app.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
-import { FramePc, KNOB, OLD } from './frame-pc.ts';
+import { FramePc, KNOB, OLD, withLogbook } from './frame-pc.ts';
 import { backToChat, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const gets = (pc: FramePc): string[] => pc.requests.filter(r => r.method === 'GET').map(r => r.path);
@@ -576,7 +576,7 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
   for (const e of NOT_FROM_CHAT) assert.ok(notFromChat.includes(e.named), `"${e.named}" is in the spec's "Not from the chat" line`);
 
   // Walk every frame screen and classify every control it draws.
-  const pc = new FramePc();
+  const pc = withLogbook(new FramePc());
   // A third printer, paused: the Ender prints (Pause), the K1 is paused (Resume, heat, home).
   pc.printers.push({ ...pc.printers[0], printer_id: 'prn_k1', name: 'K1', state: { kind: 'paused', reason: 'command' }, telemetry: null });
   pc.settingsDocs.prn_k1 = pc.settingsDocs.prn_ender3;
@@ -605,7 +605,24 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
     await openPrinter(view, id);
     await press(view.find(`printer:${id}:profile:change`));
     visit(); // the profile form
+    await openPrinter(view, id);
+    await press(view.find(`printer:${id}:log:add`));
+    visit(); // Log a change
+    await press(view.find('log-change:earlier'));
+    visit(); // its times
+    await press(view.find('log-change:scrim'));
   }
+  // The Ender's logbook: an entry's Edit and Delete, and See all with its filters.
+  await openPrinter(view, 'prn_ender3');
+  await fire(view.find('printer:prn_ender3:log:pev_01ENDERCLEAN'), 'onLongPress', undefined);
+  visit(); // Edit entry
+  await press(view.find('log-entry:scrim'));
+  await press(view.find('printer:prn_ender3:log:see-all'));
+  visit();
+  // The Mk4's suggested change, in its SettingsCard.
+  await openPrinter(view, 'prn_mk4');
+  await press(view.find('printer:prn_mk4:proposal:spr_01MK4NOZZLE'));
+  visit();
   await openJobs(view);
   visit();
   await openProjects(view);

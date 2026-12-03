@@ -41,12 +41,23 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
   { row: 'See projects: files, photos, renders, versions, notes, print jobs', controls: [], cards: [] },
   { row: 'Add a note to a project', controls: [/^project:[^:]+:note:(input|add)$/], cards: [] },
+  { row: "See a printer's logbook, its questions and reminders", controls: [], cards: [] },
+  { row: 'Log a change', controls: [/^log-change:(kind:[a-z_]+|text|earlier|when:[a-z0-9]+|save)$/], cards: [] },
+  { row: 'Answer a `Did you…?` question', controls: [/^(printer:[^:]+:log|logbook:[^:]+):[^:]+:(yes|no)$/], cards: [] },
+  {
+    row: 'Undo a change the Assistant made',
+    controls: [/^(printer:[^:]+:log|logbook:[^:]+):[^:]+:undo:\d+$/, /^printer:[^:]+:profile:[^:]+:undo:\d+$/],
+    cards: [],
+  },
+  { row: 'Confirm a value the Assistant set', controls: [/^printer:[^:]+:profile:confirm$/], cards: [] },
+  { row: 'Save or dismiss a suggested change', controls: [], cards: ['SettingsCard'] },
 ];
 
 /** Actions that are not from the chat, each named in the spec's "Not from the chat" line. */
 export const NOT_FROM_CHAT: readonly { named: string; controls: readonly RegExp[] }[] = [
   { named: 'releasing the kill switch', controls: [/^kill-switch:release$/] },
   { named: 'the licence notices', controls: [/^settings:licences$/, /^notices:show-packages$/] },
+  { named: 'editing or deleting a logbook entry a person or detection wrote', controls: [/^log-entry:(kind:[a-z_]+|text|save|delete)$/] },
 ];
 
 /** Controls that only open or close a screen or a sheet: no action of their own. */
@@ -64,6 +75,11 @@ export const NAVIGATION: readonly RegExp[] = [
   /^stop:scrim$/,
   /^add-printer:(back|help|change)$/,
   /^degraded:enter-key$/,
+  // The logbook: `Log a change` and `See all` open a sheet or a screen; its filters and `Show more` only change what it lists.
+  /^printer:[^:]+:log:(add|see-all)$/,
+  /^logbook:[^:]+:(filter:(source|kind):[a-z_]+|more)$/,
+  /^(log-change|log-entry):scrim$/,
+  /^printer:[^:]+:proposal:[^:]+$/,
 ];
 
 /** Controls that only put text in the composer; the person sends it. */

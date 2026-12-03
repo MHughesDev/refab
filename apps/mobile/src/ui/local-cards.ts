@@ -17,6 +17,7 @@ export type LocalCard =
   | { component: 'ApprovalCard'; approvalRequestId: string }
   | { component: 'CancelJobButton'; jobId: string }
   | { component: 'SettingsCard'; printerId: string; section: 'approval_mode' | 'safety_limits' | 'machine_profile' }
+  | { component: 'SettingsCard'; section: 'proposal'; proposalId: string; printerId?: string }
   | { component: 'SecureInput'; printerId: string; secret: 'access_code' };
 
 function surfaceIdOf(card: LocalCard): string {
@@ -26,7 +27,7 @@ function surfaceIdOf(card: LocalCard): string {
     case 'CancelJobButton':
       return `local:cancel:${card.jobId}`;
     case 'SettingsCard':
-      return `local:settings:${card.printerId}:${card.section}`;
+      return card.section === 'proposal' ? `local:proposal:${card.proposalId}` : `local:settings:${card.printerId}:${card.section}`;
     case 'SecureInput':
       return `local:secret:${card.printerId}`;
   }
