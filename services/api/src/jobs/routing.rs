@@ -23,9 +23,6 @@ use refab_protocol::events::PrinterState;
 use refab_protocol::{PrinterId, Sha256Hex};
 use serde::Serialize;
 
-/// Two nozzles match within this many mm (configuration spec, constraint 7).
-pub const NOZZLE_TOLERANCE_MM: f64 = 0.01;
-
 /// What the job is, as routing sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum JobAsk {
@@ -214,9 +211,10 @@ pub(crate) fn first_failed(ask: &Ask<'_>, p: &PrinterIn<'_>) -> Option<&'static 
     if ask.kill_switch {
         return Some("suspended_by_kill_switch");
     }
-    let profile = s.effective_profile();
-    let nozzle = profile.values.nozzle_diameter_mm.value;
-    let volume = profile.values.build_volume_mm.value;
+    // The values the policy's check 5 reads, so a printer routed to is one
+    // the policy would let the job fit (configuration.md, constraint 7).
+    let nozzle = refab_policy::printer_nozzle_mm(s);
+    let volume = refab_policy::printer_build_volume(s);
     let loaded = &s.materials_loaded;
     match ask.job {
         JobAsk::Model { material, size_mm } => {
@@ -253,10 +251,9 @@ pub(crate) fn first_failed(ask: &Ask<'_>, p: &PrinterIn<'_>) -> Option<&'static 
             let Some(printer_mm) = nozzle else {
                 return Some("nozzle_unknown");
             };
-            if nozzle_diameter_mm.is_some_and(|job_mm| {
-                let d = (job_mm - printer_mm).abs();
-                d.is_nan() || d > NOZZLE_TOLERANCE_MM
-            }) {
+            if nozzle_diameter_mm
+                .is_some_and(|job_mm| !refab_policy::nozzles_match(job_mm, printer_mm))
+            {
                 return Some("nozzle_mismatch");
             }
             if !loaded.iter().any(|l| same_material(&l.material, material)) {

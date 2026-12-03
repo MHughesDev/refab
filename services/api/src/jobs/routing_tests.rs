@@ -277,7 +277,8 @@ fn routing_hard_constraints_exclude_printer() {
         assert_eq!(r.refusal_detail()["printers"][0]["reason"], reason);
     }
 
-    // A model turned 90° about Z fits; a nozzle within 0.01 mm matches.
+    // A model turned 90° about Z fits; a nozzle matches as the policy's
+    // check 5 decides (within 0.001 mm), so 0.405 is not 0.4.
     let mut ps = vec![printer(1)];
     ps[0].settings.machine.build_volume_mm = Some(BuildVolume {
         x: 250.0,
@@ -290,8 +291,32 @@ fn routing_hard_constraints_exclude_printer() {
     };
     assert_eq!(pick(&long, &ps).printer_id, Some(id(1)));
     let mut ps = vec![printer(1)];
-    ps[0].settings.machine.nozzle_diameter_mm = Some(0.405);
+    ps[0].settings.machine.nozzle_diameter_mm = Some(0.4005);
     assert_eq!(pick(&sliced(), &ps).printer_id, Some(id(1)));
+    ps[0].settings.machine.nozzle_diameter_mm = Some(0.405);
+    let r = pick(&sliced(), &ps);
+    assert_eq!(r.printer_id, None);
+    assert_eq!(r.candidates[0].reason, Some("nozzle_mismatch"));
+    // The build volume is the policy's too: the smaller of the person's and
+    // the detected one, so a bed the printer reports as smaller decides.
+    let mut ps = vec![printer(1)];
+    ps[0].settings.machine.build_volume_mm = Some(BuildVolume {
+        x: 300.0,
+        y: 300.0,
+        z: 300.0,
+    });
+    ps[0].settings.capabilities.build_volume_mm = Some(BuildVolume {
+        x: 200.0,
+        y: 200.0,
+        z: 200.0,
+    });
+    let big = JobAsk::Model {
+        material: Some("pla".into()),
+        size_mm: Some([250.0, 250.0, 20.0]),
+    };
+    let r = pick(&big, &ps);
+    assert_eq!(r.printer_id, None);
+    assert_eq!(r.candidates[0].reason, Some("too_large"));
     // A STEP model's size is the slicer's to measure.
     let step = JobAsk::Model {
         material: None,

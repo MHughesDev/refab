@@ -40,7 +40,10 @@ mod tests;
 
 pub use action::{Action, ActionClass, HumanApproval, HumanOnlyAction, JobFacts, StartRequest};
 pub use decision::{ActorRef, Check, Decision, DecisionRecord, Grounds, Outcome};
-pub use engine::{confirm_setup_values, decide, decide_with_setup_marks, effective_scopes};
+pub use engine::{
+    NOZZLE_TOLERANCE_MM, confirm_setup_values, decide, decide_with_setup_marks, effective_scopes,
+    nozzles_match, printer_build_volume, printer_nozzle_mm,
+};
 pub use facts::{Actor, InstallFacts, PrinterFacts, PrinterRef, Request, Via};
 pub use kill_switch::{KillSwitchPlan, KillSwitchRequest, auto_approve_off, plan_kill_switch};
 pub use reason::{Reason, UnknownFact};

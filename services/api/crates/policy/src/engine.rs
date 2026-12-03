@@ -266,12 +266,30 @@ fn heater_target_fits(p: PrinterFacts<'_>, heater: Heater, target_c: f64) -> Res
     Ok(())
 }
 
-/// The smaller of the machine profile's and the detected build volume, per
-/// axis, where known.
+/// Two nozzle diameters are the same within this many mm (check 5).
+pub const NOZZLE_TOLERANCE_MM: f64 = 1e-3;
+
+/// The nozzle diameter check 5 reads: the person's `machine` value.
+pub fn printer_nozzle_mm(settings: &refab_config::ResolvedPrinter) -> Option<f64> {
+    settings.machine.nozzle_diameter_mm
+}
+
+/// Do a job's and a printer's nozzle diameters match (check 5)?
+pub fn nozzles_match(job_mm: f64, printer_mm: f64) -> bool {
+    let diff = (job_mm - printer_mm).abs();
+    !(diff.is_nan() || diff > NOZZLE_TOLERANCE_MM)
+}
+
 fn build_volume(p: PrinterFacts<'_>) -> Option<BuildVolume> {
+    printer_build_volume(p.settings)
+}
+
+/// The build volume check 5 reads: the smaller of the machine profile's
+/// and the detected one, per axis, where known.
+pub fn printer_build_volume(settings: &refab_config::ResolvedPrinter) -> Option<BuildVolume> {
     match (
-        p.settings.machine.build_volume_mm,
-        p.settings.capabilities.build_volume_mm,
+        settings.machine.build_volume_mm,
+        settings.capabilities.build_volume_mm,
     ) {
         (Some(a), Some(b)) => Some(BuildVolume {
             x: a.x.min(b.x),
@@ -305,10 +323,9 @@ fn job_fits(p: PrinterFacts<'_>, job: &JobFacts) -> Result<Option<Reason>, Reaso
         ask.get_or_insert(r);
     };
 
-    match (job.nozzle_diameter_mm, s.machine.nozzle_diameter_mm) {
+    match (job.nozzle_diameter_mm, printer_nozzle_mm(s)) {
         (Some(job_mm), Some(printer_mm)) => {
-            let diff = (job_mm - printer_mm).abs();
-            if diff.is_nan() || diff > 1e-3 {
+            if !nozzles_match(job_mm, printer_mm) {
                 return Err(Reason::NozzleMismatch { job_mm, printer_mm });
             }
         }
