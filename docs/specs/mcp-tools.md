@@ -1246,6 +1246,7 @@ Never changes anything, for any field. The policy decides the answer against the
 - A `detected` or `system` field is never proposed.
 - **A secret is never proposed.** A key in `changes` that names a secret (`access_code`, `model_api_key`, or any other secret name the server keeps) stores nothing: its value is dropped at once, never stored, logged or echoed. The answer is `settings_change_refused` with `detail` `{"secret": "access_code", "where": …}`; for the Assistant, the card builder places `SecureInput` (`access_code`, the printer) where the person types it.
 - One key that is not proposable refuses the whole call: a proposal is all of `changes` or nothing.
+- **The Assistant's settings (ADR-0038, from M1-32).** Without `printer_id`, `assistant.provider`, `assistant.base_url`, `assistant.model`, `assistant.monthly_cap_tokens` and `assistant.retention_days` (all `safety`) are proposed as the install's, checked as the person's change to them would be, and saved only by the person's `PATCH /v1/assistant/settings` with the `proposal_id` (`app-socket.md`, "Settings"). They are never mixed with other keys in one proposal, and `detail.where.path` is `settings/assistant?field=<key>`. The model keys (`model_api_key`, `openai_compatible_api_key`) are secrets: never proposed, the value dropped, and the answer points to Settings → Assistant; no card is placed.
 - Set-up keys may be proposed too, when the agent wants the person to decide; an agent may also write them itself with `update_printer_setup`.
 
 ```json
