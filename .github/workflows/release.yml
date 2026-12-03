@@ -328,11 +328,14 @@ jobs:
           run apksigner-verify "$bt/apksigner" verify --print-certs "$apk"
           run keytool-printcert keytool -printcert -jarfile "$aab"
           want="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-list.txt" | sed -n 1p | hex)"
-          got_apk="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$dir/apksigner-verify.txt" | hex)"
+          # apksigner names signers "Signer #1" (older build tools) or "V3.0 Signer"
+          # (37 and later); every signer line it prints must carry this one certificate.
+          apk_certs="$(sed -n -E 's/^(Signer #[0-9]+|V[0-9.]+ Signer):? certificate SHA-256 digest: //p' "$dir/apksigner-verify.txt" | hex | sort -u)"
+          got_apk="$(printf '%s' "$apk_certs" | sed -n 1p)"
+          signers="$(printf '%s' "$apk_certs" | grep -c . || true)"
           got_aab="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-printcert.txt" | sed -n 1p | hex)"
-          signers="$(grep -c '^Signer #[0-9]* certificate SHA-256' "$dir/apksigner-verify.txt" || true)"
           if [ -z "$want" ] || [ "$got_apk" != "$want" ] || [ "$got_aab" != "$want" ] || [ "$signers" != "1" ]; then
-            echo "::error::The APK or AAB is not signed with the app-signing key alone (key ${want:-none}, APK ${got_apk:-none}, AAB ${got_aab:-none}, $signers APK signer(s))."
+            echo "::error::The APK or AAB is not signed with the app-signing key alone (key ${want:-none}, APK ${got_apk:-none}, AAB ${got_aab:-none}, $signers APK certificate(s))."
             grep -v -i 'password' "$dir/apksigner-verify.txt" || true
             exit 1
           fi
