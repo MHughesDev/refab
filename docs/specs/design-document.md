@@ -15,6 +15,7 @@ This is **schema version 1**. P1-03 types it in `packages/protocol` (Rust, then 
 | `references` | array | Optional. Meshes or STEP models the document imports (see "References"). |
 | `sketches` | array | Optional. Named 2D profiles on a plane (see "Sketches"). |
 | `features` | array, 1–200 | The feature tree: run in order, each changing the part (see "Features"). |
+| `split` | object | Optional. Cut the finished part into pieces that fit the target printer, with joints (see "Split"). |
 
 Text fields (`name`, `description`, a parameter's `description`) are for people. They are never interpreted: no field of the document is code, a path, a URL, a module name or a command.
 
@@ -142,6 +143,29 @@ Patterns repeat earlier solid features (`box`, `cylinder`, `cone`, `sphere`, `ex
 ### Booleans
 `boolean` applies bodies kept aside (`mode: body`, or a pattern of them) to the part: `{"type": "boolean", "operation": "add" | "cut" | "intersect", "bodies": [ids]}`. The bodies are joined first, then combined with the part.
 
+## Split
+A part larger than the target printer's build volume is printed in pieces (`photos-to-cad.md`, "The target printer"). `split` runs once, after every feature, on the finished part:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mode` | `auto` \| `planes` | `auto`: the worker chooses the cuts. `planes`: cut at the planes given. |
+| `planes` | array of planes, 1–8 | For `planes` only: each `{base, offset}`, as for sketches (`XY` at `offset` cuts across Z, and so on). |
+| `joint` | object | How the pieces join across each cut: `{kind, diameter?, length?, count?, clearance?}`. |
+
+**Joints** (`kind`):
+- `pin`: `count` (1–8, default 2) round pins of `diameter` (default 5) and `length` (default 8) on one face of each cut, and matching holes on the other, larger by `clearance`, as deep as the pin plus 0.5 mm;
+- `dowel`: holes on both faces (`diameter` plus `clearance`, each `length / 2` plus 0.5 mm deep) and separate printed dowels, `count` per cut, which come out as one more piece;
+- `dovetail`: one dovetail key across each cut face, a tail on one face and a socket larger by `clearance` on the other;
+- `none`: flat faces, to glue.
+
+`clearance` (a value, 0–1 mm) defaults to the target printer's saved hole clearance for the material (`save_calibration`), else 0.2 mm; the server passes the target to the build (`worker-protocol.md`, `cad.build`). Joints sit inside each cut face, at least twice their diameter (or key width) from its edges; one that does not fit is left out with a warning (`joint_not_placed`).
+
+**What the worker does.** With `auto`, it chooses up to 15 cuts on planes parallel to `XY`, `XZ` or `YZ`, so that each piece fits the target's build volume less a 5 mm margin in some orientation turned by multiples of 90°, preferring fewer pieces, then cuts through smaller cross-sections. It then adds the joints, turns each piece to print (a flat face down, preferring a cut face without pins and the largest flat face), and exports each piece on its own and all of them laid out together. At most 16 pieces, the dowels counting as one (`split_impossible` when that is not enough; `split_no_target` for `auto` when no build volume is known). A `planes` split whose pieces do not fit the target is built, with a warning (`piece_too_large`) on each such piece.
+
+```json
+{ "mode": "auto", "joint": { "kind": "pin", "diameter": 5, "length": 8, "count": 2 } }
+```
+
 ## Order and references
 - `id`s are unique across sketches, references and features (`duplicate_id`).
 - A feature may name sketches and references anywhere in the document, and only features **before** it (`unknown_reference`), so the tree has no cycles.
@@ -164,6 +188,7 @@ Checked before the kernel runs, unless marked "kernel". Each refusal is `limit_e
 | Angles | `revolve` and `circular_pattern` 0 < a ≤ 360; `countersink` 60–120; shape `angle` −360 to 360 |
 | Edges or faces a selector matches (kernel) | 1–500 |
 | The built part (kernel) | 1–16 closed, valid solids; bounding box ≤ 1000 mm on each axis; more than one solid is a warning (`multiple_solids`) |
+| `split` (kernel) | ≤ 8 planes; ≤ 15 cuts; ≤ 16 pieces; joint `count` 1–8, `diameter` 1–20 mm, `length` 2–40 mm, `clearance` 0–1 mm |
 | Build time (kernel) | The `cad.build` run's time limit (`worker-protocol.md`) |
 
 ## Revisions
@@ -179,7 +204,7 @@ A document is checked twice, the same way: by the server when a revision is subm
 1. **Parse:** UTF-8 JSON, at most 256 KiB, an object; a duplicate key in any object is refused (`schema_invalid`), so two readers cannot see different documents.
 2. **Schema:** the JSON Schema below (`schema_invalid`; an unknown `schema_version` is `unsupported_version`). Every object allows no other field, so a field the schema does not name is refused.
 3. **Semantics:** `duplicate_id`, `unknown_reference`, `wrong_reference_kind`, `expression_invalid`, `value_out_of_range`, `limit_exceeded`, `empty_part`, `conflicting_options`, `patch_failed`.
-4. **Kernel** (worker only): `geometry_failed` (a feature the kernel could not build, e.g. a fillet too large for its edge, with its `feature_id`), `selection_empty`, `selection_too_large`, `reference_invalid`, `result_not_solid`, `result_too_large`.
+4. **Kernel** (worker only): `geometry_failed` (a feature the kernel could not build, e.g. a fillet too large for its edge, with its `feature_id`), `selection_empty`, `selection_too_large`, `reference_invalid`, `result_not_solid`, `result_too_large`, `split_impossible`, `split_no_target`.
 
 Each error is `{code, path, feature_id?, message}`: `path` is a JSON Pointer into the document (`/features/3/radius`), `""` for the whole document; `message` is one plain sentence the Assistant can act on. Messages never echo text from the document.
 
@@ -207,7 +232,8 @@ Draft 2020-12. The fence below is the schema, word for word; P1-03's exported sc
     },
     "references": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/Reference" } },
     "sketches": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/Sketch" } },
-    "features": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/Feature" } }
+    "features": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/Feature" } },
+    "split": { "$ref": "#/$defs/Split" }
   },
   "required": ["schema_version", "units", "name", "features"],
   "additionalProperties": false,
@@ -283,6 +309,30 @@ Draft 2020-12. The fence below is the schema, word for word; P1-03's exported sc
       },
       "required": ["base"],
       "additionalProperties": false
+    },
+    "Split": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["auto", "planes"] },
+        "planes": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/Plane" } },
+        "joint": {
+          "type": "object",
+          "properties": {
+            "kind": { "enum": ["pin", "dowel", "dovetail", "none"] },
+            "diameter": { "$ref": "#/$defs/Value" },
+            "length": { "$ref": "#/$defs/Value" },
+            "count": { "type": "integer", "minimum": 1, "maximum": 8 },
+            "clearance": { "$ref": "#/$defs/Value" }
+          },
+          "required": ["kind"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["mode", "joint"],
+      "additionalProperties": false,
+      "if": { "properties": { "mode": { "const": "planes" } } },
+      "then": { "required": ["planes"] },
+      "else": { "not": { "required": ["planes"] } }
     },
     "ShapeOp": { "enum": ["add", "subtract"] },
     "Shape": {
@@ -794,9 +844,9 @@ A 30 mm knob, 15 mm high, for a 6 mm D-shaft: a revolved body with a bevelled to
 ```
 
 ## Mapping to the CAD kernel (informative)
-For P1-08: each feature is one build123d operation on the part in algebra mode (`part += solid`, `part -= solid`, `part &= solid`); `body` solids are kept in a dictionary by `id`; sketches become `Sketch` objects on the plane given by the table above (P1-08 checks each `base` against build123d's own `Plane` orientation and maps it explicitly); selectors filter `part.edges()` or `part.faces()` by geometry; `created_by` is the difference between the part's edges or faces after and before that feature, compared by geometry. A document whose only feature is one `import` of a mesh in `add` mode (a scan printed as it is) is built on the mesh path without the CAD kernel, and has no STEP export (`photos-to-cad.md`, "Modeling").
+For P1-08: each feature is one build123d operation on the part in algebra mode (`part += solid`, `part -= solid`, `part &= solid`); `body` solids are kept in a dictionary by `id`; sketches become `Sketch` objects on the plane given by the table above (P1-08 checks each `base` against build123d's own `Plane` orientation and maps it explicitly); selectors filter `part.edges()` or `part.faces()` by geometry; `created_by` is the difference between the part's edges or faces after and before that feature, compared by geometry. A document whose only feature is one `import` of a mesh in `add` mode (a scan printed as it is) is built on the mesh path without the CAD kernel, and has no STEP export (`photos-to-cad.md`, "Modeling"). A `split` cuts with build123d's plane split on the CAD path and with manifold3d on the mesh path; joints are booleans on the pieces either way.
 
 ## Tests
 - P1-03: both examples parse in Rust and Python and match the JSON Schema; each refusal case below is refused with its code.
-- P1-08: both examples build, with the bounding boxes above and their expected volumes; every feature `type` and `shape` has its own test; each check of "Checking and refusal" has a refusal case (at least: an unknown field, a duplicate key, an unknown `type`, a forward reference, a parameter outside its bounds, a division by zero, an expression 9 deep, 201 features, a fillet too large, a selector that matches nothing) that fails before or in the kernel as stated; and the source check under "What the worker never does".
+- P1-08: both examples build, with the bounding boxes above and their expected volumes; every feature `type` and `shape` has its own test; each check of "Checking and refusal" has a refusal case (at least: an unknown field, a duplicate key, an unknown `type`, a forward reference, a parameter outside its bounds, a division by zero, an expression 9 deep, 201 features, a fillet too large, a selector that matches nothing) that fails before or in the kernel as stated; and the source check under "What the worker never does". Split: the L-bracket with `width` 300 against a 220 × 220 × 250 mm target splits `auto` into two pieces that each fit, with pins and holes `clearance` apart; each joint kind; a `planes` split; `split_impossible` and `split_no_target`.
 - P1-09: `update_design` with each of the three revision forms; a stale `base_version` is `version_conflict`; an invalid result stores nothing.
