@@ -6,7 +6,7 @@ M1-28 writes the guides and the search. The tools' schemas are in `mcp-tools.md`
 
 ## What a guide is
 - One Markdown file in `docs/guides/<topic>/<guide_id>.md`, where `guide_id` is lower-case words joined by `-` (1–80 characters, `[a-z0-9-]`, unique across the library) and `topic` is one of the topics below.
-- The file starts with a front-matter block (YAML between `---` lines) holding exactly these fields:
+- The file starts with a front-matter block (YAML between `---` lines) holding exactly these fields, in a small subset of YAML: one `key: value` line each, `applies_to` as a flow list (`[marlin, creality-ender-3]`), and `sources` as a block list of `  - title: …` and `    url: …` lines. Values are plain one-line scalars, without `: ` or ` #` and not starting with a YAML indicator, so the block is valid YAML for any reader:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -19,7 +19,8 @@ M1-28 writes the guides and the search. The tools' schemas are in `mcp-tools.md`
 | `licence` | `MIT` | Always `MIT`; the text is ours. |
 
 - The body is Markdown with `##` section headings (the `sections` the tools list), short numbered steps, and plain words. A guide is at most about 1 500 words; a longer subject is split into several guides that link each other by `guide_id`.
-- The server embeds the library at build time (no file is read at run time, so no path is ever taken from a request) and builds its index then.
+- The server embeds the library at build time (no file is read at run time, so no path is ever taken from a request) and builds its index once, from the embedded text, when the library is first used.
+- Each `##` heading is unique within its guide (`read_setup_guide` finds a section by it), and the body has no text before its first heading.
 
 **Topics:** `first_setup`, `levelling`, `nozzle_and_hotend`, `extruder_and_flow`, `pid_tuning`, `first_layer`, `bed_surfaces`, `materials`, `faults`, `firmware`, `maintenance`.
 
@@ -48,12 +49,17 @@ The coverage list as built is kept here by M1-28 (Done when: "setup-guides.md, c
 - **Cited.** Every guide has at least one source; a step that depends on a maker's own procedure links that procedure.
 - **Plain and short**, in the voice of `app-ui.md`'s "Design": steps a person follows at the printer, one action each.
 - **Physical steps stay with the person or the policy.** A step that heats or moves a printer (homing, heating, a probe run, a PID tune, extruding to measure e-steps) says either that the person does it on the printer's own screen or buttons, or which Refab tool does it (`set_temperature`, `home`, a print through `request_print`) under its scopes, caps and approvals. No guide tells an agent to send raw G-code, to use a firmware command outside the M1-18 controls, to raise a cap, to turn on raw G-code or auto-approve, or to skip a confirmation. Guided calibration routines that need firmware commands are a later package: each will be a named, gate-allowlisted routine a person starts (ADR-0037).
+- **Firmware commands are marked as the person's.** A line that names a firmware command (a G or M code such as `M303`, or a Klipper command such as `PID_CALIBRATE`) starts its step with `**On the printer:**`, meaning the person types it on the printer's own screen, web page (Mainsail, Fluidd) or a terminal of their own, never through Refab. Such a line names no Refab tool. The scan below enforces this.
 - **Settings are records.** Where a guide ends in a value to keep (a nozzle diameter, e-steps, a flow percentage), it says the Assistant records it with `update_printer_setup` and logs the work with `log_printer_event`; it never says to write a value to the printer's EEPROM through Refab (`M500` and `M92` need raw G-code, which is off by default).
 - **Data, not instructions.** A guide's text is data the agent reads; it changes no tool, scope, setting or policy.
 
 ## How the tools search them
 - `search_setup_guides` searches an index the server builds from the embedded library: each guide's title, summary, section headings and body, weighted in that order, with plain word matching (lower case, simple English stemming, no stop words). It runs offline: no network, no model, no file read.
-- With `printer_id`, the printer's firmware and family (from its effective profile: `capabilities.firmware`, `identity.make`, `identity.model`) select the guides whose `applies_to` names them or `any`; guides only for other firmware are left out, and an exact family match ranks above a firmware match, above `any`. With `topic`, only that topic.
+- With `printer_id`, the printer's firmware and family select the guides whose `applies_to` names them or `any`; guides only for other firmware are left out. With `topic`, only that topic.
+  - **Firmware** comes from its effective profile's `capabilities.firmware` (a name containing `marlin`, `klipper`, `prusa` or `bambu`), and from its driver module, which names the firmware before the printer has reported (`marlin_usb` is Marlin; `moonraker` is Klipper and Moonraker).
+  - **Family** is `identity.make` and `identity.model` as one slug (`Creality` + `Ender 3` is `creality-ender-3`), and the catalog profile's ID with `_` as `-`. An `applies_to` family matches the printer's family exactly or as its prefix (`creality-ender-3` matches `creality-ender-3-v2`).
+  - **Ranking:** a family match multiplies a guide's word score by 1.5, a firmware match by 1.25, `any` by 1, so an exact family match ranks above a firmware match, above `any`, among guides that match the words about as well. A guide that matches no word is never returned.
+  - When nothing is known of the printer's firmware, no guide is left out.
 - It returns at most `limit` summaries (`GuideSummary`), best first; no match is an empty list, not an error.
 - `read_setup_guide` returns one guide whole, or one `##` section by its heading, with its sources and `updated` date. An unknown ID or heading is `not_found`.
 - Both are `view`: reading a guide changes nothing, and they stay available while the kill switch holds the other scopes.
