@@ -1,0 +1,21 @@
+{
+  "result": {
+    "eventtime": 1204.551,
+    "status": {
+      "configfile": {
+        "settings": {
+          "mcu": {"serial": "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"},
+          "printer": {"kinematics": "cartesian", "max_velocity": 300.0, "max_accel": 3000.0, "max_z_velocity": 5.0, "max_z_accel": 100.0},
+          "stepper_x": {"step_pin": "PD7", "rotation_distance": 40.0, "position_min": -10.0, "position_endstop": 0.0, "position_max": 235.0},
+          "stepper_y": {"step_pin": "PC6", "rotation_distance": 40.0, "position_min": 0.0, "position_endstop": 0.0, "position_max": 235.0},
+          "stepper_z": {"step_pin": "PB3", "rotation_distance": 8.0, "position_min": 0.0, "position_endstop": 0.0, "position_max": 250.0},
+          "extruder": {"max_temp": 250.0, "min_temp": 0.0, "nozzle_diameter": 0.4, "filament_diameter": 1.75, "max_extrude_only_velocity": 60.0, "max_extrude_only_accel": 1200.0},
+          "heater_bed": {"max_temp": 130.0, "min_temp": 0.0, "heater_pin": "PD4"},
+          "virtual_sdcard": {"path": "/home/pi/printer_data/gcodes"},
+          "display_status": {},
+          "pause_resume": {"recover_velocity": 50.0}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "result": {
+    "item": {
+      "path": "FILE_PATH",
+      "root": "gcodes",
+      "modified": 1733220000.5,
+      "size": 0,
+      "permissions": "rw"
+    },
+    "print_started": false,
+    "print_queued": false,
+    "action": "create_file"
+  }
+}

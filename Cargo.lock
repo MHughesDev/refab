@@ -3874,8 +3874,14 @@ name = "refab-driver"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
@@ -3887,6 +3893,25 @@ dependencies = [
  "refab-driver",
  "serialport",
  "tokio",
+]
+
+[[package]]
+name = "refab-driver-moonraker"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "refab-driver",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]
