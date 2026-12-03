@@ -5,6 +5,7 @@ mod a2ui;
 mod claude;
 mod fixtures;
 mod looping;
+mod proposals;
 mod providers;
 mod socket;
 

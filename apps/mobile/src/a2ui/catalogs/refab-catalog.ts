@@ -10,7 +10,8 @@
 //   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton,
 //   ComputeTierCard, ProjectCard, ProjectImportCard).
 //   SettingsCard's `proposal` section shows a change an agent proposed
-//   (ADR-0037), read from the API by its proposal ID.
+//   (ADR-0037), read from the API by its proposal ID; its `assistant`
+//   section is Settings → Assistant in a card (ADR-0038), with no ID.
 //   The agent may only place them by
 //   referring to an ID. The renderer fetches everything they show from the
 //   Refab API by that ID, and their buttons run the human-only functions
@@ -54,8 +55,8 @@ export const MACHINE_PROFILES: readonly CatalogProfile[] = [
 
 export type MachineProfile = CatalogProfile;
 
-/** The SettingsCard's sections (app-socket.md, "Cards"; `proposal` from M1-27). */
-export const SETTINGS_SECTIONS = ['approval_mode', 'safety_limits', 'machine_profile', 'proposal'] as const;
+/** The SettingsCard's sections (app-socket.md, "Cards"; `proposal` from M1-27, `assistant` from M1-32). */
+export const SETTINGS_SECTIONS = ['approval_mode', 'safety_limits', 'machine_profile', 'proposal', 'assistant'] as const;
 
 const ENTITY_ID = {
   type: 'string',
@@ -216,9 +217,9 @@ const components: Record<string, Record<string, unknown>> = {
   }),
   SettingsCard: humanOnlyComponent(
     'SettingsCard',
-    "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog); or a change an agent proposed (proposal: each value now and proposed, and the agent's reason), which only the person's Save applies.",
+    "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog); a change an agent proposed (proposal: each value now and proposed, and the agent's reason), which only the person's Save applies; or the Assistant's own settings (assistant: provider, address, model, limits, whether each key is set, Check connection), with no ID.",
     {
-      printerId: { ...ENTITY_ID, description: 'Refab printer ID. Required for every section but a proposal; a proposal for a printer names it, one for the install does not.' },
+      printerId: { ...ENTITY_ID, description: "Refab printer ID. Required for a printer's sections; a proposal for a printer names it, one for the install does not; the assistant section takes none." },
       section: { type: 'string', enum: SETTINGS_SECTIONS, description: 'Which settings section to show.' },
       proposalId: { ...ENTITY_ID, description: 'Refab proposal ID (spr_…), for the proposal section only.' },
     },
@@ -250,6 +251,11 @@ const functions: Record<string, Record<string, unknown>> = {
     ['printerId', 'proposalId'],
   ),
   dismissProposal: humanOnlyFunction('dismissProposal', "Not now on a proposed change: it is closed and nothing changes.", { proposalId: ENTITY_ID }),
+  checkAssistantConnection: humanOnlyFunction(
+    'checkAssistantConnection',
+    "Check connection: a short test request to the Assistant's saved provider, address and model.",
+    {},
+  ),
   openScaleCard: humanOnlyFunction('openScaleCard', "Opens the scale card's PDF in the phone's print sheet.", {
     paper: { type: 'string', enum: ['a4', 'letter'] },
   }),
@@ -313,7 +319,7 @@ export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new
   ['StopPrinterButton', ['printerId']],
   ['KillSwitch', []],
   ['SecureInput', ['printerId', 'secret']],
-  // printerId for a printer's section, and for a proposal on a printer's layer; proposalId for a proposal.
+  // printerId for a printer's section, and for a proposal on a printer's layer; proposalId for a proposal; none for `assistant`.
   ['SettingsCard', ['printerId', 'section', 'proposalId']],
   ['CaptureCard', ['designId']],
   ['ApproveDesignButton', ['designVersionId']],

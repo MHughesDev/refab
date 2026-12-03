@@ -13,8 +13,9 @@
 //    up or relabel it for a screen reader. Their IDs are plain strings, not
 //    data bindings.
 // 3. A SettingsCard names its printer, except a proposal (ADR-0037), which
-//    names its proposal and, for a printer's layer, the printer; only a
-//    proposal takes a proposal ID.
+//    names its proposal and, for a printer's layer, the printer, and the
+//    Assistant's section (ADR-0038), which names nothing; only a proposal
+//    takes a proposal ID.
 //
 // A message that breaks a rule is not applied at all.
 
@@ -78,7 +79,10 @@ function checkSettingsCard(c: Record<string, unknown>, at: (string | number)[], 
     }
   };
   if (proposal) need('proposalId', true, 'a proposal needs its proposalId.');
-  else {
+  else if (c.section === 'assistant') {
+    need('printerId', false, "the Assistant's section takes no printerId.");
+    need('proposalId', false, "only a proposal takes a proposalId.");
+  } else {
     need('printerId', true, 'this section needs its printerId.');
     need('proposalId', false, "only a proposal takes a proposalId.");
   }

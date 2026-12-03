@@ -4,7 +4,8 @@
 //! - `GET /v1/assistant`: settings, keys (whether set; never a value),
 //!   this month's usage, the status and the last Check connection;
 //! - `PATCH /v1/assistant/settings`: change the settings (provider,
-//!   address, model, cap, retention: safety keys, ADR-0038);
+//!   address, model, cap, retention: safety keys, ADR-0038), optionally
+//!   saving an agent's proposal (`proposal_id`);
 //! - `POST /v1/assistant/check`: Check connection;
 //! - `GET /v1/assistant/models`: the OpenAI-compatible endpoint's models;
 //! - `GET /v1/assistant/conversation`: the latest messages.
@@ -97,7 +98,8 @@ async fn change_settings(
 ) -> Result<Json<Value>, ApiError> {
     let Json(change) = body?;
     let own = for_app(&app).providers.own.clone();
-    match store::change_settings(&app.db, &person, &change, &own).await {
+    let now = crate::db::ts(app.clock.now());
+    match store::change_settings(&app.db, &person, &change, &own, now).await {
         Ok(_) => {}
         Err(SettingsError::Invalid {
             key,

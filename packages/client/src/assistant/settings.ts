@@ -71,6 +71,8 @@ export interface AssistantSettingsChange {
   monthly_cap_tokens?: number;
   retention_days?: number;
   base_version: number;
+  /** The person is saving this proposal (`spr_…`; app-socket.md, "Settings"). */
+  proposal_id?: string;
 }
 
 /** `GET /v1/assistant/models`. */
@@ -231,6 +233,83 @@ export function changeFrom(saved: AssistantSettings, form: AssistantForm): Assis
 /** A saved change that moves where requests go (provider, address or model) runs Check connection after it. */
 export function changesTarget(change: AssistantSettingsChange): boolean {
   return change.provider !== undefined || change.base_url !== undefined || change.model !== undefined;
+}
+
+/** Whether the saved settings moved where requests go: Check connection runs after the save, unless the Assistant is now off. */
+export function checkAfterSave(before: AssistantSettings, after: AssistantSettings): boolean {
+  if (after.provider === 'none') return false;
+  return before.provider !== after.provider || (before.base_url ?? null) !== (after.base_url ?? null) || before.model !== after.model;
+}
+
+// --- A proposal of the Assistant's settings (app-socket.md, "Settings", "Proposals"; M1-32) ---
+
+/** The Assistant's settings an agent may propose, by their keys. */
+export const ASSISTANT_KEYS = [
+  'assistant.provider',
+  'assistant.base_url',
+  'assistant.model',
+  'assistant.monthly_cap_tokens',
+  'assistant.retention_days',
+] as const;
+export type AssistantKey = (typeof ASSISTANT_KEYS)[number];
+
+/** Whether a proposal is of the Assistant's settings: every key is one of them (a proposal never mixes them with others). */
+export function isAssistantProposal(proposal: { scope: string; items: readonly { key: string }[] }): boolean {
+  return proposal.scope === 'install' && proposal.items.length > 0 && proposal.items.every(i => (ASSISTANT_KEYS as readonly string[]).includes(i.key));
+}
+
+/** The saved settings as a proposal's keys see them (`assistant.model` → the model). */
+export function assistantValues(settings: AssistantSettings): Record<AssistantKey, unknown> {
+  return {
+    'assistant.provider': settings.provider,
+    'assistant.base_url': settings.base_url,
+    'assistant.model': settings.model,
+    'assistant.monthly_cap_tokens': settings.monthly_cap_tokens,
+    'assistant.retention_days': settings.retention_days,
+  };
+}
+
+/**
+ * The person's `Save` on an Assistant proposal: the values on the card's
+ * screen as one change with `base_version` and `proposal_id`
+ * (`PATCH /v1/assistant/settings`). Only the address may be cleared; a key
+ * that is not one of the Assistant's settings, or a value of the wrong type,
+ * throws and nothing is sent.
+ */
+export function proposalChange(
+  values: { set: Record<string, unknown>; unset: readonly string[] },
+  baseVersion: number,
+  proposalId: string,
+): AssistantSettingsChange {
+  const change: AssistantSettingsChange = { base_version: baseVersion, proposal_id: proposalId };
+  for (const key of values.unset) {
+    if (key !== 'assistant.base_url') throw new Error(`${key} needs a value.`);
+    change.base_url = null;
+  }
+  for (const [key, value] of Object.entries(values.set)) {
+    switch (key) {
+      case 'assistant.provider':
+        if (!PROVIDER_CHOICES.some(c => c.provider === value)) throw new Error('Choose a provider.');
+        change.provider = value as AssistantProvider;
+        break;
+      case 'assistant.base_url':
+      case 'assistant.model': {
+        if (typeof value !== 'string') throw new Error(`${key} is text.`);
+        if (key === 'assistant.base_url') change.base_url = value.trim();
+        else change.model = value.trim();
+        break;
+      }
+      case 'assistant.monthly_cap_tokens':
+      case 'assistant.retention_days':
+        if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error(`${key} is a whole number.`);
+        if (key === 'assistant.monthly_cap_tokens') change.monthly_cap_tokens = value;
+        else change.retention_days = value;
+        break;
+      default:
+        throw new Error(`${key} is not one of the Assistant's settings.`);
+    }
+  }
+  return change;
 }
 
 // --- The key ------------------------------------------------------------------------------

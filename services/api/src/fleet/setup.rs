@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::activity::{self, ActorRef, Entry, Outcome};
+use crate::assistant::store::{self as assistant_store, SettingsChange, SettingsError};
 use crate::config::{self, ChangeRequest, Changed, SettingsDoc, Target};
 use crate::db::{Tx, ts};
 use crate::error::ServiceError;
@@ -40,6 +41,17 @@ use crate::state::AppState;
 pub const MAX_WAITING: i64 = 5;
 /// A waiting proposal expires after this many seconds (7 days).
 pub const PROPOSAL_TTL_S: i64 = 7 * 86_400;
+
+/// SQL (`is_assistant!()`): is a proposal row one of the Assistant's settings? Its keys are all
+/// `assistant.*` or none are, so the first key tells. The Assistant's
+/// proposals are held apart from the install layer's other proposals for
+/// superseding and the limit of waiting ones: they are saved through
+/// another route (`PATCH /v1/assistant/settings`).
+macro_rules! is_assistant {
+    () => {
+        "coalesce(json_extract(items, '$[0].key') LIKE 'assistant.%', 0)"
+    };
+}
 
 // --- Layers and versions --------------------------------------------------------
 
@@ -875,9 +887,10 @@ pub async fn confirm(
 // --- Proposals -----------------------------------------------------------------
 
 /// Does `key` name a secret (an access code, an API key, a token, a
-/// password, a signing key)? Settings fields never do.
+/// password, a signing key)? Settings fields never do, nor the Assistant's
+/// settings (`assistant.monthly_cap_tokens` counts tokens, it is not one).
 pub fn is_secret_key(key: &str) -> bool {
-    if refab_config::field(key).is_some() {
+    if refab_config::field(key).is_some() || ASSISTANT_KEYS.contains(&key) {
         return false;
     }
     let k = key.to_ascii_lowercase().replace('-', "_");
@@ -983,6 +996,11 @@ pub async fn propose(
     if let Some(key) = changes.keys().find(|k| is_secret_key(k)) {
         return Ok(Proposed::Secret { key: key.clone() });
     }
+    // The Assistant's own settings (ADR-0038): the install's, held by the
+    // Assistant service rather than a layer of refab-config.
+    if matches!(target, Target::Install) && changes.keys().any(|k| is_assistant_key(k)) {
+        return propose_assistant(app, who, changes, reason).await;
+    }
     let scope = target.scope();
     let printer = match target {
         Target::Printer(p) => Some(p.clone()),
@@ -1050,36 +1068,213 @@ pub async fn propose(
             })
         })
         .collect();
-    let author = Author::of(&mut tx, who).await?;
-    let (scope_name, scope_id) = (target.scope_name(), target.scope_id());
     let (base_version,): (i64,) = sqlx::query_as(
         "SELECT coalesce((SELECT version FROM settings_layers WHERE scope = ? AND scope_id = ?), 0)",
     )
-    .bind(scope_name)
-    .bind(&scope_id)
+    .bind(target.scope_name())
+    .bind(target.scope_id())
     .fetch_one(&mut *tx)
     .await?;
-    // Expire old ones; this agent's earlier waiting one is superseded.
-    sqlx::query(
-        "UPDATE settings_proposals SET state = 'expired', closed_at = ?
-         WHERE state = 'waiting' AND created_at < ?",
+    let keys: Vec<String> = changes.keys().cloned().collect();
+    let proposal_id = store_proposal(
+        &mut tx,
+        who,
+        now,
+        NewProposal {
+            target,
+            base_version,
+            items,
+            reason,
+            keys: &keys,
+            assistant: false,
+        },
     )
-    .bind(now)
-    .bind(now - PROPOSAL_TTL_S)
-    .execute(&mut *tx)
     .await?;
-    sqlx::query(
-        "UPDATE settings_proposals SET state = 'superseded', closed_at = ?
-         WHERE state = 'waiting' AND scope = ? AND scope_id = ? AND by_id = ?",
+    tx.commit().await?;
+    Ok(Proposed::Stored {
+        key: keys.first().cloned().unwrap_or_default(),
+        proposal_id,
+    })
+}
+
+/// The Assistant's settings (configuration.md, "Assistant"): owner `user`,
+/// class `safety`. An agent may only propose them (ADR-0038).
+pub const ASSISTANT_KEYS: &[&str] = &[
+    "assistant.provider",
+    "assistant.base_url",
+    "assistant.model",
+    "assistant.monthly_cap_tokens",
+    "assistant.retention_days",
+];
+
+/// Does `key` name one of the Assistant's settings, or claim to?
+pub fn is_assistant_key(key: &str) -> bool {
+    key.starts_with("assistant.")
+}
+
+/// `request_settings_change` for the Assistant's settings (app-socket.md,
+/// "Settings", "Proposals"): when every key is one of [`ASSISTANT_KEYS`]
+/// and the values pass the person's checks (the change checked as a whole,
+/// the address rules included), an install-scope proposal whose
+/// `base_version` is the Assistant settings' `version`. Nothing is ever
+/// saved here: only the person's `PATCH /v1/assistant/settings` with its
+/// `proposal_id` does. One key that is not an Assistant setting refuses the
+/// whole call; a value that fails the checks is refused naming the check
+/// (`detail.invalid`), and nothing is proposed.
+async fn propose_assistant(
+    app: &AppState,
+    who: &Principal,
+    changes: Map<String, Value>,
+    reason: Option<String>,
+) -> Result<Proposed, ServiceError> {
+    let refused = |key: &str, invalid: Option<&'static str>| Proposed::NotProposable {
+        key: key.to_owned(),
+        reason: Reason::SettingsChangeRefused {
+            key: key.to_owned(),
+            link: link(None, key),
+        },
+        invalid,
+    };
+    if let Some(key) = changes
+        .keys()
+        .find(|k| !ASSISTANT_KEYS.contains(&k.as_str()))
+    {
+        return Ok(refused(key, None));
+    }
+    // Only the address may be proposed as `null` (unused under the others).
+    if let Some(key) = changes
+        .iter()
+        .find(|(k, v)| v.is_null() && k.as_str() != "assistant.base_url")
+        .map(|(k, _)| k)
+    {
+        return Ok(refused(key, Some("invalid_value")));
+    }
+    let short = |k: &str| k.trim_start_matches("assistant.").to_owned();
+    let parse = |m: Map<String, Value>| serde_json::from_value::<SettingsChange>(Value::Object(m));
+    let change = match parse(changes.iter().map(|(k, v)| (short(k), v.clone())).collect()) {
+        Ok(c) => c,
+        Err(_) => {
+            let key = changes
+                .iter()
+                .find(|(k, v)| parse(Map::from_iter([(short(k), (*v).clone())])).is_err())
+                .map_or_else(
+                    || changes.keys().next().cloned().unwrap_or_default(),
+                    |(k, _)| k.clone(),
+                );
+            return Ok(refused(&key, Some("invalid_value")));
+        }
+    };
+    let before = assistant_store::settings(&app.db).await?;
+    let own = crate::assistant::for_app(app).own_listeners();
+    match assistant_store::apply(&before, &change, &own) {
+        Ok(_) => {}
+        Err(SettingsError::Invalid { key, .. }) => return Ok(refused(key, Some("invalid_value"))),
+        Err(SettingsError::Service(e)) => return Err(e),
+        Err(SettingsError::VersionConflict) => {
+            return Err(ServiceError::Internal("no version was given".into()));
+        }
+    }
+    let now_values =
+        serde_json::to_value(&before).map_err(|e| ServiceError::Internal(e.to_string()))?;
+    let items: Vec<Value> = changes
+        .iter()
+        .map(|(k, v)| {
+            json!({
+                "key": k,
+                "now": now_values.get(short(k)).cloned().unwrap_or(Value::Null),
+                "proposed": v,
+                "class": "safety",
+            })
+        })
+        .collect();
+    let keys: Vec<String> = changes.keys().cloned().collect();
+    let now = ts(app.clock.now());
+    let mut tx = app.db.write().await?;
+    let proposal_id = store_proposal(
+        &mut tx,
+        who,
+        now,
+        NewProposal {
+            target: &Target::Install,
+            base_version: before.version,
+            items,
+            reason,
+            keys: &keys,
+            assistant: true,
+        },
     )
+    .await?;
+    tx.commit().await?;
+    Ok(Proposed::Stored {
+        key: keys.first().cloned().unwrap_or_default(),
+        proposal_id,
+    })
+}
+
+/// The person saves an Assistant proposal (`PATCH /v1/assistant/settings`
+/// with `proposal_id`), inside the transaction that writes the change: the
+/// proposal becomes `saved`. Not an Assistant proposal, or none: `404
+/// not_found`; not `waiting`: `409 proposal_closed`, and nothing changes.
+pub async fn close_assistant_proposal(
+    tx: &mut Tx,
+    proposal_id: &str,
+    now: i64,
+) -> Result<(), ServiceError> {
+    expire_old(tx, now).await?;
+    let row: Option<(String, bool)> = sqlx::query_as(concat!(
+        "SELECT scope, ",
+        is_assistant!(),
+        " FROM settings_proposals WHERE proposal_id = ?"
+    ))
+    .bind(proposal_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match row {
+        Some((scope, true)) if scope == "install" => {}
+        _ => return Err(ServiceError::NotFound("proposal")),
+    }
+    close(tx, proposal_id, "saved", now).await?;
+    Ok(())
+}
+
+/// A proposal to store.
+struct NewProposal<'a> {
+    target: &'a Target,
+    base_version: i64,
+    items: Vec<Value>,
+    reason: Option<String>,
+    keys: &'a [String],
+    /// Of the Assistant's settings (`assistant.*` keys, ADR-0038).
+    assistant: bool,
+}
+
+/// Store a waiting proposal: expire old ones, supersede this agent's
+/// earlier waiting one for the same layer, keep at most [`MAX_WAITING`]
+/// waiting, and log it (keys only, never a value). Returns its ID.
+async fn store_proposal(
+    tx: &mut Tx,
+    who: &Principal,
+    now: i64,
+    p: NewProposal<'_>,
+) -> Result<String, ServiceError> {
+    let author = Author::of(tx, who).await?;
+    let (scope_name, scope_id) = (p.target.scope_name(), p.target.scope_id());
+    expire_old(tx, now).await?;
+    sqlx::query(concat!(
+        "UPDATE settings_proposals SET state = 'superseded', closed_at = ?
+         WHERE state = 'waiting' AND scope = ? AND scope_id = ? AND by_id = ? AND ",
+        is_assistant!(),
+        " = ?"
+    ))
     .bind(now)
     .bind(scope_name)
     .bind(&scope_id)
     .bind(&author.id)
-    .execute(&mut *tx)
+    .bind(p.assistant)
+    .execute(&mut **tx)
     .await?;
     let proposal_id = ids::new_id("spr");
-    let reason: String = reason.unwrap_or_default().chars().take(500).collect();
+    let reason: String = p.reason.unwrap_or_default().chars().take(500).collect();
     sqlx::query(
         "INSERT INTO settings_proposals (proposal_id, scope, scope_id, base_version, items,
                                          reason, by_id, by_name, state, created_at, closed_at)
@@ -1088,41 +1283,39 @@ pub async fn propose(
     .bind(&proposal_id)
     .bind(scope_name)
     .bind(&scope_id)
-    .bind(base_version)
-    .bind(Value::Array(items).to_string())
+    .bind(p.base_version)
+    .bind(Value::Array(p.items).to_string())
     .bind(&reason)
     .bind(&author.id)
     .bind(&author.name)
     .bind(now)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     // At most 5 waiting per layer: the oldest past that expire.
-    sqlx::query(
+    sqlx::query(concat!(
         "UPDATE settings_proposals SET state = 'expired', closed_at = ?
          WHERE proposal_id IN (
              SELECT proposal_id FROM settings_proposals
-             WHERE state = 'waiting' AND scope = ? AND scope_id = ?
-             ORDER BY created_at DESC, proposal_id DESC LIMIT -1 OFFSET ?)",
-    )
+             WHERE state = 'waiting' AND scope = ? AND scope_id = ? AND ",
+        is_assistant!(),
+        " = ?
+             ORDER BY created_at DESC, proposal_id DESC LIMIT -1 OFFSET ?)"
+    ))
     .bind(now)
     .bind(scope_name)
     .bind(&scope_id)
+    .bind(p.assistant)
     .bind(MAX_WAITING)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    let keys: Vec<&String> = changes.keys().collect();
     let mut entry = Entry::new(ActorRef::from(who), "settings.proposed", Outcome::Ok)
         .subject(format!("{scope_name}:{scope_id}"))
-        .detail(json!({"proposal_id": proposal_id, "keys": keys}));
-    if let Some(p) = &printer {
-        entry = entry.printer(p);
+        .detail(json!({"proposal_id": proposal_id, "keys": p.keys}));
+    if let Target::Printer(printer) = p.target {
+        entry = entry.printer(printer);
     }
-    activity::record(&mut tx, entry).await?;
-    tx.commit().await?;
-    Ok(Proposed::Stored {
-        key: changes.keys().next().cloned().unwrap_or_default(),
-        proposal_id,
-    })
+    activity::record(tx, entry).await?;
+    Ok(proposal_id)
 }
 
 type ProposalRow = (
@@ -1315,15 +1508,18 @@ pub async fn save_proposal(
         let now = ts(app.clock.now());
         let mut tx = app.db.write().await?;
         expire_old(&mut tx, now).await?;
-        let row: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT scope, scope_id, state FROM settings_proposals WHERE proposal_id = ?",
-        )
+        let row: Option<(String, String, String, bool)> = sqlx::query_as(concat!(
+            "SELECT scope, scope_id, state, ",
+            is_assistant!(),
+            " FROM settings_proposals WHERE proposal_id = ?"
+        ))
         .bind(proposal_id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        let (scope, scope_id, state) = row.ok_or(ServiceError::NotFound("proposal"))?;
-        if scope != target.scope_name() || scope_id != target.scope_id() {
+        let (scope, scope_id, state, assistant) = row.ok_or(ServiceError::NotFound("proposal"))?;
+        // An Assistant proposal is saved only with `PATCH /v1/assistant/settings`.
+        if assistant || scope != target.scope_name() || scope_id != target.scope_id() {
             return Err(ServiceError::NotFound("proposal"));
         }
         if state != "waiting" {

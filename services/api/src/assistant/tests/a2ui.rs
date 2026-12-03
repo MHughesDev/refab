@@ -385,7 +385,7 @@ fn refab_catalog() -> Value {
             "jobId": entity, "title": ds, "progress": dn, "status": ds, "remainingSeconds": dn,
         }, "required": ["component", "jobId", "title", "progress"]}),
     );
-    let section = json!({"type": "string", "enum": ["approval_mode", "safety_limits", "machine_profile", "proposal"]});
+    let section = json!({"type": "string", "enum": ["approval_mode", "safety_limits", "machine_profile", "proposal", "assistant"]});
     // Every human-only component, with its ID properties (the server's list,
     // which `human_only_lists_match_the_app_catalog` holds equal to the app's).
     for (name, ids) in HUMAN_ONLY_COMPONENTS {
