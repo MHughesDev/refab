@@ -41,6 +41,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use super::auto_approve::{self, EndReason};
 use super::facts::{self, PrinterCtx};
 use super::machine::Event;
 use super::store::{self, Change, JobRow};
@@ -121,9 +122,23 @@ fn fault_words(reason: PauseReason) -> &'static str {
     }
 }
 
-/// The token's lifetime: the printer's command lifetime, at most 10 min.
-fn token_life_s(ctx: &PrinterCtx) -> i64 {
-    (ctx.settings.command_lifetime().as_secs() as i64).clamp(1, 600)
+/// The token's lifetime: the printer's command lifetime, at most 10 min;
+/// a standing token's at most 120 s (ADR-0047).
+fn token_life_s(ctx: &PrinterCtx, approval: &Approval) -> i64 {
+    let life = (ctx.settings.command_lifetime().as_secs() as i64).clamp(1, 600);
+    match approval {
+        Approval::Standing { .. } => life.min(auto_approve::STANDING_LIFE_S),
+        Approval::Human { .. } => life,
+    }
+}
+
+/// Had the job started on the printer (`starting`, `printing`, `paused`)?
+/// A failure or cancel from here ends auto-approve (ADR-0047).
+pub(crate) fn started(state: JobState) -> bool {
+    matches!(
+        state,
+        JobState::Starting | JobState::Printing | JobState::Paused
+    )
 }
 
 /// Is the job's per-print bed-clear confirmation fresh at `now`?
@@ -142,7 +157,8 @@ pub(crate) fn job_facts(job: &JobRow) -> JobFacts {
         material: f.material.clone().unwrap_or_else(|| "unknown".into()),
         nozzle_c: f.nozzle_c,
         bed_c: f.bed_c,
-        duration_s: f.estimated_s.unwrap_or(0),
+        // An unknown estimate stays unknown: auto-approve does not hold.
+        duration_s: f.estimated_s,
         extents_mm: f
             .extents_mm
             .map(|[x, y, z]| refab_config::BuildVolume { x, y, z }),
@@ -179,6 +195,19 @@ impl Runtime {
             me: me.clone(),
         });
         rt.recover().await.map_err(|e| e.to_string())?;
+        // An acknowledgment reaching 7 days turns auto-approve off, checked
+        // every minute (and before each start).
+        let sweeper = app.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(60));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                every.tick().await;
+                if let Err(e) = auto_approve::sweep(&sweeper).await {
+                    tracing::error!(error = %e, "auto-approve expiry sweep");
+                }
+            }
+        });
         let mut live = hub.subscribe();
         let router = rt.clone();
         tokio::spawn(async move {
@@ -262,8 +291,16 @@ impl Runtime {
                 Msg::Wake => Ok(()),
                 Msg::Live(body) => self.on_live(&printer, body, &mut retry_at).await,
                 Msg::Snapshot(s) => {
-                    self.on_state(&printer, &s.state, s.job_id.as_ref(), &mut retry_at)
+                    match self
+                        .on_interrupted(&printer, s.local_settings.interrupted_at)
                         .await
+                    {
+                        Ok(()) => {
+                            self.on_state(&printer, &s.state, s.job_id.as_ref(), &mut retry_at)
+                                .await
+                        }
+                        Err(e) => Err(e),
+                    }
                 }
                 Msg::Delivery(cmd, d) => self.on_delivery(&printer, &cmd, d, &mut retry_at).await,
             };
@@ -315,6 +352,10 @@ impl Runtime {
     ) -> Result<(), ServiceError> {
         self.change(&job.job_id, Change::new(Event::Fail, actor).reason(&reason))
             .await?;
+        // A print that failed after it started ends auto-approve.
+        if started(job.state) {
+            auto_approve::end(&self.app, &job.printer_id, EndReason::JobFailed).await?;
+        }
         let on = ctx.map_or_else(String::new, |c| format!(" on {}", c.name));
         self.notify(
             EventKind::JobFailed,
@@ -360,6 +401,8 @@ impl Runtime {
         let actor = facts::requester(&self.app, job).await?;
         let mut tx = self.app.db.read().await?;
         let install = facts::install_facts(&mut tx, self.app.clock.now()).await?;
+        let standing_starts_24h =
+            auto_approve::standing_starts_24h(&mut tx, &ctx.printer_id, self.now()).await?;
         tx.rollback().await?;
         let action = Action::Start(refab_policy::StartRequest {
             job: job_facts(job),
@@ -370,6 +413,7 @@ impl Runtime {
             settings: &ctx.settings,
             local: &ctx.local,
             state: &ctx.state,
+            standing_starts_24h,
         });
         Ok(policy::decide_and_log(&self.app, &actor, &install, printer, &action).await)
     }
@@ -378,7 +422,9 @@ impl Runtime {
     async fn check_queued(&self, ctx: &PrinterCtx, job: &JobRow) -> Result<Verdict, ServiceError> {
         let decision = self.decide_start(ctx, job).await?;
         match decision.outcome {
-            refab_policy::Outcome::Allow(Grounds::Person { .. }) => Ok(Verdict::Go),
+            refab_policy::Outcome::Allow(Grounds::Person { .. } | Grounds::Standing { .. }) => {
+                Ok(Verdict::Go)
+            }
             refab_policy::Outcome::Refuse(r) => {
                 self.fail(job, Some(ctx), system(), format!("refused: {r}"))
                     .await?;
@@ -389,8 +435,14 @@ impl Runtime {
                 Ok(Verdict::Stopped)
             }
             refab_policy::Outcome::Allow(_) => {
-                let (code, message) = super::standing_not_available();
-                super::ask_approval(&self.app, job, code, message, system()).await?;
+                super::ask_approval(
+                    &self.app,
+                    job,
+                    "approval_required",
+                    "a person approves this print",
+                    system(),
+                )
+                .await?;
                 Ok(Verdict::Stopped)
             }
         }
@@ -403,6 +455,19 @@ impl Runtime {
         retry_at: &mut Option<Instant>,
     ) -> Result<(), ServiceError> {
         loop {
+            // An acknowledgment 7 days old ends auto-approve before anything
+            // is checked against it.
+            if let Some(ctx) = self.ctx(printer).await?
+                && auto_approve::end_if_expired(
+                    &self.app,
+                    printer,
+                    ctx.settings.auto_approve.bed_clear_ack.as_ref(),
+                    self.app.clock.now(),
+                )
+                .await?
+            {
+                continue;
+            }
             let mut tx = self.app.db.read().await?;
             if crate::kill_switch::engaged(&mut tx).await? {
                 tx.rollback().await?;
@@ -513,10 +578,34 @@ impl Runtime {
             return Ok(());
         }
         let decision = self.decide_start(ctx, job).await?;
-        let Some(Grounds::Person { by_user, at, .. }) = decision.grounds().cloned() else {
-            self.change(&job.job_id, requeue("checked again before the start"))
-                .await?;
-            return Ok(());
+        let (by_user, at) = match decision.grounds().cloned() {
+            Some(Grounds::Person { by_user, at, .. }) => (by_user, at),
+            // Auto-approve (ADR-0047): the whole policy held again just now,
+            // with the facts as they are, so the standing token is minted
+            // for this one start.
+            Some(Grounds::Standing { ack, limits }) => {
+                let bed_clear =
+                    ctx.settings
+                        .safety
+                        .require_bed_clear
+                        .then(|| BedClear::StandingAck {
+                            by_user: ack.user.clone(),
+                            at: ack.at,
+                        });
+                let approval = Approval::Standing {
+                    ack_by_user: ack.user,
+                    ack_at: ack.at,
+                    limits,
+                };
+                return self.send_start(ctx, job, approval, bed_clear).await;
+            }
+            // No longer allowed as it was: back to the queue, where the
+            // check asks a person (or fails it) with the reason.
+            _ => {
+                self.change(&job.job_id, requeue("checked again before the start"))
+                    .await?;
+                return Ok(());
+            }
         };
         // The token names the person who approved this job, when they did.
         let (by_user, at) = stored_approval(job).map_or((by_user, at), |h| (h.by_user, h.at));
@@ -550,7 +639,26 @@ impl Runtime {
         } else {
             None
         };
-        let token = self.mint(ctx, job, Approval::Human { by_user, at }, bed_clear)?;
+        self.send_start(ctx, job, Approval::Human { by_user, at }, bed_clear)
+            .await
+    }
+
+    /// Mint the token and send `job.start` at once; the token is never kept.
+    async fn send_start(
+        &self,
+        ctx: &PrinterCtx,
+        job: &JobRow,
+        approval: Approval,
+        bed_clear: Option<BedClear>,
+    ) -> Result<(), ServiceError> {
+        let now = self.now();
+        let requeue = |why: &str| Change::new(Event::Requeue, system()).reason(why.to_owned());
+        let kind = match approval {
+            Approval::Human { .. } => "human",
+            Approval::Standing { .. } => "standing",
+        };
+        let has_bed_clear = bed_clear.is_some();
+        let token = self.mint(ctx, job, approval, bed_clear)?;
         let token_id = token.unverified_claims().token_id.clone();
         let body = CommandBody::JobStart(JobStart {
             job_id: job.job_id.clone(),
@@ -575,8 +683,8 @@ impl Runtime {
                         .subject(job.job_id.as_str())
                         .detail(json!({
                             "token_id": token_id,
-                            "approval": "human",
-                            "bed_clear": ctx.settings.safety.require_bed_clear,
+                            "approval": kind,
+                            "bed_clear": has_bed_clear,
                             "command_id": d.command_id,
                         })),
                 )
@@ -619,7 +727,7 @@ impl Runtime {
     ) -> Result<ApprovalToken, ServiceError> {
         let issued_at = self.app.clock.now();
         let expires_at = issued_at
-            .checked_add_seconds(token_life_s(ctx))
+            .checked_add_seconds(token_life_s(ctx, &approval))
             .ok_or_else(|| ServiceError::internal("time out of range"))?;
         let claims = ApprovalClaims {
             token_id: TokenId::parse(&crate::ids::new_id("tok")).map_err(ServiceError::internal)?,
@@ -896,6 +1004,9 @@ impl Runtime {
                 self.on_state(printer, &change.state, change.job_id.as_ref(), retry_at)
                     .await
             }
+            BridgeBody::PrinterLocalSettings(s) => {
+                self.on_interrupted(printer, s.interrupted_at).await
+            }
             BridgeBody::JobProgress(p) => {
                 if let Some(job) = self.job_on(printer, &p.job_id).await?
                     && job.state == JobState::Starting
@@ -953,6 +1064,32 @@ impl Runtime {
         }
     }
 
+    /// The bridge's last interruption on the printer (`interrupted_at` in
+    /// `printer.local_settings` or a snapshot): one at or after the
+    /// acknowledgment ends auto-approve, whatever the server saw.
+    async fn on_interrupted(
+        &self,
+        printer: &PrinterId,
+        interrupted_at: Option<refab_protocol::Timestamp>,
+    ) -> Result<(), ServiceError> {
+        let Some(at) = interrupted_at else {
+            return Ok(());
+        };
+        let Some(ctx) = self.ctx(printer).await? else {
+            return Ok(());
+        };
+        if ctx
+            .settings
+            .auto_approve
+            .bed_clear_ack
+            .as_ref()
+            .is_some_and(|ack| at >= ack.at)
+        {
+            auto_approve::end(&self.app, printer, EndReason::BridgeInterruption).await?;
+        }
+        Ok(())
+    }
+
     /// A reported printer state (a `printer.state` or a snapshot entry).
     async fn on_state(
         &self,
@@ -964,6 +1101,17 @@ impl Runtime {
         if *state == PrinterState::Idle {
             // "When the printer is idle again": a retry need not wait.
             *retry_at = None;
+        }
+        // A fault pause, or an error while a job is on the printer, ends
+        // auto-approve (ADR-0047).
+        match state {
+            PrinterState::Paused { reason } if reason.is_fault() => {
+                auto_approve::end(&self.app, printer, EndReason::FaultPause).await?;
+            }
+            PrinterState::Error { .. } if job.is_some() => {
+                auto_approve::end(&self.app, printer, EndReason::PrinterError).await?;
+            }
+            _ => {}
         }
         let Some(job) = job else { return Ok(()) };
         let Some(row) = self.job_on(printer, job).await? else {

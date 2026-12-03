@@ -286,15 +286,13 @@ async fn bed_clear_never_from_rule() {
             Some(printer.clone()),
             BridgeBody::PrinterLocalSettings(refab_protocol::events::LocalSettings {
                 allow_auto_approve: true,
+                interrupted_at: None,
             }),
         )
         .await;
 
-    // An agent's start the rule would allow: a person is asked (M1).
-    let job = t.queue(&agent, &printer, PLA).await.job_id;
-    let view = jobs::request_print(&t.app, &agent, &job).await.unwrap();
-    assert_eq!(view.state, JobState::AwaitingApproval);
-    assert!(client.quiet(300).await);
+    // (An agent's start the rule allows is a `standing` start, M2: see
+    // `auto_approve.rs`.)
 
     // A person's start: no standing acknowledgment stands in for the bed.
     let job = t.queued(&printer, PLA).await;

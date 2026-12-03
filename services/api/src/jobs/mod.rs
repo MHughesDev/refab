@@ -29,6 +29,7 @@ use crate::notifications::{self, EventKind, NewEvent};
 use crate::principal::Principal;
 use crate::state::AppState;
 
+pub mod auto_approve;
 pub(crate) mod facts;
 pub mod gcode;
 pub mod machine;
@@ -38,6 +39,7 @@ pub(crate) mod store;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use auto_approve::EndReason;
 pub use runtime::{BED_CLEAR_FRESH_S, RETRY_AFTER, Runtime};
 
 use machine::Event;
@@ -166,15 +168,6 @@ pub fn not_built() -> ServiceError {
     ServiceError::Unavailable("print jobs are not available yet (work package M1-10)".into())
 }
 
-/// The approval code when the policy would auto-approve: standing tokens
-/// come with M2, so a person is asked instead (jobs-api spec).
-pub(crate) fn standing_not_available() -> (&'static str, &'static str) {
-    (
-        "auto_approve_not_available",
-        "auto-approve arrives in a later version; a person approves this print",
-    )
-}
-
 /// The job runtime, once the hub has started.
 pub(crate) fn runtime(app: &AppState) -> Option<Arc<Runtime>> {
     app.jobs.get().cloned()
@@ -227,6 +220,10 @@ pub(crate) async fn decide(
 ) -> Result<refab_policy::Decision, ServiceError> {
     let mut tx = app.db.read().await?;
     let install = facts::install_facts(&mut tx, app.clock.now()).await?;
+    let standing_starts_24h = match ctx {
+        Some(c) => auto_approve::standing_starts_24h(&mut tx, &c.printer_id, now_s(app)).await?,
+        None => 0,
+    };
     tx.rollback().await?;
     let printer = match (ctx, printer) {
         (Some(c), _) => PrinterRef::OnInstall(PrinterFacts {
@@ -234,6 +231,7 @@ pub(crate) async fn decide(
             settings: &c.settings,
             local: &c.local,
             state: &c.state,
+            standing_starts_24h,
         }),
         (None, Some(p)) => PrinterRef::NotOnInstall(p),
         (None, None) => PrinterRef::NotNamed,
@@ -600,10 +598,26 @@ pub async fn request_print(
             None
         }
         refab_policy::Outcome::NeedsHuman(r) => Some((r.code(), r.to_string())),
-        refab_policy::Outcome::Allow(_) => {
-            let (code, message) = standing_not_available();
-            Some((code, message.to_owned()))
+        // A standing approval (ADR-0047): queued with no approval request
+        // and no person's approval on it; the policy is checked again, and
+        // the standing token minted, when it is next on an idle printer.
+        refab_policy::Outcome::Allow(Grounds::Standing { .. }) => {
+            sqlx::query(
+                "UPDATE jobs SET approved_by_user = NULL, approved_by_id = NULL, approved_at = NULL,
+                        approval_code = NULL, approval_message = NULL
+                 WHERE job_id = ?",
+            )
+            .bind(job.as_str())
+            .execute(&mut *tx)
+            .await?;
+            store::transition(&mut tx, job, &Change::new(Event::Approve, by.clone()), now).await?;
+            hold_if_engaged(&mut tx, job).await?;
+            None
         }
+        refab_policy::Outcome::Allow(_) => Some((
+            "approval_required",
+            "a person approves this print".to_owned(),
+        )),
         refab_policy::Outcome::Refuse(_) => None,
     };
     tx.commit().await?;
@@ -740,6 +754,13 @@ pub(crate) async fn after_cancel(
         && let (Some(ctx), Some(rt)) = (ctx, runtime(app))
     {
         rt.send_cancel(ctx, &row.job_id).await;
+    }
+    // A print cancelled after it started ends auto-approve on its printer:
+    // the bed may hold a part (ADR-0047).
+    if runtime::started(from)
+        && let Err(e) = auto_approve::end(app, &row.printer_id, EndReason::JobCancelled).await
+    {
+        tracing::error!(printer_id = %row.printer_id, error = %e, "cannot turn auto-approve off");
     }
     notifications::notify(
         app,

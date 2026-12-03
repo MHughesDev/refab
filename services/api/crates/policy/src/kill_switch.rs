@@ -114,3 +114,35 @@ pub fn plan_kill_switch(req: &KillSwitchRequest<'_>) -> Result<KillSwitchPlan, R
         grants,
     })
 }
+
+/// Auto-approve off on one printer, with the standing acknowledgment
+/// cleared, as the system writes it when something ends it (safety policy,
+/// "What ends it"; ADR-0047): the printer layer to store, or `None` when it
+/// is already off with no acknowledgment. The system only ever turns these
+/// off, so the layer is built directly rather than through the ownership
+/// rules (which keep both fields to a person).
+pub fn auto_approve_off(stack: &LayerStack) -> Option<Applied> {
+    let layer = stack.layer(Scope::Printer)?;
+    let auto_on = layer.get(APPROVAL_MODE_KEY).is_some_and(|v| {
+        serde_json::from_value::<ApprovalMode>(v.clone()).ok() != Some(ApprovalMode::AlwaysAsk)
+    });
+    let has_ack = layer.get(BED_CLEAR_ACK_KEY).is_some_and(|v| !v.is_null());
+    if !auto_on && !has_ack {
+        return None;
+    }
+    let mut map = layer.to_map();
+    map.insert(
+        APPROVAL_MODE_KEY.into(),
+        serde_json::to_value(ApprovalMode::AlwaysAsk).expect("serializes"),
+    );
+    map.remove(BED_CLEAR_ACK_KEY);
+    let layer = Layer::from_map(Scope::Printer, layer.printer().cloned(), map)
+        .expect("keys of a stored printer layer are printer keys");
+    Some(Applied {
+        layer,
+        writes: vec![
+            Write::set(APPROVAL_MODE_KEY, ApprovalMode::AlwaysAsk),
+            Write::unset(BED_CLEAR_ACK_KEY),
+        ],
+    })
+}

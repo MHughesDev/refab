@@ -42,7 +42,7 @@ pub use action::{Action, ActionClass, HumanApproval, HumanOnlyAction, JobFacts, 
 pub use decision::{ActorRef, Check, Decision, DecisionRecord, Grounds, Outcome};
 pub use engine::{confirm_setup_values, decide, decide_with_setup_marks, effective_scopes};
 pub use facts::{Actor, InstallFacts, PrinterFacts, PrinterRef, Request, Via};
-pub use kill_switch::{KillSwitchPlan, KillSwitchRequest, plan_kill_switch};
+pub use kill_switch::{KillSwitchPlan, KillSwitchRequest, auto_approve_off, plan_kill_switch};
 pub use reason::{Reason, UnknownFact};
 pub use settings::{
     ChangeDecision, SettingsLink, SettingsRequest, agent_class_refusal, decide_grant_change,

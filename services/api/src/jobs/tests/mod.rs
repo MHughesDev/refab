@@ -4,6 +4,7 @@
 //! bridge's own crate is not a server dependency, ADR-0018). Device keys are
 //! generated per test; nothing secret is committed.
 
+mod auto_approve;
 mod controls;
 mod flow;
 mod kill;
@@ -507,6 +508,7 @@ pub fn snapshot(printers: &[PrinterId], state: PrinterState) -> StateSnapshot {
                 state: state.clone(),
                 local_settings: LocalSettings {
                     allow_auto_approve: false,
+                    interrupted_at: None,
                 },
                 job_id: None,
                 telemetry: None,

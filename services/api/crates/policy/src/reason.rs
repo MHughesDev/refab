@@ -7,7 +7,7 @@ use std::fmt;
 
 use refab_config::{ClockTime, GrantScope, RemoteAction, TimeWindow};
 use refab_protocol::events::{Heater, PauseReason};
-use refab_protocol::{AgentId, PrinterId, UserId};
+use refab_protocol::{AgentId, PrinterId, Timestamp, UserId};
 
 use crate::action::HumanOnlyAction;
 use crate::settings::SettingsLink;
@@ -206,6 +206,12 @@ pub enum Reason {
     AlwaysAsk,
     /// `auto_approve` without the standing bed-clear acknowledgment.
     AutoApproveAckMissing,
+    /// The standing bed-clear acknowledgment is 7 days old or more
+    /// (ADR-0047): the printer is no longer in auto-approve.
+    AutoApproveAckExpired {
+        /// When it was given.
+        at: Timestamp,
+    },
     /// The agent is not on the printer's auto-approve list.
     AgentNotAutoApproved {
         /// The agent.
@@ -235,6 +241,17 @@ pub enum Reason {
         value_s: u32,
         /// The limit, s.
         limit_s: u32,
+    },
+    /// The job has no estimated print time: the duration limit cannot hold
+    /// (ADR-0047).
+    DurationUnknown,
+    /// The printer has had its most standing starts in the last 24 hours
+    /// (`auto_approve.max_jobs_per_day`, ADR-0047).
+    DailyLimitReached {
+        /// Standing starts in the last 24 hours.
+        count: u32,
+        /// The limit.
+        limit: u32,
     },
     /// Outside the auto-approve hours.
     OutsideAllowedHours {
@@ -361,6 +378,10 @@ impl Reason {
             Reason::NotPaused { .. } => "not_paused",
             Reason::OutsideSchedule { .. } => "outside_schedule",
             Reason::QuietHours { .. } => "quiet_hours",
+            // Allowed hours with no known time zone do not hold (ADR-0047).
+            Reason::TimeZoneUnknown {
+                limit: "auto_approve.allowed_hours",
+            } => "outside_allowed_hours",
             Reason::TimeZoneUnknown { .. } => "time_zone_unknown",
             Reason::ActionNotAllowed { .. } => "action_not_allowed",
             Reason::RawGcodeOff => "raw_gcode_off",
@@ -373,12 +394,16 @@ impl Reason {
             Reason::Unknown { .. } => "fact_unknown",
             Reason::AlwaysAsk => "approval_required",
             Reason::AutoApproveAckMissing => "auto_approve_ack_missing",
+            Reason::AutoApproveAckExpired { .. } => "auto_approve_ack_expired",
             Reason::AgentNotAutoApproved { .. } => "agent_not_auto_approved",
-            Reason::AutoApproveNotAllowedLocally => "auto_approve_not_allowed_locally",
-            Reason::MaterialNotAutoApproved { .. }
-            | Reason::OverAutoApproveTemp { .. }
-            | Reason::OverAutoApproveDuration { .. }
-            | Reason::OutsideAllowedHours { .. } => "auto_approve_limit",
+            Reason::AutoApproveNotAllowedLocally => "auto_approve_off_on_pc",
+            Reason::MaterialNotAutoApproved { .. } => "material_not_auto_approved",
+            Reason::OverAutoApproveTemp { .. } => "over_auto_approve_limit",
+            Reason::OverAutoApproveDuration { .. } | Reason::DurationUnknown => {
+                "duration_over_limit"
+            }
+            Reason::OutsideAllowedHours { .. } => "outside_allowed_hours",
+            Reason::DailyLimitReached { .. } => "daily_limit_reached",
             Reason::FaultResume { .. } => "fault_resume_needs_human",
             Reason::UnconfirmedSetupValue { .. } => "unconfirmed_setup_value",
             Reason::InvalidSetting { .. } => "invalid_setting",
@@ -413,7 +438,11 @@ impl Reason {
             Reason::MaterialNotLoaded { .. } => "materials_loaded",
             Reason::Unknown { fact } => fact.key(),
             Reason::AlwaysAsk => "approval_mode",
-            Reason::AutoApproveAckMissing => "auto_approve.bed_clear_ack",
+            Reason::AutoApproveAckMissing | Reason::AutoApproveAckExpired { .. } => {
+                "auto_approve.bed_clear_ack"
+            }
+            Reason::DurationUnknown => "auto_approve.max_duration_s",
+            Reason::DailyLimitReached { .. } => "auto_approve.max_jobs_per_day",
             Reason::AgentNotAutoApproved { .. } => "auto_approve.allowed_agents",
             Reason::AutoApproveNotAllowedLocally => "allow_auto_approve",
             Reason::MaterialNotAutoApproved { .. } => "auto_approve.materials",
@@ -568,6 +597,18 @@ impl fmt::Display for Reason {
             Reason::AutoApproveAckMissing => {
                 write!(f, "auto-approve has no standing bed-clear acknowledgment")
             }
+            Reason::AutoApproveAckExpired { at } => write!(
+                f,
+                "the standing bed-clear acknowledgment of {at} is 7 days old; a person renews it"
+            ),
+            Reason::DurationUnknown => write!(
+                f,
+                "the print time is not known, so it cannot be within the auto-approve limit"
+            ),
+            Reason::DailyLimitReached { count, limit } => write!(
+                f,
+                "{count} prints started on their own in the last 24 hours; the auto-approve limit is {limit}"
+            ),
             Reason::AgentNotAutoApproved { agent } => write!(
                 f,
                 "agent {agent} is not on this printer's auto-approve list"

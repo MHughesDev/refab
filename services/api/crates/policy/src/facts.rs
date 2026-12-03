@@ -106,6 +106,10 @@ pub struct PrinterFacts<'a> {
     pub local: &'a LocalPrinterSettings,
     /// Its state, as last reported by the bridge.
     pub state: &'a PrinterState,
+    /// Jobs started on it under a `standing` approval in the last 24 hours
+    /// (counted when the bridge acked their `job.start` `accepted`; M2,
+    /// ADR-0047).
+    pub standing_starts_24h: u32,
 }
 
 /// The printer a request is about, as the API looked it up on this install.

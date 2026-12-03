@@ -184,7 +184,7 @@ pub fn pla_job() -> JobFacts {
         material: "PLA".into(),
         nozzle_c: 210,
         bed_c: 60,
-        duration_s: 2 * 3600,
+        duration_s: Some(2 * 3600),
         extents_mm: Some(volume(100.0, 100.0, 50.0)),
         nozzle_diameter_mm: Some(0.4),
     }
@@ -226,6 +226,8 @@ pub struct World {
     pub local: LocalPrinterSettings,
     pub state: PrinterState,
     pub now: Timestamp,
+    /// Standing starts on the printer in the last 24 hours.
+    pub standing_starts: u32,
 }
 
 impl World {
@@ -238,6 +240,7 @@ impl World {
             local: LocalPrinterSettings::default(),
             state: PrinterState::Idle,
             now: night(),
+            standing_starts: 0,
         }
     }
 
@@ -258,6 +261,7 @@ impl World {
             settings: &self.settings,
             local: &self.local,
             state: &self.state,
+            standing_starts_24h: self.standing_starts,
         }
     }
 

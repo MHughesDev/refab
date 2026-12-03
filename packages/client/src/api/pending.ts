@@ -162,6 +162,7 @@ export interface AppEvent {
     | 'printer.changed'
     | 'settings.changed'
     | 'kill_switch.engaged'
+    | 'auto_approve.off'
     | 'design.needs_photos'
     | 'design.ready_for_intake'
     | 'design.version_built'

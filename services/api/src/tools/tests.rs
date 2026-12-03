@@ -209,7 +209,7 @@ fn job_view(job: &JobId, printer: &PrinterId, state: JobState, by: &AgentId) -> 
         held: false,
         queue_position: (state == JobState::Queued).then_some(1),
         approval: (state == JobState::AwaitingApproval).then(|| ApprovalNeed {
-            code: "auto_approve_limit".into(),
+            code: "over_auto_approve_limit".into(),
             message: "PETG needs an 80 °C bed, over the 70 °C auto-approve limit".into(),
         }),
         queued_by: ActorRef {
@@ -2754,7 +2754,7 @@ async fn request_print_returns_awaiting_approval_with_reason() {
     assert_eq!(out.result["status"], "awaiting_approval");
     assert_eq!(out.result["job"]["state"], "awaiting_approval");
     let approval = &out.result["job"]["approval"];
-    assert_eq!(approval["code"], "auto_approve_limit");
+    assert_eq!(approval["code"], "over_auto_approve_limit");
     assert!(
         approval["message"].as_str().unwrap().contains("70"),
         "{approval}"
