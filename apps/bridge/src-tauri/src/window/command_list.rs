@@ -17,6 +17,8 @@ pub const COMMANDS: &[&str] = &[
     "autostart_enabled",
     "window_settings",
     "pairing_qr",
+    // A project file's bytes (the 3D view, photos): a read.
+    "project_file",
     // The server, through the gateway (a route that acts needs a press).
     "api",
     // Acts: each needs the press of its own control.
@@ -34,4 +36,8 @@ pub const COMMANDS: &[&str] = &[
     "set_autostart",
     "set_keep_running",
     "quit_app",
+    // Projects (P1-16): the save and open dialogs, and Explorer.
+    "export_project",
+    "import_project",
+    "show_in_folder",
 ];

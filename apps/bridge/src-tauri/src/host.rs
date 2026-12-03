@@ -294,6 +294,12 @@ impl Host {
         self.inner.bridge.borrow().clone()
     }
 
+    /// The data folder (`REFAB_DATA_DIR`): the projects are under
+    /// `<data>/files/projects` (`projects.md`).
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.inner.config.data_dir
+    }
+
     /// A client for the running server, if it is up.
     pub fn client(&self) -> Option<TrayClient> {
         self.inner

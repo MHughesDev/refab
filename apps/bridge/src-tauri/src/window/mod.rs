@@ -9,10 +9,13 @@
 //!   ([`activation`]); the shell checks it before anything else.
 //! - [`gateway`]: the `api` command, over [`routes`].
 //! - [`lifecycle`]: close hides, quit asks while a printer is active.
+//! - [`projects`]: the Projects page's files, export, import and `Show in
+//!   folder`, which do not fit the gateway's JSON text.
 
 pub mod activation;
 pub mod gateway;
 pub mod lifecycle;
+pub mod projects;
 pub mod routes;
 
 use std::time::Duration;
@@ -39,6 +42,9 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "set_autostart",
     "set_keep_running",
     "quit_app",
+    "export_project",
+    "import_project",
+    "show_in_folder",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

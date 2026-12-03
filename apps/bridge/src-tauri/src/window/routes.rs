@@ -63,6 +63,7 @@ const fn act(
 const PRINTERS: &str = "printers-api.md";
 const JOBS: &str = "jobs-api.md";
 const DESKTOP: &str = "desktop-app.md";
+const PROJECTS: &str = "projects.md";
 
 /// Every route the window reaches.
 pub const ROUTES: &[Route] = &[
@@ -169,6 +170,66 @@ pub const ROUTES: &[Route] = &[
         false,
         (JOBS, "`POST /v1/printers/{printer_id}/home`"),
     ),
+    // Projects (P1-16; projects.md "HTTP API"). Reads take `view`; the
+    // changes are the person's own routes (an agent gets `403 human_only`),
+    // each with its own press. Export, import and a file's bytes do not go
+    // through here: they are the `export_project`, `import_project` and
+    // `project_file` commands (`super::projects`).
+    read(
+        "/v1/projects",
+        (PROJECTS, "`GET /v1/projects?status=&limit=`"),
+    ),
+    read(
+        "/v1/projects/{project_id}",
+        (PROJECTS, "`GET /v1/projects/{project_id}`"),
+    ),
+    read(
+        "/v1/projects/{project_id}/files",
+        (PROJECTS, "`GET /v1/projects/{project_id}/files?role=`"),
+    ),
+    act(
+        "PATCH",
+        "/v1/projects/{project_id}",
+        false,
+        (PROJECTS, "`PATCH /v1/projects/{project_id}`"),
+    ),
+    act(
+        "DELETE",
+        "/v1/projects/{project_id}",
+        false,
+        (PROJECTS, "`DELETE /v1/projects/{project_id}`"),
+    ),
+    act(
+        "POST",
+        "/v1/projects/{project_id}/notes",
+        false,
+        (PROJECTS, "`POST /v1/projects/{project_id}/notes`"),
+    ),
+    act(
+        "PATCH",
+        "/v1/projects/{project_id}/notes/{note_id}",
+        false,
+        (
+            PROJECTS,
+            "`PATCH /v1/projects/{project_id}/notes/{note_id}`",
+        ),
+    ),
+    act(
+        "DELETE",
+        "/v1/projects/{project_id}/notes/{note_id}",
+        false,
+        (
+            PROJECTS,
+            "`DELETE /v1/projects/{project_id}/notes/{note_id}`",
+        ),
+    ),
+    // Approve for printing (human-only; jobs-api.md "Designs").
+    act(
+        "POST",
+        "/v1/design-versions/{version_id}/approve",
+        true,
+        (JOBS, "`POST /v1/design-versions/{version_id}/approve`"),
+    ),
     // The kill switch (human-only).
     act(
         "POST",
@@ -269,6 +330,14 @@ mod tests {
             ("POST", "/v1/jobs/job_1/request-print"),
             ("GET", "/v1/jobs?x=<script>"),
             ("POST", "/v1/kill-switch?force=1"),
+            // Projects: export, import and rebuild are not the gateway's;
+            // a file's bytes are the `project_file` command.
+            ("GET", "/v1/projects/prj_1/export"),
+            ("POST", "/v1/projects/import"),
+            ("POST", "/v1/projects/rebuild"),
+            ("GET", "/v1/files/fil_1/content"),
+            ("PATCH", "/v1/projects/prj_1?name=x"),
+            ("POST", "/v1/designs/dsn_1/photos"),
             ("get", "/v1/printers"),
             ("GET", "http://example.com/v1/printers"),
         ] {

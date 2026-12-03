@@ -16,6 +16,7 @@
     "allow-autostart-enabled",
     "allow-window-settings",
     "allow-pairing-qr",
+    "allow-project-file",
     "allow-api",
     "allow-stop-printer",
     "allow-set-access-code",
@@ -30,6 +31,9 @@
     "allow-pair-bridge",
     "allow-set-autostart",
     "allow-set-keep-running",
-    "allow-quit-app"
+    "allow-quit-app",
+    "allow-export-project",
+    "allow-import-project",
+    "allow-show-in-folder"
   ]
 }
