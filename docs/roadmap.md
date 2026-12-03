@@ -69,6 +69,8 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
 - Network printers found by Add printer (phone and PC), per-printer settings, the layered configuration resolver, and a queue with routing ("best available printer").
 - Auto-approve, with its limits, the standing bed-clear acknowledgment and the tray tick.
 
+The contract is written first (M2-01): ADR-0045 (network printers on the private local network, one-shot mDNS, keys held by the bridge), ADR-0046 (routing at queue time, approvals bound to a printer) and ADR-0047 (standing tokens, the 7-day acknowledgment and what ends it, the bridge's own checks), with the specs' M2 sections. Then, in parallel: M2-02 and M2-03 (the drivers), M2-04 (adding a network printer), M2-05 (the queue and routing) and M2-06 (auto-approve).
+
 ## M3 — Agents on the PC (MCP)
 _Brought forward (3 December 2026): the MCP server itself is package M3-01, built now alongside M1, so Claude Code, Claude Desktop and other agents on the PC can connect (ADR-0038)._
 - The MCP adapter over the same tool layer (ADR-0024).
