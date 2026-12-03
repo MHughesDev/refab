@@ -54,6 +54,7 @@ const acting: [string, () => Promise<unknown>][] = [
   ["set_openai_compatible_api_key", () => tauriApi.setOpenAiCompatibleApiKey("key")],
   ["remove_model_api_key", () => tauriApi.removeModelApiKey("model-api-key")],
   ["copy_secret_text", () => tauriApi.copySecretText("text")],
+  ["add_to_claude_desktop", () => tauriApi.addToClaudeDesktop("Claude Desktop", ["view"], null)],
 ];
 
 describe("press", () => {

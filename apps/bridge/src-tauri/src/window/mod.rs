@@ -12,10 +12,13 @@
 //! - [`assistant`]: the Assistant's app socket, held in Rust (W-06).
 //! - [`projects`]: the Projects page's files, export, import and `Show in
 //!   folder`, which do not fit the gateway's JSON text.
+//! - [`extension`]: `Add to Claude Desktop` (W-07), a grant and a `.mcpb`
+//!   file that holds no token.
 
 pub mod activation;
 pub mod assistant;
 pub mod desk;
+pub mod extension;
 pub mod gateway;
 pub mod lifecycle;
 pub mod projects;
@@ -65,6 +68,7 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "set_openai_compatible_api_key",
     "remove_model_api_key",
     "copy_secret_text",
+    "add_to_claude_desktop",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

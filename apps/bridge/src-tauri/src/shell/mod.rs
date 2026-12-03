@@ -37,6 +37,7 @@ use crate::updater::{HostMachine, UpdateStatus, Updater, UpdaterConfig};
 use crate::window::activation::{Activation, ActivationGuard};
 use crate::window::assistant::{self, AssistantLink};
 use crate::window::desk::{self, ActivityFilter};
+use crate::window::extension::{self, AddedToClaudeDesktop};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
 use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
 use crate::window::projects::{self, Exported};
@@ -391,6 +392,7 @@ pub fn run() {
             set_openai_compatible_api_key,
             remove_model_api_key,
             copy_secret_text,
+            add_to_claude_desktop,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1071,4 +1073,36 @@ async fn copy_secret_text(
         crate::clipboard::clear_if_unchanged(sequence);
     });
     Ok(())
+}
+
+/// `Add to Claude Desktop` (W-07): the save dialog, then the extension
+/// (no token in it) and its grant. `None` when the person cancels: nothing
+/// is written and no grant is made.
+#[tauri::command]
+async fn add_to_claude_desktop(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    name: String,
+    scopes: Vec<String>,
+    printers: Option<Vec<String>>,
+    activation: Option<Activation>,
+) -> UiResult<Option<AddedToClaudeDesktop>> {
+    pressed(&guard, "add_to_claude_desktop", activation.as_ref())?;
+    let filter = ("Claude Desktop extension", &["mcpb"][..]);
+    let Some(dest) = choose_file(&app, filter, Some(extension::FILE_NAME.into())).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    let info = desk::install_info(&host);
+    extension::add_to_claude_desktop(
+        client.as_ref(),
+        &info,
+        &dest,
+        &name,
+        &scopes,
+        printers.as_deref(),
+    )
+    .await
+    .map(Some)
 }

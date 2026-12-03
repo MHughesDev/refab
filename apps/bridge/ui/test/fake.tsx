@@ -55,6 +55,7 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "setOpenAiCompatibleApiKey",
     "removeModelApiKey",
     "copySecretText",
+    "addToClaudeDesktop",
     "onNotification",
     "onConfirmQuit",
   ];
