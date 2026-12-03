@@ -205,14 +205,14 @@ Inputs are copied in, never referenced in place, so a worker never sees the file
 ```json
 {"name": "alicevision", "version": "<release>", "build": "official",
  "programs_dir": "bin",
- "pipelines": {"full": {"tiers": ["cuda"]}, "draft": {"tiers": ["cuda", "other_gpu", "cpu"]}},
+ "pipelines": {"full": {"tiers": ["cuda"]}, "draft": {"tiers": ["cpu"]}},
  "cuda": {"min_compute_capability": "<x.y>", "min_driver_cuda": "<x.y>"},
  "licences_dir": "licences"}
 ```
 
 `build` is `official` (AliceVision's own Windows release) or `refab` (our build of it); the values in angle brackets come from the audit (to confirm in P1-02). An `other_gpu` pipeline appears only when an OpenCL path passes ADR-0032's licence and quality checks. The server reads the manifest at start and when the tray reports a change: a missing or unreadable pack, or a program it lists that is missing, means **no engine pack** (`photos-to-cad.md`, "Compute tiers"). A photogrammetry run gets `engine` from it and runs only programs under `<root>\<programs_dir>`.
 
-**Compute tier:** the `tier` and `gpu` fields of `run`. The host picks them from the PC's effective tier and the engine pack's pipelines for that tier (`photos-to-cad.md`, "Compute tiers"); every task but `photogrammetry.reconstruct` gets `cpu`. The Open CASCADE libraries the CAD worker loads are not part of the engine pack: they ship in their own folder under the workers (`<install>\workers\occt\`), replaceable as ADR-0032 requires.
+**Compute tier:** the `tier` and `gpu` fields of `run`, and the `pipeline` param. The host picks them from the PC's effective tier (`photos-to-cad.md`, "Compute tiers"): the `full` pipeline on the effective tier when the manifest lists that tier for `full`, otherwise the `draft` pipeline on `cpu` with `gpu: null`. Every task but `photogrammetry.reconstruct` gets `cpu`. The Open CASCADE libraries the CAD worker loads are not part of the engine pack: they ship in their own folder under the workers (`<install>\workers\occt\`), replaceable as ADR-0032 requires.
 
 ## Retries and idempotency
 A run is a function of its inputs. Its **input hash** is the SHA-256 of the canonical JSON (sorted keys, no spaces) of `{task, params, tier, engine: {name, version}, worker_version, inputs: {name: sha256 of each file, in order}}`.
@@ -223,7 +223,7 @@ A run is a function of its inputs. Its **input hash** is the SHA-256 of the cano
 |---|---|
 | `result` | `succeeded` |
 | `crashed`, `stalled`, `interrupted`, or `error` with `retryable: true` | Up to 2 more attempts, after 10 s and then 60 s; then `failed` |
-| `error` with `retry_on_cpu: true` (`gpu_failed`) on a `cuda` or `other_gpu` attempt | One new run on `cpu` (a new input hash), once; the design records that it fell back (`photos-to-cad.md`) |
+| `error` with `retry_on_cpu: true` (`gpu_failed`) on a `cuda` or `other_gpu` attempt | One new run, the `draft` pipeline on `cpu` (a new input hash), once; the design records that it fell back (`photos-to-cad.md`) |
 | `timed_out`, `memory_exceeded`, `disk_full`, `disk_exceeded`, `protocol_error`, any other `error` | `failed`, not retried |
 | `cancelled` | `cancelled`, not retried |
 
