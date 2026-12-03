@@ -70,6 +70,8 @@ Pairing and removing a bridge happen only in the tray, over the hub's loopback e
 
 **Removing a printer** marks it removed, sends `printer.remove` when the bridge is connected (`relayed`), and a fresh `config.sync` without it. `404 not_found` if it is unknown or already removed.
 
+`printer.remove` is sent once (with the printer's command lifetime) and never again; the `config.sync` is what makes the bridge forget the printer for good. **Every `config.sync`** the server sends a bridge (after any change, and the full one the Device Hub sends each time the bridge connects) **lists the complete set of that bridge's printers that are not removed**, and an empty list when it has none; a removed printer is never in it. The bridge forgets (disconnects, stops its driver, deletes its stored key and drops its cache) every printer absent from a `config.sync` (`bridge-hub-protocol.md`, `config.sync`). So a printer removed while its bridge was offline, when `printer.remove` could not be sent (`relayed: false`), is forgotten when the bridge reconnects: the sync it gets on connect does not list it.
+
 **Stop Printer** sends `printer.emergency_stop` at once (Control class, always allowed). `404 not_found` if the printer is unknown; `503 unavailable` if the bridge is not connected (the message says to use the printer's power switch). The tray's own Stop reaches the bridge directly and works without the server (`safety-policy.md`).
 
 ## Finding printers
