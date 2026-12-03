@@ -33,6 +33,10 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "setKeepRunning",
     "quitApp",
     "api",
+    "projectFile",
+    "exportProject",
+    "importProject",
+    "showInFolder",
     "onNotification",
     "onConfirmQuit",
   ];

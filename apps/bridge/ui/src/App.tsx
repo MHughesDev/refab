@@ -12,13 +12,15 @@ import { ConnectionsPage, Placeholder, SettingsPage } from "./pages/Other";
 import { Home } from "./pages/Home";
 import { PrinterPage } from "./pages/Printer";
 import { PrintersPage } from "./pages/Printers";
+import { ProjectPage } from "./projects/ProjectPage";
+import { ProjectsPage } from "./projects/ProjectsPage";
 import { QuitDialog } from "./shell/QuitDialog";
 import { PAGES, Sidebar, type PageId } from "./shell/Sidebar";
 import { applyTheme, readThemeChoice } from "./theme";
 import { Panel } from "./ui";
 
 /** Where the window is: a page, or a printer's page. */
-export type Place = { page: PageId; printerId?: string; edit?: boolean };
+export type Place = { page: PageId; printerId?: string; edit?: boolean; projectId?: string };
 
 /** The page for Ctrl+<digit>, if any. */
 export function pageForKey(e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey" | "key">): PageId | null {
@@ -153,7 +155,11 @@ export function App() {
       case "jobs":
         return <Placeholder title="Jobs" line="Every print, waiting, running and done, comes here next. For now, Home shows what needs you and each printer shows its own jobs." />;
       case "projects":
-        return <Placeholder title="Projects" line="Your models and their files come here with Photos to CAD." />;
+        return place.projectId ? (
+          <ProjectPage key={place.projectId} projectId={place.projectId} onBack={() => go("projects")} onGone={() => go("projects")} />
+        ) : (
+          <ProjectsPage onOpen={(projectId) => setPlace({ page: "projects", projectId })} />
+        );
       case "assistant":
         return <AssistantPage onGo={go} onOpenPrinter={openPrinter} />;
       case "activity":

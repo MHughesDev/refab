@@ -21,6 +21,9 @@ use crate::channel::Ready;
 /// How long one request may take.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a project's export or import (up to 4 GiB) may take.
+pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
+
 /// A request the server refused or that failed. Never holds a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ApiError {
@@ -290,6 +293,17 @@ impl TrayClient {
                 message: "the server did not open the app socket".into(),
             }),
         }
+    }
+
+    /// A request with the credential and a long timeout, for a project's
+    /// files, its export and its import (`crate::window::projects`), which
+    /// can take far longer than [`REQUEST_TIMEOUT`]. The caller checked the
+    /// path; the body and the answer are never logged.
+    pub(crate) fn transfer(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .header(AUTHORIZATION, self.bearer())
+            .timeout(TRANSFER_TIMEOUT)
     }
 
     /// Whether `bytes` hold this client's credential (the window's

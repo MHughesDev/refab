@@ -1,0 +1,160 @@
+/* The Projects page (desktop-app.md, "Design"): an 8 px grid, cards with
+   16 px corners and hairlines, the shared colour tokens. */
+
+.project-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.project-filter button.on {
+  border-color: var(--c-accent);
+  background: var(--c-tile);
+}
+
+.project-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.project-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--c-hairline);
+  border-radius: 16px;
+  background: var(--c-surface);
+  color: var(--c-text);
+  cursor: pointer;
+}
+
+.project-card:hover {
+  border-color: var(--c-outline);
+}
+
+.thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--c-tile);
+}
+
+.thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--c-muted);
+}
+
+.project-rename {
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.project-delete {
+  margin-bottom: 16px;
+}
+
+.viewer {
+  display: grid;
+  grid-template-columns: 1fr 200px;
+  gap: 16px;
+}
+
+.viewer-stage {
+  position: relative;
+  min-height: 360px;
+}
+
+.viewer-canvas {
+  display: block;
+  width: 100%;
+  height: 360px;
+  border-radius: 8px;
+  background: var(--c-tile);
+}
+
+.viewer-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  margin: 0;
+}
+
+.viewer-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.viewer-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 0;
+  padding: 6px 8px;
+  text-align: left;
+  background: transparent;
+}
+
+.viewer-pick.on {
+  border-color: var(--c-accent);
+  background: var(--c-tile);
+}
+
+.project-design + .project-design,
+.project-files + .project-files {
+  margin-top: 16px;
+}
+
+.project-design h3,
+.project-files h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.project-notes {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.project-notes li {
+  padding: 8px 0;
+  border-top: 1px solid var(--c-hairline);
+}
+
+.project-notes p {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+}
+
+.photo-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 8px;
+}

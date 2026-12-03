@@ -21,6 +21,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
+use tauri_plugin_dialog::DialogExt as _;
 use tauri_plugin_notification::{ActionPerformed, NotificationExt as _};
 
 use crate::channel::{Notification, NotificationKind};
@@ -34,6 +35,7 @@ use crate::window::activation::{Activation, ActivationGuard};
 use crate::window::assistant::{self, AssistantLink};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
 use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
+use crate::window::projects::{self, Exported};
 
 /// The argument the autostart entry passes: start in the tray, no window.
 const MINIMIZED: &str = "--minimized";
@@ -215,6 +217,9 @@ pub fn run() {
             Some(vec![MINIMIZED]),
         ))
         .plugin(tauri_plugin_notification::init())
+        // Rust opens the save and open dialogs; the window is granted none
+        // of the plugin's commands (capabilities/default.json).
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data = data_dir();
             if let Err(e) = crate::logging::init(&data.join("logs")) {
@@ -323,6 +328,7 @@ pub fn run() {
             autostart_enabled,
             window_settings,
             pairing_qr,
+            project_file,
             api,
             assistant_connect,
             assistant_send,
@@ -340,6 +346,9 @@ pub fn run() {
             set_autostart,
             set_keep_running,
             quit_app,
+            export_project,
+            import_project,
+            show_in_folder,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -632,4 +641,97 @@ async fn quit_app(
     pressed(&guard, "quit_app", activation.as_ref())?;
     Shell(app).quit();
     Ok(())
+}
+
+// --- Projects (P1-16): files, export, import, Show in folder -----------------
+
+/// A project file's bytes for the 3D view and the photos, answered as raw
+/// bytes (an `ArrayBuffer` in the window). A read.
+#[tauri::command]
+async fn project_file(host: State<'_, Host>, file_id: String) -> UiResult<tauri::ipc::Response> {
+    let client = host.client();
+    let bytes = projects::file_content(client.as_ref(), &file_id).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Windows' save dialog (with `name` suggested) or open dialog for a
+/// `.refab` file; `None` when the person cancels.
+async fn choose_refab(app: &AppHandle, save_as: Option<String>) -> Option<PathBuf> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dialog = app.dialog().file().add_filter("Refab project", &["refab"]);
+    match save_as {
+        Some(name) => dialog.set_file_name(name).save_file(move |p| {
+            let _ = tx.send(p);
+        }),
+        None => dialog.pick_file(move |p| {
+            let _ = tx.send(p);
+        }),
+    }
+    rx.await.ok().flatten().and_then(|p| p.into_path().ok())
+}
+
+/// `Export…`: the save dialog, then the export streamed to the chosen file.
+/// `None` when the person cancels the dialog: nothing is sent.
+#[tauri::command]
+async fn export_project(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    project_id: String,
+    name: String,
+    activation: Option<Activation>,
+) -> UiResult<Option<Exported>> {
+    pressed(&guard, "export_project", activation.as_ref())?;
+    let Some(dest) = choose_refab(&app, Some(projects::export_file_name(&name))).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    projects::export_to(client.as_ref(), &project_id, &dest)
+        .await
+        .map(Some)
+}
+
+/// `Import…`: the open dialog, then the file as the body of
+/// `POST /v1/projects/import`; the server checks it. `None` when the person
+/// cancels the dialog: nothing is sent.
+#[tauri::command]
+async fn import_project(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<WindowAnswer>> {
+    pressed(&guard, "import_project", activation.as_ref())?;
+    let Some(source) = choose_refab(&app, None).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    projects::import_from(client.as_ref(), &source)
+        .await
+        .map(Some)
+}
+
+/// `Show in folder`: Explorer with the file selected. The path comes from
+/// the project's manifest on the server, never from the window.
+#[tauri::command]
+async fn show_in_folder(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    project_id: String,
+    file_id: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "show_in_folder", activation.as_ref())?;
+    let client = host.client();
+    let path =
+        projects::file_on_disk(client.as_ref(), host.data_dir(), &project_id, &file_id).await?;
+    use std::os::windows::process::CommandExt as _;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map(drop)
+        .map_err(|_| UiError {
+            code: "cannot_open".into(),
+            message: "Refab could not open the folder.".into(),
+        })
 }

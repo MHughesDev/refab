@@ -50,7 +50,9 @@ if-addrs = "0.15.0"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
 # Plain HTTP to 127.0.0.1 only: the tray never talks to anything else. The
 # TLS set-up is the link's (rustls with `ring`), as in the bridge core.
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
+# `stream` sends a project's `.refab` file to the server without holding it
+# in memory (P1-16).
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider", "stream"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
@@ -72,6 +74,10 @@ tauri = { version = "=2.12.6", features = ["tray-icon"] }
 tauri-plugin-autostart = "=2.7.0"
 tauri-plugin-notification = "=2.8.1"
 tauri-plugin-single-instance = "=2.5.5"
+# Windows' save and open dialogs for a project's `.refab` file (P1-16),
+# used from Rust only: the window is granted none of its commands.
+# Licence: MIT OR Apache-2.0 (and rfd: MIT).
+tauri-plugin-dialog = "=2.8.4"
 
 # Runs only when the target is Windows (build.rs checks the target, so a
 # Linux build never needs a WebView). Licence: MIT OR Apache-2.0.

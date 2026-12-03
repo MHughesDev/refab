@@ -126,6 +126,12 @@ export interface UiError {
   message: string;
 }
 
+/** What `export_project` wrote. */
+export interface ExportedProject {
+  bytes: number;
+  file_name: string;
+}
+
 export interface TrayNotification {
   title: string;
   body: string;
@@ -159,6 +165,14 @@ export interface TrayApi {
   quitApp(): Promise<void>;
   /** A server route through Rust; a route that acts takes the pending press. */
   api(request: WindowRequest): Promise<WindowAnswer>;
+  /** A project file's bytes (the 3D view, photos): a read. */
+  projectFile(fileId: string): Promise<ArrayBuffer>;
+  /** `Export…`: the save dialog, then the export; `null` when cancelled. */
+  exportProject(projectId: string, name: string): Promise<ExportedProject | null>;
+  /** `Import…`: the open dialog, then the server's answer; `null` when cancelled. */
+  importProject(): Promise<WindowAnswer | null>;
+  /** `Show in folder`: Explorer with the file selected (the path is Rust's, from the manifest). */
+  showInFolder(projectId: string, fileId: string): Promise<void>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -201,6 +215,9 @@ export const PRESS_COMMANDS = [
   "set_autostart",
   "set_keep_running",
   "quit_app",
+  "export_project",
+  "import_project",
+  "show_in_folder",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -249,6 +266,10 @@ export const tauriApi: TrayApi = {
   setKeepRunning: (on) => acting("set_keep_running", { on }),
   quitApp: () => acting("quit_app"),
   api: viaApi,
+  projectFile: (fileId) => invoke("project_file", { fileId }),
+  exportProject: (projectId, name) => acting("export_project", { projectId, name }),
+  importProject: () => acting("import_project"),
+  showInFolder: (projectId, fileId) => acting("show_in_folder", { projectId, fileId }),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

@@ -196,6 +196,23 @@ pub const ROUTES: &[Route] = &[
         false,
         (JOBS, "`POST /v1/printers/{printer_id}/home`"),
     ),
+    // Projects (P1-16; projects.md "HTTP API"). Reads take `view`; the
+    // changes are the person's own routes (an agent gets `403 human_only`),
+    // each with its own press, except adding a note, which an agent may do.
+    // Export and a file's bytes do not go through here: they are the
+    // `export_project` and `project_file` commands (`super::projects`).
+    read(
+        "/v1/projects",
+        (PROJECTS, "`GET /v1/projects?status=&limit=`"),
+    ),
+    read(
+        "/v1/projects/{project_id}",
+        (PROJECTS, "`GET /v1/projects/{project_id}`"),
+    ),
+    read(
+        "/v1/projects/{project_id}/files",
+        (PROJECTS, "`GET /v1/projects/{project_id}/files?role=`"),
+    ),
     // Approving a design version for printing (human-only; W-06's card).
     act(
         "POST",
@@ -215,6 +232,12 @@ pub const ROUTES: &[Route] = &[
         "/v1/projects/{project_id}",
         true,
         (PROJECTS, "`DELETE /v1/projects/{project_id}`"),
+    ),
+    act(
+        "POST",
+        "/v1/projects/{project_id}/notes",
+        false,
+        (PROJECTS, "`POST /v1/projects/{project_id}/notes`"),
     ),
     act(
         "PATCH",
@@ -353,6 +376,15 @@ mod tests {
             ("POST", "/v1/jobs/job_1/request-print"),
             ("GET", "/v1/jobs?x=<script>"),
             ("POST", "/v1/kill-switch?force=1"),
+            // Projects: export and rebuild are not the gateway's; a file's
+            // bytes are the `project_file` command. (Import by `{file_id}`,
+            // W-06's card, is a pressed route; the page's file import is the
+            // `import_project` command.)
+            ("GET", "/v1/projects/prj_1/export"),
+            ("POST", "/v1/projects/rebuild"),
+            ("GET", "/v1/files/fil_1/content"),
+            ("PATCH", "/v1/projects/prj_1?name=x"),
+            ("POST", "/v1/designs/dsn_1/photos"),
             ("get", "/v1/printers"),
             ("GET", "http://example.com/v1/printers"),
         ] {
