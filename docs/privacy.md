@@ -1,8 +1,10 @@
 # Refab privacy policy
 
-Refab is open-source software you install on your own Windows PC and Android phone. There is no Refab account and no Refab server.
+Refab is open-source software you install on your own Windows PC and Android phone. There is no Refab account and no Refab server. The developer receives nothing from your copy of Refab.
 
 - **Your data stays on your PC.** Printers, jobs, files, photos, projects and settings are stored on the PC where Refab is installed, in `%LOCALAPPDATA%\Refab Data`. The phone app shows them by talking to that PC over your local network, after you pair it with the QR code on the PC.
+- **Printers on your network.** The PC talks to your printers directly: over USB, or on your local network for network printers. When you choose to look for printers, the PC sends one local network lookup (mDNS) that only devices on your network can answer. A printer's access code or API key is stored encrypted on the PC (Windows DPAPI) and sent only to that printer.
+- **Photos → CAD.** Photos you take of a part for Photos → CAD go from your phone to your PC and are processed there. They never leave your PC.
 - **The Refab Assistant** sends your conversation, and what Refab's tools return to answer it (for example a printer's status, file names or a part's measurements), to the AI model you chose in Settings → Assistant, and nowhere else:
   - **Anthropic** (the default): to Anthropic's API, with the API key you entered. Anthropic's privacy terms apply.
   - **An OpenAI-compatible address**: to the address you entered, such as a cloud provider (that provider's privacy terms apply) or a model server on this PC or another computer on your local network. With a model on your own PC or network, nothing leaves your network. A key you enter for an address is only ever sent to that address.
@@ -10,7 +12,11 @@ Refab is open-source software you install on your own Windows PC and Android pho
 
   Without a key where one is needed, nothing is sent. Your keys are stored encrypted on your PC and never sent anywhere but their own provider.
 - **Updates.** The Windows app checks GitHub for a newer version once a day (you can turn this off). That request carries nothing about you beyond what any web request does.
-- **Nothing else** is collected, sent or sold. No analytics, no advertising, no tracking.
+- **The scan engine.** When you click `Add the scan engine` (or `Update the scan engine`), the PC downloads it from Refab's release on GitHub. Only your click starts it, and the request carries nothing about you beyond what any web request does.
+- **Diagnostics.** `Save diagnostics…` in the Windows app's Settings › About writes one file for a bug report, only when you click it, to the place you choose. Keys, tokens, names, file names, addresses and your Windows user name are taken out first. Refab sends it nowhere; you decide whether to attach it to a report. What it holds: [support.md](support.md).
+- **Nothing else** is collected, sent or sold. No analytics, no advertising, no tracking, no crash reports.
 - The phone uses the camera only to scan the pairing code and, when you choose, to photograph a part for Photos → CAD; those photos go to your PC.
 
-Questions: open an issue on the project's GitHub repository.
+Questions: open an issue on the project's GitHub repository (github.com/MHughesDev/refab).
+
+This policy is the file `docs/privacy.md` in Refab's GitHub repository: https://github.com/MHughesDev/refab/blob/main/docs/privacy.md. The Windows app's Settings › About and the phone's Settings link to it, and so does the Google Play listing. A change to what Refab sends changes this file in the same release.
