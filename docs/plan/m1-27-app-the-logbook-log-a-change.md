@@ -1,6 +1,6 @@
 # M1-27 · App: the logbook, Log a change, Undo and proposals
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-26](m1-26-server-set-up-changes-by-the.md), [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md), [M1-23](m1-23-app-the-printer-profile-form.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-26](m1-26-server-set-up-changes-by-the.md), [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md), [M1-23](m1-23-app-the-printer-profile-form.md)
 
 ## Goal
 On the phone (ADR-0037): the printer page's Logbook (latest entries, `Did you…?` Yes/No, `Log a change` with one-tap kinds), Undo on the Assistant's set-up changes, the source mark `Told the Assistant`, and the `SettingsCard` proposal view (now vs proposed, the reason, `Not now` and `Save`).

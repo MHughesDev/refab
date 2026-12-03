@@ -1,6 +1,6 @@
 # P1-17 · App: the project cards and the person's project controls
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-14](p1-14-app-the-projects-screens.md), [P1-11](p1-11-app-capture-and-3d-preview-cards.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-14](p1-14-app-the-projects-screens.md), [P1-11](p1-11-app-capture-and-3d-preview-cards.md)
 
 ## Goal
 The human-only `ProjectCard` and `ProjectImportCard` of `app-socket.md` (rename, archive, export, delete, edit or delete a note, import), placed by the card builder from `get_project` and a refused `request_project_change`; the same controls on the Projects screens P1-14 built; a binary download through the pinned transport for Export (and for the photos and thumbnails P1-14 shows as marks), with the system share sheet.

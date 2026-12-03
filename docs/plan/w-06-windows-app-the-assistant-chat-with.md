@@ -1,6 +1,6 @@
 # W-06 · Windows app: the Assistant chat with web cards
 
-**Milestone:** W · **Status:** planned · **Depends on:** [W-03](w-03-windows-app-shell-home-printers-and.md)
+**Milestone:** W · **Status:** done · **Depends on:** [W-03](w-03-windows-app-shell-home-printers-and.md)
 
 ## Goal
 The Assistant page of `desktop-app.md`: the same conversation as the phone over the app socket (through a Rust command, the tray credential staying in Rust), with React DOM views of every Refab catalog card; human-only cards complete only with a click in the window. A parity test lists the catalog and fails if a card has no web view.

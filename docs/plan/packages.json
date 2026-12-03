@@ -535,7 +535,7 @@
    "id": "M1-27",
    "title": "App: the logbook, Log a change, Undo and proposals",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-27-app-the-logbook-log-a-change.md",
    "depends": [
     "M1-26",
@@ -741,7 +741,7 @@
    "id": "P1-17",
    "title": "App: the project cards and the person's project controls",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-17-app-the-project-cards-and-the.md",
    "depends": [
     "P1-14",
@@ -890,7 +890,7 @@
    "id": "W-06",
    "title": "Windows app: the Assistant chat with web cards",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-06-windows-app-the-assistant-chat-with.md",
    "depends": [
     "W-03"
