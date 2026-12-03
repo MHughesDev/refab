@@ -57,6 +57,10 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "removeModelApiKey",
     "copySecretText",
     "addToClaudeDesktop",
+    "scanEngine",
+    "addScanEngine",
+    "updateScanEngine",
+    "removeScanEngine",
     "onNotification",
     "onConfirmQuit",
   ];

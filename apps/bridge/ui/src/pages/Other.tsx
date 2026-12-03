@@ -10,6 +10,7 @@ import type { CardProps } from "../assistant/cards/kit";
 import { AssistantSettings } from "../components/AssistantSettings";
 import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
+import { ScanEngine } from "../components/ScanEngine";
 import { Autostart, LogView } from "../components/Settings";
 import { Status as TrayStatusCard } from "../components/Status";
 import { Updates } from "../components/Updates";
@@ -336,7 +337,12 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
           </p>
         );
       case "scanning":
-        return needsServer(<ComputeTierCardView {...({} as CardProps)} />);
+        return (
+          <>
+            {needsServer(<ComputeTierCardView {...({} as CardProps)} />)}
+            <ScanEngine />
+          </>
+        );
       case "updates":
         return <Updates />;
       case "data":
