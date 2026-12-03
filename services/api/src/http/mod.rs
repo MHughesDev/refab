@@ -255,10 +255,7 @@ async fn list_printers(
     principal: Principal,
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
-    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
-    let mut printers = fleet::list_printers(&mut tx).await?;
-    tx.rollback().await.map_err(ServiceError::from)?;
-    printers.retain(|p| PrinterId::parse(&p.printer_id).is_ok_and(|id| principal.reaches(&id)));
+    let printers = fleet::list_printers_for(&app, &principal).await?;
     Ok(Json(json!({ "printers": printers })))
 }
 
@@ -269,12 +266,7 @@ async fn get_printer(
 ) -> ApiResult<Json<Value>> {
     need(&principal, GrantScope::View)?;
     let printer = parse_printer(&printer_id)?;
-    if !principal.reaches(&printer) {
-        return Err(ServiceError::NotFound("printer").into());
-    }
-    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
-    let record = fleet::get_printer(&mut tx, &printer).await?;
-    tx.rollback().await.map_err(ServiceError::from)?;
+    let record = fleet::get_printer_for(&app, &principal, &printer).await?;
     Ok(Json(json!({ "printer": record })))
 }
 
