@@ -7778,7 +7778,7 @@
    "name": "Releases",
    "group": "Installed tool",
    "where": ".github › workflows › release.yml",
-   "state": "t",
+   "state": "b",
    "text": "A tag builds a draft GitHub release (installer, APK, signed update manifest, checksums, provenance) and sends the Android build to Play internal testing. No server: GitHub hosts the files; nothing is published until the release checklist is green.",
    "specs": [
     "specs/releases.md"

@@ -795,7 +795,7 @@
    "id": "W-01",
    "title": "Release pipeline: draft GitHub releases and Play internal testing",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-01-release-pipeline-draft-github-releases-and.md",
    "depends": [],
    "parts": [

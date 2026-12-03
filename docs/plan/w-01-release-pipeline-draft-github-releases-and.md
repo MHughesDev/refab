@@ -1,6 +1,6 @@
 # W-01 · Release pipeline: draft GitHub releases and Play internal testing
 
-**Milestone:** W · **Status:** planned · **Depends on:** nothing
+**Milestone:** W · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Build the release pipeline of `docs/specs/releases.md` (ADR-0036): a `v*` tag runs the whole CI, then builds the Windows installer with updater artifacts, the signed APK and AAB, the notices, `latest.json`, `SHA256SUMS` and provenance attestations, and creates a DRAFT GitHub release; it uploads the AAB to Play internal testing only when the Play secret exists. `just release X.Y.Z` bumps every version file and tags. A dry run with throwaway keys proves it on every change to the workflow.
