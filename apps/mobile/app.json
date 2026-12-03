@@ -12,14 +12,17 @@
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE",
+        "android.permission.ACTIVITY_RECOGNITION"
       ]
     },
     "plugins": [
       [
         "expo-camera",
         {
-          "cameraPermission": "Refab uses the camera only to scan the pairing QR code shown in the Refab tray on your PC.",
+          "cameraPermission": "Refab uses the camera to scan the pairing code shown on your PC and, when you choose, to photograph a part for Photos → CAD.",
           "recordAudioAndroid": false
         }
       ]

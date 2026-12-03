@@ -47,11 +47,11 @@ From the Expo prebuild of `apps/mobile/app.json` (`expo prebuild --platform andr
 
 | Permission | Declared by | Used for | Needed? |
 |---|---|---|---|
-| `CAMERA` | `expo-camera` | Scanning the pairing QR code, and photographing a part for Photos → CAD | **Yes.** Its prompt text in `app.json` (`cameraPermission`) still says the camera is used "only to scan the pairing QR code"; since P1 it also takes Photos → CAD pictures. **Fix the text** before submission, for example: "Refab uses the camera to scan the pairing code on your PC and, when you choose, to photograph a part for Photos → CAD." |
+| `CAMERA` | `expo-camera` | Scanning the pairing QR code, and photographing a part for Photos → CAD | **Yes.** Its prompt text in `app.json` (`cameraPermission`): "Refab uses the camera to scan the pairing code shown on your PC and, when you choose, to photograph a part for Photos → CAD." |
 | `INTERNET` | the Expo template, `expo-file-system` | Every connection to the PC on the local network (Android needs it for any socket, local ones included) | **Yes.** |
-| `SYSTEM_ALERT_WINDOW` | the Expo template | React Native's development overlay only | **No.** Add to `blockedPermissions`. |
-| `VIBRATE` | the Expo template | Nothing: the app has no vibration or haptics code | **No.** Add to `blockedPermissions` (unless haptics are added). |
-| `ACTIVITY_RECOGNITION` | `expo-sensors` (its pedometer) | Nothing: the app uses only `DeviceMotion` for the capture guide (`apps/mobile/src/capture/device.ts`), which needs no permission | **No.** Add to `blockedPermissions`: Play treats it as physical-activity data and it would raise questions in this form. |
+| `SYSTEM_ALERT_WINDOW` | the Expo template | React Native's development overlay only | **No.** Removed (`blockedPermissions`). |
+| `VIBRATE` | the Expo template | Nothing: the app has no vibration or haptics code | **No.** Removed (`blockedPermissions`; unblock it if haptics are added). |
+| `ACTIVITY_RECOGNITION` | `expo-sensors` (its pedometer) | Nothing: the app uses only `DeviceMotion` for the capture guide (`apps/mobile/src/capture/device.ts`), which needs no permission | **No.** Removed (`blockedPermissions`): Play treats it as physical-activity data. |
 | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | the Expo template, `expo-file-system` | — | Already removed (`blockedPermissions`). |
 | `RECORD_AUDIO` | `expo-camera` | — | Already removed (`blockedPermissions`, `recordAudioAndroid: false`). |
 
@@ -60,4 +60,4 @@ Not declared, and why:
 - **Local network**: Android has no install-time "local network" permission at this target level; the app reaches the PC with `INTERNET`. Android 16 began an opt-in "local network protection" (reaching LAN addresses behind `NEARBY_WIFI_DEVICES`) that later Android versions are expected to enforce for apps targeting them. **Owner check before each target-SDK bump:** if it is enforced for the SDK the app targets, declare `NEARBY_WIFI_DEVICES` with `usesPermissionFlags="neverForLocation"` and ask for it before pairing.
 - **Location**: never used. The app does not scan Wi-Fi or Bluetooth.
 
-The `blockedPermissions` and the camera text are in `apps/mobile/app.json`, outside this package (M4-01 changes only the docs and the About link); the change is listed in `docs/release-checklist.md` for the package that owns the app's configuration.
+The `blockedPermissions` and the camera text are in `apps/mobile/app.json`; `docs/release-checklist.md` checks them against each release's APK.

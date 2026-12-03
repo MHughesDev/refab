@@ -109,7 +109,7 @@ Every action in both workflows is pinned to a full commit SHA. The workflows' to
 ## Android
 - `applicationId` `app.refab.mobile` (the current package; it cannot change once on Play); the minimum and target SDKs follow Google Play's current target-API rule, checked at each release.
 - The phone app checks nothing online for updates; Play or the person updates it.
-- Play needs a privacy-policy URL: the `docs/privacy.md` page on GitHub. The Play listing's text and screenshots are in `apps/mobile/store/` (M4).
+- Play needs a privacy-policy URL: the `docs/privacy.md` page on GitHub. The Play listing's text and Data safety answers are in `docs/store/` (`play-listing.md`, `data-safety.md`, checked by `just store-check`, M4-01); screenshots join them there.
 
 ## Secrets (GitHub Actions; set by the owner, `owner-setup.md`)
 
