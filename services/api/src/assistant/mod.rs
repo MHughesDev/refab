@@ -642,6 +642,12 @@ impl Assistant {
         s
     }
 
+    /// The server's own listeners, which an address may not name (the
+    /// address rules, for a proposal's values as for a person's change).
+    pub fn own_listeners(&self) -> address::OwnListeners {
+        self.providers.own.clone()
+    }
+
     /// A person changed the provider, address, model or a key: forget the
     /// last model failure and the adapter, and send the new status.
     pub async fn settings_changed(&self) -> Status {

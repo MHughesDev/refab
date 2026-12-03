@@ -1657,6 +1657,7 @@ async fn settings_change_stops_running_turn() {
                 &person,
                 &serde_json::from_value(json!({"model": "other:7b"})).unwrap(),
                 &OwnListeners::default(),
+                crate::db::ts(app.clock.now()),
             )
             .await
             .unwrap();

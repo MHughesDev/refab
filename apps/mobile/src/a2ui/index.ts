@@ -63,6 +63,9 @@ export { HumanOnlyGate, HumanOnlyActivationError, userActivationFromPress } from
 export type {
   ApprovalMode,
   ApprovalRequestView,
+  AssistantCardApi,
+  AssistantPatch,
+  AssistantSaved,
   CurrentSettingsView,
   HumanOnlyApi,
   JobView,

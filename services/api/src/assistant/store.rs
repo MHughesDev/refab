@@ -130,6 +130,11 @@ pub struct SettingsChange {
     /// The settings' `version` the person saw.
     #[serde(default)]
     pub base_version: Option<i64>,
+    /// The person is saving this proposal (`spr_…`, app-socket.md,
+    /// "Settings"): on success it becomes `saved`, in the same transaction.
+    /// Only a person's change carries one.
+    #[serde(default)]
+    pub proposal_id: Option<String>,
 }
 
 /// Why a change was not made; nothing changed.
@@ -255,14 +260,22 @@ pub fn apply(
 /// the old and new values (the address is not a secret; a key never is in
 /// the log). A change of provider, address or model clears the last Check
 /// connection and, from here on, leaves out earlier thinking blocks (they
-/// go only to the provider and model that wrote them).
+/// go only to the provider and model that wrote them). With a
+/// `proposal_id`, the proposal is closed as `saved` in the same transaction
+/// (`404 not_found` for one that is not an Assistant proposal, `409
+/// proposal_closed` for one not waiting; nothing changes then). `now` is
+/// the server clock's Unix seconds.
 pub async fn change_settings(
     db: &Db,
     person: &Person,
     change: &SettingsChange,
     own: &OwnListeners,
+    now: i64,
 ) -> Result<Settings, SettingsError> {
     let mut tx = db.write().await?;
+    if let Some(proposal_id) = &change.proposal_id {
+        crate::fleet::setup::close_assistant_proposal(&mut tx, proposal_id, now).await?;
+    }
     let before = {
         let (provider, base_url, model, monthly_cap_tokens, retention_days, version): SettingsRow =
             sqlx::query_as(
@@ -311,7 +324,7 @@ pub async fn change_settings(
             Outcome::Ok,
         )
         .subject("assistant")
-        .detail(json!({"before": before, "after": after})),
+        .detail(json!({"before": before, "after": after, "proposal_id": change.proposal_id})),
     )
     .await?;
     tx.commit().await?;

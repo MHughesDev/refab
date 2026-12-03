@@ -39,13 +39,16 @@ pub const HUMAN_ONLY_COMPONENTS: &[(&str, &[&str])] = &[
 
 /// The ID properties a human-only component may leave out. A
 /// `SettingsCard` names its printer, except a proposal (ADR-0037), which
-/// names its proposal and, for a printer's layer, the printer; only a
-/// proposal takes a `proposalId`.
+/// names its proposal and, for a printer's layer, the printer, and the
+/// Assistant's section (ADR-0038), which names nothing: there is one
+/// Assistant. Only a proposal takes a `proposalId`.
 pub const HUMAN_ONLY_OPTIONAL_IDS: &[(&str, &[&str])] =
     &[("SettingsCard", &["printerId", "proposalId"])];
 
 /// The `SettingsCard` section of a proposal.
 pub const PROPOSAL: &str = "proposal";
+/// The `SettingsCard` section of Settings → Assistant (ADR-0038).
+pub const ASSISTANT: &str = "assistant";
 
 /// Functions only a person's tap may run (the catalog's
 /// `HUMAN_ONLY_FUNCTIONS`).
@@ -58,6 +61,8 @@ pub const HUMAN_ONLY_FUNCTIONS: &[&str] = &[
     "submitSecret",
     "saveSettings",
     "dismissProposal",
+    // M1-32 (app-socket.md, "Settings"): Check connection in the card.
+    "checkAssistantConnection",
     // P1-11 and P1-17 (app-socket.md, "Cards").
     "openScaleCard",
     "uploadPhoto",
@@ -142,11 +147,14 @@ pub fn human_only(component: &str, ids: &[(&str, &str)]) -> Option<Card> {
         return None;
     }
     if component == "SettingsCard" {
-        let proposal = ids.iter().any(|(k, v)| *k == "section" && *v == PROPOSAL);
-        let fits = if proposal {
-            has("proposalId") == 1
-        } else {
-            has("printerId") == 1 && has("proposalId") == 0
+        let section = ids
+            .iter()
+            .find(|(k, _)| *k == "section")
+            .map_or("", |(_, v)| *v);
+        let fits = match section {
+            PROPOSAL => has("proposalId") == 1,
+            ASSISTANT => has("printerId") == 0 && has("proposalId") == 0,
+            _ => has("printerId") == 1 && has("proposalId") == 0,
         };
         if !fits {
             return None;
@@ -309,9 +317,12 @@ fn is_access_code(key: &str) -> bool {
 /// "Cards"): only a person changes settings, so they get the card where
 /// they can. A proposal the person can save is its `SettingsCard`
 /// (`proposal`, and the printer for a printer's layer); a printer's access
-/// code is its `SecureInput`; otherwise the printer's own settings section.
-/// None where only the tray can change it, for a value that fails its own
-/// check, for any other secret, or without a printer to show.
+/// code is its `SecureInput`; an Assistant setting (`assistant.*`,
+/// ADR-0038) is Settings → Assistant as a card (`assistant`, no ID);
+/// otherwise the printer's own settings section. None where only the tray
+/// can change it, for a value that fails its own check, for any other
+/// secret (the model keys are typed only in Settings → Assistant), or
+/// without a printer to show.
 fn settings_refused_card(input: &Value, detail: &Value) -> Option<Card> {
     let tray_only = detail["where"]["surfaces"]
         .as_array()
@@ -336,8 +347,11 @@ fn settings_refused_card(input: &Value, detail: &Value) -> Option<Card> {
         }
         return human_only("SettingsCard", &ids);
     }
-    let p = entity(&detail["printer_id"]).or(printer)?;
     let key = detail["key"].as_str().unwrap_or("");
+    if printer.is_none() && key.starts_with("assistant.") {
+        return human_only("SettingsCard", &[("section", ASSISTANT)]);
+    }
+    let p = entity(&detail["printer_id"]).or(printer)?;
     human_only(
         "SettingsCard",
         &[("printerId", &p), ("section", settings_section(key))],

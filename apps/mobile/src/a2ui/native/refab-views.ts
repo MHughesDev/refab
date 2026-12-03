@@ -35,6 +35,8 @@ import {
   valueWords,
 } from '@refab/client/status/logbook';
 import type { ProposalItem, ProposalState } from '@refab/client/api/logbook';
+import { assistantValues, isAssistantProposal, PROVIDER_CHOICES } from '@refab/client/assistant/settings';
+import type { AssistantCheck } from '@refab/client/assistant/settings';
 import type { Extruder, Leveling } from '@refab/client/api/types';
 import { MACHINE_PROFILES } from '../catalogs/refab-catalog.ts';
 import { invokeNodeAction } from '../core/actions.ts';
@@ -42,6 +44,7 @@ import { userActivationFromPress } from '../core/human-only.ts';
 import type {
   ApprovalMode,
   ApprovalRequestView,
+  AssistantSaved,
   HumanOnlyApi,
   HumanOnlyCalls,
   HumanOnlyFunctionName,
@@ -57,6 +60,7 @@ import type {
 import { asNumber, asString, controlProps, h, hostProps, layoutProps, testIdOf, unwrap, useKit, writable } from './kit.ts';
 import { pressable, RADIUS, useTheme } from '../../theme/index.ts';
 import type { ViewComponent, ViewProps } from './kit.ts';
+import { AssistantSettingsView, CheckLine, errorCodeOf } from './assistant-views.ts';
 
 /**
  * The cards' shapes, from the app's one theme (app-ui.md, "Design"): no colour
@@ -550,6 +554,7 @@ const SECTION_TITLES: Record<SettingsSection, string> = {
   safety_limits: 'Safety limits',
   machine_profile: 'Printer profile',
   proposal: 'Suggested change',
+  assistant: 'Assistant',
 };
 
 const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
@@ -890,6 +895,7 @@ type ValueEditor = { kind: 'number' } | { kind: 'text' } | { kind: 'choice'; opt
 
 const CHOICES: Readonly<Record<string, readonly unknown[]>> = {
   approval_mode: ['always_ask', 'auto_approve'],
+  'assistant.provider': PROVIDER_CHOICES.map(c => c.provider),
   'machine.leveling': ['none', 'manual', 'abl', 'mesh'],
   'machine.extruder': ['direct', 'bowden'],
 };
@@ -949,6 +955,7 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const [ack, setAck] = useState(false);
   const [now, setNow] = useState<{ version: number; values: Record<string, unknown> } | undefined>(undefined);
   const [runState, setRunState] = useState<ProposalRun>({ phase: 'idle' });
+  const [checked, setChecked] = useState<{ check?: AssistantCheck; refused?: string } | undefined>(undefined);
   if (!humanOnly || !proposalId) return h(Unavailable, { node, props, what: 'Suggested change' });
   const gate = humanOnly;
   const base = testIdOf(node);
@@ -959,6 +966,9 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   let body: unknown = null;
   if (proposal && !mismatch) {
     const waiting = proposal.state === 'waiting';
+    // A proposal of the Assistant's own settings (ADR-0038): saved with
+    // `PATCH /v1/assistant/settings`, its values now read from `GET /v1/assistant`.
+    const assistant = isAssistantProposal(proposal);
     const items = proposal.items;
     const valueOf = (item: ProposalItem): unknown => (item.key in drafts ? drafts[item.key] : item.proposed);
     const nowOf = (item: ProposalItem): unknown => (now ? now.values[item.key] : item.now);
@@ -1074,12 +1084,29 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
           activation,
         )
         .then(
-          () => {
+          result => {
+            if (assistant) {
+              // Check connection ran from this same tap when the save moved where requests go.
+              const saved = result as AssistantSaved | undefined;
+              if (saved?.check || saved?.checkRefused) setChecked({ check: saved.check, refused: saved.checkRefused });
+            }
             setRunState({ phase: 'idle' });
             loaded.reload();
           },
           (e: unknown) => {
             const code = errorCode(e);
+            if (code === 'version_conflict' && assistant) {
+              const read = gate.api.assistant ? gate.api.assistant.getAssistant() : Promise.reject(new Error('unavailable'));
+              read.then(
+                doc => {
+                  const values = assistantValues(doc.settings) as Record<string, unknown>;
+                  setNow({ version: doc.settings.version, values: Object.fromEntries(items.map(i => [i.key, values[i.key]])) });
+                  setRunState({ phase: 'failed', message: 'The settings changed since. Check the values now and save again.' });
+                },
+                () => setRunState({ phase: 'failed', message: 'The settings changed since. Try again.' }),
+              );
+              return;
+            }
             if (code === 'version_conflict') {
               // The settings changed since: show the values now; the person decides again.
               gate.api.getCurrentSettings(proposal.scope, proposal.scope === 'printer' ? proposal.id : undefined).then(
@@ -1109,6 +1136,21 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
         () => setRunState({ phase: 'failed', message: 'That did not go through. Try again.' }),
       );
     };
+    const runCheck = (event: PressEventLike): void => {
+      const activation = activate(event);
+      if (!activation) return;
+      setRunState({ phase: 'busy' });
+      gate.run('checkAssistantConnection', {}, activation).then(
+        result => {
+          setChecked({ check: result as AssistantCheck });
+          setRunState({ phase: 'idle' });
+        },
+        (e: unknown) => {
+          setChecked({ refused: errorCodeOf(e) ?? 'unknown' });
+          setRunState({ phase: 'idle' });
+        },
+      );
+    };
     const reason = proposalReasonWords(proposal);
     body = [
       h(P.Text as never, { key: 'by', testID: `${base}:by`, style: styles.detail }, proposalByWords(proposal)),
@@ -1130,6 +1172,15 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
             { key: 'outcome', testID: `${base}:outcome`, style: styles.title, accessibilityLiveRegion: 'polite' },
             PROPOSAL_OUTCOME_WORDS[proposal.state as Exclude<ProposalState, 'waiting'>],
           ),
+      // A saved Assistant proposal: its check (run by Save's tap when due), and Check connection for the person's own press.
+      assistant && checked ? h(CheckLine, { key: 'check', testID: `${base}:check`, check: checked.check, refused: checked.refused }) : null,
+      assistant && proposal.state === 'saved' && gate.api.assistant
+        ? h(
+            P.View as never,
+            { key: 'check-buttons', style: { ...styles.row, justifyContent: 'flex-end' } },
+            h(ActionButton, { testID: `${base}:check-connection`, label: 'Check connection', tone: 'secondary', disabled: busy, onPress: runCheck }),
+          )
+        : null,
     ];
   }
   return h(
@@ -1142,10 +1193,11 @@ const ProposalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   );
 };
 
-/** SettingsCard: a proposal, the profile form for `machine_profile`, else approval mode or safety limits. */
+/** SettingsCard: a proposal, the Assistant's settings, the profile form for `machine_profile`, else approval mode or safety limits. */
 const SettingsCardView: ViewComponent = (viewProps: ViewProps) => {
   const section = idProp(viewProps.props, 'section');
   if (section === 'proposal') return h(ProposalCardView as never, viewProps);
+  if (section === 'assistant') return h(AssistantSettingsView as never, viewProps);
   return section === 'machine_profile' ? h(ProfileFormView as never, viewProps) : h(LimitsSettingsView as never, viewProps);
 };
 

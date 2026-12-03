@@ -3,7 +3,8 @@
 // switch, secrets and safety settings; and from P1 a design's photos, its
 // capture and approving a version for printing, a project's rename, archive,
 // export, delete and its notes' edits, importing a project, and the scan
-// tier's pin and detection. They never pass through any agent.
+// tier's pin and detection; from M1-32 the Assistant's own settings and
+// Check connection (ADR-0038). They never pass through any agent.
 //
 // The only way to run one is `HumanOnlyGate.run` with a `UserActivation`
 // that a human-only card's own press handler created from the tap. The gate
@@ -14,6 +15,8 @@
 
 import type { PrinterProfile } from '@refab/client/api/types';
 import type { Proposal } from '@refab/client/api/logbook';
+import { checkAfterSave, isAssistantProposal, proposalChange } from '@refab/client/assistant/settings';
+import type { AssistantCheck, AssistantDocument, AssistantSettingsChange } from '@refab/client/assistant/settings';
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
 import { SCALE_BAR_MAX_MM, SCALE_BAR_MIN_MM } from './design.ts';
 import type { CapturedPhoto, DesignKit, Paper } from './design.ts';
@@ -22,7 +25,7 @@ import type { ComputeKit, PinnedTier, ProjectKit } from './project.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
 export type SecretKind = 'access_code';
-export type SettingsSection = 'approval_mode' | 'safety_limits' | 'machine_profile' | 'proposal';
+export type SettingsSection = 'approval_mode' | 'safety_limits' | 'machine_profile' | 'proposal' | 'assistant';
 
 /** What an ApprovalCard shows, fetched from the API by approval request ID. */
 export interface ApprovalRequestView {
@@ -104,6 +107,44 @@ export type SettingsPatch =
     };
 
 /**
+ * Settings → Assistant in a card (`section: "assistant"`; ADR-0038): only
+ * the keys the person changed on the card, with the version it showed. The
+ * gate saves it on the Assistant's own route (`AssistantCardApi`), never
+ * through `HumanOnlyApi.saveSettings`.
+ */
+export interface AssistantPatch {
+  section: 'assistant';
+  change: AssistantSettingsChange;
+}
+
+/**
+ * The Assistant's settings as the `SettingsCard` (`assistant`, and a
+ * proposal of `assistant.*` keys) reaches them (app-socket.md, "Settings",
+ * "Check connection"). The app implements it with its HTTP client; every
+ * call but the read is the person's own, from a tap. A key never passes
+ * through it: the card shows only whether one is set.
+ */
+export interface AssistantCardApi {
+  /** `GET /v1/assistant`. */
+  getAssistant(): Promise<AssistantDocument>;
+  /** Human-only: `PATCH /v1/assistant/settings` (with `proposal_id` when saving a proposal). */
+  changeAssistantSettings(change: AssistantSettingsChange): Promise<AssistantDocument>;
+  /** Human-only: `POST /v1/assistant/check` on the saved settings. */
+  checkAssistantConnection(): Promise<AssistantCheck>;
+  /** Opens Settings → Assistant, where a key is typed (navigation only: it sends nothing). */
+  openAssistantSettings?(): void;
+}
+
+/** What saving the Assistant's settings answered: the settings now, and the check run after a change of where requests go. */
+export interface AssistantSaved {
+  document: AssistantDocument;
+  /** The check after the save, when it ran. */
+  check?: AssistantCheck;
+  /** Why the check after the save did not run (its error code), when it was due. */
+  checkRefused?: string;
+}
+
+/**
  * The part of the Refab API client the human-only cards use. The app (M1-11)
  * implements it with its generated HTTP client and the user's session; tests
  * use a recording mock. Every call is a human action.
@@ -126,6 +167,8 @@ export interface HumanOnlyApi {
   /** The layer's settings now: a printer's (by its ID) or the install's. */
   getCurrentSettings(scope: 'printer' | 'install', printerId: string | undefined): Promise<CurrentSettingsView>;
   dismissProposal(proposalId: string): Promise<void>;
+  /** The Assistant's settings (M1-32); without it, the `assistant` section and saving an Assistant proposal say they are not available. */
+  assistant?: AssistantCardApi;
 }
 
 /** Arguments of each human-only function, plus the values typed locally. */
@@ -136,8 +179,10 @@ export interface HumanOnlyCalls {
   stopPrinter: { printerId: string };
   engageKillSwitch: Record<string, never>;
   submitSecret: { printerId: string; secret: SecretKind; value: string };
-  saveSettings: { printerId?: string; patch: SettingsPatch };
+  saveSettings: { printerId?: string; patch: SettingsPatch | AssistantPatch };
   dismissProposal: { proposalId: string };
+  /** Check connection on the saved settings (`POST /v1/assistant/check`). */
+  checkAssistantConnection: Record<string, never>;
   // Photos → CAD (app-socket.md, "Cards"): run on the DesignKit's API.
   openScaleCard: { paper: Paper };
   /** `take` is the capture card's camera: the photo comes from the tap, never from an argument. */
@@ -239,6 +284,29 @@ export class HumanOnlyGate {
     return this.projects;
   }
 
+  private assistantApi(): AssistantCardApi {
+    if (!this.api.assistant) throw new Error("The Assistant's settings are not available here.");
+    return this.api.assistant;
+  }
+
+  /**
+   * Saves the Assistant's settings as one change by the person, then, when
+   * the change moved where requests go (and the Assistant is not off), runs
+   * Check connection: both from the one tap that saved.
+   */
+  private async saveAssistant(change: AssistantSettingsChange): Promise<AssistantSaved> {
+    const api = this.assistantApi();
+    const before = (await api.getAssistant()).settings;
+    const document = await api.changeAssistantSettings(change);
+    if (!checkAfterSave(before, document.settings)) return { document };
+    try {
+      return { document, check: await api.checkAssistantConnection() };
+    } catch (e) {
+      const code = e instanceof Error ? (e as { code?: unknown }).code : undefined;
+      return { document, checkRefused: typeof code === 'string' ? code : 'unknown' };
+    }
+  }
+
   private computeKit(): ComputeKit {
     if (!this.compute) throw new Error('The scan tier is not available here.');
     return this.compute;
@@ -274,11 +342,27 @@ export class HumanOnlyGate {
       }
       case 'saveSettings': {
         const a = args as HumanOnlyCalls['saveSettings'];
-        if (a.printerId === undefined && a.patch.section !== 'proposal') throw new Error('Which printer?');
-        return api.saveSettings(a.printerId, a.patch);
+        const patch = a.patch;
+        if (patch.section === 'assistant') {
+          if (a.printerId !== undefined) throw new Error("The Assistant's settings are not a printer's.");
+          return this.saveAssistant(patch.change);
+        }
+        if (patch.section === 'proposal' && patch.scope === 'install') {
+          // An Assistant proposal is saved on its own route (app-socket.md, "Settings").
+          const keys = [...Object.keys(patch.set), ...patch.unset];
+          const items = keys.map(key => ({ key }));
+          if (isAssistantProposal({ scope: 'install', items })) {
+            return this.saveAssistant(proposalChange(patch, patch.baseVersion, patch.proposalId));
+          }
+          if (keys.some(k => k.startsWith('assistant.'))) throw new Error("The Assistant's settings are saved on their own.");
+        }
+        if (a.printerId === undefined && patch.section !== 'proposal') throw new Error('Which printer?');
+        return api.saveSettings(a.printerId, patch);
       }
       case 'dismissProposal':
         return api.dismissProposal((args as HumanOnlyCalls['dismissProposal']).proposalId);
+      case 'checkAssistantConnection':
+        return this.assistantApi().checkAssistantConnection();
       case 'openScaleCard': {
         const { paper } = args as HumanOnlyCalls['openScaleCard'];
         if (paper !== 'a4' && paper !== 'letter') throw new Error('Unknown paper size.');

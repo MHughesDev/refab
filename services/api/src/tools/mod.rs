@@ -871,12 +871,31 @@ fn start_status(state: JobState) -> &'static str {
     }
 }
 
+/// Does `key` name one of the Assistant's model keys (`model_api_key`,
+/// `openai_compatible_api_key`; ADR-0038)? They are typed only in Settings
+/// → Assistant.
+fn is_model_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase().replace('-', "_");
+    let k = k.strip_prefix("assistant.").unwrap_or(&k);
+    k == "model_api_key" || k == "openai_compatible_api_key"
+}
+
+/// Settings → Assistant, in the app and the Windows app, for the
+/// Assistant's settings and its model keys (app-socket.md, "Settings").
+fn assistant_screen(ask: &SettingsAsk, key: &str) -> bool {
+    matches!(ask, SettingsAsk::Install)
+        && (crate::fleet::setup::is_assistant_key(key) || is_model_key(key))
+}
+
 /// Where a person changes a setting: the path of the settings screen, in
 /// the app and the tray, or the tray only (grants, "Allow auto-approve").
+/// The Assistant's settings and keys are on Settings → Assistant
+/// (`settings/assistant?field=…`).
 fn where_to_change(ask: &SettingsAsk, key: &str, link: Option<&SettingsLink>) -> Value {
     let tray_only = matches!(ask, SettingsAsk::Grant(_))
         || refab_config::field(key).is_some_and(|f| f.owner == Owner::Local);
     let path = match link {
+        _ if assistant_screen(ask, key) => format!("settings/assistant?field={key}"),
         Some(l) => l.path(),
         None => SettingsLink {
             scope: match ask {
@@ -915,10 +934,15 @@ fn settings_refusal(ask: &SettingsAsk, verdict: SettingsVerdict) -> ToolError {
         invalid,
     } = verdict;
     if secret {
+        let place = if assistant_screen(ask, &key) {
+            "in Settings → Assistant, in the Refab app or the Windows app"
+        } else {
+            "in the Refab app"
+        };
         return ToolError::new(
             "settings_change_refused",
             format!(
-                "{key} is a secret: it is never proposed or passed through an agent, and the value was not kept. Nothing was changed. The person types it in the Refab app."
+                "{key} is a secret: it is never proposed or passed through an agent, and the value was not kept. Nothing was changed. The person types it {place}."
             ),
         )
         .with_detail(json!({ "secret": key, "where": where_to_change(ask, &key, None) }));
