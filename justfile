@@ -101,8 +101,14 @@ engine-pack-selftest:
     python3 -m unittest discover -s tools/engine-pack/tests -t tools/engine-pack/tests
     python3 -m unittest discover -s tools/ocp-wheel/tests -t tools/ocp-wheel/tests
 
+# The Google Play listing's text against Play's limits and its promises (M4-01;
+# docs/store/play-listing.md), with the checker's own unit tests
+store-check:
+    python3 docs/store/check_listing.py --self-test
+    python3 docs/store/check_listing.py
+
 # Format check, lint, all tests, the crate boundaries and the build-tool tests: what CI runs
-check: fmt-check lint test deps engine-pack-selftest
+check: fmt-check lint test deps engine-pack-selftest store-check
 
 # Regenerate the protocol exports (JSON Schema, TypeScript, Python) from the
 # Rust types in packages/protocol. Idempotent: a second run changes nothing.

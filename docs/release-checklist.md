@@ -22,6 +22,15 @@ The owner publishes a draft release only when every box is ticked (ADR-0036, "Cl
 - [ ] No open issue labelled `safety`.
 - [ ] Google Play: the build is in internal testing and installs over the previous one.
 
+## Google Play store (the first Play release, and whenever any of these changed)
+- [ ] `just store-check` passes: the listing's blocks are within Play's limits (`docs/store/play-listing.md`).
+- [ ] The Play Console's main store listing matches `docs/store/play-listing.md`: name, short and full description, category, contact email, website, and the privacy policy URL `https://github.com/MHughesDev/refab/blob/main/docs/privacy.md`.
+- [ ] The screenshots are the list in `play-listing.md`, from this version, with no ID, IP address, real name or key on screen.
+- [ ] `docs/privacy.md` says everything this version sends and where (a new destination, a new kind of data or a new permission changes it first).
+- [ ] The Data safety form matches `docs/store/data-safety.md`, with the owner's choice on its decisions 1 and 2.
+- [ ] `aapt dump permissions` on this version's APK lists only the permissions `data-safety.md` says are needed (`CAMERA`, `INTERNET`); any other is blocked in `apps/mobile/app.json` (`blockedPermissions`) or explained in `data-safety.md`. The camera prompt's text says what the camera is used for.
+- [ ] The App access instructions for Play's reviewers (in `play-listing.md`) still work with this version.
+
 ## Publishing
 1. GitHub: **Publish release** on the draft (not "pre-release": installed apps only see the latest published release).
 2. Play Console: promote the build to the next track when ready.
