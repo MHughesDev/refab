@@ -250,11 +250,12 @@ async fn activity_log_written_for_each_action() {
     for secret in ["12345678", "sk-test-activity", &h.tray, &h.assistant] {
         assert!(!text.contains(secret), "{secret} in the activity log");
     }
-    // An agent may read the log (view).
+    // The route is a person's (jobs-api spec, "Activity"); agents read the
+    // log with `get_activity_log`.
     let (status, _) = h
         .call(Method::GET, "/v1/activity", Some(&h.assistant), None)
         .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::FORBIDDEN);
     // The log is append-only.
     for sql in ["DELETE FROM activity", "UPDATE activity SET result = 'ok'"] {
         let err = sqlx::query(sql)

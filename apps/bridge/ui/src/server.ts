@@ -9,7 +9,7 @@
 // the phone's "same network" wording: the server is on this PC.
 
 import { RefabApi } from "@refab/client";
-import type { AddPrinterRequest, AddPrinterResponse, AppEvent, ApiRequest, ApiResponse, ApiTransport, PrinterProfile, Sourced } from "@refab/client";
+import type { AddPrinterRequest, AddPrinterResponse, AppEvent, ApiRequest, ApiResponse, ApiTransport, JobRecord, PrinterProfile, Sourced } from "@refab/client";
 import type { WindowRequest } from "./api";
 import type { TrayApi } from "./api";
 
@@ -68,10 +68,97 @@ export interface AddPrinterWithCode extends AddPrinterRequest {
   access_code?: string;
 }
 
+/** `GET /v1/activity`'s filters (jobs-api.md, "Activity"). */
+export interface ActivityQuery {
+  limit?: number;
+  before?: string;
+  /** `person`, `agent`, `bridge`, `system`, `tray`, `phone:<id>` or an agent's ID. */
+  actor?: string;
+  printer_id?: string;
+  /** RFC 3339. */
+  since?: string;
+  until?: string;
+}
+
+/** One page of the activity log. */
+export interface ActivityPage {
+  activity: ActivityRecord[];
+  next_before: string | null;
+}
+
+/** The Assistant's settings as `GET /v1/assistant` answers them (app-socket.md, "Settings"). */
+export interface AssistantSettings {
+  provider: "anthropic" | "openai_compatible" | "off";
+  base_url: string | null;
+  model: string;
+  monthly_cap_tokens: number | null;
+  retention_days: number;
+  version: number;
+}
+
+/** A Check connection's outcome (app-socket.md, "Check connection"). */
+export interface AssistantCheck {
+  outcome: "works" | "no_tool_calls" | "key_refused" | "unreachable";
+  detail?: string | null;
+  message: string;
+  at: string;
+}
+
+/** `GET /v1/assistant`: the settings, which keys are set, this month's use, the status and the last check. */
+export interface AssistantOverview {
+  settings: AssistantSettings;
+  keys: { model_api_key?: { set: boolean }; openai_compatible_api_key?: { set: boolean; origin: string | null; matches: boolean } };
+  usage: { month: string; used_tokens: number; cap_tokens: number | null; estimated: boolean };
+  status: { available: boolean; reason?: string; message?: string; provider: string };
+  check: AssistantCheck | null;
+}
+
 /** The shared client plus the routes only the window reads. */
 export class WindowApi extends RefabApi {
   async listActivity(limit = 20): Promise<ActivityRecord[]> {
     return (await this.call<{ activity: ActivityRecord[] }>("GET", `/v1/activity?limit=${limit}`)).activity;
+  }
+
+  /** One page of the activity log, newest first. */
+  async activityPage(q: ActivityQuery): Promise<ActivityPage> {
+    const params = Object.entries(q)
+      .filter(([, v]) => v !== undefined && v !== "")
+      .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
+    const answer = await this.call<{ activity: ActivityRecord[]; next_before?: string | null }>(
+      "GET",
+      `/v1/activity?${params.join("&")}`,
+    );
+    return { activity: answer.activity, next_before: answer.next_before ?? null };
+  }
+
+  /** Every job, newest first (`GET /v1/jobs?limit=200`). */
+  async allJobs(): Promise<JobRecord[]> {
+    return (await this.call<{ jobs: JobRecord[] }>("GET", "/v1/jobs?limit=200")).jobs;
+  }
+
+  /** A file's name and size (`GET /v1/files/{file_id}`). */
+  async fileFacts(fileId: string): Promise<{ name: string; size_bytes: number; project_id?: string | null }> {
+    return (await this.call<{ file: { name: string; size_bytes: number; project_id?: string | null } }>("GET", `/v1/files/${encodeURIComponent(fileId)}`)).file;
+  }
+
+  /** Settings › Assistant (a person only). */
+  async assistantOverview(): Promise<AssistantOverview> {
+    return this.call<AssistantOverview>("GET", "/v1/assistant");
+  }
+
+  /** `Save`: one change with the version it was made on (a press). */
+  async saveAssistantSettings(change: Partial<Omit<AssistantSettings, "version">>, baseVersion: number): Promise<AssistantOverview> {
+    return this.call<AssistantOverview>("PATCH", "/v1/assistant/settings", { ...change, base_version: baseVersion });
+  }
+
+  /** `Check connection`: the saved settings (a press). */
+  async checkAssistant(): Promise<AssistantCheck> {
+    return this.call("POST", "/v1/assistant/check", {});
+  }
+
+  /** `Choose…`: the models the saved address offers. */
+  async assistantModels(): Promise<string[]> {
+    return (await this.call<{ models: string[] }>("GET", "/v1/assistant/models")).models;
   }
 
   async listEvents(after?: string): Promise<AppEvent[]> {

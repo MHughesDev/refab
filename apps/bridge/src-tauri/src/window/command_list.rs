@@ -49,4 +49,22 @@ pub const COMMANDS: &[&str] = &[
     "install_update",
     "install_update_when_idle",
     "cancel_update_wait",
+    // W-04. A read: this install's folder, version, server path and port
+    // (Settings, and the agents' set-up text). No secret.
+    "install_info",
+    // Acts: Jobs (`Print a file`, `Print again`: create and ask for
+    // approval, never approve), Activity's `Export CSV…`, Settings › Data
+    // and Diagnostics, Settings › Assistant's keys, and `Copy` of a set-up
+    // text that holds a token.
+    "print_file",
+    "print_again",
+    "export_activity",
+    "back_up",
+    "restore_backup",
+    "open_data_folder",
+    "restart_server",
+    "save_support_bundle",
+    "set_openai_compatible_api_key",
+    "remove_model_api_key",
+    "copy_secret_text",
 ];

@@ -43,6 +43,17 @@ const acting: [string, () => Promise<unknown>][] = [
   ["install_update", () => tauriApi.installUpdate()],
   ["install_update_when_idle", () => tauriApi.installUpdateWhenIdle()],
   ["cancel_update_wait", () => tauriApi.cancelUpdateWait()],
+  ["print_file", () => tauriApi.printFile("prn_1")],
+  ["print_again", () => tauriApi.printAgain("job_1")],
+  ["export_activity", () => tauriApi.exportActivity({})],
+  ["back_up", () => tauriApi.backUp()],
+  ["restore_backup", () => tauriApi.restoreBackup()],
+  ["open_data_folder", () => tauriApi.openDataFolder()],
+  ["restart_server", () => tauriApi.restartServer()],
+  ["save_support_bundle", () => tauriApi.saveSupportBundle()],
+  ["set_openai_compatible_api_key", () => tauriApi.setOpenAiCompatibleApiKey("key")],
+  ["remove_model_api_key", () => tauriApi.removeModelApiKey("model-api-key")],
+  ["copy_secret_text", () => tauriApi.copySecretText("text")],
 ];
 
 describe("press", () => {

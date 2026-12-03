@@ -8,7 +8,9 @@ import type { TrayNotification } from "./api";
 import { useApi, useServer } from "./context";
 import { LiveContext, staleFor, useLive, useLiveSource } from "./live";
 import { AssistantPage } from "./assistant/AssistantPage";
-import { ConnectionsPage, Placeholder, SettingsPage } from "./pages/Other";
+import { ActivityPage } from "./pages/Activity";
+import { JobsPage } from "./pages/Jobs";
+import { ConnectionsPage, SettingsPage } from "./pages/Other";
 import { Home } from "./pages/Home";
 import { PrinterPage } from "./pages/Printer";
 import { PrintersPage } from "./pages/Printers";
@@ -153,7 +155,7 @@ export function App() {
           <PrintersPage onOpenPrinter={openPrinter} />
         );
       case "jobs":
-        return <Placeholder title="Jobs" line="Every print, waiting, running and done, comes here next. For now, Home shows what needs you and each printer shows its own jobs." />;
+        return <JobsPage />;
       case "projects":
         return place.projectId ? (
           <ProjectPage key={place.projectId} projectId={place.projectId} onBack={() => go("projects")} onGone={() => go("projects")} />
@@ -163,11 +165,11 @@ export function App() {
       case "assistant":
         return <AssistantPage onGo={go} onOpenPrinter={openPrinter} />;
       case "activity":
-        return <Placeholder title="Activity" line="Everything that happened, who did it and what came of it, comes here next. Home shows today's." />;
+        return <ActivityPage />;
       case "connections":
         return <ConnectionsPage />;
       case "settings":
-        return <SettingsPage />;
+        return <SettingsPage onGo={go} onOpenPrinter={(printerId) => openPrinter(printerId)} />;
     }
   })();
 

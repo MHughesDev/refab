@@ -276,6 +276,27 @@ pub const ROUTES: &[Route] = &[
         true,
         (JOBS, "`POST /v1/compute/detect`"),
     ),
+    // Settings › Assistant (W-04; ADR-0038): the models an address offers,
+    // Save and Check connection (a person's, each a press). Which keys are
+    // set comes from `GET /v1/assistant`; the keys themselves never come
+    // through here: they go through `set_model_api_key`,
+    // `set_openai_compatible_api_key` and `remove_model_api_key`.
+    read(
+        "/v1/assistant/models",
+        (SOCKET, "`GET /v1/assistant/models`"),
+    ),
+    act(
+        "PATCH",
+        "/v1/assistant/settings",
+        true,
+        (SOCKET, "`PATCH /v1/assistant/settings`"),
+    ),
+    act(
+        "POST",
+        "/v1/assistant/check",
+        true,
+        (SOCKET, "`POST /v1/assistant/check`"),
+    ),
     // The kill switch (human-only).
     act(
         "POST",

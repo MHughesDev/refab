@@ -143,3 +143,49 @@ Photos → CAD (P1; `photos-to-cad.md`, `job-lifecycle.md` "Design states"). P1-
 - Photos are checked from the JPEG header (format, 1600–8192 px on the long edge) and stored as files of role `photo` in the design's project; location fields the app missed are removed before storing.
 
 **Events.** Design events are `AppEvent`s (above) with `design_id` and `project_id` added: `design.needs_photos` (back to `capturing` with `more_photos_needed`, and why), `design.ready_for_intake` (the scan or model is clean), `design.version_built` (a version is ready for review, with its number), `design.approved` (a person approved a version), `design.failed` (with the reason). Progress is not an event: the app gets `design.progress` on its socket (`app-socket.md`), and anyone else polls `GET /v1/designs/{design_id}`.
+
+## Activity
+The activity log (`safety-policy.md`, "Agent-specific protections"): every agent action and every decision, with the actor, the action, the printer and the result. The Windows app's Activity page and Home's `Today` read it here; agents read it with `get_activity_log` (`view`, `mcp-tools.md`), never through this route.
+
+| Route | Who | Answer |
+|---|---|---|
+| `GET /v1/activity?limit=&before=&actor=&printer_id=&since=&until=` | person | `200 {activity: [entry], next_before}`, newest first |
+
+- **A person only**, like pause (above): the tray, or a paired phone. An agent credential gets `403 human_only` before the query is read, and the attempt is logged.
+- **Query** (each optional): `limit` 1–500, default 100. `before`: an `activity_id`; only entries written before it (the next page). `actor`: an actor kind (`person`, `agent`, `bridge`, `system`) or one actor (`tray`, `phone:<phone_id>`, `agt_…`, a `dev_…`). `printer_id`: entries about that printer. `since`, `until`: Unix seconds, inclusive. A value that does not fit is `400 bad_request`; an unknown `before` gives the newest entries.
+- **Entry**: `{activity_id, at, actor_kind, actor_id, action, printer_id, subject, result, detail}`: `at` in Unix seconds; `actor_kind` `person` (`actor_id` `tray` or `phone:<phone_id>`), `agent` (`agt_…`), `bridge` (`dev_…`) or `system` (none); `action` such as `job.approved` or `settings.changed`; `result` `ok`, `refused` or `error`; `detail` an object of non-secret facts (codes, keys changed, counts).
+- `next_before` is the last entry's `activity_id` when the page was full (more may follow), else `null`.
+- **No secret, ever.** Entries are written with IDs and codes, never an access code, a token, a key, a signed URL or a QR payload (`services/api › activity`). The reader checks again: a `detail` field whose name says it holds a secret (`token`, `secret`, `password`, `access_code`, `api_key`, `credential`, `authorization`, `sig`, `signature`, `payload`, or a name ending in one of them) is answered as `"[removed]"`, at any depth.
+- The log is append-only (the database refuses changes and deletions), and reading it changes nothing.
+
+## Back-up and restore
+The person's own copy of the install's data (`desktop-app.md`, Settings › Data; ADR-0028: one data set per install, in `refab.db` and the `files` folder). Both routes are **tray only**: a paired phone gets `403 tray_only`, an agent `403 human_only`, before the body is read, and each refusal is logged. The Windows app calls them with the tray credential from Rust (`back_up`, `restore_backup`); the archive never passes through the web view.
+
+| Route | Who | Body | Answer |
+|---|---|---|---|
+| `POST /v1/backup` | tray only | none | `200`, `application/zip`, streamed (`Content-Disposition: attachment; filename="refab-backup-YYYY-MM-DD.zip"`); `409 job_delivering` |
+| `POST /v1/restore` | tray only | the back-up (`application/zip`), at most 16 GiB | `202 {restore: {created_at, app_version, schema_version, files, bytes}, restart: true}`; `409 printer_not_idle`, `409 job_active`, `409 kill_switch_engaged`, `413 too_large`, `422 bad_backup`, `422 backup_too_new` |
+
+**The back-up** is a ZIP archive (deflate), refused while any job is `delivering` (`409 job_delivering`: its G-code is on its way to a printer; try again in a minute). Printing goes on while it is made. Its entries, in order:
+1. `backup.json`: `{format: 1, app_version, created_at (RFC 3339, UTC), schema_version (the database's latest migration), files (count), bytes (their total)}`;
+2. `refab.db`: a consistent copy of the database taken at one moment (SQLite `VACUUM INTO`), never the live file;
+3. `files/<path>`: every regular file of the files folder, by its path under it (`/` between folders). Links and anything that is not a regular file are left out.
+
+It never holds the `secrets` folder: printer access codes, the model API keys and the signing keys are DPAPI-encrypted for this Windows user and stay on this PC (rule 5). The database holds no secret: tokens and credentials are stored only as hashes. `backup.created` is written to the activity log with the person, the file count and the size.
+
+**Restore** replaces the install's data with a back-up's. It is refused, before the body is read:
+- unless every printer is idle: each printer's last reported state is `idle` or `offline` (or it has never reported), with no job on it (`409 printer_not_idle`, naming the printers);
+- while any job is `delivering`, `awaiting_bed_clear`, `starting`, `printing` or `paused` (`409 job_active`);
+- while the kill switch is engaged (`409 kill_switch_engaged`): release it first.
+
+Then the body goes to a temporary file (at most 16 GiB, `413 too_large`) and is checked as hostile, like a project import (`projects.md`, "Export and import"): the first entry must be `backup.json` with `format: 1`; every other entry is `refab.db` (exactly one) or `files/` followed by a path of plain segments (no `..`, no empty, absolute, drive or device part, no backslash or colon); no links, directories, encrypted entries, codecs other than stored and deflate, or duplicate names; sizes bounded before reading (entries 1 000 000, total 64 GiB, each entry at most 200 times its compressed size). `refab.db` must be a SQLite database whose recorded migrations are all ones this server knows (`422 backup_too_new` when it was made by a newer Refab); the staged copy is migrated to this server's schema before anything else touches it. The first problem is the answer (`422 bad_backup` with one sentence), and nothing changes.
+
+A back-up that passes is **staged**, not applied: it is unpacked to `<data folder>\restore\` (`refab.db`, `files\`, `restore.json`, written last). In the staged database, never the live one, the server then makes the restored data safe to start from, as a revert does (`configuration.md`, "Versions and revert"):
+- every job not final (`completed`, `failed`, `cancelled`, `not_delivered`) is `cancelled` with the reason `Restored from a back-up.`, its transition by `system`; nothing from the back-up is queued, delivered or started;
+- every `pending` approval request is `expired`;
+- on every printer, `approval_mode` is `always_ask` and `auto_approve.bed_clear_ack` is cleared, as a settings version by `system`: a standing acknowledgment is never restored;
+- `backup.restored` is appended to its activity log, with the person.
+
+The answer is `202` with `restart: true`; `backup.restore_staged` is written to the live log. The live data is untouched until the server stops.
+
+**Applying it** is the tray's, because the server cannot replace its own open database: it restarts the server as for any planned change (`supervision-channel.md`), only while no printer is active by the bridge's own state, and while the server is stopped it moves `refab.db` (with `refab.db-wal` and `refab.db-shm`) and `files\` to `<data folder>\before-restore-<UTC time>\`, moves the staged `refab.db` and `files\` into their place, and removes `restore\`. A `restore\` without `restore.json` is not applied. The `secrets` folder is never touched. The server migrates the restored database when it starts; the bridge then gets its `config.sync` from it as after any start. Phones paired and grants made after the back-up was taken are not in it: they stop working, and the person pairs or creates them again.

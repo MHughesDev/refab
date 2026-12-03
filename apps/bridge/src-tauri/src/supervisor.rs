@@ -129,6 +129,12 @@ pub enum Change {
     /// Run another server binary from now on (an update). It migrates the
     /// database when it starts.
     ServerBinary(PathBuf),
+    /// Move the restore the server staged into place (`jobs-api.md`, "Back-up
+    /// and restore"; [`crate::data::apply_staged_restore`]) while the server
+    /// is stopped.
+    ApplyRestore,
+    /// Restart the server (Settings › Diagnostics), changing nothing.
+    Restart,
 }
 
 impl Change {
@@ -137,6 +143,8 @@ impl Change {
             Change::PhoneAccess(Some(_)) => "turning phone access on",
             Change::PhoneAccess(None) => "turning phone access off",
             Change::ServerBinary(_) => "updating the server",
+            Change::ApplyRestore => "restoring a back-up",
+            Change::Restart => "restarting the server",
         }
     }
 
@@ -144,6 +152,19 @@ impl Change {
         match self {
             Change::PhoneAccess(addr) => config.lan_addr = addr,
             Change::ServerBinary(program) => config.program = program,
+            Change::ApplyRestore => {
+                let stamp = crate::data::stamp_now();
+                match crate::data::apply_staged_restore(&config.data_dir, &stamp) {
+                    Ok(Some(_)) => {
+                        tracing::info!("a back-up was restored; the old data was kept aside")
+                    }
+                    Ok(None) => {
+                        tracing::warn!("no complete restore was staged; nothing was changed")
+                    }
+                    Err(e) => tracing::error!(error = %e, "the restore could not be applied"),
+                }
+            }
+            Change::Restart => {}
         }
     }
 }

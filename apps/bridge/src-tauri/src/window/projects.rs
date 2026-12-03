@@ -39,14 +39,14 @@ const ROLE_FOLDERS: &[&str] = &[
     "photos", "scans", "cad", "models", "gcode", "renders", "files",
 ];
 
-fn refuse(code: &str, message: impl Into<String>) -> UiError {
+pub(crate) fn refuse(code: &str, message: impl Into<String>) -> UiError {
     UiError {
         code: code.into(),
         message: message.into(),
     }
 }
 
-fn server_down() -> UiError {
+pub(crate) fn server_down() -> UiError {
     refuse(
         "server_down",
         "The Refab server on this PC is not running right now. Try again when it is back.",
@@ -55,7 +55,7 @@ fn server_down() -> UiError {
 
 /// An ID of the given kind: `<prefix>` then letters, digits, `_` and `-`,
 /// at most 80 characters in all.
-fn checked_id<'a>(id: &'a str, prefix: &str) -> Result<&'a str, UiError> {
+pub(crate) fn checked_id<'a>(id: &'a str, prefix: &str) -> Result<&'a str, UiError> {
     let ok = id.len() <= 80
         && id.len() > prefix.len()
         && id.starts_with(prefix)
@@ -70,7 +70,7 @@ fn checked_id<'a>(id: &'a str, prefix: &str) -> Result<&'a str, UiError> {
 }
 
 /// The server's error body as the window's error.
-fn answer_error(status: u16, body: &[u8]) -> UiError {
+pub(crate) fn answer_error(status: u16, body: &[u8]) -> UiError {
     #[derive(Deserialize)]
     struct Body {
         error: Fields,
@@ -97,7 +97,7 @@ fn answer_error(status: u16, body: &[u8]) -> UiError {
     }
 }
 
-fn unreachable(_: reqwest::Error) -> UiError {
+pub(crate) fn unreachable(_: reqwest::Error) -> UiError {
     refuse("server_down", "The Refab server on this PC did not answer.")
 }
 

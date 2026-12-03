@@ -1,19 +1,23 @@
-// The pages this package fills from the M1-06 window (Phones & agents,
-// Settings), and the ones another package builds, each saying so in one
-// line (desktop-app.md, "As built (W-03)").
+// Phones & agents (W-03, with the agents' set-up text from W-04) and
+// Settings, grouped as desktop-app.md lists them (W-04). `Placeholder` is
+// one line for a page another package builds.
 
-import { useEffect, useState } from "react";
-import { errorMessage } from "../api";
+import { useEffect, useState, type ReactNode } from "react";
+import { approvalLabel } from "@refab/client";
+import { errorMessage, type InstallInfo } from "../api";
+import { ComputeTierCardView } from "../assistant/cards/projects";
+import type { CardProps } from "../assistant/cards/kit";
+import { AssistantSettings } from "../components/AssistantSettings";
 import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
-import { ModelApiKey, TraySettings } from "../components/Settings";
+import { Autostart, LogView } from "../components/Settings";
 import { Status as TrayStatusCard } from "../components/Status";
 import { Updates } from "../components/Updates";
 import { useApi } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
 import { applyTheme, readThemeChoice, saveThemeChoice, type ThemeChoice } from "../theme";
-import { PageHeader } from "../ui";
+import { PageHeader, Result } from "../ui";
 
 export function Placeholder({ title, line }: { title: string; line: string }) {
   return (
@@ -99,21 +103,246 @@ function ThemePicker() {
   );
 }
 
-export function SettingsPage() {
+/** Settings' groups, in the order of the list on the left (desktop-app.md, "Settings"). */
+export const SETTINGS_GROUPS = [
+  { id: "general", label: "General" },
+  { id: "assistant", label: "Assistant" },
+  { id: "printers", label: "Printers & safety" },
+  { id: "connections", label: "Phones & agents" },
+  { id: "slicer", label: "Slicer" },
+  { id: "scanning", label: "Scanning" },
+  { id: "updates", label: "Updates" },
+  { id: "data", label: "Data" },
+  { id: "diagnostics", label: "Diagnostics" },
+  { id: "about", label: "About" },
+] as const;
+
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]["id"];
+
+/** One press-backed action with its outcome line. */
+function useOutcome() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async (call: () => Promise<string | null>) => {
+    setBusy(true);
+    setResult(null);
+    try {
+      const text = await call();
+      if (text) setResult({ ok: true, text });
+    } catch (e) {
+      setResult({ ok: false, text: errorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, result, run };
+}
+
+function PrintersAndSafety({ onOpenPrinter }: { onOpenPrinter?: (printerId: string) => void }) {
+  const live = useLive();
+  const items = live.frame?.items ?? [];
+  if (items.length === 0) return <p className="muted">No printers yet.</p>;
+  return (
+    <table className="table" aria-label="Printers & safety">
+      <tbody>
+        {items.map((p) => (
+          <tr key={p.printerId}>
+            <th scope="row">{p.name}</th>
+            <td>{approvalLabel(p.approvalMode, p.pcAllowsAutoApprove)}</td>
+            <td className="right">
+              {onOpenPrinter && (
+                <button type="button" className="link" onClick={() => onOpenPrinter(p.printerId)}>
+                  Approval and limits
+                </button>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function DataGroup({ info }: { info: InstallInfo | null }) {
+  const tray = useApi();
+  const live = useLive();
+  const [asking, setAsking] = useState(false);
+  const { busy, result, run } = useOutcome();
+  const anyBusy = live.rows.some((r) => !["idle", "offline", undefined].includes(r.state?.kind));
+  return (
+    <div className="stack">
+      <div className="row">
+        <span>Data folder</span>
+        <span className="muted">{info?.data_dir ?? ""}</span>
+        <button type="button" className="outlined" onClick={onPress(() => void run(async () => (await tray.openDataFolder(), null)))}>
+          Open folder
+        </button>
+      </div>
+      <p className="muted small">A back-up holds the database and every file: projects, models, photos and G-code. Keys and tokens are never in it.</p>
+      <div className="row">
+        <button
+          type="button"
+          className="outlined"
+          disabled={busy}
+          onClick={onPress(() =>
+            void run(async () => {
+              const bytes = await tray.backUp();
+              return bytes === null ? null : `Backed up (${(bytes / 1_048_576).toFixed(1)} MB).`;
+            }),
+          )}
+        >
+          Back up now
+        </button>
+        {asking ? (
+          <>
+            <span>Restore a back-up? Everything here is replaced by it; the data now is kept aside in the data folder.</span>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={onPress(() =>
+                void run(async () => {
+                  setAsking(false);
+                  const staged = await tray.restoreBackup();
+                  return staged === null ? null : `Restoring ${staged.files} files. Refab restarts its server; this window comes back when it is done.`;
+                }),
+              )}
+            >
+              Restore…
+            </button>
+            <button type="button" onClick={() => setAsking(false)}>
+              Keep what is here
+            </button>
+          </>
+        ) : (
+          <button type="button" className="outlined" disabled={busy || anyBusy} title={anyBusy ? "Only with every printer idle" : undefined} onClick={() => setAsking(true)}>
+            Restore…
+          </button>
+        )}
+      </div>
+      {anyBusy && <p className="muted small">Restore works only with every printer idle.</p>}
+      <Result result={result} />
+    </div>
+  );
+}
+
+function Diagnostics() {
+  const tray = useApi();
+  const live = useLive();
+  const { busy, result, run } = useOutcome();
+  const anyBusy = live.rows.some((r) => !["idle", "offline", undefined].includes(r.state?.kind));
+  return (
+    <div className="stack">
+      <TrayStatusCard status={live.status} onChanged={live.refresh} />
+      <div className="row">
+        <button
+          type="button"
+          className="outlined"
+          disabled={busy || anyBusy}
+          title={anyBusy ? "Not while a printer is busy" : undefined}
+          onClick={onPress(() => void run(async () => (await tray.restartServer(), "Restarting the server.")))}
+        >
+          Restart server
+        </button>
+        <button
+          type="button"
+          className="outlined"
+          disabled={busy}
+          onClick={onPress(() => void run(async () => ((await tray.saveSupportBundle()) === null ? null : "Saved. It holds the logs and versions, and no keys or tokens.")))}
+        >
+          Save support bundle…
+        </button>
+      </div>
+      <Result result={result} />
+      <LogView />
+    </div>
+  );
+}
+
+export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "connections") => void; onOpenPrinter?: (printerId: string) => void; start?: SettingsGroup }) {
+  const tray = useApi();
   const live = useLive();
   const up = live.status?.server.state === "running";
+  const [group, setGroup] = useState<SettingsGroup>(start ?? "general");
+  const [info, setInfo] = useState<InstallInfo | null>(null);
+  useEffect(() => {
+    tray.installInfo().then(setInfo, () => setInfo(null));
+  }, [tray]);
+  const needsServer = (body: ReactNode) => (up ? body : <p className="muted">This shows once the Refab server on this PC is running.</p>);
+  const body = ((): ReactNode => {
+    switch (group) {
+      case "general":
+        return (
+          <>
+            <Autostart />
+            <KeepRunning />
+            <ThemePicker />
+          </>
+        );
+      case "assistant":
+        return needsServer(<AssistantSettings onSetUpAgent={onGo ? () => onGo("connections") : undefined} />);
+      case "printers":
+        return needsServer(<PrintersAndSafety onOpenPrinter={onOpenPrinter} />);
+      case "connections":
+        return (
+          <p>
+            Pairing phones and agents' tokens are on their own page.{" "}
+            {onGo && (
+              <button type="button" className="link" onClick={() => onGo("connections")}>
+                Open Phones & agents
+              </button>
+            )}
+          </p>
+        );
+      case "slicer":
+        return (
+          <p className="muted">
+            Refab uses OrcaSlicer or PrusaSlicer installed on this PC when it slices a model, through its command line. Refab never downloads a slicer.
+          </p>
+        );
+      case "scanning":
+        return needsServer(<ComputeTierCardView {...({} as CardProps)} />);
+      case "updates":
+        return <Updates />;
+      case "data":
+        return needsServer(<DataGroup info={info} />);
+      case "diagnostics":
+        return <Diagnostics />;
+      case "about":
+        return (
+          <dl className="facts">
+            <dt>Version</dt>
+            <dd>{info?.version ?? live.status?.version ?? ""}</dd>
+            <dt>Licence</dt>
+            <dd>Open source (MIT)</dd>
+            <dt>View on GitHub</dt>
+            <dd>github.com/MHughesDev/refab</dd>
+            <dt>Open-source licences</dt>
+            <dd>THIRD-PARTY-NOTICES.txt, in the folder Refab is installed in</dd>
+          </dl>
+        );
+    }
+  })();
   return (
     <>
       <PageHeader title="Settings" />
-      <section className="card" aria-label="General">
-        <h2>General</h2>
-        <KeepRunning />
-        <ThemePicker />
-      </section>
-      <TraySettings />
-      {up && <ModelApiKey />}
-      <Updates />
-      <TrayStatusCard status={live.status} onChanged={live.refresh} />
+      <div className="two-col">
+        <nav aria-label="Settings groups">
+          <ul className="list">
+            {SETTINGS_GROUPS.map((g) => (
+              <li key={g.id}>
+                <button type="button" className={`nav-item${group === g.id ? " on" : ""}`} aria-current={group === g.id ? "page" : undefined} onClick={() => setGroup(g.id)}>
+                  {g.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <section className="card" aria-label={SETTINGS_GROUPS.find((g) => g.id === group)?.label}>
+          <h2>{SETTINGS_GROUPS.find((g) => g.id === group)?.label}</h2>
+          {body}
+        </section>
+      </div>
     </>
   );
 }

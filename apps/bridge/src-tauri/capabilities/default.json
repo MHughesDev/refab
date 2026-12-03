@@ -42,6 +42,18 @@
     "allow-set-update-check-daily",
     "allow-install-update",
     "allow-install-update-when-idle",
-    "allow-cancel-update-wait"
+    "allow-cancel-update-wait",
+    "allow-install-info",
+    "allow-print-file",
+    "allow-print-again",
+    "allow-export-activity",
+    "allow-back-up",
+    "allow-restore-backup",
+    "allow-open-data-folder",
+    "allow-restart-server",
+    "allow-save-support-bundle",
+    "allow-set-openai-compatible-api-key",
+    "allow-remove-model-api-key",
+    "allow-copy-secret-text"
   ]
 }
