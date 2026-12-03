@@ -300,7 +300,7 @@ export class FramePc extends FakePc {
   failing = new Set<'jobs' | 'kill-switch' | 'profile'>();
   /** What `POST /v1/printers/scan` answers. */
   scan: PinnedResponse = json(200, {
-    found: [usb('COM3', { name: 'USB-SERIAL CH340' })],
+    found: [usb('COM3', { name: 'USB-SERIAL CH340', model: 'Ender-3' })],
   } satisfies ScanResponse);
   /** Set to refuse an add or a settings change. */
   addError?: PinnedResponse;

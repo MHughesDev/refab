@@ -25,7 +25,7 @@ function json(status: number, value: unknown): { status: number; body: string } 
 /** A PC with an added Ender 3 on COM4 and a new one on COM3. */
 function addPc(): FramePc {
   const pc = new FramePc();
-  pc.scan = json(200, { found: [usb('COM3', { name: 'USB-SERIAL CH340' }), usb('COM4', { added_printer_id: 'prn_ender3' })] });
+  pc.scan = json(200, { found: [usb('COM3', { name: 'USB-SERIAL CH340', model: 'Ender-3' }), usb('COM4', { added_printer_id: 'prn_ender3' })] });
   return pc;
 }
 
@@ -129,7 +129,7 @@ test('add printer: the default name and the catalog', () => {
     match: ['Ender 3'],
     values: { build_volume_mm: { x: 220, y: 220, z: 250 }, nozzle_diameter_mm: 0.4, max_nozzle_c: 260, max_bed_c: 110, heated_bed: true },
   });
-  assert.equal(defaultName(usb('COM3', { name: 'USB-SERIAL CH340' })), 'Ender 3');
+  assert.equal(defaultName(usb('COM3', { name: 'USB-SERIAL CH340' })), '3D printer'); // never a guessed model: no catalog profile is suggested
   assert.equal(defaultName(usb('COM3', { model: 'ENDER-3' })), 'Ender 3');
   assert.equal(defaultName(usb('COM3', { model: 'Prusa MK3S' })), 'Prusa MK3S');
 });

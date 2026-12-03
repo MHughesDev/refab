@@ -31,7 +31,7 @@ import { ProfileRows } from './Profile.ts';
 export const USB_BAUD = 115200;
 
 /** The name a new printer starts with when its scan entry names no model; the person can change it. */
-export const DEFAULT_PRINTER_NAME = 'Ender 3';
+export const DEFAULT_PRINTER_NAME = '3D printer';
 
 /** The catalog: one table, shared with the SettingsCard's profile form (refab-catalog.ts). */
 export { MACHINE_PROFILES };
@@ -55,7 +55,7 @@ export function addable(f: FoundPrinter): boolean {
   return f.transport === 'usb' && !!f.address && !!f.driver && !f.added_printer_id;
 }
 
-/** The name a found printer is added with: the model of the catalog profile it matches, else the model it reports, else `Ender 3`. */
+/** The name a found printer is added with: the model of the catalog profile it matches, else the model it reports, else `3D printer` (never a model's name, so no catalog profile is suggested from a guess). */
 export function defaultName(f: FoundPrinter): string {
   return matchCatalog(MACHINE_PROFILES, [f.model, f.name])?.model ?? f.model ?? DEFAULT_PRINTER_NAME;
 }
