@@ -31,7 +31,8 @@ Related specs: `photos-to-cad.md` (the design flow), `job-lifecycle.md` ("Design
 | `render` | `renders/` | Renders and 3D previews: `renders/<design_id>/scan/iso.png` …, `preview.glb`; `renders/<design_id>/v<n>/iso.png` …, `preview.glb` |
 | `file` | `files/` | Anything else put into the project: `files/<name>` |
 
-- The server makes every path. A `<name>` from a person or an agent is cleaned: letters, digits, `-`, `_` and `.` only (anything else becomes `_`), at most 100 characters, no leading dot, no Windows reserved name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), made unique with `-2`, `-3` ….
+- The server makes every path. A `<name>` from a person or an agent is cleaned: letters, digits, `-`, `_` and `.` only (anything else becomes `_`), at most 100 characters, no leading or trailing dot (either becomes `_`), no Windows reserved name with or without an extension (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`; `_` is put before it), made unique with `-2`, `-3` …, compared without regard to case (Windows does not tell `Part.stl` from `part.stl`).
+- A manifest's path (written here, re-read or imported) starts with its role's folder from the table, and every segment follows the rule above; no two paths are equal without regard to case, no path is a folder of another, and every file ID is a `fil_` ID.
 - A file keeps its file ID (`fil_…`), size and SHA-256 wherever it lives; moving a loose file into a project moves it on disk and changes nothing else. `GET /v1/files/{file_id}/content` serves it as before.
 - Files in a project are never deleted on their own: they go when a person deletes the project.
 
@@ -46,7 +47,7 @@ Related specs: `photos-to-cad.md` (the design flow), `job-lifecycle.md` ("Design
 |---|---|
 | `schema_version` | `1` |
 | `project_id`, `name`, `status`, `created_at`, `updated_at` | As above; times are RFC 3339 UTC |
-| `imported_from` | `{project_id, exported_at}` for a project made by import, else `null` |
+| `imported_from` | `{project_id, exported_at}` for a project made by import, else `null`; `exported_at` is the exported manifest's `updated_at` |
 | `designs` | Each `{design_id, name, source, state, versions}`; each version `{version, version_id, state, change_summary, document, created_by, created_at, approved}`, where `document` is the path of its `design.json` and `approved` is `{by, at}` or `null` |
 | `files` | Each `{file_id, role, path, sha256, bytes, media_type, created_by, created_at, from}`; `from` is where it came from: `{kind, design_id, version, job_id}` with `kind` one of `upload`, `capture`, `scan`, `design_version`, `slice` |
 | `jobs` | Each print job made from the project: `{job_id, name, printer_id, printer_name, state, design_id, version, piece, gcode_file_id, created_at, updated_at}` |
@@ -347,6 +348,7 @@ Under `/v1/…`, with a credential, on both listeners, like the other routes (`j
 | `DELETE /v1/projects/{project_id}/notes/{note_id}` | person | | `200 {deleted: true}` |
 | `GET /v1/projects/{project_id}/export` | person | | `200`, `application/zip`, `Content-Disposition: attachment; filename="<name>.refab"` |
 | `POST /v1/projects/import` | person | the archive, or `{file_id}` | `201 {project}`; `422 bad_project`; `413 too_large` |
+| `POST /v1/projects/rebuild` | person | | `200 {unchanged, reread, removed, needs_attention: [{folder, problem}]}`: the tray's `Rebuild the project list` ("The manifest"), the counts as numbers |
 
 Deleting a project deletes its folder and its designs, versions, files and notes. Print jobs from it that are final keep their history; their file references show the file as deleted. Each change is written to the activity log (`project.renamed`, `project.archived`, `project.deleted`, `project.exported`, `project.imported`) with the person.
 
