@@ -539,6 +539,63 @@ impl Runtime {
         Ok(true)
     }
 
+    /// Was the job's bed-clear confirmation given from a phone that has been
+    /// removed since? Then it is withdrawn, as a removed phone's approval is
+    /// (safety policy, "A removed phone's approval"): the confirmation is
+    /// cleared, nothing is minted or sent, `job.bed_clear_withdrawn` is
+    /// logged and a person confirms again. `true` when it was.
+    async fn bed_clear_withdrawn(
+        &self,
+        ctx: &PrinterCtx,
+        job: &JobRow,
+    ) -> Result<bool, ServiceError> {
+        let Some(user) = job
+            .bed_clear_by_user
+            .as_deref()
+            .and_then(|u| UserId::parse(u).ok())
+        else {
+            return Ok(false);
+        };
+        if facts::person_still_paired(&self.app, &user).await? {
+            return Ok(false);
+        }
+        let mut tx = self.app.db.write().await?;
+        sqlx::query(
+            "UPDATE jobs SET bed_clear_by_user = NULL, bed_clear_at = NULL WHERE job_id = ?",
+        )
+        .bind(job.job_id.as_str())
+        .execute(&mut *tx)
+        .await?;
+        activity::record(
+            &mut tx,
+            Entry::new(system(), "job.bed_clear_withdrawn", ActOutcome::Ok)
+                .printer(&ctx.printer_id)
+                .subject(job.job_id.as_str())
+                .detail(json!({
+                    "reason": "confirmer_removed",
+                    "confirmed_by_user": user.as_str(),
+                    "state": super::machine::state_name(job.state),
+                })),
+        )
+        .await?;
+        tx.commit().await?;
+        // A job still delivering is asked by the caller; one already
+        // waiting is asked again here.
+        if job.state == JobState::AwaitingBedClear {
+            self.notify(
+                EventKind::JobAwaitingBedClear,
+                job,
+                format!("Is the bed of {} clear?", ctx.name),
+                Some(format!(
+                    "the phone that confirmed the bed for {} was removed; a person confirms it again",
+                    job.name
+                )),
+            )
+            .await;
+        }
+        Ok(true)
+    }
+
     /// One pass over the printer's queue.
     async fn step(
         &self,
@@ -705,7 +762,7 @@ impl Runtime {
         // The token names the person who approved this job, when they did.
         let (by_user, at) = stored_approval(job).map_or((by_user, at), |h| (h.by_user, h.at));
         let bed_clear = if ctx.settings.safety.require_bed_clear {
-            if !bed_clear_fresh(job, now) {
+            if !bed_clear_fresh(job, now) || self.bed_clear_withdrawn(ctx, job).await? {
                 if job.state == JobState::Delivering {
                     self.change(&job.job_id, Change::new(Event::AwaitBedClear, system()))
                         .await?;

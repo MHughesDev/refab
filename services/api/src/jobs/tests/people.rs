@@ -381,3 +381,74 @@ async fn approval_from_a_removed_phone_is_refused_at_start() {
         refab_protocol::token::Approval::Human { by_user, .. } if by_user.as_str() == user2
     ));
 }
+
+/// A bed-clear confirmation from a phone removed before the start is
+/// withdrawn, as its approval would be: no token, `job.bed_clear_withdrawn`
+/// logged, and a person confirms again.
+#[tokio::test]
+async fn bed_clear_from_a_removed_phone_is_withdrawn() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t
+        .setup(ender3_with("safety.require_bed_clear", json!(true)))
+        .await;
+    let (phone, phone_id, _) = t.phone().await;
+    let (job, apr) = awaiting(&t, &printer).await;
+    approvals::approve(
+        &t.app,
+        &t.tray(),
+        &job,
+        Approve {
+            approval_request_id: apr,
+            bed_clear_confirmed: false,
+        },
+    )
+    .await
+    .unwrap();
+    let prepare = client.command_of("job.prepare").await;
+    client.ack(&prepare, AckStatus::Accepted).await;
+    client.result(&prepare, Outcome::Ok).await;
+    t.wait(&job, JobState::AwaitingBedClear).await;
+
+    // The printer reports busy, so the phone's confirmation waits; the phone
+    // is removed before the printer is idle again.
+    client
+        .send(
+            None,
+            BridgeBody::StateSnapshot(snapshot(std::slice::from_ref(&printer), PrinterState::Busy)),
+        )
+        .await;
+    until(async || {
+        crate::jobs::ctx_of(&t.app, &printer)
+            .await
+            .unwrap()
+            .is_some_and(|c| c.state == PrinterState::Busy)
+    })
+    .await;
+    approvals::confirm_bed_clear(&t.app, &phone, &job)
+        .await
+        .unwrap();
+    t.remove_phone(&phone_id).await;
+    client
+        .send(
+            None,
+            BridgeBody::StateSnapshot(snapshot(std::slice::from_ref(&printer), PrinterState::Idle)),
+        )
+        .await;
+    until(async || !t.activity("job.bed_clear_withdrawn").await.is_empty()).await;
+    assert!(client.quiet(300).await, "no token minted, no job.start");
+    assert_eq!(t.state(&job).await, JobState::AwaitingBedClear);
+    let log = t.activity("job.bed_clear_withdrawn").await;
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].0, "system");
+    assert_eq!(log[0].2.as_deref(), Some(job.as_str()));
+
+    // The tray confirms: the token's bed-clear names the tray.
+    approvals::confirm_bed_clear(&t.app, &t.tray(), &job)
+        .await
+        .unwrap();
+    let start = client.command_of("job.start").await;
+    assert!(matches!(
+        &token_of(&start).unwrap().unverified_claims().bed_clear,
+        Some(refab_protocol::token::BedClear::Confirmed { by_user, .. }) if *by_user == t.app.install.person_id
+    ));
+}
