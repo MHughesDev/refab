@@ -2315,7 +2315,7 @@ The install's projects, most recently updated first, as `GET /v1/projects`.
 ```
 
 #### `get_project`
-One project, as `GET /v1/projects/{project_id}`, with every note, newest first. Jobs whose printer is outside the grant's allow-list are listed without their printer's name, like `list_jobs`. For the Assistant, the card builder places the human-only `ProjectCard` from this result when the person asks to see the project.
+One project, as `GET /v1/projects/{project_id}`, with every note, newest first. Jobs whose printer is outside the grant's allow-list are listed without their printer's name, like `list_jobs`. For the Assistant, the card builder places the human-only `ProjectCard` from this result (`app-socket.md`, "Cards").
 
 ```json
 {
