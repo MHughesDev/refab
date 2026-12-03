@@ -70,6 +70,12 @@ mobile-apk:
     apps/mobile/android/gradlew -p apps/mobile/modules/refab-pinned-http/jvm-test test
     apps/mobile/android/gradlew -p apps/mobile/android assembleRelease
 
+# The pairing QR decoder's tests on a plain JVM (apps/mobile/modules/refab-qr-scan,
+# ADR-0051), with the Gradle wrapper `just mobile-apk` made; CI: the android-apk job
+# The pairing QR decoder's JVM tests (after mobile-apk)
+mobile-qr-test:
+    apps/mobile/android/gradlew -p apps/mobile/modules/refab-qr-scan/jvm-test test
+
 # The bridge crates' tests (CI runs these on Windows as well as Linux)
 test-bridge:
     cargo test -p refab-gate -p refab-driver -p refab-driver-marlin-usb -p refab-driver-moonraker -p refab-driver-octoprint -p refab-link -p refab-bridge-core
