@@ -8,6 +8,7 @@
 // user's session). Nothing here sends anything to the agent: the agent
 // learns the outcome from the Refab API, not from the renderer.
 
+import type { PrinterProfile } from '@refab/client/api/types';
 import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
@@ -50,10 +51,19 @@ export interface PrinterSettingsView {
   maxBedTempC: number;
 }
 
+/** What the profile form (SettingsCard `machine_profile`) shows, fetched from the API by printer ID. */
+export interface PrinterProfileView {
+  printerId: string;
+  printerName: string;
+  /** The effective profile, each value with its source (printers-api.md, "Printer profile"). */
+  profile: PrinterProfile;
+}
+
 export type SettingsPatch =
   | { section: 'approval_mode'; approvalMode: ApprovalMode; standingBedClearAck: boolean }
   | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number }
-  | { section: 'machine_profile'; profileId: string };
+  /** The profile form's one change, built by the card from the form (app-ui.md, "The profile form"). */
+  | { section: 'machine_profile'; set: Record<string, unknown>; unset: string[] };
 
 /**
  * The part of the Refab API client the human-only cards use. The app (M1-11)
@@ -71,6 +81,7 @@ export interface HumanOnlyApi {
   engageKillSwitch(): Promise<void>;
   submitSecret(printerId: string, secret: SecretKind, value: string): Promise<void>;
   getPrinterSettings(printerId: string): Promise<PrinterSettingsView>;
+  getPrinterProfile(printerId: string): Promise<PrinterProfileView>;
   saveSettings(printerId: string, patch: SettingsPatch): Promise<void>;
 }
 

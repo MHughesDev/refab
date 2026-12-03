@@ -153,6 +153,58 @@ export interface StopResponse {
   sent: 'printer.emergency_stop';
 }
 
+// --- Printer profile (printers-api.md, "Printer profile"; ADR-0033) ------------
+
+/** Where an effective value came from: the person, the printer's report, or the catalog profile the person picked. */
+export type ProfileSourceKind = 'person' | 'detected' | 'catalog';
+
+/** One effective value with its source; both `null` when no source knows it. */
+export interface Sourced<T> {
+  value: T | null;
+  source: ProfileSourceKind | null;
+}
+
+export interface BuildVolume {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type Leveling = 'none' | 'manual' | 'abl' | 'mesh';
+export type Extruder = 'direct' | 'bowden';
+
+/** Every value of the effective profile, each with its source. */
+export interface ProfileValues {
+  build_volume_mm: Sourced<BuildVolume>;
+  nozzle_diameter_mm: Sourced<number>;
+  nozzle_material: Sourced<string>;
+  extruder: Sourced<Extruder>;
+  leveling: Sourced<Leveling>;
+  mesh_saved: Sourced<boolean>;
+  heated_bed: Sourced<boolean>;
+  probe_offset_mm: Sourced<{ x?: number; y?: number; z: number }>;
+  max_nozzle_c: Sourced<number>;
+  max_bed_c: Sourced<number>;
+  max_speed_mm_s: Sourced<number>;
+  max_accel_mm_s2: Sourced<number>;
+  firmware: Sourced<string>;
+}
+
+/** `{profile}`: a printer's effective profile. */
+export interface PrinterProfile {
+  printer_id: PrinterId;
+  /** The catalog profile the person picked, or `null`. */
+  catalog_profile: { id: string; name: string } | null;
+  values: ProfileValues;
+  /** The caps the policy and the bridge enforce, °C; `null` where unknown (heating is then refused). Never from the catalog. */
+  temperature_caps: { nozzle_c: number | null; bed_c: number | null };
+}
+
+/** `GET /v1/printers/{printer_id}/profile`. */
+export interface PrinterProfileResponse {
+  profile: PrinterProfile;
+}
+
 // --- Settings (configuration.md; services/api/src/config) ---------------------
 
 export type ApprovalModeValue = 'always_ask' | 'auto_approve';

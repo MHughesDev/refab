@@ -48,6 +48,7 @@ type View =
   | { kind: 'add-printer' }
   | { kind: 'printer'; printerId: string }
   | { kind: 'printer-settings'; printerId: string }
+  | { kind: 'printer-profile'; printerId: string }
   | { kind: 'stop' };
 
 const CERT_TEXT =
@@ -91,8 +92,8 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   }, []);
 
   // One read of everything the frame shows: on a timer, and after each of its taps.
-  const reload = useCallback((): void => {
-    loadFrame(client, Math.floor(platform.now() / 1000)).then(
+  const reload = useCallback((): Promise<void> => {
+    return loadFrame(client, Math.floor(platform.now() / 1000)).then(
       f => {
         if (!mounted.current) return;
         // A read that fails leaves the part it feeds as it was (app-ui.md).
@@ -235,15 +236,26 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       client,
       onClose: () => {
         back();
-        reload();
+        void reload();
       },
-      limitsCard: (printerId: string) => h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', printerId, section: 'safety_limits' } }),
+      // Step 2 done: the printer page opens next, once the frame knows the new printer.
+      onDone: (printerId: string) => {
+        void reload().then(() => setStack(s => [...s.filter(v => v.kind !== 'add-printer'), { kind: 'printer', printerId }]));
+      },
+      profileForm: (printerId: string) => h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', printerId, section: 'machine_profile' } }),
     });
   } else {
     const item = itemOf(top.printerId);
     const title = item?.name ?? 'Printer';
     if (!item) {
       content = h(Screen, { testID: `screen:${top.kind}`, title, onBack: back }, h(P.Text as never, { style: styles.muted }, 'This printer is no longer on your PC.'));
+    } else if (top.kind === 'printer-profile') {
+      // The printer profile form, the same SettingsCard section as in its settings and in the chat.
+      content = h(
+        Screen,
+        { testID: 'screen:printer-profile', title: 'This printer', onBack: back },
+        h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', printerId: item.printerId, section: 'machine_profile' } }),
+      );
     } else if (top.kind === 'printer-settings') {
       content = h(
         Screen,
@@ -259,13 +271,13 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         item,
         chip: chips.find(c => c.printerId === item.printerId) ?? { printerId: item.printerId, name: item.name, word: item.word, mark: item.mark },
         printer: frame.printers.find(p => p.printer_id === item.printerId),
-        settings: frame.settings.get(item.printerId),
         target,
         tick,
         nowS,
         onBack: back,
         onChanged: reload,
         onSettings: () => push({ kind: 'printer-settings', printerId: item.printerId }),
+        onProfile: () => push({ kind: 'printer-profile', printerId: item.printerId }),
         onAsk: () => {
           setDraft(askAbout(item.name));
           home();

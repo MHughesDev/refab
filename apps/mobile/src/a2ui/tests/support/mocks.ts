@@ -5,11 +5,13 @@ import type {
   ApprovalRequestView,
   HumanOnlyApi,
   JobView,
+  PrinterProfileView,
   PrinterSettingsView,
   PrinterView,
   SecretKind,
   SettingsPatch,
 } from '../../core/human-only.ts';
+import type { PrinterProfile } from '@refab/client/api/types';
 import type { AgentChannel, RendererToAgentMessage, TransportMetadata } from '../../core/session.ts';
 import { RefabA2uiSession } from '../../core/session.ts';
 
@@ -18,8 +20,37 @@ export interface ApiCall {
   args: unknown[];
 }
 
+/** A printer that reported its bed, levelling and firmware, and nothing else known (no catalog picked). */
+export function detectedProfile(printerId: string): PrinterProfile {
+  const none = { value: null, source: null };
+  return {
+    printer_id: printerId,
+    catalog_profile: null,
+    values: {
+      build_volume_mm: { value: { x: 235, y: 235, z: 250 }, source: 'detected' },
+      nozzle_diameter_mm: none,
+      nozzle_material: none,
+      extruder: none,
+      leveling: { value: 'mesh', source: 'detected' },
+      mesh_saved: { value: true, source: 'detected' },
+      heated_bed: { value: true, source: 'detected' },
+      probe_offset_mm: none,
+      max_nozzle_c: none,
+      max_bed_c: none,
+      max_speed_mm_s: { value: 450, source: 'detected' },
+      max_accel_mm_s2: none,
+      firmware: { value: 'Marlin 2.1.2', source: 'detected' },
+    },
+    temperature_caps: { nozzle_c: null, bed_c: null },
+  };
+}
+
 export class RecordingHumanOnlyApi implements HumanOnlyApi {
   readonly calls: ApiCall[] = [];
+  /** The profile `getPrinterProfile` answers. */
+  profile: (printerId: string) => PrinterProfile = detectedProfile;
+  /** Set to refuse `saveSettings` with the server's error. */
+  saveError?: Error;
 
   private record(method: string, ...args: unknown[]): void {
     this.calls.push({ method, args });
@@ -82,8 +113,13 @@ export class RecordingHumanOnlyApi implements HumanOnlyApi {
       maxBedTempC: 100,
     };
   }
+  async getPrinterProfile(printerId: string): Promise<PrinterProfileView> {
+    this.record('getPrinterProfile', printerId);
+    return { printerId, printerName: 'Workshop Mk4', profile: this.profile(printerId) };
+  }
   async saveSettings(printerId: string, patch: SettingsPatch): Promise<void> {
     this.record('saveSettings', printerId, patch);
+    if (this.saveError) throw this.saveError;
   }
 }
 

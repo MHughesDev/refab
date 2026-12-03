@@ -30,16 +30,25 @@ test('client: reads go to their path with no body', async () => {
   const { sent, transport } = recorder(r =>
     r.path === '/v1/printers'
       ? { status: 200, body: JSON.stringify({ printers: [{ printer_id: 'prn_a' }] }) }
-      : { status: 200, body: JSON.stringify({ jobs: [], kill_switch: { engaged: false } }) },
+      : r.path.endsWith('/profile')
+        ? { status: 200, body: JSON.stringify({ profile: { printer_id: 'prn_a', catalog_profile: null } }) }
+        : { status: 200, body: JSON.stringify({ jobs: [], kill_switch: { engaged: false } }) },
   );
   const api = new RefabApi(transport);
   assert.deepEqual((await api.listPrinters()).map(p => p.printer_id), ['prn_a']);
   await api.listActiveJobs();
   await api.listJobs({ printerId: 'prn a/b', activeOnly: true });
   await api.getKillSwitch();
+  assert.equal((await api.getPrinterProfile('prn_a')).printer_id, 'prn_a');
   assert.deepEqual(
     sent.map(r => `${r.method} ${r.path}`),
-    ['GET /v1/printers', 'GET /v1/jobs?active_only=true', 'GET /v1/jobs?printer_id=prn%20a%2Fb&active_only=true&limit=100', 'GET /v1/kill-switch'],
+    [
+      'GET /v1/printers',
+      'GET /v1/jobs?active_only=true',
+      'GET /v1/jobs?printer_id=prn%20a%2Fb&active_only=true&limit=100',
+      'GET /v1/kill-switch',
+      'GET /v1/printers/prn_a/profile',
+    ],
   );
   for (const r of sent) {
     assert.deepEqual(r.headers, { Accept: 'application/json' });
