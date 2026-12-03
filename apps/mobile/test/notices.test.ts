@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { A2UI_LICENCE, A2UI_NOTICE, A2UI_WEB_CORE_LICENCE, PACKAGES } from '../src/notices/generated.ts';
 import { mountApp } from '../testkit/app.ts';
 import { press, textOf } from '../testkit/render.ts';
+import { openSettings } from './nav.ts';
 
 const app = fileURLToPath(new URL('../', import.meta.url));
 const read = (path: string): string => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
@@ -37,7 +38,9 @@ test('notices: every runtime dependency is listed with its installed version and
 
 test('notices: the screen shows A2UI’s NOTICE and licence', async () => {
   const { view } = await mountApp({ paired: true });
-  await press(view.find('tab:notices'));
+  // One link at the bottom of Settings.
+  await openSettings(view);
+  await press(view.find('settings:licences'));
   assert.match(textOf(view.find('notices:a2ui-notice')), /Copyright 2024 Google LLC/);
   assert.match(textOf(view.find('notices:a2ui-licence')), /Apache License/);
   await press(view.find('notices:show-packages'));

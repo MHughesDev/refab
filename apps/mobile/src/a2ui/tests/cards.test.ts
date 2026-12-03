@@ -305,3 +305,60 @@ test('deleting a surface unmounts its view', async () => {
   assert.equal(view.renderer.toJSON(), null);
   await view.unmount();
 });
+
+test('machine_profile_card_saves_profile_as_the_person: a profile, from a tap, never to the agent', async () => {
+  const { view, agent, api } = await render([
+    { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile' },
+  ]);
+  assert.match(textOf(view.find('a2ui:root')), /Machine profile · Workshop Mk4/);
+  assert.match(textOf(view.find('a2ui:root')), /Creality Ender 3 \(stock firmware\).*None of these/s);
+  // Nothing chosen yet: nothing to save.
+  assert.equal(view.find('a2ui:root:save')?.props.disabled, true);
+  await press(view.find('a2ui:root:profile:creality_ender3_stock'));
+  agent.clear();
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(api.actions, [
+    { method: 'saveSettings', args: ['prn_mk4', { section: 'machine_profile', profileId: 'creality_ender3_stock' }] },
+  ]);
+  assert.deepEqual(agent.messages, []);
+  await view.unmount();
+});
+
+test('machine_profile_card_saves_profile_as_the_person: None of these opens the safety limits', async () => {
+  const { view, api } = await render([
+    { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile' },
+  ]);
+  await press(view.find('a2ui:root:profile:none'));
+  assert.match(textOf(view.find('a2ui:root')), /Safety limits · Workshop Mk4/);
+  await fire(view.find('a2ui:root:nozzle'), 'onChangeText', '230');
+  await press(view.find('a2ui:root:save'));
+  assert.deepEqual(api.actions, [
+    { method: 'saveSettings', args: ['prn_mk4', { section: 'safety_limits', maxNozzleTempC: 230, maxBedTempC: 100 }] },
+  ]);
+  await view.unmount();
+});
+
+test('machine_profile_card_without_printer_id_not_placed', () => {
+  const t = createTestSession();
+  const cards: [string, Record<string, unknown>][] = [
+    ['no-id', { id: 'root', component: 'SettingsCard', ...REFAB, section: 'machine_profile' }],
+    ['bound-id', { id: 'root', component: 'SettingsCard', ...REFAB, printerId: { '@path': '/p' }, section: 'machine_profile' }],
+    ['bad-id', { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn mk4!', section: 'machine_profile' }],
+    ['extra', { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile', profileId: 'creality_ender3_stock' }],
+  ];
+  for (const [surfaceId, card] of cards) {
+    t.session.receive({ version: '1.0', createSurface: { surfaceId, catalogId: BASIC_CATALOG_ID, dataModel: { p: 'prn_mk4' }, components: [card] } });
+    assert.equal(t.session.getSurface(surfaceId), undefined, surfaceId);
+  }
+  // With its printer ID it is placed.
+  t.session.receive({
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'ok',
+      catalogId: BASIC_CATALOG_ID,
+      components: [{ id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_mk4', section: 'machine_profile' }],
+    },
+  });
+  assert.ok(t.session.getSurface('ok'));
+  assert.deepEqual(t.api.calls, []);
+});

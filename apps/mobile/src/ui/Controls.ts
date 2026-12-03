@@ -1,6 +1,7 @@
 // The person's manual controls (jobs-api.md "Pause" and "Printer controls";
-// M1-18): Pause while a job prints, Resume while it is paused, and, while
-// the printer is idle or paused, a bed and a nozzle target and Home all.
+// M1-18), in each printer's sheet (app-ui.md): Pause while a job prints,
+// Resume while it is paused, and, while the printer is idle or paused, a bed
+// and a nozzle target and Home all.
 //
 // These are the person's own buttons in plain UI, never placed by the
 // Assistant and never inside an A2UI card. A tap goes straight to the PC's
@@ -55,12 +56,6 @@ export function controlTargets(printers: readonly PrinterRecord[], jobs: readonl
   });
 }
 
-/** Loads the printers and their active jobs. Without the job list there is simply no Pause or Resume. */
-export async function loadControls(client: RefabClient): Promise<ControlTarget[]> {
-  const [printers, jobs] = await Promise.all([client.listPrinters(), client.listActiveJobs().catch(() => [] as JobRecord[])]);
-  return controlTargets(printers, jobs);
-}
-
 /** Which controls a printer shows now. */
 export function controlsFor(t: ControlTarget): { pause: boolean; resume: boolean; heatHome: boolean } {
   return {
@@ -81,7 +76,8 @@ type Status = { phase: 'idle' } | { phase: 'busy' } | { phase: 'sent'; text: str
 type Heater = 'nozzle' | 'bed';
 const HEATER_NAME: Record<Heater, string> = { nozzle: 'Nozzle', bed: 'Bed' };
 
-function ControlRow({ client, target, onChanged }: { client: RefabClient; target: ControlTarget; onChanged: () => void }): ReturnType<typeof h> {
+/** Pause, Resume, heat and home for one printer, as its state allows (the printer sheet). */
+export function ControlRow({ client, target, onChanged }: { client: RefabClient; target: ControlTarget; onChanged: () => void }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const [status, setStatus] = useState<Status>({ phase: 'idle' });
   const [targets, setTargets] = useState<Record<Heater, string>>({ nozzle: '', bed: '' });
@@ -148,8 +144,7 @@ function ControlRow({ client, target, onChanged }: { client: RefabClient; target
   if (!show.pause && !show.resume && !show.heatHome) return h(P.View as never, { testID: base });
   return h(
     P.View as never,
-    { testID: base, style: { ...styles.card, gap: 8 }, accessibilityLabel: `Controls for ${target.name}` },
-    h(P.Text as never, { style: styles.heading }, target.name),
+    { testID: base, style: { gap: 12 }, accessibilityLabel: `Controls for ${target.name}` },
     show.pause && target.job
       ? h(Button, {
           testID: `pause:${target.printerId}`,
@@ -190,23 +185,5 @@ function ControlRow({ client, target, onChanged }: { client: RefabClient; target
           status.text,
         )
       : null,
-  );
-}
-
-/** Pause, Resume, heat and home for every printer, as its state allows. */
-export function PrinterControls({
-  client,
-  targets,
-  onChanged,
-}: {
-  client: RefabClient;
-  targets: readonly ControlTarget[];
-  onChanged: () => void;
-}): ReturnType<typeof h> {
-  const { primitives: P } = usePlatform();
-  return h(
-    P.View as never,
-    { testID: 'controls', style: { gap: 8 } },
-    targets.map(t => h(ControlRow, { key: t.printerId, client, target: t, onChanged })),
   );
 }

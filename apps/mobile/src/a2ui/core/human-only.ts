@@ -12,7 +12,7 @@ import { HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
 
 export type ApprovalMode = 'always_ask' | 'auto_approve';
 export type SecretKind = 'access_code';
-export type SettingsSection = 'approval_mode' | 'safety_limits';
+export type SettingsSection = 'approval_mode' | 'safety_limits' | 'machine_profile';
 
 /** What an ApprovalCard shows, fetched from the API by approval request ID. */
 export interface ApprovalRequestView {
@@ -52,7 +52,8 @@ export interface PrinterSettingsView {
 
 export type SettingsPatch =
   | { section: 'approval_mode'; approvalMode: ApprovalMode; standingBedClearAck: boolean }
-  | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number };
+  | { section: 'safety_limits'; maxNozzleTempC: number; maxBedTempC: number }
+  | { section: 'machine_profile'; profileId: string };
 
 /**
  * The part of the Refab API client the human-only cards use. The app (M1-11)

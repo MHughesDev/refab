@@ -19,6 +19,8 @@ import type {
   JobRecord,
   JobResponse,
   KillSwitchRequest,
+  KillSwitchResponse,
+  KillSwitchState,
   MePendingFields,
 } from './pending.ts';
 import { TransportError } from './transport.ts';
@@ -226,6 +228,25 @@ export class RefabClient {
     return (await this.call<{ jobs: JobRecord[] }>('GET', '/v1/jobs?active_only=true')).jobs;
   }
 
+  /**
+   * `GET /v1/jobs?printer_id=&active_only=&limit=`: jobs newest first
+   * (jobs-api.md; `limit` 1–200, the server's default 50). The Jobs screen
+   * reads every job; a printer's sheet reads its own jobs not yet final.
+   */
+  async listJobs(filter: { printerId?: PrinterId; activeOnly?: boolean; limit?: number } = {}): Promise<JobRecord[]> {
+    const query = [
+      filter.printerId ? `printer_id=${encodeURIComponent(filter.printerId)}` : undefined,
+      filter.activeOnly ? 'active_only=true' : undefined,
+      `limit=${filter.limit ?? 100}`,
+    ].filter(Boolean);
+    return (await this.call<{ jobs: JobRecord[] }>('GET', `/v1/jobs?${query.join('&')}`)).jobs;
+  }
+
+  /** `GET /v1/kill-switch`: whether it is engaged. */
+  async getKillSwitch(): Promise<KillSwitchState> {
+    return (await this.call<KillSwitchResponse>('GET', '/v1/kill-switch')).kill_switch;
+  }
+
   // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----
   // Not human-only actions (an agent with `control` has its own tools), but
   // these routes take a person: called only from the person's own buttons.
@@ -293,6 +314,16 @@ export class RefabClient {
   engageKillSwitch(): Promise<unknown> {
     const body: KillSwitchRequest = {};
     return this.call('POST', '/v1/kill-switch', body);
+  }
+
+  /**
+   * Human-only: release the kill switch (held jobs back into the queue, the
+   * suspended grants get their scopes back; auto-approve stays off). Called
+   * only from a person's tap, with a user activation from its own press.
+   */
+  releaseKillSwitch(): Promise<unknown> {
+    const body: KillSwitchRequest = {};
+    return this.call('POST', '/v1/kill-switch/release', body);
   }
 
   /** Human-only: a settings change on a printer's layer. */

@@ -8,7 +8,7 @@
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { userActivationFromPress } from '#a2ui';
+import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { FoundPrinter, PrinterRecord } from '../api/types.ts';
 import { Button, colors, h, Notice, styles, usePlatform } from './kit.ts';
@@ -20,26 +20,8 @@ export const USB_BAUD = 115200;
 /** The name a new printer starts with; the person can change it. */
 export const DEFAULT_PRINTER_NAME = 'Ender 3';
 
-/**
- * Machine profiles: printer settings the app fills in right after adding,
- * as one ordinary settings change by the person, so the temperature caps
- * and the facts the policy checks are known. The server knows nothing of
- * profiles. One entry in v0.
- */
-export const MACHINE_PROFILES = [
-  {
-    id: 'creality_ender3_stock',
-    label: 'Creality Ender 3 (stock firmware)',
-    settings: {
-      'machine.build_volume_mm': { x: 220, y: 220, z: 250 },
-      'machine.nozzle_diameter_mm': 0.4,
-      'machine.max_nozzle_c': 260,
-      'machine.max_bed_c': 110,
-      'identity.make': 'Creality',
-      'identity.model': 'Ender 3',
-    },
-  },
-] as const satisfies readonly { id: string; label: string; settings: Record<string, unknown> }[];
+/** The machine profiles: one table, shared with the SettingsCard (refab-catalog.ts). */
+export { MACHINE_PROFILES };
 
 export type MachineProfile = (typeof MACHINE_PROFILES)[number];
 
@@ -78,7 +60,7 @@ function Toggle({ testID, label, on, onChange }: { testID: string; label: string
   return h(
     P.Pressable as never,
     { testID, role: 'switch', accessibilityLabel: label, accessibilityState: { checked: on }, style: styles.row, onPress: () => onChange(!on) },
-    h(P.Text as never, { accessible: false, style: { ...styles.body, fontWeight: '700', color: on ? colors.primary : colors.muted } }, on ? 'On' : 'Off'),
+    h(P.Text as never, { accessible: false, style: { ...styles.body, fontWeight: '700', color: on ? colors.text : colors.muted } }, on ? 'On' : 'Off'),
     h(P.Text as never, { accessible: false, style: styles.body }, label),
   );
 }
@@ -162,7 +144,7 @@ export function AddPrinterScreen({
     return h(
       P.ScrollView as never,
       { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-      h(P.Text as never, { style: styles.title, role: 'header' }, 'Printer added'),
+      h(P.Text as never, { style: styles.heading, role: 'header' }, 'Printer added'),
       h(
         P.Text as never,
         { testID: 'add-printer:done', style: styles.body },
@@ -181,7 +163,7 @@ export function AddPrinterScreen({
   return h(
     P.ScrollView as never,
     { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-    h(P.Text as never, { style: styles.title, role: 'header' }, 'Add a printer'),
+    h(P.Text as never, { style: styles.heading, role: 'header' }, 'Add a printer'),
     h(
       P.Text as never,
       { style: styles.detail },
@@ -220,10 +202,10 @@ export function AddPrinterScreen({
                 accessibilityLabel: detail ? `${foundLabel(f)}, ${detail}` : foundLabel(f),
                 accessibilityState: { disabled: !ok, selected: chosen },
                 disabled: !ok || busy,
-                style: { ...styles.card, opacity: ok ? 1 : 0.5, borderColor: chosen ? colors.primary : colors.border },
+                style: { ...styles.link, opacity: ok ? 1 : 0.5, backgroundColor: chosen ? colors.fill : colors.page },
                 onPress: () => setPicked(f),
               },
-              h(P.Text as never, { style: styles.heading }, foundLabel(f)),
+              h(P.Text as never, { style: styles.strong }, foundLabel(f)),
               detail ? h(P.Text as never, { style: styles.detail }, detail) : null,
             );
           }),
@@ -232,8 +214,8 @@ export function AddPrinterScreen({
     results && picked
       ? h(
           P.View as never,
-          { testID: 'add-printer:form', style: { ...styles.card } },
-          h(P.Text as never, { style: styles.heading }, 'Name'),
+          { testID: 'add-printer:form', style: styles.section },
+          h(P.Text as never, { style: styles.strong }, 'Name'),
           h(P.TextInput as never, {
             testID: 'add-printer:name',
             accessibilityLabel: 'Printer name',

@@ -1,7 +1,8 @@
 // The person's manual controls (jobs-api.md "Pause" and "Printer controls";
-// M1-18): Pause and Resume only while a job prints or is paused, heat and
-// home only while the printer is idle or paused, and a refusal shown in the
-// server's own words. The app holds no cap: the server decides.
+// M1-18), in each printer's sheet (app-ui.md): Pause and Resume only while a
+// job prints or is paused, heat and home only while the printer is idle or
+// paused, and a refusal shown in the server's own words. The app holds no
+// cap: the server decides.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,6 +14,7 @@ import { controlsFor, controlTargets } from '../src/ui/Controls.ts';
 import { mountApp } from '../testkit/app.ts';
 import { CREDENTIAL, FakePc } from '../testkit/fake-pc.ts';
 import { fire, press, textOf } from '../testkit/render.ts';
+import { openPrinter } from './nav.ts';
 
 function json(status: number, value: unknown): PinnedResponse {
   return { status, body: JSON.stringify(value) };
@@ -104,13 +106,15 @@ test('controls: which controls each printer state shows', () => {
 test('controls: Pause and Resume shown only while printing or paused', async () => {
   const pc = new ControlsPc();
   const { view } = await mountApp({ paired: true, pc });
+  // The Mk4 is idle: no job controls.
+  await openPrinter(view, 'prn_mk4');
+  assert.equal(view.find('pause:prn_mk4'), undefined);
+  assert.equal(view.find('resume:prn_mk4'), undefined);
   // The Ender prints job_cube: Pause, no Resume, no heat or home.
+  await openPrinter(view, 'prn_ender3');
   assert.match(textOf(view.find('pause:prn_ender3')), /Pause 20 mm cube/);
   assert.equal(view.find('resume:prn_ender3'), undefined);
   assert.equal(view.find('controls:prn_ender3:manual'), undefined);
-  // The Mk4 is idle: no job controls.
-  assert.equal(view.find('pause:prn_mk4'), undefined);
-  assert.equal(view.find('resume:prn_mk4'), undefined);
 
   await press(view.find('pause:prn_ender3'));
   assert.deepEqual(pc.actions.map(r => `${r.method} ${r.path}`), ['POST /v1/jobs/job_cube/pause']);
@@ -132,7 +136,9 @@ test('controls: Pause and Resume shown only while printing or paused', async () 
 test('controls: no Pause without a job the PC lists', async () => {
   // The base fake PC has no job list: the printing Ender shows no Pause.
   const { view, pc } = await mountApp({ paired: true, pc: new FakePc() });
+  await openPrinter(view, 'prn_ender3');
   assert.equal(view.find('pause:prn_ender3'), undefined);
+  await openPrinter(view, 'prn_mk4');
   assert.ok(view.find('controls:prn_mk4:manual'), 'the idle Mk4 still has heat and home');
   assert.equal(pc.actions.length, 0);
   await view.unmount();
@@ -142,7 +148,9 @@ test('controls: heat and home shown only while idle or paused', async () => {
   const pc = new ControlsPc();
   pc.printers[1].state = { kind: 'busy' };
   const a = await mountApp({ paired: true, pc });
+  await openPrinter(a.view, 'prn_ender3');
   assert.equal(a.view.find('controls:prn_ender3:manual'), undefined, 'printing');
+  await openPrinter(a.view, 'prn_mk4');
   assert.equal(a.view.find('controls:prn_mk4:manual'), undefined, 'busy');
   await a.view.unmount();
 
@@ -150,6 +158,7 @@ test('controls: heat and home shown only while idle or paused', async () => {
     const pc2 = new ControlsPc();
     pc2.printers[1].state = state;
     const { view } = await mountApp({ paired: true, pc: pc2 });
+    await openPrinter(view, 'prn_mk4');
     assert.ok(view.find('controls:prn_mk4:manual'), state.kind);
     assert.ok(view.find('controls:prn_mk4:bed:input'));
     assert.ok(view.find('controls:prn_mk4:nozzle:input'));
@@ -161,6 +170,7 @@ test('controls: heat and home shown only while idle or paused', async () => {
 test('controls: a refusal shows its reason', async () => {
   const pc = new ControlsPc();
   const { view } = await mountApp({ paired: true, pc });
+  await openPrinter(view, 'prn_mk4');
 
   // No cap in the app: 300 °C is sent, and the server's refusal is shown as it is.
   await fire(view.find('controls:prn_mk4:nozzle:input'), 'onChangeText', '300');

@@ -34,7 +34,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
   return h(
     P.ScrollView as never,
     { testID: 'pairing', contentContainerStyle: styles.page },
-    h(P.Text as never, { style: styles.title, role: 'header' }, 'Pair with your PC'),
+    h(P.Text as never, { style: styles.heading, role: 'header' }, 'Pair with your PC'),
     h(
       P.Text as never,
       { style: styles.body },

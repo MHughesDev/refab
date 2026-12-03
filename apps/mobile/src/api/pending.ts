@@ -73,7 +73,7 @@ export interface BedClearRequest {
 /** PENDING (M1-10; the route answers 501). `POST /v1/jobs/{job_id}/cancel`, body `{}`. */
 export type CancelRequest = Record<string, never>;
 
-/** PENDING (M1-10; the route answers 501). `POST /v1/kill-switch`, body `{}`. */
+/** `POST /v1/kill-switch` and `POST /v1/kill-switch/release`, body `{}`. */
 export type KillSwitchRequest = Record<string, never>;
 
 /** PENDING (M1-10). `GET /v1/jobs/{job_id}` → `{job}`. */
@@ -86,6 +86,26 @@ export interface JobRecord {
   state: string;
   /** For `paused`: `command`, or `fault:<reason>`. */
   pause_reason?: string | null;
+  /** The open approval request (`apr_…`), while `awaiting_approval`. */
+  approval_request_id?: string | null;
+  /** 1 = next on its printer; only while `queued`. */
+  queue_position?: number | null;
+  /** RFC 3339. */
+  created_at?: string;
+  /** RFC 3339. */
+  updated_at?: string;
+}
+
+/** `GET /v1/kill-switch` → `{kill_switch}` (jobs-api.md, "Kill switch"). */
+export interface KillSwitchState {
+  engaged: boolean;
+  /** RFC 3339. */
+  engaged_at?: string | null;
+  engaged_by?: unknown;
+}
+
+export interface KillSwitchResponse {
+  kill_switch: KillSwitchState;
 }
 
 export interface JobResponse {
