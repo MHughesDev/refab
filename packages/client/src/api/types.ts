@@ -10,6 +10,7 @@
 // drift. Routes that do not exist yet are in ./pending.ts, not here.
 
 import type { Connection, DeviceId, LocalSettings, PrinterId, PrinterState, Telemetry, TransportKind } from '@refab/protocol';
+import type { SettingsMark } from './logbook.ts';
 
 /** Every error: `{"error": {"code", "message", …}}` (services/api/src/http/error.rs). */
 export interface ApiErrorBody {
@@ -246,6 +247,8 @@ export interface PrinterSettingsDoc {
   violations: string[];
   /** The bridge-local settings as last reported (read-only). */
   local?: LocalSettings | null;
+  /** Who set each key the layer sets, by flat dotted key (ADR-0037; printers-api.md, `marks`). */
+  marks?: Record<string, SettingsMark>;
 }
 
 /** `PATCH /v1/settings/printer/{printer_id}` (human-only): flat dotted keys. */
@@ -253,6 +256,8 @@ export interface ChangeRequest {
   set?: Record<string, unknown>;
   unset?: string[];
   base_version?: number;
+  /** The person is saving this proposal (`spr_…`; ADR-0037). */
+  proposal_id?: string;
 }
 
 /** The answer to a settings change. */

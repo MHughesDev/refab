@@ -24,6 +24,23 @@ import type {
   MePendingFields,
 } from './pending.ts';
 import type {
+  ConfirmRequest,
+  ConfirmResponse,
+  InstallSettingsDoc,
+  LogAddRequest,
+  LogEditRequest,
+  LogEntry,
+  LogEntryResponse,
+  LogFilter,
+  LogPage,
+  Proposal,
+  ProposalResponse,
+  ProposalsResponse,
+  SettingsMark,
+  UndoRequest,
+  YesNo,
+} from './logbook.ts';
+import type {
   NoteRequest,
   NoteResponse,
   Project,
@@ -342,6 +359,81 @@ export class RefabApi {
   /** Human-only: a settings change on a printer's layer. */
   changePrinterSettings(printerId: PrinterId, change: ChangeRequest): Promise<ChangeResponse> {
     return this.call('PATCH', `/v1/settings/printer/${seg(printerId)}`, change);
+  }
+
+  // --- The logbook, Undo, confirming and proposals (ADR-0037) ------------------
+  // Reads take `view`; every write is a person's route, called only from
+  // the person's own tap. None of them ever reaches the Assistant.
+
+  /**
+   * `GET /v1/printers/{printer_id}/log`: entries newest first, the counters,
+   * the reminders due and the next page's `before`.
+   */
+  getPrinterLog(printerId: PrinterId, filter: LogFilter = {}): Promise<LogPage> {
+    const query = [
+      ...(filter.kinds ?? []).map(k => `kind=${encodeURIComponent(k)}`),
+      ...(filter.sources ?? []).map(s => `source=${encodeURIComponent(s)}`),
+      filter.openQuestions !== undefined ? `open_questions=${filter.openQuestions}` : undefined,
+      filter.before ? `before=${encodeURIComponent(filter.before)}` : undefined,
+      filter.limit !== undefined ? `limit=${filter.limit}` : undefined,
+    ].filter(Boolean);
+    return this.call('GET', `/v1/printers/${seg(printerId)}/log${query.length > 0 ? `?${query.join('&')}` : ''}`);
+  }
+
+  /** Human-only: the person's `Log a change`, one `person` entry. */
+  async addLogEntry(printerId: PrinterId, request: LogAddRequest): Promise<LogEntry> {
+    return (await this.call<LogEntryResponse>('POST', `/v1/printers/${seg(printerId)}/log`, request)).entry;
+  }
+
+  /** Human-only: the person edits an entry's kind, text or time. */
+  async editLogEntry(printerId: PrinterId, entryId: string, edit: LogEditRequest): Promise<LogEntry> {
+    return (await this.call<LogEntryResponse>('PATCH', `/v1/printers/${seg(printerId)}/log/${seg(entryId)}`, edit)).entry;
+  }
+
+  /** Human-only: the person deletes an entry. Its settings changes stay (Undo is separate). */
+  async deleteLogEntry(printerId: PrinterId, entryId: string): Promise<void> {
+    await this.call('DELETE', `/v1/printers/${seg(printerId)}/log/${seg(entryId)}`);
+  }
+
+  /** Human-only: the person's `Yes` or `No` to an entry's `Did you…?` question. */
+  async answerLogEntry(printerId: PrinterId, entryId: string, answer: YesNo): Promise<LogEntry> {
+    return (await this.call<LogEntryResponse>('POST', `/v1/printers/${seg(printerId)}/log/${seg(entryId)}/answer`, { answer })).entry;
+  }
+
+  /** Human-only: Undo one settings version of a printer's layer (a change by the person). */
+  undoPrinterVersion(printerId: PrinterId, version: number, request: UndoRequest = {}): Promise<ChangeResponse> {
+    return this.call('POST', `/v1/settings/printer/${seg(printerId)}/versions/${seg(String(version))}/undo`, request);
+  }
+
+  /** Human-only: the person confirms agent-set values as right, at the layer's `version`. */
+  async confirmPrinterValues(printerId: PrinterId, request: ConfirmRequest): Promise<Record<string, SettingsMark>> {
+    return (await this.call<ConfirmResponse>('POST', `/v1/settings/printer/${seg(printerId)}/confirm`, request)).marks;
+  }
+
+  /** `GET /v1/settings/proposals?printer_id=`: the waiting proposals, newest first. */
+  async listProposals(filter: { printerId?: PrinterId } = {}): Promise<Proposal[]> {
+    const query = filter.printerId ? `?printer_id=${encodeURIComponent(filter.printerId)}` : '';
+    return (await this.call<ProposalsResponse>('GET', `/v1/settings/proposals${query}`)).proposals;
+  }
+
+  /** `GET /v1/settings/proposals/{proposal_id}`: one proposal, whatever its state. */
+  async getProposal(proposalId: string): Promise<Proposal> {
+    return (await this.call<ProposalResponse>('GET', `/v1/settings/proposals/${seg(proposalId)}`)).proposal;
+  }
+
+  /** Human-only: `Not now` on a proposal. */
+  async dismissProposal(proposalId: string): Promise<Proposal> {
+    return (await this.call<ProposalResponse>('POST', `/v1/settings/proposals/${seg(proposalId)}/dismiss`, {})).proposal;
+  }
+
+  /** `GET /v1/settings/install`: the install's settings document. */
+  getInstallSettings(): Promise<InstallSettingsDoc> {
+    return this.call('GET', '/v1/settings/install');
+  }
+
+  /** Human-only: a settings change on the install's layer. */
+  changeInstallSettings(change: ChangeRequest): Promise<unknown> {
+    return this.call('PATCH', '/v1/settings/install', change);
   }
 
   /** Human-only: a secret, written and never read back. */
