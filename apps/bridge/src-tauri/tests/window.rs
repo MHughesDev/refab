@@ -394,6 +394,31 @@ async fn human_only_commands_refuse_without_activation() {
     );
 }
 
+/// The "Allow auto-approve" tick is live (M2-06) and only a person's own
+/// click changes it: the command is a press command, checked in the shell
+/// before it acts, and the guard refuses no press, an untrusted, stale or
+/// reused one.
+#[test]
+fn allow_auto_approve_tick_needs_a_click() {
+    assert!(refab_bridge::commands::AUTO_APPROVE_AVAILABLE);
+    assert!(PRESS_COMMANDS.contains(&"set_allow_auto_approve"));
+    let guard = ActivationGuard::new();
+    let mut untrusted = press();
+    untrusted.trusted = false;
+    let mut stale = press();
+    stale.at_ms -= 10_000;
+    for bad in [None, Some(&untrusted), Some(&stale)] {
+        let e = guard.require("set_allow_auto_approve", bad).unwrap_err();
+        assert_eq!(e.code, "not_user_activated");
+    }
+    let one = press();
+    guard.require("set_allow_auto_approve", Some(&one)).unwrap();
+    assert!(guard.require("set_allow_auto_approve", Some(&one)).is_err());
+    // No agent path reaches it: it is a tray command, never a window route
+    // or a server route.
+    assert!(!ROUTES.iter().any(|r| r.pattern.contains("allow")));
+}
+
 /// Phones & agents is tray-only (desktop-app.md; W-04): pairing, phones and
 /// grants are the tray's own commands, each with its own press; no window
 /// route reaches them, nor a secret; the set-up text's values come from the

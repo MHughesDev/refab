@@ -53,8 +53,10 @@ export function AccessCodeField({ printerId }: { printerId: string }) {
 }
 
 /**
- * The local "Allow auto-approve" tick (ADR-0023). It starts off, changes
- * only on a click, and until M2 it is greyed and cannot be turned on.
+ * The local "Allow auto-approve" tick (ADR-0023, ADR-0047). It starts off
+ * and changes only on a click (the press goes with the command, checked
+ * again in Rust). Unticking it makes every start ask; it does not end the
+ * acknowledgment.
  */
 export function AutoApproveBox({ printer }: { printer: PrinterRow }) {
   const api = useApi();
@@ -82,6 +84,7 @@ export function AutoApproveBox({ printer }: { printer: PrinterRow }) {
       />
       <label htmlFor={id}>Allow auto-approve</label>
       {!available && <span className="note">comes in M2</span>}
+      {available && <span className="muted small">Lets this printer start prints on its own when auto-approve is on.</span>}
       {error && <span className="error">{error}</span>}
     </div>
   );
