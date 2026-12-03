@@ -1,6 +1,6 @@
 # M1-23 · App: the printer profile form
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
+**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md), [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md)
 
 ## Goal
 In the app (ADR-0033): after a printer is added, the person sees a short form prefilled from what the printer reported and the matching catalog profile (build volume, nozzle diameter and material, levelling, extruder, the temperature caps), each value marked Detected, Catalog or Set by you; saving it is one settings change by the person. The same form is in the printer's settings to change later, and is the `SettingsCard` section the Assistant places from the chat.

@@ -468,6 +468,17 @@
    "parts": []
   },
   {
+   "id": "M1-24",
+   "title": "App design pass: minimal and intuitive",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-24-app-design-pass-minimal-and-intuitive.md",
+   "depends": [
+    "M1-21"
+   ],
+   "parts": []
+  },
+  {
    "id": "M1-22",
    "title": "Printer profile: detect, report and store",
    "milestone": "M1",
@@ -490,7 +501,8 @@
    "file": "m1-23-app-the-printer-profile-form.md",
    "depends": [
     "M1-21",
-    "M1-22"
+    "M1-22",
+    "M1-24"
    ],
    "parts": [
     "app-printer-form"
@@ -636,7 +648,7 @@
    "file": "p1-11-app-capture-and-3d-preview-cards.md",
    "depends": [
     "P1-01",
-    "M1-21"
+    "M1-24"
    ],
    "parts": [
     "app-capture",
@@ -679,7 +691,7 @@
    "status": "planned",
    "file": "p1-14-app-the-projects-screens.md",
    "depends": [
-    "M1-21",
+    "M1-24",
     "P1-13"
    ],
    "parts": [

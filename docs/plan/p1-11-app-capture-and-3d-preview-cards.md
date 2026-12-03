@@ -1,6 +1,6 @@
 # P1-11 · App: capture and 3D preview cards
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [M1-21](m1-21-the-app-s-frame-around-the.md)
+**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-01](p1-01-photos-cad-specs.md), [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md)
 
 ## Goal
 The capture card (guided photos with the scale card in view, sent to the PC) and the 3D preview card (the GLB, key dimensions, ask for changes), plus any human-only design approval `app-socket.md` defines.

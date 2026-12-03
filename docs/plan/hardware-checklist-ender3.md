@@ -79,13 +79,13 @@ Each step says what to do, what should happen, and what to send back. If a step 
 **Send back:** how many seconds until the head stopped, and what the heaters did.
 
 ### 8. Emergency stop
-**8a. Cold, while moving.** **Do:** With the printer cold and the bed clear, start *Home* from the app and, while the head is moving, press *Stop Ender 3* in the app (the red Stop in the header, or in the printer's sheet). Start the stopwatch at the press.
+**8a. Cold, while moving.** **Do:** With the printer cold and the bed clear, start *Home* from the app and, while the head is moving, press the red *Stop* at the top right of the app (or *Stop* in the printer's sheet). Start the stopwatch at the press.
 
 **Expected:** the printer stops and its screen says it is halted or stopped. On firmware without the emergency parser (`Cap:EMERGENCY_PARSER:0`, likely on stock Marlin 1.1.x) the printer first finishes the command it is running (the homing), then halts: that delay is what we want to measure. The app shows the printer stopped and does not offer to print.
 
 **Then:** reconnect the printer from the app. **Expected:** the printer restarts (the USB reconnect resets the board), shows *Idle*, and works again without switching it off.
 
-**8b. During a print.** **Do:** Start the cube, and during the first layer press *Stop Ender 3* (the red Stop in the header).
+**8b. During a print.** **Do:** Start the cube, and during the first layer press the red *Stop* at the top right.
 
 **Expected:** as in 8a, and the hotend and bed heaters switch off (the screen shows the targets at 0 and the temperatures falling).
 

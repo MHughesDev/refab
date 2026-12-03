@@ -7,27 +7,27 @@ From top to bottom, on one screen:
 
 1. **Header**, one line, always visible (on every screen of a paired phone, not only the chat):
    - **Menu** (left, the `☰` glyph): opens the menu.
-   - **Printer chips:** one per printer, oldest first, scrolling sideways if they do not fit. A chip shows the printer's name and one short status: `Printing 42%`, `Paused`, `Heating`, `Idle 24°/22°` (nozzle/bed, rounded, when the PC reports them; else `Idle`), `Busy`, `Offline` (also when the PC's bridge is offline or the printer has not reported yet), `Error`. A tap opens the printer sheet. With no printers, one chip reads `Add a printer` and opens Add printer.
-   - **Stop** (right, red), shown when there is at least one printer: see "Stop and the kill switch".
+   - **Printer chips:** one per printer, oldest first, scrolling sideways if they do not fit. A chip shows a status mark, the printer's name and at most one short word: printing shows a progress ring and `42%`; otherwise a dot and `Ready` (idle), `Heating`, `Paused`, `Busy`, `Offline` (also when the PC's bridge is offline or the printer has not reported yet), `Error`, or `Needs you` (a job waiting for this person's approval or bed-clear, or a fault pause). Temperatures are in the printer sheet, not the chip. A tap opens the printer sheet. With no printers, one chip reads `Add a printer` and opens Add printer.
+   - **Stop** (right, red, a square mark and the word `Stop`), shown when there is at least one printer: see "Stop and the kill switch".
 2. **Connection notice**, only when the PC cannot be reached or its certificate changed (as today).
-3. **Conversation:** the Assistant chat with its cards, and the in-app events while the app is open, as today. It fills the rest of the screen. An empty conversation shows one hint line, plain muted text: `Ask me to print a file, check a printer or add one.`
-4. **Approvals banner**, only while a print waits for this person's approval: `Waiting for your approval: <job> on <printer>`, `+N more` when several. A tap shows the approval card(s), placed by the app by approval request ID (the human-only `ApprovalCard`), in a sheet over the chat. The banner comes from `GET /v1/jobs?active_only=true` (jobs `awaiting_approval` with an `approval_request_id`) on the same refresh as the chips, so it works without the model.
+3. **Conversation:** the Assistant chat with its cards, and the in-app events while the app is open, as today. It fills the rest of the screen. An empty conversation shows, at the bottom near the composer, a heading `What shall we make?`, one muted line `Print a file, fix a broken part, or ask about your printers.`, and three **suggestions**, each a button with a mark and a few words. A tap puts its text in the composer and never sends it. They follow what exists: with no printer, `Add my printer` first; with a job printing, `How is my print going?` first; otherwise `Print a file`, `Make a part from photos` (once Photos → CAD is served; until then `Check my printer`), `Design something new`.
+4. **Approval card**, pinned above the composer only while a print waits for this person's approval: the human-only `ApprovalCard` itself, placed by the app by approval request ID, so one look and one tap decide. It shows `Needs your OK`, the job and printer (`Wall bracket on MK4`), one line of facts (time, material, temperatures), the bed-clear tick `The bed is clear` where required, and `Not now` (deny) and `Approve`. With several waiting it shows the oldest and `+N more`, which opens Jobs at `Waiting for approval`. The card comes from `GET /v1/jobs?active_only=true` (jobs `awaiting_approval` with an `approval_request_id`) on the same refresh as the chips, so it works without the model.
 5. **Composer**, as today.
 
 When the Assistant cannot answer (no model API key, the model is down; `app-socket.md`, "Degraded states"), the conversation shows the notice, and with no key an `Enter your API key` button opens Settings. Everything in the frame keeps working.
 
-The frame refreshes from the API every few seconds and after each of its own taps: `GET /v1/printers`, `GET /v1/devices`, each printer's settings, `GET /v1/jobs?active_only=true` and `GET /v1/kill-switch`. None of it needs the app socket or the model. A read that fails leaves the part it feeds as it was (no jobs: no banner and no Pause or Resume; no kill-switch state: Stop shows).
+The frame refreshes from the API every few seconds and after each of its own taps: `GET /v1/printers`, `GET /v1/devices`, each printer's settings, `GET /v1/jobs?active_only=true` and `GET /v1/kill-switch`. None of it needs the app socket or the model. A read that fails leaves the part it feeds as it was (no jobs: no approval card and no Pause or Resume; no kill-switch state: Stop shows).
 
 ## Stop and the kill switch
 - A printer is **active** while it is printing, paused, preparing, or has a heater target above 0.
-- With exactly one active printer, Stop reads `Stop <name>` and one tap sends Stop Printer for it (`POST /v1/printers/{printer_id}/stop`, a person's tap, as today).
-- Otherwise a tap opens the **Stop sheet**: `Stop <name>` for every printer and `Stop everything (kill switch)`, each one tap.
+- With exactly one active printer, one tap on Stop sends Stop Printer for it (`POST /v1/printers/{printer_id}/stop`, a person's tap, as today).
+- Otherwise a tap opens the **Stop sheet**: `Stop <name>` for every printer and `Stop everything`, each one tap. After a stop, a short confirmation names what stopped (`Ender 3 stopped`).
 - The sheet opens at once, from what the app already holds: no request, no model.
 - Stop and the kill switch also stay in each printer's sheet (Stop) and at the top of the menu (kill switch).
 - While the kill switch is engaged (`GET /v1/kill-switch`), the header shows `Kill switch on` in place of Stop (a tap opens the menu), and the menu shows `Release kill switch` in place of the kill switch: `POST /v1/kill-switch/release`, a human-only action like engaging it (a one-shot user activation from the button's own press, straight to the API with the phone's credential, never placed by or reachable from the Assistant). Each printer's sheet keeps its Stop.
 
 ## The printer sheet
-Opened from a chip or from Printers. For one printer:
+A sheet that slides up over the chat, opened from a chip or from Printers; swipe down, Back or × closes it. Top to bottom, for one printer:
 - its status, temperatures, current job and progress, when the PC last heard from it and both auto-approve switches (what the status strip showed);
 - its jobs, under the status: the running job (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`) with its progress, then its queued jobs (`draft`, `slicing`, `ready`, `queued`) in queue order, from the Jobs screen's reader filtered to this printer (`GET /v1/jobs?printer_id=&active_only=true`), read when the sheet opens and on each refresh. A row shows the job's name, state and time, and `Cancel` (human-only `CancelJobButton`). Nothing here creates or starts a job;
 - the manual controls of M1-18 for this printer: Pause or Resume, set a heater, Home all, under the same rules (shown only in the states `jobs-api.md` allows);
@@ -36,25 +36,35 @@ Opened from a chip or from Printers. For one printer:
 - `Ask about this printer`: closes the sheet and puts `<name>: ` in the composer.
 
 ## The menu
-A list that replaces the chat until Back:
-- **Kill switch** (see above).
+A list that replaces the chat until Back. Each entry is a row with a mark, a title and one muted line of counts (`2 connected`, `1 printing · 2 waiting`, `5 saved`); a number badge shows on Jobs while something needs this person. At the bottom, apart from the list: **`Stop everything`** (the kill switch, red, full width) with one muted line under it, `Stops all printers and pauses agents`.
 - **Printers:** each printer with its chip status; a tap opens its sheet. `Add printer` opens the M1-19 flow.
 - **Jobs:** every job from `GET /v1/jobs`, newest first, grouped as `Waiting for approval` (`awaiting_approval`), `Active` (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), `Queued` (`draft`, `slicing`, `ready`, `queued`) and `Finished` (`completed`, `failed`, `cancelled`, `not_delivered`). A row shows the job's name, printer, state and time. A waiting job shows its approval card; an active or queued job shows `Cancel` (human-only `CancelJobButton`). There is no button that creates a job.
 - **Settings:** the model API key; each printer's approval mode, safety limits and (network printers) access code. At the bottom, one `Open-source licences` link opens the third-party notices (as today).
 
-## Look
-Minimal and plain:
-- The platform's system font, in two sizes: body and heading.
-- One accent color, used only for the single primary action on a screen (Send in the chat). Red only for Stop and the kill switch. Everything else is neutral grey: text, secondary buttons, chips, notices.
-- No icons except the menu glyph, no images, no shadows, no gradients, no card borders: hairline dividers only, and generous spacing.
-- Short labels. Explanatory text only when something is wrong or missing.
-- A control appears only in the state where it applies.
-- Built from the app's own `kit.ts` primitives, no UI library. A sheet is a full-screen view under the header, with Back.
+## Design
+The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer sheet, the menu, Add printer confirm, Projects, a project). Where this text and the screens differ, this text wins.
 
-The cards the Assistant places (`apps/mobile/src/a2ui`) keep their own look.
+**Principles**
+- **Glance, then tap.** Status is a mark and one word; numbers are big; a person never reads a sentence to know what is happening.
+- **Few words.** A label is at most three words, a verb where it acts (`Approve`, `Stop`, `Looks right`). At most one muted line explains a screen; longer text appears only when something is wrong, and then with one button that fixes it.
+- **Plain words, not system words.** `Ready` not `Idle`, `Needs your OK` not `awaiting_approval`, `Not now` not `Deny`, `Up next` not `Queued`, `From printer` not `detected`. Never show an ID, a state name or a code.
+- **One primary action per screen**, in the accent colour, at the bottom within thumb reach. Secondary actions are outlined. Red is only for Stop and Stop everything.
+- **Things appear only when they apply** (Pause while printing, Home while idle, the approval card while one waits). Nothing is shown disabled without a reason next to it.
+- **Every tap answers at once:** a pressed state, then a short confirmation in place (`Sent`, `Ender 3 stopped`) or the change itself.
+- **Empty states** are one line and one button (`No printers yet` · `Add printer`).
+
+**Look**
+- Type: the platform's system font. Sizes 13 (meta), 15 (secondary), 16 (body), 20 (screen title), 26 (home heading), 30 (big numbers); weights 400 and 600.
+- Colour tokens, light / dark: background `#FAFAF8` / `#111214`; surface `#FFFFFF` / `#1A1C1F`; text `#16181B` / `#F2F2F0`; muted text `#5E636B` / `#A3A8B0`; hairline `#E6E6E1` / `#2C2F34`; accent `#2457D6` / `#6F95F2`; stop `#C62828` / `#E05252`; status ready `#2E7D4F`, needs you `#B26A00`, offline `#8A8F98`. The app follows the phone's light or dark setting. Text meets 4.5:1 on its background.
+- Shape: pill buttons and chips; 16 px corners on tiles and cards, 24 px on the top of sheets; hairline dividers; no shadows except under a sheet; no gradients.
+- Marks: one small set of line icons drawn in the app (menu, back, close, stop square, pause, play, plus, send, printer, list, folder, settings, file, camera, chat, share), 1.8–2 px strokes, always with a text label or an accessibility label.
+- Touch targets at least 44 × 44 px; primary buttons 52–56 px tall.
+- Sheets slide up from the bottom and close by swipe, Back or ×; full screens (menu, Projects) slide in from the side and close by Back.
+
+The cards the Assistant places (`apps/mobile/src/a2ui`) use the same tokens, type and shapes.
 
 ## What the UI never does
-It never uploads, slices, queues or starts a print, and never offers a workflow for them: those start in the chat. It never shows a human-only control without the person's own tap behind it, and never sends anything to the Assistant on its own: `Ask about this printer` only fills the composer.
+It never uploads, slices, queues or starts a print, and never offers a workflow for them: those start in the chat. It never shows a human-only control without the person's own tap behind it, and never sends anything to the Assistant on its own: suggestions and `Ask about this printer` only fill the composer.
 
 ## Parity with the chat
 Everything a person can do in the frame can be done from the chat, by a tool the Assistant calls (`mcp-tools.md`) or by a human-only card the Assistant places (`app-socket.md`, "Cards"), which only the person's tap completes:
@@ -79,11 +89,12 @@ Not from the chat: the API key while the Assistant has none, releasing the kill 
 A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so does `saveSettings`, whose patch is `{section: "machine_profile", profileId}`). It shows the app's machine profiles (`printers-api.md`, "Machine profiles"; the one table in `refab-catalog.ts`, shared with Add printer) and a `None of these` choice that opens the safety limits section in the same card. Saving applies the chosen profile as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}` with the profile's settings in `set`), exactly as the Add printer flow does. It is placed by printer ID like every human-only card.
 
 ## Tests
-- The header, banner and Stop render from the API alone, with the socket closed.
+- The header, the approval card and Stop render from the API alone, with the socket closed.
 - Stop: one active printer stops in one tap; several open the sheet; the sheet needs no request to open.
 - The kill switch engaged shows in the header and the menu; its release is a person's tap.
-- An empty chat shows one hint line; `Ask about this printer` fills the composer and sends nothing.
+- An empty chat shows the heading, one line and three suggestions that follow what exists; a suggestion and `Ask about this printer` fill the composer and send nothing.
 - The Jobs screen has no create action; Cancel and Approve are the human-only components.
 - The printer sheet lists its running job and its queued jobs in order, each with the human-only Cancel.
 - The parity table covers every action the frame offers.
 - `machine_profile`: the card saves the profile as the person; a card without a printer ID is not placed.
+- Design: the frame and the cards take colours, type and sizes only from the one theme module (no colour literal elsewhere); light and dark both render; every pressable is at least 44 × 44; no rendered text in the frame shows a raw state name, an ID or a code (a test renders each screen in every state and scans the text).

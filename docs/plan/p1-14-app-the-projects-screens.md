@@ -1,6 +1,6 @@
 # P1-14 · App: the Projects screens
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md), [P1-13](p1-13-projects-in-the-server.md)
+**Milestone:** P1 · **Status:** planned · **Depends on:** [M1-24](m1-24-app-design-pass-minimal-and-intuitive.md), [P1-13](p1-13-projects-in-the-server.md)
 
 ## Goal
 The menu's Projects (ADR-0033): every saved project, newest first, and a project's page with its photos, renders, files, versions, notes (edit and delete the person's own) and print jobs; export a project; `Ask about this project` fills the composer.
