@@ -17,6 +17,7 @@
 //! - [`lan`]: the phones' listener address;
 //! - [`host`]: all of it wired together; [`commands`]: what the UI calls;
 //! - [`logging`]: the redacted log file;
+//! - [`updater`]: signed updates, never mid-print;
 //! - [`window`]: the window's commands, the press behind the ones that
 //!   act, its one way to the server, and closing and quitting.
 //!
@@ -34,6 +35,7 @@ pub mod qr;
 pub mod settings;
 pub mod stop;
 pub mod supervisor;
+pub mod updater;
 pub mod window;
 
 #[cfg(windows)]
