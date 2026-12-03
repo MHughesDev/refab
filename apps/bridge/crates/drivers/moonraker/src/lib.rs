@@ -33,7 +33,7 @@ pub mod state;
 pub mod status;
 
 pub use api::{ERROR_KEY_REFUSED, ERROR_KEY_REQUIRED, ERROR_NOT_A_PRINTER, ERROR_REDIRECT};
-pub use config::{DEFAULT_PORT, MoonrakerConfig};
+pub use config::{DEFAULT_PORT, MoonrakerConfig, TempCaps, UserCaps, check_target};
 pub use driver::{
     API_KEY_HEADER, ApiKey, DETECTION_QUERIES, MoonrakerDriver, MoonrakerInfo, QUERY_BED_MESH,
     QUERY_CONFIG, QUERY_SYSTEM_INFO,
