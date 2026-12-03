@@ -19,3 +19,4 @@ export * from './status/logbook.ts';
 export * from './theme/tokens.ts';
 export * from './theme/icons.ts';
 export * from './assistant/chat.ts';
+export * from './assistant/settings.ts';

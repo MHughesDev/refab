@@ -56,6 +56,7 @@ import type {
   ProjectChangeRequest,
   ProjectSummary,
 } from './projects.ts';
+import type { AssistantCheck, AssistantDocument, AssistantModelsResponse, AssistantSettingsChange, ModelKeyName } from '../assistant/settings.ts';
 import { TransportError } from './transport.ts';
 import type { ApiTransport, HttpMethod } from './transport.ts';
 import type {
@@ -88,12 +89,15 @@ import type {
 export class RefabApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** The error's other fields (`key`, `detail`, `origin`, …); never a secret. */
+  readonly details: Readonly<Record<string, unknown>>;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
     super(message);
     this.name = 'RefabApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 
   /** The credential is no longer accepted (the phone was removed in the tray). */
@@ -140,7 +144,8 @@ export function parseError(status: number, body: string): RefabApiError {
   try {
     const parsed = JSON.parse(body) as Partial<ApiErrorBody>;
     if (parsed.error && typeof parsed.error.code === 'string') {
-      return new RefabApiError(status, parsed.error.code, String(parsed.error.message ?? parsed.error.code));
+      const { code, message, ...details } = parsed.error as { code: string; message?: unknown } & Record<string, unknown>;
+      return new RefabApiError(status, code, String(message ?? code), details);
     }
   } catch {
     // Not JSON: fall through.
@@ -505,6 +510,45 @@ export class RefabApi {
   async putSecret(name: SecretName, value: string): Promise<void> {
     const body: SecretBody = { value };
     await this.call('PUT', `/v1/secrets/${seg(name)}`, body);
+  }
+
+  // --- Settings → Assistant (ADR-0038; app-socket.md "Usage meter", "Settings",
+  // "Check connection", "The model API keys"). A person's routes (an agent
+  // gets `403 human_only`), called only from the person's own press.
+
+  /** `GET /v1/assistant`: the settings, whether each key is set (never a key), usage, status and the last check. */
+  getAssistant(): Promise<AssistantDocument> {
+    return this.call('GET', '/v1/assistant');
+  }
+
+  /** Human-only: `PATCH /v1/assistant/settings`, one change by the person; answers the document as it is now. */
+  changeAssistantSettings(change: AssistantSettingsChange): Promise<AssistantDocument> {
+    return this.call('PATCH', '/v1/assistant/settings', change);
+  }
+
+  /** Human-only: `POST /v1/assistant/check`, Check connection on the saved settings. */
+  checkAssistantConnection(): Promise<AssistantCheck> {
+    return this.call('POST', '/v1/assistant/check');
+  }
+
+  /** `GET /v1/assistant/models`: what the saved OpenAI-compatible address lists, as suggestions. */
+  async listAssistantModels(): Promise<string[]> {
+    return (await this.call<AssistantModelsResponse>('GET', '/v1/assistant/models')).models;
+  }
+
+  /**
+   * Human-only: a model key, written and never read back. The
+   * OpenAI-compatible key goes with `origin`, the saved address's, which the
+   * server checks; the Anthropic key takes none.
+   */
+  async putModelKey(name: ModelKeyName, value: string, origin?: string): Promise<void> {
+    const body: SecretBody = name === 'openai-compatible-api-key' ? { value, origin } : { value };
+    await this.call('PUT', `/v1/secrets/${seg(name)}`, body);
+  }
+
+  /** Human-only: `DELETE /v1/secrets/{name}`. */
+  async removeModelKey(name: ModelKeyName): Promise<void> {
+    await this.call('DELETE', `/v1/secrets/${seg(name)}`);
   }
 
   /** Human-only. PENDING route. */
