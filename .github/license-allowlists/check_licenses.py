@@ -32,7 +32,8 @@ every Maven module in the app's release runtime classpath and its POM with
 their parent POMs, and checks the licence each POM (or its nearest parent that
 names one) states against permissive.txt: GPL, LGPL, AGPL and anything it
 cannot name fail. Several licences in one POM must all pass. A module whose
-POMs name no licence takes the one reviewed for its exact version in
+POMs name no licence, or a licence it cannot name (never one it names and
+refuses), takes the one reviewed for its exact version in
 android-reviewed.txt; a module with no POM, or a dependency that did not
 resolve, fails.
 
@@ -586,6 +587,7 @@ POM_LICENCE_URLS = {
 POM_LICENCE_NAMES = {
     "apache 2": "Apache-2.0",
     "apache 2.0": "Apache-2.0",
+    "apache-2": "Apache-2.0",  # SoLoader, fbjni and others: "Apache-2" / "APACHE-2"
     "apache license 2.0": "Apache-2.0",
     "apache license v2.0": "Apache-2.0",
     "apache license, version 2.0": "Apache-2.0",
@@ -703,20 +705,30 @@ def check_gradle(modules: list[str], poms: dict[str, Path], permissive: list[str
             current = parent
         if not stated:
             if module in reviewed:
-                licence = reviewed[module]
-                ok, why = licence_ok(licence, allowed)
-                if not ok:
-                    problems.append(f"{module}: reviewed as {licence}, which is not allowed in the app {why}".rstrip())
+                problems += reviewed_problems(module, reviewed[module], allowed)
                 continue
             problems.append(f"{module}: its POMs name no licence (review it in {ANDROID_REVIEWED_FILE.name})")
             continue
+        unknown = []
         for name, url in stated:
             lid = pom_licence(name, url)
             if lid is None:
-                problems.append(f"{module}: unknown licence {name or '(no name)'!r} {url}".rstrip())
+                unknown.append(f"{module}: unknown licence {name or '(no name)'!r} {url}".rstrip())
             elif not allowed(lid):
                 problems.append(f"{module}: {lid} ({name}) is not allowed in the app")
+        # A licence the POM states but the mapper cannot name (such as "BSD
+        # License") takes the one a person read in the module's files, for
+        # this exact version; a named licence that fails is never overridden.
+        if unknown and module in reviewed:
+            problems += reviewed_problems(module, reviewed[module], allowed)
+        else:
+            problems += unknown
     return problems
+
+
+def reviewed_problems(module: str, licence: str, allowed) -> list[str]:
+    ok, why = licence_ok(licence, allowed)
+    return [] if ok else [f"{module}: reviewed as {licence}, which is not allowed in the app {why}".rstrip()]
 
 
 # --- deny.toml ------------------------------------------------------------------
@@ -1026,6 +1038,39 @@ class Gradle(unittest.TestCase):
             with self.subTest(name=name):
                 self.pom("x:odd:1", [(name, url)])
                 self.assertEqual(len(self.check(["x:odd:1"])), 1)
+
+    def test_apache_2_spellings_pass(self):
+        # SoLoader's and fbjni's POMs: "Apache-2" with the project's LICENSE URL; others "APACHE-2".
+        self.pom("com.facebook.soloader:soloader:0.12.1", [("Apache-2", "https://github.com/facebook/soloader/blob/main/LICENSE")])
+        self.pom("x:upper:1", [("APACHE-2", "https://www.apache.org/licenses/LICENSE-2.0")])
+        self.pom("x:upper-own-url:1", [("APACHE-2", "https://example.org/upper/LICENSE")])
+        self.assertEqual(self.check(list(self.poms)), [])
+        # Close spellings that are not Apache-2.0 still fail.
+        for name in ("Apache", "Apache-1.1", "Apache-22"):
+            with self.subTest(name=name):
+                self.pom("x:not-quite:1", [(name, "https://example.org/y/LICENSE")])
+                self.assertEqual(len(self.check(["x:not-quite:1"])), 1)
+
+    def test_an_unnamed_pom_licence_takes_the_reviewed_one_for_its_version(self):
+        # bolts-tasks 1.4.0: "BSD License" with the project's LICENSE URL, which
+        # was the 3-clause BSD text at its tag (android-reviewed.txt).
+        bolts = [("BSD License", "https://example.org/Bolts-Android/blob/master/LICENSE")]
+        self.pom("com.parse.bolts:bolts-tasks:1.4.0", bolts)
+        self.pom("com.parse.bolts:bolts-tasks:1.5.0", bolts)
+        reviewed = {"com.parse.bolts:bolts-tasks:1.4.0": "BSD-3-Clause"}
+        self.assertEqual(self.check(["com.parse.bolts:bolts-tasks:1.4.0"], reviewed), [])
+        # Without a review, or for another version, it is unknown and fails.
+        self.assertEqual(len(self.check(["com.parse.bolts:bolts-tasks:1.4.0"])), 1)
+        self.assertEqual(len(self.check(["com.parse.bolts:bolts-tasks:1.5.0"], reviewed)), 1)
+        # A reviewed licence must itself pass.
+        self.assertEqual(len(self.check(["com.parse.bolts:bolts-tasks:1.4.0"],
+                                        {"com.parse.bolts:bolts-tasks:1.4.0": "LicenseRef-Proprietary"})), 1)
+        # The Android SDK License is unknown by name and URL; a review that names it still fails.
+        self.pom("x:sdk:1", [("Android Software Development Kit License", "https://developer.android.com/studio/terms.html")])
+        self.assertEqual(len(self.check(["x:sdk:1"], {"x:sdk:1": "LicenseRef-Android-SDK"})), 1)
+        # A review never overrides a licence the POM names and refuses, even beside an unknown one.
+        self.pom("x:gpl-and-odd:1", [("GPL-2.0-only", ""), ("BSD License", "")])
+        self.assertEqual(len(self.check(["x:gpl-and-odd:1"], {"x:gpl-and-odd:1": "MIT"})), 1)
 
     def test_every_licence_in_a_pom_must_pass(self):
         self.pom("x:dual:1", [("Apache-2.0", ""), ("GNU General Public License", "")])
