@@ -52,6 +52,9 @@ pub const COMMANDS: &[&str] = &[
     // W-04. A read: this install's folder, version, server path and port
     // (Settings, and the agents' set-up text). No secret.
     "install_info",
+    // P1-23. A read: the install's THIRD-PARTY-NOTICES.txt (Settings ›
+    // About). No argument, so no other file.
+    "third_party_notices",
     // Acts: Jobs (`Print a file`, `Print again`: create and ask for
     // approval, never approve), Activity's `Export CSV…`, Settings › Data
     // and Diagnostics, Settings › Assistant's keys, and `Copy` of a set-up

@@ -434,3 +434,37 @@ fn print_kinds_and_query_values() {
     );
     assert_eq!(origin_of("ftp://x"), None);
 }
+
+/// P1-23: Settings › About reads the install's THIRD-PARTY-NOTICES.txt and
+/// nothing else.
+#[test]
+fn third_party_notices_reads_the_install_file() {
+    let dir = tempfile::tempdir().unwrap();
+    // No resource folder, or no file in it (a development build).
+    assert_eq!(third_party_notices(None).unwrap_err().code, "not_found");
+    let e = third_party_notices(Some(dir.path())).unwrap_err();
+    assert_eq!(e.code, "not_found");
+    assert!(
+        e.message.contains("THIRD-PARTY-NOTICES.txt"),
+        "{}",
+        e.message
+    );
+    // A folder by that name is not the file.
+    std::fs::create_dir(dir.path().join(NOTICES_FILE)).unwrap();
+    assert_eq!(
+        third_party_notices(Some(dir.path())).unwrap_err().code,
+        "not_found"
+    );
+    std::fs::remove_dir(dir.path().join(NOTICES_FILE)).unwrap();
+    // The file's text, as written.
+    let text = "Refab 0.1.0: third-party notices\n\nRust crates\n  serde 1.0: MIT OR Apache-2.0\n";
+    std::fs::write(dir.path().join(NOTICES_FILE), text).unwrap();
+    assert_eq!(third_party_notices(Some(dir.path())).unwrap().text, text);
+    // Over 32 MiB is refused.
+    let f = std::fs::File::create(dir.path().join(NOTICES_FILE)).unwrap();
+    f.set_len(NOTICES_MAX + 1).unwrap();
+    assert_eq!(
+        third_party_notices(Some(dir.path())).unwrap_err().code,
+        "too_large"
+    );
+}

@@ -44,6 +44,7 @@
     "allow-install-update-when-idle",
     "allow-cancel-update-wait",
     "allow-install-info",
+    "allow-third-party-notices",
     "allow-print-file",
     "allow-print-again",
     "allow-export-activity",

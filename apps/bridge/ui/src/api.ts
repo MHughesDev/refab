@@ -181,6 +181,11 @@ export interface InstallInfo {
   version: string;
 }
 
+/** The install's THIRD-PARTY-NOTICES.txt (`third_party_notices`; Settings › About). */
+export interface Notices {
+  text: string;
+}
+
 /** A job as `Print a file` and `Print again` answer it (jobs-api.md, "Job"). */
 export interface DeskJob {
   job_id: string;
@@ -260,6 +265,8 @@ export interface TrayApi {
   showInFolder(projectId: string, fileId: string): Promise<void>;
   /** This install's folder, version, server path and port (a read; no secret). */
   installInfo(): Promise<InstallInfo>;
+  /** The install's THIRD-PARTY-NOTICES.txt (a read; no argument): `not_found` in a build without it. */
+  thirdPartyNotices(): Promise<Notices>;
   /** `Print a file`: the open dialog, upload, create the job, ask for approval (never approves); `null` when cancelled. */
   printFile(printerId: string): Promise<DeskJob | null>;
   /** `Print again`: the same file and printer; asks for approval, never approves. */
@@ -408,6 +415,7 @@ export const tauriApi: TrayApi = {
   importProject: () => acting("import_project"),
   showInFolder: (projectId, fileId) => acting("show_in_folder", { projectId, fileId }),
   installInfo: () => invoke("install_info"),
+  thirdPartyNotices: () => invoke("third_party_notices"),
   printFile: (printerId) => acting("print_file", { printerId }),
   printAgain: (jobId) => acting("print_again", { jobId }),
   exportActivity: (filter) => acting("export_activity", { filter }),

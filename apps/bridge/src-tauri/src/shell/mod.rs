@@ -389,6 +389,7 @@ pub fn run() {
             install_update_when_idle,
             cancel_update_wait,
             install_info,
+            third_party_notices,
             print_file,
             print_again,
             export_activity,
@@ -859,6 +860,19 @@ async fn cancel_update_wait(
 #[tauri::command]
 async fn install_info(host: State<'_, Host>) -> UiResult<desk::InstallInfo> {
     Ok(desk::install_info(&host))
+}
+
+/// The install's THIRD-PARTY-NOTICES.txt (Settings › About; P1-23): read
+/// from Tauri's resource folder, the install folder. No argument.
+#[tauri::command]
+async fn third_party_notices(app: AppHandle) -> UiResult<desk::Notices> {
+    let dir = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || desk::third_party_notices(dir.as_deref()))
+        .await
+        .map_err(|_| UiError {
+            code: "not_found".into(),
+            message: "The licence list cannot be read.".into(),
+        })?
 }
 
 /// The open or save dialog with one filter; `None` when cancelled.

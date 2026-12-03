@@ -510,6 +510,51 @@ pub fn install_info(host: &crate::host::Host) -> InstallInfo {
     }
 }
 
+/// The licence list the installer puts at the top of the install folder
+/// (`releases.md`, step 5; ADR-0043), shown in Settings › About.
+pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
+/// The most `third_party_notices` reads: the file is a few MiB.
+pub const NOTICES_MAX: u64 = 32 * 1024 * 1024;
+
+/// `third_party_notices`' answer.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Notices {
+    pub text: String,
+}
+
+/// The text of [`NOTICES_FILE`] in `resource_dir` (Tauri's resource folder:
+/// the install folder), and no other file. `not_found` without it (a
+/// development build); `too_large` over [`NOTICES_MAX`].
+pub fn third_party_notices(resource_dir: Option<&Path>) -> Result<Notices, UiError> {
+    use std::io::Read as _;
+    let missing = || {
+        refuse(
+            "not_found",
+            "The licence list is not in this build. Each release has it as THIRD-PARTY-NOTICES.txt.",
+        )
+    };
+    let path = resource_dir.ok_or_else(missing)?.join(NOTICES_FILE);
+    let file = std::fs::File::open(&path).map_err(|_| missing())?;
+    let meta = file.metadata().map_err(|_| missing())?;
+    if !meta.is_file() {
+        return Err(missing());
+    }
+    let too_large = || refuse("too_large", "The licence list is larger than Refab shows.");
+    if meta.len() > NOTICES_MAX {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(NOTICES_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| missing())?;
+    if bytes.len() as u64 > NOTICES_MAX {
+        return Err(too_large());
+    }
+    Ok(Notices {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}
+
 fn refuse_while_active(host: &crate::host::Host, what: &str) -> Result<(), UiError> {
     let snapshot = host.core().snapshot_now();
     if snapshot.printers.iter().any(super::lifecycle::is_active) {

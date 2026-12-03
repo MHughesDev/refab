@@ -259,6 +259,41 @@ function Diagnostics() {
   );
 }
 
+/** Settings › About's `Open-source licences` (P1-23): the install's
+ * THIRD-PARTY-NOTICES.txt, read once from the tray and shown read-only. */
+function Licences() {
+  const tray = useApi();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const show = () => {
+    setOpen(true);
+    if (text === null && error === null) {
+      tray.thirdPartyNotices().then(
+        (n) => setText(n.text),
+        (e) => setError(errorMessage(e)),
+      );
+    }
+  };
+  return (
+    <>
+      <p>
+        THIRD-PARTY-NOTICES.txt, in the folder Refab is installed in.{" "}
+        <button type="button" className="link" aria-expanded={open} onClick={open ? () => setOpen(false) : show}>
+          {open ? "Hide" : "Show"}
+        </button>
+      </p>
+      {open && error !== null && <p className="muted">{error}</p>}
+      {open && error === null && text === null && <p className="muted">Loading…</p>}
+      {open && text !== null && (
+        <pre className="log" aria-label="Open-source licences" tabIndex={0}>
+          {text}
+        </pre>
+      )}
+    </>
+  );
+}
+
 export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "connections") => void; onOpenPrinter?: (printerId: string) => void; start?: SettingsGroup }) {
   const tray = useApi();
   const live = useLive();
@@ -318,7 +353,9 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
             <dt>View on GitHub</dt>
             <dd>github.com/MHughesDev/refab</dd>
             <dt>Open-source licences</dt>
-            <dd>THIRD-PARTY-NOTICES.txt, in the folder Refab is installed in</dd>
+            <dd>
+              <Licences />
+            </dd>
           </dl>
         );
     }
