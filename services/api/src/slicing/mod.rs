@@ -262,7 +262,24 @@ pub enum Source {
         version: u32,
         /// The piece of a split version; none for the whole part or plate.
         piece: Option<u32>,
+        /// How many pieces the version is split into (0 without a split):
+        /// with no `piece`, a split version's plate is sliced.
+        pieces: u32,
     },
+}
+
+impl Source {
+    /// The number of pieces, if this is the plate of a split version.
+    fn plate_of(&self) -> Option<u32> {
+        match self {
+            Source::DesignVersion {
+                piece: None,
+                pieces,
+                ..
+            } if *pieces > 0 => Some(*pieces),
+            _ => None,
+        }
+    }
 }
 
 /// A model to slice, its source already resolved and allowed: what the
@@ -312,13 +329,14 @@ pub async fn slice(
 ) -> Result<JobView, ServiceError> {
     let (file_id, source) = match (&req.design_id, req.version, &req.file_id) {
         (Some(d), Some(v), None) => {
-            let file = design_model(app, d, v, req.piece).await?;
+            let (file, pieces) = design_model(app, d, v, req.piece).await?;
             (
                 file,
                 Source::DesignVersion {
                     design_id: d.clone(),
                     version: v,
                     piece: req.piece,
+                    pieces,
                 },
             )
         }
@@ -348,18 +366,20 @@ pub async fn slice(
 /// approved that version (the design service, P1-09: `design_not_approved`
 /// for any other): with `piece`, that piece's own STL (`no_such_piece` for
 /// a piece the version does not have); else, for a split version, its
-/// plate; else its STL, else its 3MF. Whether the file is still the one
-/// the approval recorded is checked for every source alike
+/// plate; else its STL, else its 3MF. With it, how many pieces the version
+/// has (0 without a split). Whether the file is still the one the approval
+/// recorded is checked for every source alike
 /// ([`unapproved_design_output`]).
 async fn design_model(
     app: &AppState,
     design: &str,
     version: u32,
     piece: Option<u32>,
-) -> Result<String, ServiceError> {
+) -> Result<(String, u32), ServiceError> {
     let v = crate::designs::approved_version(app, design, version).await?;
     let pieces = &v.v.pieces;
-    match piece {
+    let count = u32::try_from(pieces.len()).map_err(ServiceError::internal)?;
+    let file = match piece {
         Some(n) => {
             let Some(p) = pieces
                 .iter()
@@ -397,7 +417,8 @@ async fn design_model(
                 .or_else(|| v.v.files.threemf.clone())
                 .ok_or(ServiceError::NotFound("design version's model file"))
         }
-    }
+    }?;
+    Ok((file, count))
 }
 
 /// Slice `m` for its printer: the policy's Prepare check, then
@@ -562,14 +583,23 @@ pub(crate) async fn start_checked(
         .map_err(|e| conflict("model_not_sliceable", e.to_string()))?
     {
         Some(size) => {
-            let turns = model::fit(size, volume).ok_or_else(|| {
-                conflict(
+            let turns = model::fit(size, volume).ok_or_else(|| match source.plate_of() {
+                // The plate of a split version: each piece is its own
+                // design output, approved with it, and may well fit.
+                Some(n) => conflict(
+                    "plate_too_large",
+                    format!(
+                        "the plate (all {n} pieces laid out, {:.1} × {:.1} × {:.1} mm) does not fit {} ({} × {} × {} mm): slice each piece on its own instead, with piece 1 to {n}, one job per piece",
+                        size.x, size.y, size.z, ctx.name, volume[0], volume[1], volume[2]
+                    ),
+                ),
+                None => conflict(
                     "model_too_large",
                     format!(
                         "the model ({:.1} × {:.1} × {:.1} mm) does not fit {} ({} × {} × {} mm) in any orientation: split it, or slice it for a larger printer",
                         size.x, size.y, size.z, ctx.name, volume[0], volume[1], volume[2]
                     ),
-                )
+                ),
             })?;
             if !turns.is_empty() {
                 warnings.push(format!(
@@ -630,6 +660,7 @@ async fn create(
             design_id,
             version,
             piece,
+            ..
         } => (Some(design_id.as_str()), Some(*version), *piece),
     };
     let mut tx = app.db.write().await?;

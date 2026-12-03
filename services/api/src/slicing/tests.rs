@@ -1004,6 +1004,114 @@ async fn split_version_slices_each_piece_as_its_own_job() {
     assert_eq!(jobs_count(&t).await, 2);
 }
 
+/// A split version whose plate is larger than the printer, though each
+/// piece fits: slicing the plate is refused with its own code, which the
+/// Assistant reads (through the tool layer) and which names the pieces,
+/// and no job is made; each piece then slices as its own job, still
+/// checked against the approval. The plate reached by `file_id` stays
+/// `model_too_large`.
+#[tokio::test]
+async fn plate_too_big_is_refused_with_slice_pieces_instead() {
+    use crate::designs::store::{Approval, VersionFiles};
+    let t = T::new().await;
+    use_runner(&t, FakeRunner::new(&[]));
+    let (_b, printer, _client) = t.setup(ender3()).await;
+    let piece1 = binary_stl(200.0, 40.0, 15.0);
+    let piece2 = binary_stl(180.0, 40.0, 15.0);
+    // Laid out side by side: 390 mm, more than the Ender 3's 220 mm bed.
+    let plate_bytes = binary_stl(390.0, 40.0, 15.0);
+    let hashes = [
+        ("piece_1", crate::files::sha256_hex(&piece1)),
+        ("piece_2", crate::files::sha256_hex(&piece2)),
+        ("plate", crate::files::sha256_hex(&plate_bytes)),
+    ];
+    let p1 = upload(&t, FileKind::Mesh, "piece_1.stl", piece1).await;
+    let p2 = upload(&t, FileKind::Mesh, "piece_2.stl", piece2).await;
+    let plate = upload(&t, FileKind::Mesh, "plate.stl", plate_bytes).await;
+    let project = crate::ids::new_id("prj");
+    let design = crate::ids::new_id("dsn");
+    sqlx::query(
+        "INSERT INTO projects (project_id, name, status, manifest_sha256, designs, files, notes,
+                               bytes_total, created_at, updated_at)
+         VALUES (?, 'Long shelf', 'active', ?, 1, 3, 0, 0, 0, 0)",
+    )
+    .bind(&project)
+    .bind("0".repeat(64))
+    .execute(t.app.db.pool())
+    .await
+    .unwrap();
+    let piece = |index: u32, file: &str, x: u32| {
+        json!({"index": index, "kind": "part", "file_id": file,
+               "bounding_box_mm": {"x": x, "y": 40, "z": 15}, "fits_target": true})
+    };
+    seed_design(
+        &t,
+        &project,
+        &design,
+        VersionFiles {
+            plate: Some(plate.clone()),
+            ..Default::default()
+        },
+        vec![piece(1, &p1, 200), piece(2, &p2, 180)],
+        Some(Approval {
+            by: "tray".into(),
+            at: 1,
+            hashes: hashes
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), json!(v)))
+                .collect(),
+        }),
+    )
+    .await;
+    let agent = t.assistant().await;
+    let by_design = |piece| SliceRequest {
+        printer_id: printer.clone(),
+        design_id: Some(design.clone()),
+        version: Some(1),
+        piece,
+        file_id: None,
+        name: None,
+        material: None,
+        quality: None,
+    };
+
+    // The plate: refused, with a code of its own, and no job made.
+    let e = slice(&t.app, &agent, by_design(None)).await.unwrap_err();
+    assert_eq!(code(&e), "plate_too_large");
+    let message = e.to_string();
+    assert!(message.contains("390.0 × 40.0 × 15.0 mm"), "{message}");
+    assert!(message.contains("slice each piece"), "{message}");
+    assert!(message.contains("piece 1 to 2"), "{message}");
+    assert_eq!(jobs_count(&t).await, 0, "no job is made");
+    // The tool layer hands the Assistant that code and message.
+    let tool = crate::tools::service_error(e);
+    assert_eq!(tool.code, "plate_too_large");
+    assert!(
+        tool.message.contains("slice each piece"),
+        "{}",
+        tool.message
+    );
+
+    // The same file by file_id is a plain model too large.
+    let e = slice(&t.app, &agent, by_file(&printer, &plate))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "model_too_large");
+
+    // Each piece slices as its own job.
+    for (n, file) in [(1, &p1), (2, &p2)] {
+        let job = slice(&t.app, &agent, by_design(Some(n)))
+            .await
+            .unwrap()
+            .job_id;
+        t.wait(&job, JobState::Ready).await;
+        let s = slice_of(&t, &job).await;
+        assert_eq!(s.source.piece, Some(i64::from(n)));
+        assert_eq!(&s.source.file_id, file, "piece {n}'s own STL");
+    }
+    assert_eq!(jobs_count(&t).await, 2, "one job per piece");
+}
+
 /// The slicer's own error fails the job at once, with its words (and none
 /// of the run folder's path), and the app is told.
 #[tokio::test]

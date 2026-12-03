@@ -291,3 +291,34 @@ pub fn last_status(frames: &[ServerFrame]) -> Option<super::frames::Status> {
         _ => None,
     })
 }
+
+/// A split design's plate may not fit the printer: the Assistant's
+/// instructions (its system prompt, and the `slice` tool's description and
+/// `piece` input it is given) say to slice each piece then, not the plate.
+#[test]
+fn assistant_instructions_say_slice_each_piece() {
+    let prompt = super::SYSTEM_PROMPT;
+    assert!(prompt.contains("plate_too_large"), "{prompt}");
+    assert!(prompt.contains("slice each piece"), "{prompt}");
+    assert!(prompt.contains("not the plate"), "{prompt}");
+    assert!(prompt.contains("one job per piece"), "{prompt}");
+    let slice = crate::tools::registry()
+        .iter()
+        .find(|t| t.name == "slice")
+        .expect("the slice tool");
+    assert!(
+        slice.description.contains("plate_too_large"),
+        "{}",
+        slice.description
+    );
+    assert!(
+        slice.description.contains("slice each piece instead"),
+        "{}",
+        slice.description
+    );
+    let piece = slice.input_schema["properties"]["piece"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(piece.contains("plate_too_large"), "{piece}");
+    assert!(piece.contains("slice each piece"), "{piece}");
+}
