@@ -68,7 +68,10 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   const P = platform.primitives;
   const { styles } = useTheme();
   const client = useMemo(() => new RefabClient(platform.transport, server), [platform.transport, server]);
-  const api = useMemo(() => new RefabHumanOnlyApi(client), [client]);
+  // Settings → Assistant from the Assistant's settings card (M1-32): the
+  // stack's push is set below, so the card goes through a ref.
+  const openAssistantSettings = useRef<() => void>(() => undefined);
+  const api = useMemo(() => new RefabHumanOnlyApi(client, undefined, () => openAssistantSettings.current()), [client]);
   // The cards' kits (P1-11, P1-17): designs need the pinned downloads; projects
   // and the scan tier read over the same client, and a project change makes the
   // frame read again (the page's title, the list).
@@ -154,6 +157,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   }, [platform, reload]);
 
   const push = (view: View): void => setStack(s => [...s, view]);
+  openAssistantSettings.current = () => push({ kind: 'assistant-settings' });
   const back = (): void => setStack(s => s.slice(0, -1));
   const home = (): void => setStack([]);
   const top = stack.at(-1);

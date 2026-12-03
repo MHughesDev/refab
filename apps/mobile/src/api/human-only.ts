@@ -5,6 +5,7 @@
 
 import type {
   ApprovalRequestView,
+  AssistantCardApi,
   CurrentSettingsView,
   HumanOnlyApi,
   JobView,
@@ -53,9 +54,22 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
   private readonly client: RefabClient;
   private readonly now: () => Date;
 
-  constructor(client: RefabClient, now: () => Date = () => new Date()) {
+  /**
+   * The Assistant's settings card (M1-32): read, the person's Save (with the
+   * proposal's ID when saving one) and Check connection, each over the same
+   * client; and Settings → Assistant, opened by `openAssistantSettings`.
+   */
+  readonly assistant: AssistantCardApi;
+
+  constructor(client: RefabClient, now: () => Date = () => new Date(), openAssistantSettings?: () => void) {
     this.client = client;
     this.now = now;
+    this.assistant = {
+      getAssistant: () => client.getAssistant(),
+      changeAssistantSettings: change => client.changeAssistantSettings(change),
+      checkAssistantConnection: () => client.checkAssistantConnection(),
+      ...(openAssistantSettings ? { openAssistantSettings } : {}),
+    };
   }
 
   async getApprovalRequest(approvalRequestId: string): Promise<ApprovalRequestView> {

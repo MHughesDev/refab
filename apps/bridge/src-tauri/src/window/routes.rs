@@ -297,6 +297,21 @@ pub const ROUTES: &[Route] = &[
         true,
         (SOCKET, "`POST /v1/assistant/check`"),
     ),
+    // A settings proposal the Assistant made (M1-26, M1-32): the window's
+    // SettingsCard reads it by its ID and the person's `Not now` dismisses it.
+    read(
+        "/v1/settings/proposals/{proposal_id}",
+        (PRINTERS, "`GET /v1/settings/proposals/{proposal_id}`"),
+    ),
+    act(
+        "POST",
+        "/v1/settings/proposals/{proposal_id}/dismiss",
+        true,
+        (
+            PRINTERS,
+            "`POST /v1/settings/proposals/{proposal_id}/dismiss`",
+        ),
+    ),
     // The kill switch (human-only).
     act(
         "POST",
