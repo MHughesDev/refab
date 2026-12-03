@@ -16,6 +16,7 @@
     "allow-autostart-enabled",
     "allow-window-settings",
     "allow-pairing-qr",
+    "allow-update-status",
     "allow-api",
     "allow-stop-printer",
     "allow-set-access-code",
@@ -30,6 +31,11 @@
     "allow-pair-bridge",
     "allow-set-autostart",
     "allow-set-keep-running",
-    "allow-quit-app"
+    "allow-quit-app",
+    "allow-check-for-updates",
+    "allow-set-update-check-daily",
+    "allow-install-update",
+    "allow-install-update-when-idle",
+    "allow-cancel-update-wait"
   ]
 }

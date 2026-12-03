@@ -17,6 +17,7 @@ pub const COMMANDS: &[&str] = &[
     "autostart_enabled",
     "window_settings",
     "pairing_qr",
+    "update_status",
     // The server, through the gateway (a route that acts needs a press).
     "api",
     // Acts: each needs the press of its own control.
@@ -34,4 +35,9 @@ pub const COMMANDS: &[&str] = &[
     "set_autostart",
     "set_keep_running",
     "quit_app",
+    "check_for_updates",
+    "set_update_check_daily",
+    "install_update",
+    "install_update_when_idle",
+    "cancel_update_wait",
 ];

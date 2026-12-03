@@ -39,6 +39,11 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "set_autostart",
     "set_keep_running",
     "quit_app",
+    "check_for_updates",
+    "set_update_check_daily",
+    "install_update",
+    "install_update_when_idle",
+    "cancel_update_wait",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the
