@@ -914,7 +914,7 @@
    "id": "P1-16",
    "title": "Windows app: Projects with a 3D view",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-16-windows-app-projects-with-a-3d.md",
    "depends": [
     "P1-13",

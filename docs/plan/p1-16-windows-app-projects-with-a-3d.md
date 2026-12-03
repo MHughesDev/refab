@@ -1,6 +1,6 @@
 # P1-16 · Windows app: Projects with a 3D view
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-13](p1-13-projects-in-the-server.md), [W-03](w-03-windows-app-shell-home-printers-and.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-13](p1-13-projects-in-the-server.md), [W-03](w-03-windows-app-shell-home-printers-and.md)
 
 ## Goal
 The Projects page of `desktop-app.md` on the server's project routes (P1-13): the grid with Archived, a project page with a 3D view of STL/3MF and the latest design version (three.js, MIT), photos, design versions with the human-only `Approve for printing`, files with `Show in folder`, notes, prints; Rename, Archive, Export… (save dialog), Import…, Delete with confirmation.
