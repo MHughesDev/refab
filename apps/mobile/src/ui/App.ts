@@ -253,6 +253,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       Screen,
       { testID: 'screen:settings', title: 'Settings', onBack: back },
       h(SettingsBody, {
+        client,
         session: link.session,
         printers: frame.items,
         networkPrinters: frame.networkPrinterIds,

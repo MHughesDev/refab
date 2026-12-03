@@ -15,6 +15,8 @@ export * from './api/client.ts';
 export * from './status/strip.ts';
 export * from './status/frame.ts';
 export * from './status/profile.ts';
+export * from './status/catalog.ts';
+export * from './status/slicer.ts';
 export * from './status/logbook.ts';
 export * from './theme/tokens.ts';
 export * from './theme/icons.ts';

@@ -22,6 +22,7 @@
 // tests/catalogs.test.ts). Component schemas stay open, as A2UI's conventions
 // ask: the agent_to_renderer envelope rejects undeclared properties.
 
+import { MACHINE_PROFILES as SHARED_MACHINE_PROFILES } from '@refab/client/status/catalog';
 import type { CatalogProfile } from '@refab/client/status/profile';
 
 export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog.json';
@@ -34,24 +35,10 @@ export const REFAB_CATALOG_ID = 'https://refab.ai/a2ui/catalogs/refab/v1/catalog
  * matches, and saving records the pick as `machine.catalog_profile`. Its
  * values fill the effective profile only where neither the person nor the
  * printer gives one, and never set a cap until the person saves them as
- * theirs.
+ * theirs. One table, shared with the Windows window (G-01):
+ * `packages/client`'s `status/catalog.ts`.
  */
-export const MACHINE_PROFILES: readonly CatalogProfile[] = [
-  {
-    id: 'creality_ender_3',
-    label: 'Creality Ender 3 (stock firmware)',
-    make: 'Creality',
-    model: 'Ender 3',
-    match: ['Ender 3'],
-    values: {
-      build_volume_mm: { x: 220, y: 220, z: 250 },
-      nozzle_diameter_mm: 0.4,
-      max_nozzle_c: 260,
-      max_bed_c: 110,
-      heated_bed: true,
-    },
-  },
-];
+export const MACHINE_PROFILES: readonly CatalogProfile[] = SHARED_MACHINE_PROFILES;
 
 export type MachineProfile = CatalogProfile;
 

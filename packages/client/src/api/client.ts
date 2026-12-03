@@ -78,7 +78,10 @@ import type {
   PrinterProfile,
   PrinterProfileResponse,
   PrinterSettingsDoc,
+  RenamePrinterRequest,
   ScanResponse,
+  SlicerResponse,
+  SlicerStatus,
   SecretBody,
   SecretName,
   StopResponse,
@@ -429,6 +432,28 @@ export class RefabApi {
   /** Human-only: a settings change on a printer's layer. */
   changePrinterSettings(printerId: PrinterId, change: ChangeRequest): Promise<ChangeResponse> {
     return this.call('PATCH', `/v1/settings/printer/${seg(printerId)}`, change);
+  }
+
+  /**
+   * Human-only: the person's Rename (`PATCH /v1/printers/{printer_id}`,
+   * printers-api.md "Renaming a printer"), from the person's own tap. The
+   * server trims the name and answers the printer with it.
+   */
+  async renamePrinter(printerId: PrinterId, name: string): Promise<PrinterRecord> {
+    const body: RenamePrinterRequest = { name };
+    return (await this.call<PrinterResponse>('PATCH', `/v1/printers/${seg(printerId)}`, body)).printer;
+  }
+
+  // --- The slicer on the PC (jobs-api.md "Slicer"; G-01) ------------------------
+
+  /** `GET /v1/slicer`: the slicer the PC uses (a person's read). */
+  async getSlicer(): Promise<SlicerStatus> {
+    return (await this.call<SlicerResponse>('GET', '/v1/slicer')).slicer;
+  }
+
+  /** `POST /v1/slicer/find` (`Find again`, tray only): forget a chosen program and look again. */
+  async findSlicer(): Promise<SlicerStatus> {
+    return (await this.call<SlicerResponse>('POST', '/v1/slicer/find', {})).slicer;
   }
 
   // --- The logbook, Undo, confirming and proposals (ADR-0037) ------------------

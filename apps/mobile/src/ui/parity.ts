@@ -26,6 +26,8 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
   { row: "See a printer's profile and where each value came from", controls: [], cards: [] },
   // Add printer's `Is this right?` saves the form as prefilled (or the name after the form); everywhere else it is the card.
   { row: "Change a printer's profile", controls: [/^add-printer:(looks-right|done)$/], cards: ['SettingsCard'] },
+  // The printer page's Rename sheet (G-01): the name and its `Save`.
+  { row: 'Rename a printer', controls: [/^printer:[^:]+:rename:(name|save)$/], cards: [] },
   { row: 'Approve or deny a print', controls: [], cards: ['ApprovalCard'] },
   { row: 'Cancel a job', controls: [], cards: ['CancelJobButton'] },
   { row: 'Stop a printer', controls: [/^header:stop$/, /^stop:[^:]+$/], cards: [] },
@@ -84,6 +86,8 @@ export const NAVIGATION: readonly RegExp[] = [
   /^printers:[^:]+$/,
   /^printer:[^:]+:settings$/,
   /^printer:[^:]+:profile:change$/,
+  // The name opens Rename; Cancel and the scrim close it.
+  /^printer:[^:]+:rename(:(cancel|scrim))?$/,
   /^approval-pin:more$/,
   /^stop:scrim$/,
   /^add-printer:(back|help|change)$/,

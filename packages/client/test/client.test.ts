@@ -56,6 +56,27 @@ test('client: reads go to their path with no body', async () => {
   }
 });
 
+test('client: Rename and the slicer routes (G-01)', async () => {
+  const slicer = { found: null, how: null, chosen: null, override: false };
+  const { sent, transport } = recorder(r =>
+    r.path.startsWith('/v1/printers/')
+      ? { status: 200, body: JSON.stringify({ printer: { printer_id: 'prn_a', name: 'Workshop' } }) }
+      : { status: 200, body: JSON.stringify({ slicer }) },
+  );
+  const api = new RefabApi(transport);
+  assert.equal((await api.renamePrinter('prn a', 'Workshop')).name, 'Workshop');
+  assert.deepEqual(await api.getSlicer(), slicer);
+  assert.deepEqual(await api.findSlicer(), slicer);
+  assert.deepEqual(
+    sent.map(r => [r.method, r.path, r.body]),
+    [
+      ['PATCH', '/v1/printers/prn%20a', '{"name":"Workshop"}'],
+      ['GET', '/v1/slicer', undefined],
+      ['POST', '/v1/slicer/find', '{}'],
+    ],
+  );
+});
+
 test('client: actions send their JSON body; IDs in the path are encoded', async () => {
   const { sent, transport } = recorder(() => ({ status: 202, body: '' }));
   const api = new RefabApi(transport);
