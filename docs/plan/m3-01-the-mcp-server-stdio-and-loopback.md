@@ -1,6 +1,6 @@
 # M3-01 · The MCP server: stdio and loopback HTTP over the tool layer
 
-**Milestone:** M3 · **Status:** planned · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M1-29](m1-29-specs-choosing-the-assistant-s-model.md)
+**Milestone:** M3 · **Status:** done · **Depends on:** [M1-13](m1-13-tool-layer-one-set-of-agent.md), [M1-29](m1-29-specs-choosing-the-assistant-s-model.md)
 
 ## Goal
 The local MCP server of `mcp-tools.md` (rmcp, ADR-0024), so Claude Code, Claude Desktop and any MCP client on the PC use Refab with a grant made in the tray (ADR-0028, ADR-0038). First, in its own commit, specify what M1-29 found unspecified in `mcp-tools.md`: the Streamable HTTP endpoint on 127.0.0.1 only (path, bearer grant token, origin and host checks), and the stdio launcher an agent starts (`refab-api mcp`, the token from `REFAB_AGENT_TOKEN`), which proxies to the running server over loopback and never opens the database itself. Then build it: tools listed and called through `tools::registry()` and `tools::call` only (no logic in the adapter), the grant checked on every call, the kill switch suspending it at once, human-only tools absent, secrets never in results, the activity log naming the grant.

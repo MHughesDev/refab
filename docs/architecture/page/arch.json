@@ -870,7 +870,7 @@
    "name": "MCP Server",
    "group": "Way in",
    "where": "services/api › mcp",
-   "state": "t",
+   "state": "b",
    "text": "The second way in, for agents on the PC: Claude Desktop, Claude Code or another MCP client connect over stdio or HTTP on 127.0.0.1 with a grant token created in the tray, and call the same tools the Assistant calls. Built in M3.",
    "specs": [
     "specs/mcp-tools.md#MCP tools (draft v0)",
@@ -7656,7 +7656,7 @@
    "name": "Window Shell",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "The sidebar with counts (Printers, Jobs, Projects, Phones), the PC panel (server, bridge, workers, version, update) and Stop everything, always visible. Close hides the window; the server keeps running.",
    "specs": [
     "specs/desktop-app.md#Layout"
@@ -7667,7 +7667,7 @@
    "name": "Home",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "What needs the person (approvals with the bed-clear tick, Approve and Not now), every printer as a card with Stop, today's activity and the PC's health.",
    "specs": [
     "specs/desktop-app.md#Pages"
@@ -7678,7 +7678,7 @@
    "name": "Printers and Printer Page",
    "group": "Plain screen",
    "where": "apps/bridge › ui",
-   "state": "t",
+   "state": "b",
    "text": "Every printer in a table, Add printer in two steps, and each printer's page: status, a 30-minute temperature chart, controls, Up next, recent prints, the profile with each value's source (what the Assistant reads), safety with the tray-only Allow auto-approve tick, connection, Remove.",
    "specs": [
     "specs/desktop-app.md#Pages",
@@ -7751,7 +7751,7 @@
    "name": "Window Commands",
    "group": "App plumbing",
    "where": "apps/bridge › src-tauri",
-   "state": "t",
+   "state": "b",
    "text": "The only door from the window: Rust commands that call the server on 127.0.0.1 with the tray credential. Human-only commands refuse a call without a click; the web view gets a strict CSP and only the listed commands.",
    "specs": [
     "specs/desktop-app.md#How the window reaches the server",

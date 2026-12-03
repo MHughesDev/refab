@@ -807,7 +807,7 @@
    "id": "M3-01",
    "title": "The MCP server: stdio and loopback HTTP over the tool layer",
    "milestone": "M3",
-   "status": "planned",
+   "status": "done",
    "file": "m3-01-the-mcp-server-stdio-and-loopback.md",
    "depends": [
     "M1-13",
@@ -843,7 +843,7 @@
    "id": "W-03",
    "title": "Windows app: shell, Home, Printers and the printer page",
    "milestone": "W",
-   "status": "planned",
+   "status": "done",
    "file": "w-03-windows-app-shell-home-printers-and.md",
    "depends": [
     "W-02",

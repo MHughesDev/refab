@@ -1,6 +1,6 @@
 # W-03 · Windows app: shell, Home, Printers and the printer page
 
-**Milestone:** W · **Status:** planned · **Depends on:** [W-02](w-02-packages-client-one-api-client-status.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
+**Milestone:** W · **Status:** done · **Depends on:** [W-02](w-02-packages-client-one-api-client-status.md), [M1-22](m1-22-printer-profile-detect-report-and-store.md)
 
 ## Goal
 Turn the tray window into the full app of `docs/specs/desktop-app.md` (ADR-0035): the sidebar shell with counts, the PC panel and `Stop everything`; the Rust command layer that calls the server on 127.0.0.1 with the tray credential (never in the web view), refuses human-only commands without user activation, and is the only thing the web view can call (CSP and capability file); Home (Needs your OK with Approve/Not now and the bed-clear tick, printer cards, Today, This PC); Printers (table, Add printer in two steps); the printer page (status, temperature chart, controls, Up next, Recent prints, This printer with sources, Safety with the tray-only auto-approve tick greyed until M2, Connection, Remove printer). Everything the M1-06 window had moves in, nothing is lost. Close hides; Quit asks while a printer is active.
