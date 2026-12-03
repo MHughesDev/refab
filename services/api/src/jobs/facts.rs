@@ -202,6 +202,29 @@ pub(crate) async fn phone_user(
         .and_then(|p| UserId::parse(&p.user_id).ok()))
 }
 
+/// Can the person with this `usr_…` ID still act: the tray's person, or a
+/// phone that is still paired? A removed phone's ID is no longer in the
+/// list, so an approval it gave is withdrawn (safety policy, "A removed
+/// phone's approval").
+pub(crate) async fn person_still_paired(
+    app: &AppState,
+    user: &UserId,
+) -> Result<bool, ServiceError> {
+    if *user == app.install.person_id {
+        return Ok(true);
+    }
+    let phones = Phones::new(
+        app.secrets.clone(),
+        app.clock.clone(),
+        Arc::new(Connections::default()),
+    );
+    let list = phones
+        .list()
+        .await
+        .map_err(|e| ServiceError::Unavailable(e.to_string()))?;
+    Ok(list.iter().any(|p| p.user_id == user.as_str()))
+}
+
 /// The policy's actor for a person: the tray (the install's fixed person
 /// ID) or a paired phone (its own person ID; removed if it is no longer
 /// paired).

@@ -459,9 +459,13 @@ impl Runtime {
         }
         let decision = self.decide_start(ctx, job).await?;
         match decision.outcome {
-            refab_policy::Outcome::Allow(Grounds::Person { .. } | Grounds::Standing { .. }) => {
+            refab_policy::Outcome::Allow(Grounds::Person { .. }) => {
+                if self.approval_withdrawn(ctx, job).await? {
+                    return Ok(Verdict::Stopped);
+                }
                 Ok(Verdict::Go)
             }
+            refab_policy::Outcome::Allow(Grounds::Standing { .. }) => Ok(Verdict::Go),
             refab_policy::Outcome::Refuse(r) => {
                 self.fail(job, Some(ctx), system(), format!("refused: {r}"))
                     .await?;
@@ -483,6 +487,56 @@ impl Runtime {
                 Ok(Verdict::Stopped)
             }
         }
+    }
+
+    /// Was the person's approval stored on the job given from a phone that
+    /// has been removed since? Then it is withdrawn (safety policy, "A
+    /// removed phone's approval"): nothing is minted or sent, the job goes
+    /// back to `awaiting_approval` (`approver_removed`) through `queued`,
+    /// and `job.approval_withdrawn` is logged. `true` when it was.
+    async fn approval_withdrawn(
+        &self,
+        ctx: &PrinterCtx,
+        job: &JobRow,
+    ) -> Result<bool, ServiceError> {
+        let Some(approval) = stored_approval(job) else {
+            return Ok(false);
+        };
+        if facts::person_still_paired(&self.app, &approval.by_user).await? {
+            return Ok(false);
+        }
+        activity::record_alone(
+            &self.app.db,
+            Entry::new(system(), "job.approval_withdrawn", ActOutcome::Ok)
+                .printer(&ctx.printer_id)
+                .subject(job.job_id.as_str())
+                .detail(json!({
+                    "reason": "approver_removed",
+                    "approved_by_user": approval.by_user,
+                    "state": super::machine::state_name(job.state),
+                })),
+        )
+        .await?;
+        if job.state != JobState::Queued {
+            self.change(
+                &job.job_id,
+                Change::new(Event::Requeue, system())
+                    .reason("the phone that approved it was removed".to_owned()),
+            )
+            .await?;
+        }
+        super::ask_approval(
+            &self.app,
+            job,
+            "approver_removed",
+            &format!(
+                "the phone that approved {} was removed; a person approves it again",
+                job.name
+            ),
+            system(),
+        )
+        .await?;
+        Ok(true)
     }
 
     /// One pass over the printer's queue.
@@ -616,6 +670,10 @@ impl Runtime {
         }
         let decision = self.decide_start(ctx, job).await?;
         let (by_user, at) = match decision.grounds().cloned() {
+            // Refused at mint if the phone that approved it was removed.
+            Some(Grounds::Person { .. }) if self.approval_withdrawn(ctx, job).await? => {
+                return Ok(());
+            }
             Some(Grounds::Person { by_user, at, .. }) => (by_user, at),
             // Auto-approve (ADR-0047): the whole policy held again just now,
             // with the facts as they are, so the standing token is minted
