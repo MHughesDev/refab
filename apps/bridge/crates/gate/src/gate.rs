@@ -473,7 +473,15 @@ fn standing_checks(
     if synced.user != *ack_by_user || synced.at != ack_at {
         return Err("the token's acknowledgment is not the one in the last config.sync");
     }
-    if !ack_current(synced, hub_now) {
+    // `hub_now` is the bridge's estimate of hub time (rule 3 allows it to
+    // be up to 30 s off), so an acknowledgment just written can look up to
+    // that much in the future; one further ahead does not hold.
+    let ahead = ack_at.unix_seconds() - hub_now.unix_seconds();
+    if ahead > MAX_CLOCK_OFFSET_SECS {
+        return Err("the standing acknowledgment is dated after hub time");
+    }
+    let judged_at = if ahead > 0 { ack_at } else { hub_now };
+    if !ack_current(synced, judged_at) {
         return Err("the standing acknowledgment is 7 days old or more");
     }
     if records.interrupted_at.is_some_and(|i| ack_at <= i) {

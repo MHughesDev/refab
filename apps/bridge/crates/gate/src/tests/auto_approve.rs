@@ -101,6 +101,26 @@ fn standing_token_ack_older_than_seven_days_rejected() {
     assert_refused_locally(&w.check(&mut gate, &cmd));
 }
 
+/// Hub time at the bridge is an estimate (rule 3: within 30 s), so an
+/// acknowledgment written a moment ago can look a little in the future:
+/// it holds up to 30 s ahead, and not beyond.
+#[test]
+fn standing_token_fresh_ack_holds_within_clock_offset() {
+    let mut gate = World::gate();
+    for (ahead, holds) in [(1, true), (30, true), (31, false), (3600, false)] {
+        let mut w = auto();
+        let given = w.now.checked_add_seconds(ahead).unwrap();
+        set_ack_at(&mut w, given);
+        let cmd = standing_start_with_ack(&mut w, given);
+        let v = w.check(&mut gate, &cmd);
+        if holds {
+            assert_accepted(&v);
+        } else {
+            assert_refused_locally(&v);
+        }
+    }
+}
+
 fn set_ack_at(w: &mut World, given: Timestamp) {
     w.set_printer(|p| p.auto_approve.bed_clear_ack.as_mut().unwrap().at = given);
 }
