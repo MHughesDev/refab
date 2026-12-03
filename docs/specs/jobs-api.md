@@ -8,7 +8,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 
 ## Objects
 
-**Job** (`{job}`): the job service's view (`jobs::JobView`) and two fields for the app:
+**Job** (`{job}`): the job service's view (`jobs::JobView`) and three fields for the app (`printer_name`, `approval_request_id`, `routed_from_name`):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -27,6 +27,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `routing` | `fixed` \| `best` | M2: whether it named its printer or asked for the best one ("Routing (M2)"). |
 | `routed` | `{at, from_printer_id?, reason}`? | M2: the last time the router placed or moved it; `reason` `picked` or a re-route reason (`printer_removed`, `printer_disabled`, `printer_offline`, `printer_error`, `needs_person`, `not_accepting`). |
 | `waiting_for` | `printer`? | M2: a job to re-route that found no other printer. |
+| `routed_from_name` | string? | M2: the name of the printer it was moved from, for `Moved from <printer>`; `null` when it was not moved or that printer was removed. |
 | `slice_profile_sha256` | sha256? | M2: the slicer profile its G-code was made with, for a job Refab sliced; `null` for uploaded G-code. |
 | `created_at`, `updated_at` | timestamp | |
 

@@ -1055,6 +1055,9 @@ pub struct JobRecord {
     pub printer_name: Option<String>,
     /// The pending approval request, while `awaiting_approval`.
     pub approval_request_id: Option<String>,
+    /// M2: the name of the printer it was moved from (`Moved from …`), if
+    /// the router moved it and that printer still exists.
+    pub routed_from_name: Option<String>,
 }
 
 /// The app's record of a job view.
@@ -1068,6 +1071,20 @@ pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceEr
     .bind(job.printer_id.as_str())
     .fetch_optional(&mut *tx)
     .await?;
+    let from = job.routed.as_ref().and_then(|r| r.from_printer_id.as_ref());
+    let from_name: Option<(String,)> = match from {
+        Some(from) => {
+            sqlx::query_as(concat!(
+                "SELECT ",
+                crate::fleet::display_name_sql!(),
+                " FROM printers p WHERE p.printer_id = ?"
+            ))
+            .bind(from.as_str())
+            .fetch_optional(&mut *tx)
+            .await?
+        }
+        None => None,
+    };
     let apr: Option<(String,)> = sqlx::query_as(
         "SELECT approval_request_id FROM approval_requests WHERE job_id = ? AND status = 'pending'",
     )
@@ -1079,5 +1096,6 @@ pub async fn record(app: &AppState, job: JobView) -> Result<JobRecord, ServiceEr
         job,
         printer_name: printer.map(|(n,)| n),
         approval_request_id: apr.map(|(a,)| a),
+        routed_from_name: from_name.map(|(n,)| n),
     })
 }

@@ -324,6 +324,9 @@ async fn reroute_after_approval_needs_new_approval() {
     let routed = v.routed.unwrap();
     assert_eq!(routed.from_printer_id.as_ref(), Some(a));
     assert_eq!(routed.reason, "printer_disabled");
+    // The app says `Moved from <printer>`.
+    let rec = jobs::record(&t.app, t.view(&job).await).await.unwrap();
+    assert_eq!(rec.routed_from_name.as_deref(), Some("Ender 3"));
     let r = row(&t, &job).await;
     assert_eq!(r.approved_printer_id, None);
     assert!(!r.approval_bound_here());
