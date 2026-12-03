@@ -437,7 +437,10 @@ pub async fn slice_model(
 /// with an output's hash (as built or as approved) is a copy: it may be
 /// sliced only if an approved version recorded that hash. Any other file
 /// is a plain upload.
-async fn unapproved_design_output(app: &AppState, file: &FileRecord) -> Result<bool, ServiceError> {
+pub(crate) async fn unapproved_design_output(
+    app: &AppState,
+    file: &FileRecord,
+) -> Result<bool, ServiceError> {
     let mut tx = app.db.read().await?;
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT o.file_id, o.approved_sha256, v.state

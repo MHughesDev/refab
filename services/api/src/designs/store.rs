@@ -537,6 +537,21 @@ pub async fn version_by_id(
     t.map(version_from).transpose()
 }
 
+/// Which of these versions are `approved`.
+pub async fn approved_versions(
+    tx: &mut Tx,
+    version_ids: &[&str],
+) -> Result<std::collections::HashSet<String>, ServiceError> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT version_id FROM design_versions
+          WHERE state = 'approved' AND version_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json!(version_ids).to_string())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 /// Store a new version.
 pub async fn insert_version(tx: &mut Tx, row: &VersionRow) -> Result<(), ServiceError> {
     sqlx::query(

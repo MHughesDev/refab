@@ -552,7 +552,7 @@
             "object",
             "null"
           ],
-          "description": "Why it is in this state, when that needs saying: more_photos_needed, or why it failed.",
+          "description": "Why it is in this state, when that needs saying: more_photos_needed; reapproval_needed (back in review: an approved version's model files changed, or it was approved before an update, so a person approves it again); or why it failed.",
           "properties": {
             "code": {
               "type": "string"
@@ -1135,7 +1135,7 @@
             "object",
             "null"
           ],
-          "description": "Who approved it for printing, and when. Only ever a person.",
+          "description": "Who approved it for printing, and when, and the SHA-256 of each design output the approval recorded. Only ever a person.",
           "properties": {
             "by": {
               "type": "string",
@@ -1143,11 +1143,17 @@
             },
             "at": {
               "type": "string"
+            },
+            "hashes": {
+              "type": "object",
+              "maxProperties": 20,
+              "description": "By output name (step, stl, threemf, plate, piece_<n>): the SHA-256 the approval recorded. Only these files, with these hashes, can be sliced from this version; an output missing here was not recorded and cannot be (photos-to-cad.md, \"Approval of a design version\")."
             }
           },
           "required": [
             "by",
-            "at"
+            "at",
+            "hashes"
           ],
           "additionalProperties": false
         },

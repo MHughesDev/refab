@@ -1655,6 +1655,77 @@ pub async fn approve(
     show(app, &row, &versions, last).await
 }
 
+// --- Approvals a project folder no longer vouches for (P1-25) -------------------------------
+
+/// Why a design is back in review after a re-read withdrew its approval.
+pub const REAPPROVAL_NEEDED: &str = "reapproval_needed";
+
+/// Withdraw the approval of each of these versions the design service
+/// holds `approved` (a re-read of its project's folder found a design
+/// output changed, `projects.md`, "The manifest"): the same reset as
+/// migration `0012_design_outputs`. The version goes back to `built` with
+/// no approval, and with it the hashes its outputs' links recorded; each
+/// reset is logged as `design.approval_reset`. A design in `approved` with
+/// no approved version left goes back to `review` with
+/// [`REAPPROVAL_NEEDED`], a system transition. Returns how many versions
+/// were reset.
+///
+/// Called by the projects service, which holds its own lock: this takes
+/// no design lock (the design service takes the projects lock inside its
+/// own, never the other way round). Every row is read again inside `tx`,
+/// and only a version still `approved` is changed, so nothing stale is
+/// written.
+pub(crate) async fn withdraw_approvals(
+    tx: &mut crate::db::Tx,
+    version_ids: &[String],
+    now: i64,
+) -> Result<usize, ServiceError> {
+    let system = Actor::system();
+    let mut reset = 0;
+    let mut designs: Vec<String> = Vec::new();
+    for version_id in version_ids {
+        let Some(mut v) = store::version_by_id(tx, version_id).await? else {
+            continue;
+        };
+        if v.state != VersionState::Approved {
+            continue;
+        }
+        v.state = VersionState::Built;
+        v.v.approved = None;
+        store::save_version(tx, &v).await?;
+        store::log(
+            tx,
+            &system,
+            "design.approval_reset",
+            &v.design_id,
+            json!({"version": v.version, "version_id": v.version_id, "reason": REAPPROVAL_NEEDED}),
+        )
+        .await?;
+        reset += 1;
+        if !designs.contains(&v.design_id) {
+            designs.push(v.design_id.clone());
+        }
+    }
+    for design_id in designs {
+        let Some(mut row) = store::load(tx, &design_id).await? else {
+            continue;
+        };
+        let versions = store::versions(tx, &design_id).await?;
+        if row.state != State::Approved
+            || versions.iter().any(|v| v.state == VersionState::Approved)
+        {
+            continue;
+        }
+        let reason = store::Reason::new(
+            REAPPROVAL_NEEDED,
+            "A model file of the approved version changed in its project folder: a person approves it again.",
+        );
+        store::transition(tx, &mut row, State::Review, &system, Some(reason), now).await?;
+        store::save(tx, &row).await?;
+    }
+    Ok(reset)
+}
+
 // --- For slicing (P1-10) --------------------------------------------------------------------
 
 /// An approved version, for slicing: its files, pieces and target.
