@@ -7,7 +7,9 @@
   release.py sums --dir D                        write SHA256SUMS
   release.py verify --dir D --version V (--pubkey-file F | --pubkey-from-config) [--repo O/R]
   release.py verify-signature --file F --sig S (--pubkey-file P | --pubkey-from-config) --version V
-  release.py notices --version V --out FILE
+  release.py workers-notices --workers DIR --out FILE.json [--require-ocp]
+                                                 the workers folder's notices (Windows build)
+  release.py notices --version V --workers-notices FILE.json [--engine-pack DIR] --out FILE
   release.py strip-jar-signature IN OUT          remove an AAB's JAR signature
   release.py lint-workflows                      pins, permissions, secrets, draft
 """
@@ -20,6 +22,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -43,6 +46,7 @@ class ReleaseError(Exception):
 ERRORS = (
     ReleaseError, versions.VersionError, changelog.ChangelogError,
     manifest.ManifestError, minisign.SignatureError, tauri_config.ConfigError,
+    notices.NoticesError,
 )
 
 
@@ -135,7 +139,38 @@ def _run_json(cmd: list[str], cwd: Path) -> dict:
     return json.loads(done.stdout)
 
 
-def cmd_notices(root: Path, version: str) -> str:
+def _packaging(root: Path):
+    """services/workers/packaging/package.py, which builds the workers folder."""
+    path = str(root / "services" / "workers" / "packaging")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    import package  # noqa: PLC0415
+
+    return package
+
+
+def cmd_workers_notices(root: Path, folder: Path, require_ocp: bool) -> dict:
+    """The workers folder's notices, read from the folder package.py built (on
+    the Windows release build, where it goes into the installer), checked
+    against the uv.lock export it installed from."""
+    package = _packaging(root)
+    site = folder.joinpath(*notices.SITE)
+    cad = any(site.glob("cadquery_ocp_novtk-*.dist-info"))
+    with tempfile.TemporaryDirectory() as tmp:
+        req = Path(tmp) / "requirements.txt"
+        try:
+            package.uv(*package.export_args(package.dev_group(), cad), "--output-file", str(req))
+        except package.PackagingError as e:
+            raise ReleaseError(str(e)) from None
+        requirements = req.read_text(encoding="utf-8")
+    reviewed = notices.reviewed_python(package.HERE / "reviewed-licences.toml")
+    return notices.workers_inventory(folder, requirements, package.load_runtime()["version"], reviewed, require_ocp)
+
+
+def cmd_notices(root: Path, version: str, workers: dict, engine_pack: Path | None = None) -> str:
+    in_installer = notices.engine_pack_in_installer(json.loads((root / versions.TAURI_CONF).read_text(encoding="utf-8")))
+    if in_installer and engine_pack is None:
+        raise ReleaseError("the installer bundles the engine pack: pass --engine-pack <its folder> for its notices")
     meta = _run_json(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", notices.WINDOWS_TARGET],
         root,
@@ -146,7 +181,12 @@ def cmd_notices(root: Path, version: str) -> str:
         report = _run_json(["pnpm", "--filter", app, "licenses", "list", "--prod", "--json"], root)
         pkgs += notices.npm_packages(report, label, skip)
     pkgs += notices.vendored(root)
-    return notices.render(version, pkgs)
+    pkgs += notices.workers_packages(workers)
+    sections = notices.workers_sections(workers)
+    if engine_pack is not None:
+        pkgs += notices.engine_pack_packages(engine_pack)
+    sections.append(notices.engine_section(engine_pack is not None))
+    return notices.render(version, pkgs, sections)
 
 
 # --- AAB --------------------------------------------------------------------
@@ -218,8 +258,15 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--file", type=Path, required=True)
             p.add_argument("--sig", type=Path, required=True)
 
+    p = sub.add_parser("workers-notices")
+    p.add_argument("--workers", type=Path, required=True, help="the workers folder (target/workers)")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--require-ocp", action="store_true", help="a release: the CAD worker's OCP wheel must be in it")
+
     p = sub.add_parser("notices")
     p.add_argument("--version", required=True)
+    p.add_argument("--workers-notices", type=Path, required=True, help="release.py workers-notices' JSON")
+    p.add_argument("--engine-pack", type=Path, help="the engine pack folder, when this release includes it")
     p.add_argument("--out", type=Path, required=True)
 
     p = sub.add_parser("strip-jar-signature")
@@ -255,8 +302,14 @@ def main(argv: list[str] | None = None) -> int:
             if fields.get("version") not in (None, args.version):
                 raise ReleaseError(f"signature bound to {fields['version']}, not {args.version}")
             print(f"ok  {args.file.name}: updater signature verifies ({fields})")
+        elif args.cmd == "workers-notices":
+            inventory = cmd_workers_notices(root, args.workers, args.require_ocp)
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8", newline="\n")
+            print(f"wrote {args.out}: {len(inventory['packages']) + len(inventory['notices'])} entries")
         elif args.cmd == "notices":
-            text = cmd_notices(root, args.version)
+            workers = json.loads(args.workers_notices.read_text(encoding="utf-8"))
+            text = cmd_notices(root, args.version, workers, args.engine_pack)
             args.out.write_text(text, encoding="utf-8", newline="\n")
             print(f"wrote {args.out}")
         elif args.cmd == "strip-jar-signature":
