@@ -47,7 +47,7 @@ Refab is local only (ADR-0028): one install on the user's Windows control PC, no
                                 │                                     G-code, photos)
                                 │                                   • secrets with DPAPI
           ┌─────────────────────┴──── tray app (Tauri) hosting the bridge core ─────┐
-          │ Tray UI: pairing, agent grants, "Allow auto-approve", kill switch, Stop │
+          │ Window: the full app; tray-only: pairing, grants, auto-approve tick     │
           │ Server supervision: start, restart, health check, logs                  │
           │ Link: reconnect, acks, expiry, idempotency                              │
           │ Local safety gate │ Job cache │ Secret store (DPAPI)                    │
@@ -72,7 +72,7 @@ Refab is local only (ADR-0028): one install on the user's Windows control PC, no
 | Tool layer | Every agent tool, defined once: schema, scope, the one service call it makes | All services |
 | Refab Assistant | The agent the user talks to in the app: conversation, model calls with the user's own API key, A2UI cards; acts under its own agent grant | Tool layer, model API |
 | MCP server | Exposes the tool layer to agents on the PC over stdio and Streamable HTTP on 127.0.0.1, with grant tokens | Tool layer |
-| Tray app | Hosts the bridge core, supervises the server, and holds the human-only controls on the PC: pairing, agent grants, the "Allow auto-approve" tick, the kill switch, Stop | Bridge, server |
+| Windows app (tray + window) | Hosts the bridge core, supervises the server, and keeps both running in the background. Its window is the full control centre (ADR-0035, `specs/desktop-app.md`): every printer, job, project, approval, phone, grant, setting and log, plus the tray-only controls (pairing, agent grants, the "Allow auto-approve" tick) and the kill switch and Stop. It reaches the server only through its own Rust commands with the tray credential | Bridge, server |
 | Bridge | Driving printers locally and safely | Device Hub |
 
 ## 4. Key flows
@@ -106,7 +106,7 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 ## 5. Deployment (v1)
 | Component | Where |
 |---|---|
-| Tray app (Tauri) with the bridge core | The user's Windows PC, from a signed installer with auto-update (never applied mid-print) |
+| Windows app (Tauri) with the bridge core | The user's Windows PC, from the installer on the GitHub release; it updates itself from GitHub's latest release, signed, never mid-print (ADR-0036, `specs/releases.md`). No server of ours anywhere |
 | services/api (`refab-api`: API, MCP server, Device Hub, policy, Assistant adapter) | The same PC, as a child process the tray app supervises (start, restart, health check, logs) |
 | Database | SQLite, in the app's data folder (`%LOCALAPPDATA%\Refab`) |
 | Files | A files folder next to the database (models, G-code, photos) |
@@ -139,7 +139,7 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 
 **Notifications.** The app shows events while it is open, and the PC shows Windows notifications. There is no push.
 
-**Not in v1:** push notifications, billing and credits, a hosted MCP server, remote connectors, a web dashboard.
+**Not in v1:** push notifications, billing and credits, a hosted MCP server, remote connectors, a browser dashboard served on the network (the Windows app's window is the PC's full UI, ADR-0035).
 
 ## 6. Risks and tradeoffs
 | Type | Item | Mitigation |

@@ -2,14 +2,15 @@
 
 Only things that need the owner's accounts, money or hardware. Everything else is decided in ADRs and built by the packages.
 
-Refab is local only (ADR-0028): one install on the user's Windows PC, no Refab cloud and no accounts. So there is **nothing to host**: no hosting, database, storage or identity accounts. The owner needs four things.
+Refab is local only (ADR-0028): one install on the user's Windows PC, no Refab cloud and no accounts. So there is **nothing to host**: no hosting, database, storage or identity accounts. Releases are files on GitHub and updates are read from there (ADR-0036), so no download or update server either. The owner needs five things.
 
 | # | What | Why | Needed by | What to send back |
 |---|---|---|---|---|
 | 1 | An **Anthropic API** (Claude Console) account with billing, a monthly limit and one API key | Developing and testing the Refab Assistant. In the product each user enters their own key; this key is only for development and tests | M1-14 | The workspace name and the monthly limit. Never the key |
-| 2 | A **Windows code-signing certificate** | Signing the installer, so Windows SmartScreen and antivirus tools trust it | Before launch (M4) | The publisher name exactly as in the certificate, the type, and the expiry date. Never the key, the token or its PIN |
-| 3 | A **Google Play developer account** | Publishing the Android app | Before launch (M4); start early, see below | The developer account name and its type (personal or organisation) |
+| 2 | **Windows code signing** (optional until launch; SignPath Foundation is free for open source) | Signing the installer, so Windows SmartScreen and antivirus tools trust it | Before launch (M4); unsigned until then | The publisher name exactly as in the certificate, the type, and the expiry date. Never the key, the token or its PIN |
+| 3 | A **Google Play developer account** (one-time fee) | The internal and closed testing tracks now, the Play listing at launch | W-01 (internal testing upload); start early, see below | The developer account name and its type (personal or organisation) |
 | 4 | **The Ender 3 and the Windows PC** | Hardware tests | M1-03 and M1-12 | What the hardware checklist asks for |
+| 5 | **Two release keys** (the updater key and the Android app-signing key), made once on your own machine and stored as GitHub Actions secrets | Signing updates so installed apps trust them, and signing the Android app | W-01 | The updater **public** key (safe to share). Never a private key or a password |
 
 ## Rules for secrets
 - **Never paste a secret into a chat**, an issue, a pull request, a commit or a document, including this one. Send back only the values listed above.
@@ -28,21 +29,35 @@ Refab is local only (ADR-0028): one install on the user's Windows PC, no Refab c
 6. Read Anthropic's Commercial Terms for use inside a paid product, where each user brings their own key (docs/licensing.md, policy item 5).
 7. **Send back:** the workspace name and the monthly limit.
 
-## 2. Windows code-signing certificate
-Needed before launch: the M4 package builds the signed installer.
+## 2. Windows code signing (optional until launch)
+Without it the installer works, but Windows SmartScreen warns ("Windows protected your PC" → *More info → Run anyway*) and some antivirus tools are wary. Releases stay unsigned until you choose (ADR-0036).
 1. Choose one:
-   - an **OV or EV code-signing certificate** from a certificate authority. Its private key comes on a hardware token or in the CA's cloud signing service; CAs no longer issue code-signing keys as plain files;
-   - or **Microsoft's signing service** for Windows apps, if Refab's legal entity is eligible.
-2. The certificate is issued to a legal name (yours, or your company's). That name is what Windows shows as the publisher. Choose it on purpose.
-3. Validation takes days to weeks. Start at least a month before launch.
-4. Keep the token, or the signing-service login, with you. The M4 package decides how the installer is signed in CI and asks for what it needs then.
-5. **Send back:** the publisher name exactly as in the certificate, the certificate type (OV, EV or the signing service) and the expiry date.
+   - **SignPath Foundation** (recommended, free for open-source projects): apply at signpath.org with the public repository. Signing happens in their service, called from GitHub Actions; no key ever reaches you or the repository. The publisher shown is the project per their terms.
+   - **Microsoft's Trusted Signing**: a monthly fee; eligibility rules apply to individuals and companies.
+   - **An OV or EV certificate** from a certificate authority, yearly, on a hardware token or the CA's cloud signing service.
+2. A certificate in your name shows that name as the publisher. Choose it on purpose.
+3. Approval takes days to weeks. Start at least a month before launch.
+4. **Send back:** which option, and the publisher name Windows will show. Never a key, token or PIN.
 
 ## 3. Google Play developer account
 1. Sign up in the Google Play Console with a Google account you keep for Refab, choose **personal** or **organisation**, and pay the one-time registration fee.
 2. Complete identity verification. An organisation account also needs a D-U-N-S number.
-3. Start early. New personal accounts must run a closed test with a minimum number of testers for a minimum time before the app can go to production. Check the current rules in the Play Console when you sign up.
-4. **Send back:** the developer account name and its type.
+3. Create the app **Refab** with the package name `app.refab.mobile`. Add yourself and your testers (by Google account email) to the **internal testing** track.
+4. Start early. New personal accounts must run a closed test with a minimum number of testers for a minimum time before the app can go to production. Check the current rules in the Play Console when you sign up.
+5. **Send back:** the developer account name and its type.
+
+## 5. Release keys (GitHub Actions secrets)
+Made once, on your own machine. Losing either key is serious: without the updater key, installed copies of Refab can never be updated automatically again, and without the app-signing key, the Play app and the GitHub APK can no longer update each other. Back up both key files and their passwords in your password manager and on one offline copy (for example a USB stick kept at home).
+1. **Updater key.** In the repository: `pnpm --dir apps/bridge tauri signer generate -w %USERPROFILE%\.tauri\refab-updater.key`, with a strong password. It writes the private key and prints the public key.
+   - `gh secret set TAURI_SIGNING_PRIVATE_KEY < %USERPROFILE%\.tauri\refab-updater.key`
+   - `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (it prompts for the password)
+   - **Send back** the public key (one line of text); W-01 puts it in the app.
+2. **Android app-signing key.** `keytool -genkeypair -v -keystore refab-release.jks -alias refab -keyalg RSA -keysize 4096 -validity 10000` (keytool comes with any JDK).
+   - Encode it as base64 (in PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("refab-release.jks")) | Set-Content refab-release.b64`), then `gh secret set ANDROID_KEYSTORE_BASE64 < refab-release.b64` and delete `refab-release.b64`.
+   - `gh secret set ANDROID_KEYSTORE_PASSWORD`, `gh secret set ANDROID_KEY_ALIAS` (type `refab`), `gh secret set ANDROID_KEY_PASSWORD`.
+   - When you create the app in the Play Console, choose Play App Signing with **your own key** (upload this key with Google's encryption tool, as the Console explains), so the Play build and the GitHub APK share it.
+3. **Play upload (after item 3).** In the Play Console, create a service account with release rights for this app only (Users and permissions), download its JSON key, `gh secret set PLAY_SERVICE_ACCOUNT_JSON < key.json`, then delete `key.json`.
+4. **Send back:** "updater key set", "Android key set", "Play upload set", and the updater public key.
 
 ## Local development
 Developers and agents need no account. Everything runs on one machine. The model API key (item 1) is only needed to try the Assistant against the real model.

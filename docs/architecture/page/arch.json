@@ -288,6 +288,7 @@
       {
        "ids": [
         "app-strip",
+        "app-printers",
         "app-pairing",
         "app-signin",
         "app-projects"
@@ -1634,23 +1635,104 @@
    "package": "M1-05"
   },
   "tray-ui": {
-   "name": "Tray UI",
+   "name": "Windows App",
    "group": "Bridge",
-   "where": "apps/bridge › ui",
+   "where": "apps/bridge › ui and src-tauri",
    "state": "p",
-   "text": "The tray app on the PC, hosting the bridge core and supervising the refab-api server. A small window: see printers and status, show the QR code that pairs a phone, list and remove paired phones, create and revoke agent grant tokens, enter a printer access code locally, tick Allow auto-approve per printer, open logs.",
+   "text": "The one app installed on the PC (ADR-0035). It lives in the tray, starts with Windows, hosts the bridge core and supervises the refab-api server, and keeps them running in the background while the window is closed. Its window is the full control centre: Home, Printers with each printer's page, Jobs, Projects, the Assistant, Phones & agents, Activity and Settings, with Stop everything always in reach. The phone is the minimal remote; the PC shows everything.",
    "specs": [
+    "specs/desktop-app.md",
     "architecture.md#3. Components",
     "specs/safety-policy.md#Approval modes"
    ],
    "decided": [
     "Tauri 2 with a React front end, hosting the bridge core in-process (0019).",
     "Supervises the refab-api server as a child process, so the server policy and the bridge gate stay separate processes (0028).",
-    "The local half of the auto-approve double opt-in; the \"Allow auto-approve\" tick exists only here (0023, 0028)."
+    "The local half of the auto-approve double opt-in; the \"Allow auto-approve\" tick exists only here (0023, 0028).",
+    "The window is the full app; the phone stays minimal (0035).",
+    "The window reaches the server only through its own Rust commands with the tray credential, which never enters the web view (0035)."
    ],
    "never": [
     "Never ticks Allow auto-approve for the user.",
-    "Never shows a grant token a second time."
+    "Never shows a grant token a second time.",
+    "Never lets an agent or the Assistant call a window command.",
+    "Never approves, ticks bed-clear or resumes after a fault without the person's own click."
+   ],
+   "rows": [
+    {
+     "title": "Pages",
+     "cols": [
+      {
+       "ids": [
+        "win-shell",
+        "win-home",
+        "win-printers",
+        "win-jobs"
+       ]
+      },
+      {
+       "ids": [
+        "win-projects",
+        "win-assistant",
+        "win-connections",
+        "win-settings"
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Plumbing",
+     "cols": [
+      {
+       "ids": [
+        "win-commands",
+        "client-pkg",
+        "releases"
+       ]
+      }
+     ]
+    }
+   ],
+   "edges": [
+    [
+     "win-home",
+     "win-commands",
+     "a person's click",
+     "gate",
+     1
+    ],
+    [
+     "win-printers",
+     "win-commands",
+     "Stop, Pause, Heat, Home, as the person",
+     "gate",
+     2
+    ],
+    [
+     "win-jobs",
+     "win-commands",
+     "Print a file, then Approve: two clicks",
+     "gate",
+     3
+    ],
+    [
+     "win-connections",
+     "win-commands",
+     "pair a phone, create a grant (tray only)",
+     "gate"
+    ],
+    [
+     "win-shell",
+     "client-pkg",
+     "status words and tokens",
+     "use"
+    ],
+    [
+     "releases",
+     "win-shell",
+     "the installer and signed updates",
+     "use"
+    ]
    ],
    "package": "M1-06"
   },
@@ -1659,14 +1741,17 @@
    "group": "Bridge",
    "where": "apps/bridge › update",
    "state": "t",
-   "text": "Signed updates of the one install (tray, bridge and server) on the stable or beta channel.",
+   "text": "Signed updates of the one install (window, bridge and server), read from the latest GitHub release with no server of ours: offered, never forced, and installed only while no printer is active.",
    "specs": [
-    "specs/configuration.md#Bridge (control device)",
-    "specs/bridge-hub-protocol.md#Message types (v0)"
+    "specs/releases.md#Updates (the Windows app)"
    ],
    "never": [
     "Never applies an update while any printer is printing."
-   ]
+   ],
+   "decided": [
+    "GitHub Releases and the Tauri updater with a signed manifest; no update server (0036)."
+   ],
+   "package": "W-05"
   },
   "webcam": {
    "name": "Camera Relay",
@@ -4525,7 +4610,10 @@
      "tray-ui",
      "pairing-phones",
      "the QR code; paired phones to list or remove; agent grant tokens",
-     "gate"
+     "gate",
+     {
+      "tray-ui": "win-connections"
+     }
     ],
     [
      "pairing-phones",
@@ -4872,7 +4960,10 @@
      "tray-ui",
      "config-cache",
      "Allow auto-approve, ticked by a person at the PC",
-     "gate"
+     "gate",
+     {
+      "tray-ui": "win-printers"
+     }
     ],
     [
      "dpapi",
@@ -4973,20 +5064,31 @@
      "the pairing code, at first start",
      "use",
      {
-      "cloud-link": "cl-auth"
+      "cloud-link": "cl-auth",
+      "tray-ui": "win-commands"
      }
     ],
     [
      "tray-ui",
      "dpapi",
      "an access code typed at the PC",
-     "store"
+     "store",
+     {
+      "tray-ui": "win-commands"
+     }
     ],
     [
      "user",
      "tray-ui",
-     "the QR code to pair a phone, agent grants, access codes, Allow auto-approve",
-     "use"
+     "everything at the PC: printers, jobs, projects, approvals, the QR code, grants, access codes, Allow auto-approve",
+     "use",
+     {
+      "tray-ui": [
+       "win-home",
+       "win-printers",
+       "win-connections"
+      ]
+     }
     ],
     [
      "job-runner",
@@ -5482,6 +5584,15 @@
      "postgres",
      "the log",
      "store"
+    ],
+    [
+     "tray-ui",
+     "rest-api",
+     "a person at the PC, with the tray credential, from Rust only",
+     "gate",
+     {
+      "tray-ui": "win-commands"
+     }
     ]
    ],
    "walks": [
@@ -7539,6 +7650,150 @@
     "specs/printers-api.md#Machine profiles"
    ],
    "package": "M1-23"
+  },
+  "win-shell": {
+   "name": "Window Shell",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "The sidebar with counts (Printers, Jobs, Projects, Phones), the PC panel (server, bridge, workers, version, update) and Stop everything, always visible. Close hides the window; the server keeps running.",
+   "specs": [
+    "specs/desktop-app.md#Layout"
+   ],
+   "package": "W-03"
+  },
+  "win-home": {
+   "name": "Home",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "What needs the person (approvals with the bed-clear tick, Approve and Not now), every printer as a card with Stop, today's activity and the PC's health.",
+   "specs": [
+    "specs/desktop-app.md#Pages"
+   ],
+   "package": "W-03"
+  },
+  "win-printers": {
+   "name": "Printers and Printer Page",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "Every printer in a table, Add printer in two steps, and each printer's page: status, a 30-minute temperature chart, controls, Up next, recent prints, the profile with each value's source (what the Assistant reads), safety with the tray-only Allow auto-approve tick, connection, Remove.",
+   "specs": [
+    "specs/desktop-app.md#Pages",
+    "specs/app-ui.md#Printers and the printer page"
+   ],
+   "package": "W-03"
+  },
+  "win-jobs": {
+   "name": "Jobs and Activity",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "Every job with filters, search and a timeline; Print a file and Print again create the job and ask for approval, never approve. The activity log with filters and CSV export.",
+   "specs": [
+    "specs/desktop-app.md#Pages"
+   ],
+   "never": [
+    "Never approves a job it created."
+   ],
+   "package": "W-04"
+  },
+  "win-projects": {
+   "name": "Projects (Windows)",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "Projects with a 3D view of models and design versions, photos, files, notes and prints; import and export of .refab files.",
+   "specs": [
+    "specs/desktop-app.md#Pages",
+    "specs/projects.md"
+   ],
+   "package": "P1-16"
+  },
+  "win-assistant": {
+   "name": "Assistant (Windows)",
+   "group": "Chat",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "The same conversation as the phone, with web views of every Refab card; human-only cards complete only with a click in the window.",
+   "specs": [
+    "specs/desktop-app.md#Pages",
+    "specs/app-socket.md"
+   ],
+   "package": "W-06"
+  },
+  "win-connections": {
+   "name": "Phones & Agents",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "b",
+   "text": "Tray only: the pairing QR code, paired phones (rename, remove), agent grants with their one-time tokens and the MCP set-up text.",
+   "specs": [
+    "specs/desktop-app.md#Pages",
+    "specs/safety-policy.md"
+   ],
+   "package": "W-04"
+  },
+  "win-settings": {
+   "name": "Settings and Diagnostics",
+   "group": "Plain screen",
+   "where": "apps/bridge › ui",
+   "state": "t",
+   "text": "Start-up, the model API key, per-printer approval and limits, slicer, scan tier, updates, data back-up and restore, diagnostics with a support bundle without secrets, licences.",
+   "specs": [
+    "specs/desktop-app.md#Pages"
+   ],
+   "package": "W-04"
+  },
+  "win-commands": {
+   "name": "Window Commands",
+   "group": "App plumbing",
+   "where": "apps/bridge › src-tauri",
+   "state": "t",
+   "text": "The only door from the window: Rust commands that call the server on 127.0.0.1 with the tray credential. Human-only commands refuse a call without a click; the web view gets a strict CSP and only the listed commands.",
+   "specs": [
+    "specs/desktop-app.md#How the window reaches the server",
+    "specs/supervision-channel.md"
+   ],
+   "never": [
+    "Never hands the tray credential, an access code or the API key to the web view."
+   ],
+   "package": "W-03"
+  },
+  "client-pkg": {
+   "name": "Client Package",
+   "group": "Shared package",
+   "where": "packages › client",
+   "state": "t",
+   "text": "The typed API client, the status words and the design tokens, shared by the phone and the Windows window, so both say the same thing about the same state.",
+   "specs": [
+    "specs/app-ui.md#Design",
+    "specs/desktop-app.md#Design"
+   ],
+   "package": "W-02"
+  },
+  "releases": {
+   "name": "Releases",
+   "group": "Installed tool",
+   "where": ".github › workflows › release.yml",
+   "state": "t",
+   "text": "A tag builds a draft GitHub release (installer, APK, signed update manifest, checksums, provenance) and sends the Android build to Play internal testing. No server: GitHub hosts the files; nothing is published until the release checklist is green.",
+   "specs": [
+    "specs/releases.md"
+   ],
+   "package": "W-01"
+  },
+  "app-printers": {
+   "name": "Printers and Printer Page",
+   "group": "Plain UI",
+   "where": "apps/mobile",
+   "state": "t",
+   "text": "The phone's Printers list (one status word each) and each printer's full page: status, big temperatures, controls by state, Up next, This printer (the profile with sources, what the agent reads), approvals, recent prints. Replaces the printer sheet.",
+   "specs": [
+    "specs/app-ui.md#Printers and the printer page"
+   ],
+   "package": "M1-24"
   }
  }
 }

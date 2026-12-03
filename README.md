@@ -8,9 +8,18 @@ The product has three parts:
 
 | Part | What it does | Platform (v1) |
 |---|---|---|
-| **Mobile app** | A chat with the Refab Assistant plus A2UI cards (printer picker, approval, bed-clear, progress, secure input, settings); plain UI for approvals, stop, settings and secrets. Paired with the PC by QR | Android (Google Play), React Native / Expo (TypeScript) |
-| **Windows install** | The tray app hosting the **bridge** (controls USB printers and Wi-Fi printers on the home network) and supervising the **server** (`refab-api`: settings, jobs, queue and routing, approvals, files, slicing with the user's own slicer, notifications). The bridge connects to the server over 127.0.0.1. Data in SQLite and a files folder; secrets with DPAPI | Windows, Rust core + Tauri with a React (TypeScript) tray UI |
+| **Mobile app** | The minimal remote: a chat with the Refab Assistant plus A2UI cards, the printers and each printer's page, approvals, Stop, jobs and projects (ADR-0029). Paired with the PC by QR | Android (Google Play), React Native / Expo (TypeScript) |
+| **Windows app** | The full control centre (ADR-0035): every printer, job, project, approval, phone, agent grant, setting and log, in one window. It lives in the tray, starts with Windows and keeps running in the background: it hosts the **bridge** (controls USB printers and Wi-Fi printers on the home network) and supervising the **server** (`refab-api`: settings, jobs, queue and routing, approvals, files, slicing with the user's own slicer, notifications). The bridge connects to the server over 127.0.0.1. Data in SQLite and a files folder; secrets with DPAPI | Windows, Rust core + Tauri with a React (TypeScript) window |
 | **Refab Assistant + local MCP server** | One tool layer, two ways in: the Assistant in the app, on the user's own model API key, and agents on the PC (Claude Desktop, Claude Code, any MCP client) with a grant created in the tray; same tools, same rules | Part of the server |
+
+## Install
+No account, no server, nothing to sign up for (ADR-0036).
+1. **Windows:** open this repository's [Releases](https://github.com/MHughesDev/refab/releases/latest), download `Refab_…_x64-setup.exe` and run it. Refab opens and stays in the tray.
+2. **Phone:** install **Refab** from Google Play (once listed), or the `.apk` from the same release.
+3. **Pair:** in Refab on the PC, choose **Phones & agents → Turn on phone access** and scan the QR code with the phone.
+4. **Add a printer** on the phone or the PC, and start printing.
+
+Refab is in testing: there is no published release yet. Testers follow [the test install guide](docs/plan/hardware-test-install.md). How releases are built and updated: [docs/specs/releases.md](docs/specs/releases.md).
 
 ## What makes it different
 Agents get real printers with safety built in: every physical action passes the server's policy, the bridge's own local gate and the printer's firmware, and the user stays in control of every approval. Nothing is reachable from the internet. And it goes from **photos → measured model → editable CAD → printed part**, on the PC (ADR-0031, roadmap P1).
@@ -31,7 +40,9 @@ Agents get real printers with safety built in: every physical action passes the 
   - [Design document](docs/specs/design-document.md)
   - [Worker protocol](docs/specs/worker-protocol.md)
   - [Projects](docs/specs/projects.md)
-- [Licensing and dependency policy](docs/licensing.md)
+  - [Android app](docs/specs/app-ui.md) and [Windows app](docs/specs/desktop-app.md)
+  - [Releases and updates](docs/specs/releases.md)
+- [Licensing and dependency policy](docs/licensing.md) · [Privacy](docs/privacy.md) · [Changelog](CHANGELOG.md)
 - [Roadmap](docs/roadmap.md)
 - Research: [printer integrations](docs/research/printer-integrations.md), [landscape](docs/research/landscape.md)
 

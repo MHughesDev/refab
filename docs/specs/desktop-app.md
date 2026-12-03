@@ -1,0 +1,182 @@
+# Windows app: the full control centre (draft v0)
+
+The window of the one Refab app installed on the control PC (ADR-0035). The phone is the minimal remote (`app-ui.md`). The PC shows everything. This spec says what the window holds, how it reaches the server, and what it never does. The tray behaviour of M1-06 (start with Windows, supervising the server, pairing the bridge) is unchanged except where this spec says so.
+
+## Running in the background
+- Refab starts at Windows sign-in (`start_with_windows`, on by default) into the tray, with no window. The first run after install opens the window.
+- Closing the window hides it (`keep_running_when_closed`, on by default). The server, bridge and workers keep running.
+- With the setting off, closing asks first: `Quit Refab?`, with one line saying printing stops being watched. It never asks while a printer is active: it hides instead and shows a Windows notification saying why.
+- The tray icon shows the overall state (ready, busy, needs you, error). Its menu holds `Open Refab`, `Stop everything` and `Quit Refab`.
+- `Quit Refab` while a printer is active asks for confirmation, naming the printers. The print itself goes on, because the printer runs its file, but nothing watches it or can stop it from Refab until the app is back.
+- A second launch focuses the running window; only one instance runs.
+
+## How the window reaches the server
+- The window is a Tauri web view. It calls only the app's Tauri commands (ADR-0019).
+- Each command calls the server's HTTP API on 127.0.0.1 with the tray credential (`supervision-channel.md`), which stays in Rust and never enters the web view.
+- The server treats these calls as a person at the PC, so tray-only routes are open to the window.
+- Commands for human-only actions are invoked only from a pressed control. The front end passes the event's `isTrusted` user activation, and the Rust side refuses a call that lacks it (`not_user_activated`, logged). The tests prove that no code path calls these commands without a press.
+- Live updates come from the server's events (`GET /v1/notifications?after=`), polled every 2 s while the window is visible and every 30 s while it is hidden. The window shows no data older than 10 s without marking it stale.
+- The web view loads only the bundled app:
+  - CSP `default-src 'self'`, no `unsafe-eval`, `connect-src` only to the Tauri IPC;
+  - no remote fonts, scripts or images; links to the web open in the default browser;
+  - the Tauri capability file lists exactly the commands the window may call.
+- No agent, MCP client or Assistant tool can invoke a window command. The Assistant in the window is the same server-side Assistant as on the phone; it acts only through the tool layer.
+
+## Layout
+- A window at least 960 × 640, opening at 1280 × 800 or the last size.
+- **Sidebar** (232 px) with the `Refab` wordmark and the pages:
+
+  | Page | Count shown |
+  |---|---|
+  | Home | none |
+  | Printers | number of printers |
+  | Jobs | `N waiting`, with a badge while something needs the person |
+  | Projects | number saved |
+  | Assistant | none |
+  | Phones & agents | number of phones paired |
+  | Activity | none |
+  | Settings | none |
+
+  At the bottom of the sidebar:
+  - **the PC panel:** a status mark and word for the server, bridge and workers, and the version with its update state;
+  - **`Stop everything`:** the kill switch, red, always visible. While it is engaged, it reads `Kill switch on` and offers `Release`.
+- **Page:** a title (24 px) with the page's primary action on the right, and the page body. A printer, job or project opens as a page with a breadcrumb (`Printers › Ender 3`).
+- Keyboard:
+  - `Ctrl+1`…`Ctrl+8` go to the pages;
+  - `Ctrl+K` searches printers, jobs and projects;
+  - `Esc` closes a panel.
+  - There is **no shortcut** for Stop, the kill switch, Approve or any physical action. Those are clicks.
+
+## Pages
+**Home.**
+- `Needs your OK`: each approval waiting, as a band with the job, printer, time, material and temperatures, the `The bed is clear` tick where required, and `Not now` / `Approve` (human-only). Bed-clear requests and fault pauses waiting for a person show here too.
+- Every printer as a card: name, status, the current job with progress and time left, temperatures, and `Stop` while active. A tap opens the printer.
+- `Today`: the activity log's latest entries (time · who · what).
+- `This PC`:
+  - server uptime;
+  - bridge connection;
+  - workers and the scan tier with the GPU;
+  - free disk on the data drive;
+  - paired phones last seen;
+  - the slicer found;
+  - the update state.
+
+**Printers.**
+- A table: name, status, current job and progress, nozzle and bed temperatures, connection, last heard from.
+- The primary `Add printer` opens the same two steps as the phone (`app-ui.md`, "Add printer"), in a panel. At the PC, a network printer's access code is typed straight into the window's own secret field. The value goes from Rust to the server, never to logs and never back to the web view.
+
+**A printer.** Two columns.
+- **Left column:**
+  - status: the job, progress, layer, started, time left and the expected end;
+  - temperatures: big current and target numbers, and a line chart of the last 30 minutes, from readings the window received while it was running; nothing is stored for the chart;
+  - controls by state, under the M1-18 rules: Pause or Resume; Home and Heat while ready;
+  - `Up next`: a table with Cancel (human-only);
+  - `Recent prints`: the last 20, each opening the job.
+- **Right column:**
+  - `This printer`: the effective profile (ADR-0033), every value with its source, and `Edit` for the same profile form as the phone. Model, firmware, bed size, nozzle, levelling, probe, maximum speeds, hottest allowed. This is exactly what the Assistant reads (`get_printer_profile`).
+  - `Safety`: the approval mode, the safety limits, and the tray-only **`Allow auto-approve`** tick for this printer. It is off by default, needs a click, and is greyed until M2 (ADR-0023).
+  - `Connection`: the connection (port and baud, or address), the access code (`Replace` only, never shown), the last message time, and the last errors in plain words.
+  - `Remove printer`: red text, refused while the printer is active, and it asks first.
+- The header: the name, `Pause` or `Resume` when they apply, and red `Stop` while active.
+
+**Jobs.**
+- Filter pills: `All`, `Needs your OK`, `Printing`, `Up next`, `Finished`. Also search and a printer filter.
+- A table: job, printer, status, progress or time, material, started.
+- A detail panel for the selected job:
+  - the file and its project;
+  - the slicer settings used;
+  - the timeline (created, approved and by whom, started, finished, and why it ended);
+  - actions by state: Approve or Not now, Cancel, `Open in project`.
+- The primary `Print a file`, for a person at the PC (ADR-0035):
+  1. pick a G-code or model file (or drop one on the window) and a printer;
+  2. Refab uploads it, creates the job (`POST /v1/jobs`) and asks for approval (`POST /v1/jobs/{id}/request-print`), exactly as the Assistant would;
+  3. the approval then waits in `Needs your OK` like any other.
+- `Print again` on a finished job does the same with the same file and printer.
+- Neither action approves, ticks the bed-clear box or skips any policy check.
+
+**Projects** (P1, `projects.md`).
+- A grid of projects with thumbnails and the `Archived` filter.
+- A project page:
+  - a 3D view of its models (STL, 3MF, the latest design version);
+  - photos;
+  - design versions, with the human-only `Approve for printing` on the latest built version in review;
+  - files, with `Show in folder`;
+  - notes: add, edit, delete;
+  - its prints.
+- The person's own `Rename`, `Archive`, `Export…` (a save dialog for the `.refab` file), `Delete` (asks first, naming what goes) and, on the grid, `Import…`.
+
+**Assistant.**
+- The same conversation as the phone (one Assistant, one history), with a wider layout.
+- The Refab cards render as web components of the same catalog (`app-socket.md`, "Cards"). Human-only cards complete only with a click in this window.
+- Without a model API key, the page shows the key's secret field.
+
+**Phones & agents.**
+- **Phones:**
+  - `Turn on phone access` and the network address choice;
+  - the pairing QR code with its expiry and `New code`;
+  - paired phones (name, paired, last seen) with `Rename` and `Remove`.
+- **Agents:**
+  - grants (name, scopes, printers, last used) with `Create`, `Edit` and `Revoke`;
+  - a new grant's token, shown once with `Copy`;
+  - the MCP set-up text for Claude Desktop and Claude Code, ready to paste (M3).
+- Everything on this page is tray-only (`safety-policy.md`).
+
+**Activity.**
+- The activity log, newest first: time, who (you at the PC, a phone by name, the Assistant, an agent by grant name), what, and the printer or job.
+- Filters by who, printer and date. `Export CSV…`.
+- No secret ever appears (`safety-policy.md`).
+
+**Settings**, a list of groups on the left:
+- **General:** `Start with Windows`, `Keep running when closed`, light, dark or system theme.
+- **Assistant:** the model API key (secret field; `Replace`, `Remove`), and the usage cap.
+- **Printers & safety:** per printer, the approval mode and the safety limits (the same forms as the printer page).
+- **Phones & agents:** a link to that page.
+- **Slicer:** the installed slicer found (OrcaSlicer or PrusaSlicer, path and version), `Find again`, and `Choose…` to point at it. Refab never downloads one.
+- **Scanning:** the detected tier, the GPU, and pinning a lower tier (`photos-to-cad.md`).
+- **Updates:** the version, `Check now`, `Check for updates daily` (on), and an update waiting with `Install` or `Install when idle` (`releases.md`, "Updates").
+- **Data:** the data folder with `Open folder`, `Back up now` (a zip of the database and files, while no job is delivering) and `Restore…` (only with every printer idle; it asks first).
+- **Diagnostics:**
+  - the server, bridge and workers, each with its state;
+  - `Restart server`, refused while a printer is active;
+  - the logs, with secrets already removed;
+  - `Save support bundle…`: a zip of logs and versions, with no secrets and no model files.
+- **About:** the version, `Open source (MIT)`, `View on GitHub` and `Open-source licences`.
+
+## Design
+The same principles, words, status marks and colour tokens as the phone (`app-ui.md`, "Design"). The window adds visibility:
+- **Type:** 12 (meta), 13 (tables, secondary), 14 (body), 18 (section), 24 (page title), 28 (big numbers). System font (Segoe UI Variable); weights 400 and 600.
+- **Layout:** an 8 px grid; cards with 16 px corners and hairlines; tables with 44 px rows and hairline dividers; the sidebar's active item with a soft fill.
+- **Content:** numbers, units and sources shown in full. Still no IDs, state names or codes in the text; IDs appear only in Diagnostics and in copied support text.
+- **Colour:** red only for Stop, `Stop everything`, `Remove printer` and other deletions. One primary action per page, top right.
+- **Theme:** follows Windows' light or dark setting unless chosen.
+- **Accessibility:** every control is reachable by keyboard with a visible focus ring; text meets 4.5:1; every icon has a label.
+- **Reference screens:** `docs/design/app-screens/Desktop*.dc.html`. Where they differ from this text, this text wins.
+
+## What the window never does
+- It never approves, ticks bed-clear or resumes after a fault without the person's own click on that control.
+- It never offers a raw G-code console or any command outside the M1-18 controls.
+- It never sends a secret to the web view, a log or the Assistant.
+- It never lets an agent or the Assistant reach its commands.
+- It never listens on any port.
+- It never installs an update while a printer is active.
+
+## Parity
+Everything the phone can do, the window can do, apart from scanning a QR code with a camera.
+
+The window adds:
+- the tray-only actions (pairing, phones, grants, the auto-approve tick);
+- `Print a file` and `Print again`;
+- the temperature chart, the activity filters and CSV export;
+- back-up and restore, diagnostics and updates.
+
+Each of these either calls a route the server already has, or comes with its spec change first. A test lists the window's commands and fails on any that has no route in `jobs-api.md`, `printers-api.md`, `projects.md`, `safety-policy.md` or this spec.
+
+## Tests
+- The web view has no access to the tray credential, the access codes or the API key (the build's command list and an IPC scan).
+- Human-only commands refuse a call without user activation; Stop, the kill switch, Approve, Not now, Cancel, Remove and the auto-approve tick each have a test.
+- `Print a file` creates the job and asks for approval, and the job waits in `Needs your OK`. No code path approves.
+- Closing the window keeps the server and bridge running. `Quit Refab` asks while a printer is active.
+- The CSP and capability file allow only the bundled origin and the listed commands.
+- The printer page shows every profile value with its source. The auto-approve tick is off, needs a click, and is greyed until M2.
+- No rendered text shows an ID, state name or code outside Diagnostics (each page in each state).
+- Light and dark render. Every control is keyboard reachable.

@@ -1,13 +1,13 @@
 # Android app: the chat and the frame around it (draft v0)
 
-The paired phone's screens (ADR-0029). The chat is the home screen and the main way to do anything; a thin frame around it shows the printers and holds the controls a person needs on what already exists. The pairing screen, the card catalog (`apps/mobile/src/a2ui`), the app socket (`app-socket.md`) and the API (`jobs-api.md`, `printers-api.md`) are unchanged by this spec except where it says so.
+The paired phone's screens (ADR-0029). The phone is the minimal one; the Windows app shows everything (ADR-0035, `desktop-app.md`). The chat is the home screen and the main way to do anything; a thin frame around it shows the printers and holds the controls a person needs on what already exists. The pairing screen, the card catalog (`apps/mobile/src/a2ui`), the app socket (`app-socket.md`) and the API (`jobs-api.md`, `printers-api.md`) are unchanged by this spec except where it says so.
 
 ## Home: the chat
 From top to bottom, on one screen:
 
 1. **Header**, one line, always visible (on every screen of a paired phone, not only the chat):
    - **Menu** (left, the `☰` glyph): opens the menu.
-   - **Printer chips:** one per printer, oldest first, scrolling sideways if they do not fit. A chip shows a status mark, the printer's name and at most one short word: printing shows a progress ring and `42%`; otherwise a dot and `Ready` (idle), `Heating`, `Paused`, `Busy`, `Offline` (also when the PC's bridge is offline or the printer has not reported yet), `Error`, or `Needs you` (a job waiting for this person's approval or bed-clear, or a fault pause). Temperatures are in the printer sheet, not the chip. A tap opens the printer sheet. With no printers, one chip reads `Add a printer` and opens Add printer.
+   - **Printer chips:** one per printer, oldest first, scrolling sideways if they do not fit. A chip shows a status mark, the printer's name and at most one short word: printing shows a progress ring and `42%`; otherwise a dot and `Ready` (idle), `Heating`, `Paused`, `Busy`, `Offline` (also when the PC's bridge is offline or the printer has not reported yet), `Error`, or `Needs you` (a job waiting for this person's approval or bed-clear, or a fault pause). Temperatures are on the printer page, not the chip. A tap opens the printer page. With no printers, one chip reads `Add a printer` and opens Add printer.
    - **Stop** (right, red, a square mark and the word `Stop`), shown when there is at least one printer: see "Stop and the kill switch".
 2. **Connection notice**, only when the PC cannot be reached or its certificate changed (as today).
 3. **Conversation:** the Assistant chat with its cards, and the in-app events while the app is open, as today. It fills the rest of the screen. An empty conversation shows, at the bottom near the composer, a heading `What shall we make?`, one muted line `Print a file, fix a broken part, or ask about your printers.`, and three **suggestions**, each a button with a mark and a few words. A tap puts its text in the composer and never sends it. They follow what exists: with no printer, `Add my printer` first; with a job printing, `How is my print going?` first; otherwise `Print a file`, `Make a part from photos` (once Photos → CAD is served; until then `Check my printer`), `Design something new`.
@@ -23,27 +23,39 @@ The frame refreshes from the API every few seconds and after each of its own tap
 - With exactly one active printer, one tap on Stop sends Stop Printer for it (`POST /v1/printers/{printer_id}/stop`, a person's tap, as today).
 - Otherwise a tap opens the **Stop sheet**: `Stop <name>` for every printer and `Stop everything`, each one tap. After a stop, a short confirmation names what stopped (`Ender 3 stopped`).
 - The sheet opens at once, from what the app already holds: no request, no model.
-- Stop and the kill switch also stay in each printer's sheet (Stop) and at the top of the menu (kill switch).
-- While the kill switch is engaged (`GET /v1/kill-switch`), the header shows `Kill switch on` in place of Stop (a tap opens the menu), and the menu shows `Release kill switch` in place of the kill switch: `POST /v1/kill-switch/release`, a human-only action like engaging it (a one-shot user activation from the button's own press, straight to the API with the phone's credential, never placed by or reachable from the Assistant). Each printer's sheet keeps its Stop.
+- Stop and the kill switch also stay on each printer's page (Stop) and at the bottom of the menu (`Stop everything`).
+- While the kill switch is engaged (`GET /v1/kill-switch`), the header shows `Kill switch on` in place of Stop (a tap opens the menu), and the menu shows `Release kill switch` in place of the kill switch: `POST /v1/kill-switch/release`, a human-only action like engaging it (a one-shot user activation from the button's own press, straight to the API with the phone's credential, never placed by or reachable from the Assistant). Each printer's page keeps its Stop.
 
-## The printer sheet
-A sheet that slides up over the chat, opened from a chip or from Printers; swipe down, Back or × closes it. Top to bottom, for one printer:
-- its status, temperatures, current job and progress, when the PC last heard from it and both auto-approve switches (what the status strip showed);
-- its jobs, under the status: the running job (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`) with its progress, then its queued jobs (`draft`, `slicing`, `ready`, `queued`) in queue order, from the Jobs screen's reader filtered to this printer (`GET /v1/jobs?printer_id=&active_only=true`), read when the sheet opens and on each refresh. A row shows the job's name, state and time, and `Cancel` (human-only `CancelJobButton`). Nothing here creates or starts a job;
-- the manual controls of M1-18 for this printer: Pause or Resume, set a heater, Home all, under the same rules (shown only in the states `jobs-api.md` allows);
-- `Stop <name>`;
-- `Settings` (its approval mode and safety limits, and its access code for a network printer);
-- `Ask about this printer`: closes the sheet and puts `<name>: ` in the composer.
+## Printers and the printer page
+The owner: "go to the printers view and see which ones are connected and their status; click any printer to view its details page, with everything a person needs and everything the agent needs" (ADR-0035).
+
+**Printers** (menu → Printers): every printer, oldest first, one row each: a printer mark, the name, and one line with its status mark and word, plus at most one fact (`Printing · 42% · 38 min left`, `Ready`, `Needs your OK`, `Offline · 2 h ago`). A tap opens the printer page. At the bottom, the primary `Add printer` opens Add printer. With no printers: `No printers yet` · `Add printer`.
+
+**The printer page** replaces the printer sheet. A full screen, opened from a chip, from Printers, or from a card; Back returns. Header: Back, the printer's name, and red `Stop` while the printer is active (Stop Printer for this printer, one tap, as today). Then top to bottom, each part shown only when it applies:
+1. **Status:** the status word, the current job's name, its progress bar, `42%` and `Layer 63 of 150 · 38 min left`; when the printer is offline, when the PC last heard from it and one line on what to check.
+2. **Temperatures:** two big tiles, `Nozzle` and `Bed`, each the current reading with its target under it (`of 215°`).
+3. **Controls:** the manual controls of M1-18 for this printer under the same rules: `Pause` or `Resume` while a job is printing or paused, `Home` and `Heat` (set a heater) while ready.
+4. **Up next:** the running job (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`) when it is not already the status, then its queued jobs (`draft`, `slicing`, `ready`, `queued`) in queue order, from `GET /v1/jobs?printer_id=&active_only=true`. A row shows the name and its time, and an × that is the human-only `CancelJobButton`. Nothing here creates or starts a job.
+5. **This printer:** the printer's effective profile, the same data the Assistant reads (`get_printer_profile`, ADR-0033): bed size, nozzle (size and material), bed levelling, hottest allowed (nozzle and bed), firmware, connection. Each value has a small source mark: `From printer` (green), `Usual for this model` (amber) or `Set by you` (accent). `Change` opens the printer profile form (M1-23), saved as one settings change by the person.
+6. **Approvals:** `Before each print` with the printer's approval mode in plain words (`Always ask me`); a tap opens its settings (approval mode and safety limits, and the access code for a network printer).
+7. **Recent prints:** the last few finished jobs for this printer (`Done`, `Failed`, `Cancelled`) with when.
+8. `Ask about this printer`: puts `<name>: ` in the composer and returns to the chat; sends nothing.
+
+The page refreshes with the frame. Everything on it reads the same API as the chips (`GET /v1/printers`, the printer's profile and settings, its jobs), so it works with the socket closed and without the model.
+
+**Add printer** (the M1-19 flow, made smooth): two steps.
+1. `Find your printer`: the scan starts on its own when the screen opens (`POST /v1/printers/scan`, a person's action), with one line `Plug it in by USB and switch it on.` and `Looking…` while it runs. Each found printer is a row: its name where known, else its connection (`USB · COM3`), and `New` or `Added` (already on this install, not tappable). A tap on a new one adds it with a default name (`POST /v1/printers`). `Not listed?` opens short help (USB cable and driver; from M2, enter a network address). From M2 the scan also finds network printers on the local network, and a printer that needs an access code asks for it in a `SecureInput` before it is added.
+2. `Is this right?`: the printer's details as read from it (M1-22) with their sources, and its name, editable. `Looks right` saves them as one settings change by the person; `Change something` opens the profile form. Either way the printer page opens next.
 
 ## The menu
 A list that replaces the chat until Back. Each entry is a row with a mark, a title and one muted line of counts (`2 connected`, `1 printing · 2 waiting`, `5 saved`); a number badge shows on Jobs while something needs this person. At the bottom, apart from the list: **`Stop everything`** (the kill switch, red, full width) with one muted line under it, `Stops all printers and pauses agents`.
-- **Printers:** each printer with its chip status; a tap opens its sheet. `Add printer` opens the M1-19 flow.
+- **Printers:** see "Printers and the printer page".
 - **Jobs:** every job from `GET /v1/jobs`, newest first, grouped as `Waiting for approval` (`awaiting_approval`), `Active` (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), `Queued` (`draft`, `slicing`, `ready`, `queued`) and `Finished` (`completed`, `failed`, `cancelled`, `not_delivered`). A row shows the job's name, printer, state and time. A waiting job shows its approval card; an active or queued job shows `Cancel` (human-only `CancelJobButton`). There is no button that creates a job.
 - **Projects** (P1-14; `projects.md`): every project from `GET /v1/projects`, most recently updated first, with its thumbnail, and `Archived` below. A tap opens the project: its photos, renders and files; its designs and their versions, each opening the 3D preview (with the human-only `Approve for printing` on a design's latest built version while it is in review); its notes (add, edit, delete); its print jobs; and the person's own `Rename`, `Archive`, `Export` (Android's share sheet) and `Delete` (with a confirmation naming what goes). `Ask about this project` fills the composer with the project's name and sends nothing. No button there starts a design, slices or prints.
 - **Settings:** the model API key; each printer's approval mode, safety limits and (network printers) access code; from P1 the scan tier: the detected tier, the GPU and the pin (`photos-to-cad.md`, "A pinned lower tier"). At the bottom, one `Open-source licences` link opens the third-party notices (as today).
 
 ## Design
-The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer sheet, the menu, Add printer confirm, Projects, a project). Where this text and the screens differ, this text wins.
+The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer page, Printers, the menu, Add printer find and confirm, Projects, a project; the Windows app's screens are `Desktop*` and follow `desktop-app.md`). Where this text and the screens differ, this text wins.
 
 **Principles**
 - **Glance, then tap.** Status is a mark and one word; numbers are big; a person never reads a sentence to know what is happening.
@@ -60,7 +72,7 @@ The owner's direction: minimal, intuitive, little to read. The reference screens
 - Shape: pill buttons and chips; 16 px corners on tiles and cards, 24 px on the top of sheets; hairline dividers; no shadows except under a sheet; no gradients.
 - Marks: one small set of line icons drawn in the app (menu, back, close, stop square, pause, play, plus, send, printer, list, folder, settings, file, camera, chat, share), 1.8–2 px strokes, always with a text label or an accessibility label.
 - Touch targets at least 44 × 44 px; primary buttons 52–56 px tall.
-- Sheets slide up from the bottom and close by swipe, Back or ×; full screens (menu, Projects) slide in from the side and close by Back.
+- Sheets slide up from the bottom and close by swipe, Back or ×; full screens (menu, Printers, the printer page, Projects) slide in from the side and close by Back.
 
 The cards the Assistant places (`apps/mobile/src/a2ui`) use the same tokens, type and shapes.
 
@@ -73,6 +85,8 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | In the frame | From the chat |
 |---|---|
 | See printers, their status and jobs | `list_printers`, `get_printer_status`, `list_jobs`, `get_job` |
+| See a printer's profile and where each value came from (M1-23) | `get_printer_profile` |
+| Change a printer's profile (M1-23) | `request_settings_change` places `SettingsCard` (`machine_profile`) |
 | See a printer's running and queued jobs | `list_jobs` (with `printer_id`), `get_job` |
 | Approve or deny a print | `ApprovalCard` (placed after `request_print`) |
 | Cancel a job | `cancel_job`, or `CancelJobButton` |
@@ -90,7 +104,7 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Approve a design version for printing (P1) | `ApproveDesignButton`, pinned to `DesignPreview` |
 | Pin a lower scan tier, detect again (P1) | `get_compute_status` places `ComputeTierCard` |
 
-Not from the chat: the API key while the Assistant has none, releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row.
+Not from the chat: the API key while the Assistant has none, releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row, or if an untagged row has no action; a row tagged with the package that builds it (`(P1)`, `(M1-23)`) is planned, and the package removes the tag.
 
 ## The `machine_profile` settings section
 A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so does `saveSettings`, whose patch is `{section: "machine_profile", profileId}`). It shows the app's machine profiles (`printers-api.md`, "Machine profiles"; the one table in `refab-catalog.ts`, shared with Add printer) and a `None of these` choice that opens the safety limits section in the same card. Saving applies the chosen profile as one settings change by the person (`PATCH /v1/settings/printer/{printer_id}` with the profile's settings in `set`), exactly as the Add printer flow does. It is placed by printer ID like every human-only card.
@@ -101,7 +115,8 @@ A new `SettingsCard` section (catalog: `section` gains `machine_profile`; so doe
 - The kill switch engaged shows in the header and the menu; its release is a person's tap.
 - An empty chat shows the heading, one line and three suggestions that follow what exists; a suggestion and `Ask about this printer` fill the composer and send nothing.
 - The Jobs screen has no create action; Cancel and Approve are the human-only components.
-- The printer sheet lists its running job and its queued jobs in order, each with the human-only Cancel.
+- The printer page lists its running job and its queued jobs in order, each with the human-only Cancel; its parts appear only in the states that allow them; `This printer` shows every profile value with its source.
+- Printers lists every printer with one status word; Add printer starts the scan on open and offers only printers not yet added.
 - The parity table covers every action the frame offers.
 - `machine_profile`: the card saves the profile as the person; a card without a printer ID is not placed.
 - Design: the frame and the cards take colours, type and sizes only from the one theme module (no colour literal elsewhere); light and dark both render; every pressable is at least 44 × 44; no rendered text in the frame shows a raw state name, an ID or a code (a test renders each screen in every state and scans the text).

@@ -393,8 +393,10 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
       assert.ok(named.includes(card), `"${action.row}" names ${card}, the card the frame places`);
     }
   }
-  // And every row of the table is an action of the frame (the list is complete both ways).
-  assert.deepEqual([...rows.keys()].sort(), FRAME_ACTIONS.map(a => a.row).sort());
+  // And every row of the table is an action of the frame (the list is complete both ways),
+  // except rows tagged with the package that will build them, e.g. "(P1)" or "(M1-23)".
+  const planned = /\((P\d+|[MW]\d*-\d+)\)$/;
+  assert.deepEqual([...rows.keys()].filter(r => !planned.test(r)).sort(), FRAME_ACTIONS.map(a => a.row).sort());
   for (const e of NOT_FROM_CHAT) assert.ok(notFromChat.includes(e.named), `"${e.named}" is in the spec's "Not from the chat" line`);
 
   // Walk every frame screen and classify every control it draws.

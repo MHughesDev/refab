@@ -51,9 +51,16 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
   - Workers have no network access and are stopped by their time and memory limits.
   - Every shipped component passes the licence check, with Open CASCADE as the one named LGPL exception.
 
+## W — The Windows app and releases (in parallel; ADR-0035, ADR-0036)
+- **The full Windows app.** The tray app's window becomes the control centre (`docs/specs/desktop-app.md`): Home, Printers with each printer's page, Jobs (with `Print a file`), Projects, the Assistant, Phones & agents, Activity and Settings, with `Stop everything` always in reach. The server, bridge and workers keep running in the background while the window is closed. The phone stays minimal and gains a Printers page and a full printer page (`app-ui.md`).
+- **Shared client code.** `packages/client`: the typed API client, the status words and the design tokens, used by the phone and the window.
+- **Releases with no servers.** A tag builds a draft GitHub release (installer, APK, signed update manifest, checksums, provenance) and uploads the Android build to Play's internal testing; the Windows app updates itself from GitHub's latest release, signed, and never while a printer is busy (`docs/specs/releases.md`).
+- **Closed until green.** Nothing is published until the release checklist passes (`docs/release-checklist.md`).
+- **Exit criteria:** from a clean PC, the README's four install steps work from a draft release; an update from the previous draft installs only when idle; everything in the phone's frame can be done in the window; the window's human-only controls refuse calls without a click.
+
 ## M2 — Wi-Fi printers, multi-printer, auto-approve
 - The `moonraker` and `octoprint` drivers, and network discovery on the local network.
-- A fleet view, per-printer settings, the layered configuration resolver, and a queue with routing ("best available printer").
+- Network printers found by Add printer (phone and PC), per-printer settings, the layered configuration resolver, and a queue with routing ("best available printer").
 - Auto-approve, with its limits, the standing bed-clear acknowledgment and the tray tick.
 
 ## M3 — Agents on the PC (MCP)
@@ -62,8 +69,8 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
 - Each connection is an agent grant created in the tray, with scopes, a printer allow-list, a token shown once, the activity log and the kill switch.
 
 ## M4 — Launch readiness
-- A signed Windows installer with auto-update, never applied mid-print.
-- The Play Store listing.
+- Code signing for the Windows installer (the auto-update and the release pipeline are built in W).
+- The Play Store listing and promotion to production.
 - A privacy policy: the data stays on the PC, and the conversation goes to the model API.
 - Third-party notices, data export and backup, support diagnostics, and a legal review of licensing.
 
@@ -71,4 +78,4 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
 - **A Refab cloud server, as a later build.** The local install stays complete on its own and keeps working with no internet; a cloud server would be optional and come with its own ADR (ADR-0028 keeps v1 local only).
 - PrusaLink and Bambu drivers; Elegoo, Flashforge, Anycubic and Creality.
 - Access from away from home (guidance for the user's own VPN).
-- iOS and macOS; a web UI served by the PC on the local network; an on-printer Klipper plugin; phone-signed approvals.
+- iOS and macOS; a browser UI served by the PC on the local network (the Windows app covers the PC itself, ADR-0035); an on-printer Klipper plugin; phone-signed approvals.

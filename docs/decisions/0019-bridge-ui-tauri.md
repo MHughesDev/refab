@@ -1,7 +1,7 @@
 # Bridge tray UI: Tauri 2 with React, hosting the bridge core in-process
 
 ## Status
-Accepted (2026-12-02)
+Accepted (2026-12-02). Amended by ADR-0035 (the window becomes the full Windows app; the tray stays).
 
 ## Context and Problem Statement
 The Windows bridge needs a small UI: type a pairing code, see printers, type a printer access code locally, read logs and diagnostics. README and ADR-0014 name Tauri, but no record compared it with the alternatives.

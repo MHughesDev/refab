@@ -1,7 +1,7 @@
 # Chat-first app with a minimal UI around the chat
 
 ## Status
-Accepted (2026-12-02). Owner's product decision. Amends ADR-0021 (the app part) as described below; the shared tool layer and the human-only rules of ADR-0021 and ADR-0022 are unchanged.
+Accepted (2026-12-02). Owner's product decision. Amends ADR-0021 (the app part) as described below; the shared tool layer and the human-only rules of ADR-0021 and ADR-0022 are unchanged. Amended by ADR-0035: the minimal UI is the phone's; the Windows app shows everything, and may create a job and ask for approval for a person at the PC.
 
 ## Context and Problem Statement
 ADR-0021 made the Android app agent-first: no manual workflows, one chat with cards, a status strip and a few plain screens. As built (M1-11, M1-18, M1-19), the plain parts grew piece by piece and now sit stacked above the chat: the status strip, a Stop button per printer, the kill switch, the manual controls and three tab buttons. The chat gets what room is left.

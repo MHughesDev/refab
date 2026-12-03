@@ -476,7 +476,9 @@
    "depends": [
     "M1-21"
    ],
-   "parts": []
+   "parts": [
+    "app-printers"
+   ]
   },
   {
    "id": "M1-22",
@@ -708,6 +710,103 @@
     "P1-02"
    ],
    "parts": []
+  },
+  {
+   "id": "W-01",
+   "title": "Release pipeline: draft GitHub releases and Play internal testing",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-01-release-pipeline-draft-github-releases-and.md",
+   "depends": [],
+   "parts": [
+    "releases"
+   ]
+  },
+  {
+   "id": "W-02",
+   "title": "packages/client: one API client, status words and tokens for both apps",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-02-packages-client-one-api-client-status.md",
+   "depends": [
+    "M1-24"
+   ],
+   "parts": [
+    "client-pkg"
+   ]
+  },
+  {
+   "id": "W-03",
+   "title": "Windows app: shell, Home, Printers and the printer page",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-03-windows-app-shell-home-printers-and.md",
+   "depends": [
+    "W-02",
+    "M1-22"
+   ],
+   "parts": [
+    "win-shell",
+    "win-home",
+    "win-printers",
+    "win-commands"
+   ]
+  },
+  {
+   "id": "W-04",
+   "title": "Windows app: Jobs, Activity, Phones & agents, Settings",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-04-windows-app-jobs-activity-phones-agents.md",
+   "depends": [
+    "W-03"
+   ],
+   "parts": [
+    "win-jobs",
+    "win-connections",
+    "win-settings"
+   ]
+  },
+  {
+   "id": "W-05",
+   "title": "Windows app: signed updates, never mid-print",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-05-windows-app-signed-updates-never-mid.md",
+   "depends": [
+    "W-01",
+    "W-03"
+   ],
+   "parts": [
+    "updater"
+   ]
+  },
+  {
+   "id": "W-06",
+   "title": "Windows app: the Assistant chat with web cards",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-06-windows-app-the-assistant-chat-with.md",
+   "depends": [
+    "W-03"
+   ],
+   "parts": [
+    "win-assistant"
+   ]
+  },
+  {
+   "id": "P1-16",
+   "title": "Windows app: Projects with a 3D view",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-16-windows-app-projects-with-a-3d.md",
+   "depends": [
+    "P1-13",
+    "W-03"
+   ],
+   "parts": [
+    "win-projects"
+   ]
   }
  ]
 }

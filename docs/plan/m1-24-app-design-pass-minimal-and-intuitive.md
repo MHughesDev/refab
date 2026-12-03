@@ -3,7 +3,7 @@
 **Milestone:** M1 · **Status:** planned · **Depends on:** [M1-21](m1-21-the-app-s-frame-around-the.md)
 
 ## Goal
-Give the whole app the design of `app-ui.md` "Design" and the reference screens in `docs/design/app-screens/` (the owner: "minimalistic, where users don't have to read a whole lot to get around; everything intuitive"): one theme module with the colour, type and size tokens, light and dark; a small set of line icons; bottom sheets; the empty chat's heading and suggestions; the pinned approval card; chips with a mark and one word; the printer sheet with big temperatures, Pause/Resume and Stop, Up next; the menu rows with counts and Stop everything at the bottom; plain words everywhere; immediate tap feedback. The pairing screen, Settings, Jobs, Notices and every Refab card the Assistant places get the same tokens and shapes.
+Give the whole app the design of `app-ui.md` "Design" and the reference screens in `docs/design/app-screens/` (the owner: "minimalistic, where users don't have to read a whole lot to get around; everything intuitive"): one theme module with the colour, type and size tokens, light and dark; a small set of line icons; bottom sheets; the empty chat's heading and suggestions; the pinned approval card; chips with a mark and one word; Printers (a list with one status word each) and the full printer page that replaces the sheet (status, big temperatures, controls by state, Up next, This printer, Approvals, Recent prints, Ask about this printer; app-ui.md "Printers and the printer page"); Add printer step 1 that scans on open; the menu rows with counts and Stop everything at the bottom; plain words everywhere; immediate tap feedback. The pairing screen, Settings, Jobs, Notices and every Refab card the Assistant places get the same tokens and shapes.
 
 ## Owns (may create and change)
 - apps/mobile/src/ui/**
@@ -53,7 +53,10 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 ## Docs to update in the same change
 - app-ui.md
 - hardware-test-install.md
-- (no architecture parts)
+- docs/architecture/page/arch.json: the parts it builds move to `p` or `b`; rebuild the page
+
+## Architecture parts it builds
+`app-printers`
 
 ## Notes
 - Read `docs/design/app-screens/*.dc.html` as text: they are plain HTML with inline styles giving the exact words, sizes and colours. Build them in React Native with the app's own primitives; do not embed HTML.
