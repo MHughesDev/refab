@@ -24,7 +24,7 @@ pub const MAX_BODY: usize = 64 * 1024;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowRequest {
-    /// `GET`, `POST`, `PATCH` or `DELETE`.
+    /// `GET`, `POST`, `PATCH`, `PUT` or `DELETE`.
     pub method: String,
     /// The API path, with a query for reads: `/v1/jobs?active_only=true`.
     pub path: String,
@@ -104,6 +104,7 @@ pub async fn forward(
         "GET" => Method::GET,
         "POST" => Method::POST,
         "PATCH" => Method::PATCH,
+        "PUT" => Method::PUT,
         "DELETE" => Method::DELETE,
         _ => return Err(refuse("not_allowed", "The window cannot do that.")),
     };

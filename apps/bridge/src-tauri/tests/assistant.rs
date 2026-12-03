@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use refab_bridge::channel::Ready;
 use refab_bridge::http::TrayClient;
-use refab_bridge::window::assistant::{self, AssistantLink, HUMAN_ONLY_NAMES};
+use refab_bridge::window::assistant::{self, AssistantLink, REFUSED_FLOOR};
 use refab_bridge::window::{COMMANDS, PRESS_COMMANDS};
 use refab_bridge_core::protocol::{Secret, TokenKeySet};
 use serde_json::{Value, json};
@@ -287,6 +287,56 @@ fn refused_names_cover_the_catalog() {
     }
     assert!(names.len() >= 16, "{names:?}");
     for n in &names {
-        assert!(HUMAN_ONLY_NAMES.contains(&n.as_str()), "{n} is not refused");
+        assert!(assistant::is_human_only_name(n), "{n} is not refused");
+        // Refused as an agent card action's name (a person's own chat text
+        // may say anything).
+        let act = serde_json::json!({"type": "a2ui", "message": {"version": "1.0", "action": {
+            "name": n, "surfaceId": "s1", "sourceComponentId": "root", "timestamp": "2027-01-01T00:00:00Z", "context": {}}}});
+        assert!(assistant::check_outbound(&act).is_err(), "{n} as an action");
+    }
+    // The floor is kept whatever the catalog says.
+    for n in REFUSED_FLOOR {
+        assert!(assistant::is_human_only_name(n), "{n}");
+    }
+}
+
+/// The refused names come from the catalog source, so a human-only card or
+/// function the catalog gains is refused with no change in Rust.
+#[test]
+fn refused_names_follow_the_catalog_source() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../mobile/src/a2ui/catalogs/refab-catalog.ts");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let names = assistant::catalog_human_only_names(&source);
+    for n in [
+        "detectCompute",
+        "ComputeTierCard",
+        "ProjectCard",
+        "ProjectImportCard",
+        "approveJob",
+        "KillSwitch",
+    ] {
+        assert!(names.iter().any(|x| x == n), "{n}: {names:?}");
+    }
+    // A new one in the source is picked up.
+    let grown = source.replace(
+        "  detectCompute: humanOnlyFunction(",
+        "  futureThing: humanOnlyFunction('futureThing', 'x', {}),\n  detectCompute: humanOnlyFunction(",
+    );
+    let grown = grown.replace(
+        "  ['ProjectCard', ['projectId']],",
+        "  ['ProjectCard', ['projectId']],\n  ['FutureCard', []],",
+    );
+    let more = assistant::catalog_human_only_names(&grown);
+    assert!(more.iter().any(|x| x == "futureThing"), "{more:?}");
+    assert!(more.iter().any(|x| x == "FutureCard"), "{more:?}");
+    // Agent cards and functions are not refused.
+    for n in [
+        "PrinterPicker",
+        "SliceSummary",
+        "PrintProgress",
+        "DesignPreview",
+    ] {
+        assert!(!names.iter().any(|x| x == n), "{n}");
     }
 }

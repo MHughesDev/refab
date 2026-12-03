@@ -22,7 +22,7 @@ pub enum Access {
 /// One route the window may call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Route {
-    /// `GET`, `POST`, `PATCH`, `DELETE`.
+    /// `GET`, `POST`, `PATCH`, `PUT`, `DELETE`.
     pub method: &'static str,
     /// The path; `{name}` matches one ID segment.
     pub pattern: &'static str,
@@ -64,6 +64,7 @@ const PRINTERS: &str = "printers-api.md";
 const JOBS: &str = "jobs-api.md";
 const DESKTOP: &str = "desktop-app.md";
 const SOCKET: &str = "app-socket.md";
+const PROJECTS: &str = "projects.md";
 
 /// Every route the window reaches.
 pub const ROUTES: &[Route] = &[
@@ -113,6 +114,13 @@ pub const ROUTES: &[Route] = &[
         "/v1/design-versions/{version_id}",
         (JOBS, "`GET /v1/design-versions/{version_id}`"),
     ),
+    // The project, uploaded file and scan tier cards (W-06, after P1-17).
+    read(
+        "/v1/projects/{project_id}",
+        (PROJECTS, "`GET /v1/projects/{project_id}`"),
+    ),
+    read("/v1/files/{file_id}", (SOCKET, "`GET /v1/files/{file_id}`")),
+    read("/v1/compute", (JOBS, "`GET /v1/compute`")),
     // Printers (human-only).
     act(
         "POST",
@@ -194,6 +202,56 @@ pub const ROUTES: &[Route] = &[
         "/v1/design-versions/{version_id}/approve",
         true,
         (JOBS, "`POST /v1/design-versions/{version_id}/approve`"),
+    ),
+    // The project cards (a person's routes: an agent gets `403 human_only`).
+    act(
+        "PATCH",
+        "/v1/projects/{project_id}",
+        true,
+        (PROJECTS, "`PATCH /v1/projects/{project_id}`"),
+    ),
+    act(
+        "DELETE",
+        "/v1/projects/{project_id}",
+        true,
+        (PROJECTS, "`DELETE /v1/projects/{project_id}`"),
+    ),
+    act(
+        "PATCH",
+        "/v1/projects/{project_id}/notes/{note_id}",
+        true,
+        (
+            PROJECTS,
+            "`PATCH /v1/projects/{project_id}/notes/{note_id}`",
+        ),
+    ),
+    act(
+        "DELETE",
+        "/v1/projects/{project_id}/notes/{note_id}",
+        true,
+        (
+            PROJECTS,
+            "`DELETE /v1/projects/{project_id}/notes/{note_id}`",
+        ),
+    ),
+    act(
+        "POST",
+        "/v1/projects/import",
+        true,
+        (PROJECTS, "`POST /v1/projects/import`"),
+    ),
+    // The scan tier card's pin and Detect again (a person's routes).
+    act(
+        "PUT",
+        "/v1/compute/pin",
+        true,
+        (JOBS, "`PUT /v1/compute/pin`"),
+    ),
+    act(
+        "POST",
+        "/v1/compute/detect",
+        true,
+        (JOBS, "`POST /v1/compute/detect`"),
     ),
     // The kill switch (human-only).
     act(
