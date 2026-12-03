@@ -36,6 +36,7 @@ Agents get real printers with safety built in: every physical action passes the 
   - [Safety and approval policy](docs/specs/safety-policy.md)
   - [Job lifecycle](docs/specs/job-lifecycle.md)
   - [MCP tools](docs/specs/mcp-tools.md)
+  - [App socket and the Refab Assistant](docs/specs/app-socket.md): the chat, its cards, and the Assistant's model providers (Anthropic, OpenAI-compatible, or none)
   - [Printer logbook](docs/specs/printer-logbook.md)
   - [Set-up guide library](docs/specs/setup-guides.md)
   - [Photos → CAD](docs/specs/photos-to-cad.md)
