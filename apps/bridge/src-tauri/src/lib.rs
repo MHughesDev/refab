@@ -16,7 +16,9 @@
 //! - [`stop`]: Stop Printer through the core's gate, server or not;
 //! - [`lan`]: the phones' listener address;
 //! - [`host`]: all of it wired together; [`commands`]: what the UI calls;
-//! - [`logging`]: the redacted log file.
+//! - [`logging`]: the redacted log file;
+//! - [`window`]: the window's commands, the press behind the ones that
+//!   act, its one way to the server, and closing and quitting.
 //!
 //! The Tauri shell (`shell`) is Windows only.
 
@@ -32,6 +34,7 @@ pub mod qr;
 pub mod settings;
 pub mod stop;
 pub mod supervisor;
+pub mod window;
 
 #[cfg(windows)]
 pub mod shell;

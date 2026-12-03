@@ -1,0 +1,265 @@
+// Add printer (desktop-app.md "Printers"; app-ui.md "Add printer"), in a
+// panel: 1. `Find your printer` lists what the scan found; the person picks
+// one, names it, and adds it. 2. `Is this right?` shows what was read from
+// it, with the sources; `Looks right` saves the ticked catalog profile (its
+// own click) and nothing else. Then the printer page opens. Every write is
+// the person's own click, one press each.
+
+import { useEffect, useState, type FormEvent } from "react";
+import type { FoundPrinter, PrinterRecord, ScanResponse } from "@refab/client";
+import { MACHINE_PROFILES, USB_BAUD } from "../catalog";
+import { useServer } from "../context";
+import { onPress } from "../press";
+import type { PrinterProfile } from "../server";
+import { Panel, Result } from "../ui";
+import { profileLines } from "../words";
+
+const PROFILE = MACHINE_PROFILES[0];
+
+export const NOT_LISTED_HELP =
+  "Use a USB data cable (some cables only charge) straight into the PC, and switch the printer on. If Windows does not see it, install the driver for its USB chip (often CH340), then scan again.";
+
+function messageOf(e: unknown): string {
+  return e instanceof Error && e.message ? e.message : "That did not go through. Try again.";
+}
+
+/** The row's words: its name where known, else its connection. */
+export function foundLabel(f: FoundPrinter): string {
+  return f.name ?? f.model ?? whereOf(f);
+}
+
+export function whereOf(f: FoundPrinter): string {
+  if (f.transport === "usb") return f.address ? `USB · ${f.address}` : "USB";
+  return f.address ? `Network · ${f.address}` : "Network";
+}
+
+/** A found printer the person can add here. */
+export function addable(f: FoundPrinter): boolean {
+  if (f.added_printer_id || !f.driver || !f.address) return false;
+  return f.transport === "usb" || f.transport === "network";
+}
+
+type Scan = { phase: "looking" } | { phase: "done"; result: ScanResponse } | { phase: "error"; message: string };
+
+export function AddPrinter({
+  scan,
+  onRescan,
+  onClose,
+  onDone,
+}: {
+  /** The scan the person's click started. */
+  scan: Promise<ScanResponse>;
+  /** `Scan again`: the parent starts a new scan from this click. */
+  onRescan: () => void;
+  onClose: () => void;
+  onDone: (printerId: string, edit: boolean) => void;
+}) {
+  const server = useServer();
+  const [state, setState] = useState<Scan>({ phase: "looking" });
+  const [picked, setPicked] = useState<FoundPrinter | null>(null);
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [withProfile, setWithProfile] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [added, setAdded] = useState<PrinterRecord | null>(null);
+  const [profile, setProfile] = useState<PrinterProfile | null>(null);
+  const [help, setHelp] = useState(false);
+
+  useEffect(() => {
+    let gone = false;
+    setState({ phase: "looking" });
+    scan.then(
+      (result) => !gone && setState({ phase: "done", result }),
+      (e: unknown) => !gone && setState({ phase: "error", message: messageOf(e) }),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [scan]);
+
+  useEffect(() => {
+    if (!added) return;
+    let gone = false;
+    server.getPrinterProfile(added.printer_id).then(
+      (p) => !gone && setProfile(p),
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [server, added]);
+
+  const pick = (f: FoundPrinter) => {
+    setPicked(f);
+    setName(foundLabel(f).slice(0, 64));
+    setCode("");
+    setResult(null);
+  };
+
+  const network = picked?.transport === "network";
+  const nameOk = name.trim().length >= 1 && name.trim().length <= 64;
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!picked || !nameOk) return;
+    const accessCode = code;
+    setCode("");
+    setBusy(true);
+    setResult(null);
+    try {
+      const [host, port] = (picked.address ?? "").split(":");
+      const answer = await server.addPrinterWithCode({
+        device_id: picked.device_id,
+        name: name.trim(),
+        driver: picked.driver!,
+        connection: network
+          ? { kind: "network", host: host!, ...(port ? { port: Number(port) } : {}) }
+          : { kind: "usb", port: picked.address!, baud: USB_BAUD },
+        discovery_key: picked.discovery_key,
+        ...(network && accessCode ? { access_code: accessCode } : {}),
+      } as never);
+      setWithProfile(!network);
+      setAdded(answer.printer);
+    } catch (err) {
+      setResult({ ok: false, text: messageOf(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!added) return;
+    if (!withProfile || added.connection?.kind === "network" || profile?.catalog_profile) {
+      onDone(added.printer_id, false);
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    try {
+      await server.changePrinterSettings(added.printer_id as never, { set: { ...PROFILE.settings } });
+      onDone(added.printer_id, false);
+    } catch (err) {
+      setResult({ ok: false, text: `The profile was not saved: ${messageOf(err)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (added) {
+    const usb = added.connection?.kind !== "network";
+    return (
+      <Panel title="Is this right?" onClose={() => onDone(added.printer_id, false)}>
+        <p>
+          <strong>{added.name}</strong> is added. Every print on it asks you first.
+        </p>
+        {profile ? (
+          <table className="table compact" aria-label="What Refab knows">
+            <tbody>
+              {profileLines(profile).map((l) => (
+                <tr key={l.id}>
+                  <th scope="row">{l.label}</th>
+                  <td>{l.value}</td>
+                  <td className="muted small">{l.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted">Reading the printer…</p>
+        )}
+        {usb && !profile?.catalog_profile && (
+          <>
+            <label className="tick">
+              <input type="checkbox" checked={withProfile} onChange={(e) => setWithProfile(e.target.checked)} />
+              {PROFILE.label}
+            </label>
+            <span className="muted small">
+              {withProfile
+                ? PROFILE.about
+                : "Without a profile the temperature limits are unknown, so the printer will not heat or print until you set them."}
+            </span>
+          </>
+        )}
+        <Result result={result} />
+        <div className="panel-actions">
+          <button type="button" className="outlined" onClick={() => onDone(added.printer_id, true)}>
+            Change something
+          </button>
+          <button type="button" className="primary" disabled={busy} onClick={onPress(() => void confirm())}>
+            Looks right
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  const found = state.phase === "done" ? state.result.found : [];
+  return (
+    <Panel title={picked ? "Add printer" : "Find your printer"} onClose={onClose}>
+      <p className="muted">Plug it in by USB and switch it on.</p>
+      {state.phase === "looking" && <p role="status">Looking…</p>}
+      {state.phase === "error" && <p className="error">{state.message}</p>}
+      {state.phase === "done" && state.result.note && <p className="notice">{state.result.note}</p>}
+      {state.phase === "done" && found.length === 0 && !state.result.note && (
+        <p>No printers found. Check the cable and that the printer is on, then scan again.</p>
+      )}
+      {found.length > 0 && (
+        <ul className="found" aria-label="Printers found">
+          {found.map((f) => {
+            const key = `${f.device_id}:${f.discovery_key}`;
+            const can = addable(f);
+            const chosen = picked && `${picked.device_id}:${picked.discovery_key}` === key;
+            return (
+              <li key={key}>
+                <button type="button" className={`found-row${chosen ? " chosen" : ""}`} disabled={!can} onClick={() => pick(f)}>
+                  <span>
+                    <strong>{foundLabel(f)}</strong>
+                    {(f.name ?? f.model) && <span className="muted small"> {whereOf(f)}</span>}
+                  </span>
+                  <span className="pill">{f.added_printer_id ? "Added" : can ? "New" : "Not supported yet"}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {picked && (
+        <form className="stack" onSubmit={onPress(add)}>
+          <label htmlFor="new-printer-name">Name</label>
+          <input id="new-printer-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+          {network ? (
+            <>
+              <label htmlFor="new-printer-code">Access code</label>
+              <input
+                id="new-printer-code"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={256}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <span className="muted small">From the printer's screen. It is sent once and never shown again.</span>
+            </>
+          ) : null}
+          <Result result={result} />
+          <div className="panel-actions">
+            <button type="submit" className="primary" disabled={busy || !nameOk}>
+              {busy ? "Adding…" : "Add printer"}
+            </button>
+          </div>
+        </form>
+      )}
+      <div className="panel-actions">
+        <button type="button" className="link" onClick={() => setHelp((h) => !h)} aria-expanded={help}>
+          Not listed?
+        </button>
+        <button type="button" className="outlined" onClick={onPress(onRescan)} disabled={state.phase === "looking"}>
+          Scan again
+        </button>
+      </div>
+      {help && <p className="muted small">{NOT_LISTED_HELP}</p>}
+    </Panel>
+  );
+}

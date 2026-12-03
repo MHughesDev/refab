@@ -7,7 +7,11 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 - Closing the window hides it (`keep_running_when_closed`, on by default). The server, bridge and workers keep running.
 - With the setting off, closing asks first: `Quit Refab?`, with one line saying printing stops being watched. It never asks while a printer is active: it hides instead and shows a Windows notification saying why.
 - The tray icon shows the overall state (ready, busy, needs you, error). Its menu holds `Open Refab`, `Stop everything` and `Quit Refab`.
+  - As built (W-03): the state is the icon's tooltip (`Refab: ready`, `Refab: printing`, `Refab: needs you` for a fault pause, a printer error or an unpaired bridge, `Refab: the server is not running`); the icon image is the same in every state until state icons are drawn.
+  - `Stop everything` in the tray menu engages the kill switch at once (a click on the tray's own menu, which no agent reaches) and says what happened in a Windows notification.
 - `Quit Refab` while a printer is active asks for confirmation, naming the printers. The print itself goes on, because the printer runs its file, but nothing watches it or can stop it from Refab until the app is back.
+  - The question shows in the window (it is brought forward): `Quit Refab?`, the line naming the printers, `Keep running` and red `Quit anyway`. `Quit anyway` is a press like any command that acts (`quit_app`).
+  - A printer is active as in `app-ui.md` ("Stop and the kill switch"): printing, paused, preparing or finishing, a job on it, or a heater with a target above 0.
 - A second launch focuses the running window; only one instance runs.
 
 ## How the window reaches the server
@@ -15,16 +19,24 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 - Each command calls the server's HTTP API on 127.0.0.1 with the tray credential (`supervision-channel.md`), which stays in Rust and never enters the web view.
 - The server treats these calls as a person at the PC, so tray-only routes are open to the window.
 - Commands for human-only actions are invoked only from a pressed control. The front end passes the event's `isTrusted` user activation, and the Rust side refuses a call that lacks it (`not_user_activated`, logged). The tests prove that no code path calls these commands without a press.
+  - **The press** (as built, W-03): `{trusted, at_ms, nonce}`, taken from the click, key press or form submit on that control: the event's `isTrusted`, the time in Unix milliseconds and a fresh random nonce. The Rust side accepts it once: `trusted` must be true, it must be at most 2 s old (as on the phone), and a nonce is never accepted twice. The front end refuses to send a command that acts without one, and Rust refuses again.
+  - Every command that acts needs a press, not only the human-only ones: the person's controls (pause, resume, heat, home), the access code, phones, grants, the model API key, pairing the bridge, the General settings and `Quit anyway`. Reads need none.
+- **The commands** (as built, W-03; `apps/bridge/src-tauri/src/window/command_list.rs`): the reads `status`, `printers`, `phones`, `grants`, `logs`, `autostart_enabled`, `window_settings`, `pairing_qr`; `api`; and, each with a press, `stop_printer`, `set_access_code`, `set_allow_auto_approve`, `enable_phone_access`, `remove_phone`, `rename_phone`, `create_grant`, `rotate_grant_token`, `revoke_grant`, `set_model_api_key`, `pair_bridge`, `set_autostart`, `set_keep_running`, `quit_app`.
+  - `api` is the window's one way to the server's routes: it takes `{method, path, body}` (no address, no header) and answers `{status, body}`. Rust allows only the routes listed in `src/window/routes.rs`, each a route of `printers-api.md`, `jobs-api.md` or this spec (a test checks each is in its spec), checks the press for every route that is not a `GET`, adds the tray credential and calls 127.0.0.1. Anything else is refused `not_allowed` and nothing is sent. An answer that holds the tray credential is never handed to the web view. Bodies are never logged.
+  - Stop on a printer is the tray's own `stop_printer`: it reaches the bridge's gate directly, so it works with the server down (`safety-policy.md`). The window's `api` does not list `POST /v1/printers/{printer_id}/stop`.
+  - Home's `Today` reads the activity log with `GET /v1/activity?limit=` (the server serves it to a person; W-04 adds its spec to `jobs-api.md`). No ID in it is shown: who and what are put in words.
 - Live updates come from the server's events (`GET /v1/notifications?after=`), polled every 2 s while the window is visible and every 30 s while it is hidden. The window shows no data older than 10 s without marking it stale.
+  - As built: each poll reads the events after the last one seen, and the printers, bridges, jobs not yet final and the kill switch; a new event also brings the page's own data up to date. Past 10 s without a fresh read the page shows one line, `Not updated for N s`.
 - The web view loads only the bundled app:
   - CSP `default-src 'self'`, no `unsafe-eval`, `connect-src` only to the Tauri IPC;
+  - as built: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'` (`data:` images are the pairing QR code, drawn in Rust);
   - no remote fonts, scripts or images; links to the web open in the default browser;
-  - the Tauri capability file lists exactly the commands the window may call.
+  - the Tauri capability file lists exactly the commands the window may call: `allow-<command>` for each command above, and `core:event:allow-listen` / `allow-unlisten` for the app's events (notifications, the quit question). The build step gives Tauri the same list (`AppManifest`), so a command not listed cannot be invoked.
 - No agent, MCP client or Assistant tool can invoke a window command. The Assistant in the window is the same server-side Assistant as on the phone; it acts only through the tool layer.
 - The window and the phone share `packages/client` (ADR-0035): the typed API client, the status words and the design tokens. It imports nothing platform-specific (no React Native, no Tauri, no DOM beyond an injected `fetch`), and its client takes an injected transport that receives the method, the API path, the headers and the JSON body, and returns the status and body. The transport adds the server's address and the credential; the client never holds either. On the phone the transport is the pinned HTTPS client with the phone's credential. In the window it calls the app's Tauri commands under the rules above: the tray credential stays in Rust, and a human-only action still needs the press's user activation.
 
 ## Layout
-- A window at least 960 × 640, opening at 1280 × 800 or the last size.
+- A window at least 960 × 640, opening at 1280 × 800 or the last size. As built (W-03): it opens at 1280 × 800, centred; remembering the last size needs a window-state plugin and comes later.
 - **Sidebar** (232 px) with the `Refab` wordmark and the pages:
 
   | Page | Count shown |
@@ -44,7 +56,7 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
 - **Page:** a title (24 px) with the page's primary action on the right, and the page body. A printer, job or project opens as a page with a breadcrumb (`Printers › Ender 3`).
 - Keyboard:
   - `Ctrl+1`…`Ctrl+8` go to the pages;
-  - `Ctrl+K` searches printers, jobs and projects;
+  - `Ctrl+K` searches printers, jobs and projects (as built in W-03: printers and the jobs not yet final; projects come with their page);
   - `Esc` closes a panel.
   - There is **no shortcut** for Stop, the kill switch, Approve or any physical action. Those are clicks.
 
@@ -81,6 +93,22 @@ The window of the one Refab app installed on the control PC (ADR-0035). The phon
   - `Connection`: the connection (port and baud, or address), the access code (`Replace` only, never shown), the last message time, and the last errors in plain words.
   - `Remove printer`: red text, refused while the printer is active, and it asks first.
 - The header: the name, `Pause` or `Resume` when they apply, and red `Stop` while active.
+
+**As built (W-03): Home, Printers and a printer.**
+- Home's `Needs your OK` reads each waiting job's approval request (`GET /v1/approvals/{approval_request_id}`): job, printer, requested by, time, material, nozzle and bed. `Approve` sends the tick as `bed_clear_confirmed`; where bed-clear is required, `Approve` stays unavailable until the person ticks `The bed is clear` (the reason is shown next to it). A job waiting for the bed check at start shows `The bed is clear` + `Start`; a fault pause shows `Resume` (human-only, `POST /v1/jobs/{job_id}/resume`). Nothing here is ever done without the click.
+- Home's `This PC` shows what the app knows today: the server, the bridge, phone access, the paired phone seen last and the update state with the version. Server uptime, workers, the scan tier, free disk and the slicer show once their reads exist (W-04, P1).
+- `Add printer` is a panel. Step 1, `Find your printer`, scans on open (`POST /v1/printers/scan`, a press: the click on `Add printer`) and lists what was found, `New` or `Added`, with `Scan again` and `Not listed?` (cable, power and USB driver help). The person picks a printer and types its name; `Add printer` adds it with that name (`POST /v1/printers`, its own press; there is no rename route, so the name is chosen here). A network printer (from M2) asks for its access code in a password field before it is added; the code travels only in the add request's body, through `api`, to the server. Step 2, `Is this right?`, shows the profile read from the printer with its sources; for a USB printer without a catalog profile it offers the tick `Creality Ender 3 (stock firmware)`, on, with what it sets. `Looks right` saves that catalog profile, when ticked, as one settings change (`PATCH /v1/settings/printer/{printer_id}`, its own press) and nothing else; `Change something` opens the profile form. Then the printer page opens.
+- The printer page:
+  - status: the job, progress, the layer (the bridge reports no layer count, so it is `Layer 63`, not `of 150`), time left and the expected end (`ends 14:32`); `Started` shows once the job view carries a start time;
+  - the temperature chart is a small SVG drawn by the window: nozzle and bed, current and target, from the readings polled while the window ran, at most 30 minutes, kept in memory only;
+  - controls: `Pause` while printing and `Resume` while paused (in the header), `Home all axes` while ready, and `Heat` / `Off` for the nozzle and the bed (a target in °C) while no job runs. The server and the bridge check every cap;
+  - `Up next` and `Recent prints` read `GET /v1/jobs?printer_id=` (the last 20 finished);
+  - `This printer` reads `GET /v1/printers/{printer_id}/profile` and shows every value with its source in words: `Set by you`, `From printer`, `Usual for this model`, or `Not known`. `Edit` opens the profile form: bed size, nozzle size, levelling, heated bed, hottest allowed (nozzle and bed); `Save` is one settings change by the person (`PATCH /v1/settings/printer/{printer_id}`, `machine.*`), refused with the server's own words when a value breaks a rule;
+  - the ADR-0037 parts (agent marks, `Undo`, `Is this right?`, proposals, the logbook) are not built: their routes (M1-26) are not on the server yet. The parity table below lists them as unassigned;
+  - `Safety` shows the approval mode in words and the limits in force (`Hottest nozzle allowed`, `Hottest bed allowed`, from the profile's temperature caps); `Check the bed before each print` and changing any of them are in Settings › Printers & safety (W-04). The `Allow auto-approve` tick is the tray's own (`set_allow_auto_approve`): off by default, changed only by a click, greyed with `comes in M2` until then;
+  - `Connection`: USB port and speed, or the network address; for a network printer its access code field (a password field, to the bridge's DPAPI store through `set_access_code`, never shown); when the PC last heard from it. The printer's last error shows in the status line in its own words;
+  - `Remove printer` asks first (`Remove Ender 3?`), is refused while the printer is active, and on `Remove` sends `DELETE /v1/printers/{printer_id}`, then returns to Printers.
+- Jobs, Projects, Assistant and Activity are one line each until their packages (W-04, P1) build them; Phones & agents and Settings hold what the M1-06 window had (pairing, phones, agent grants; start with Windows, keep running when closed, the model API key, the server and bridge with `Pair the bridge`, the log).
 
 **Jobs.**
 - Filter pills: `All`, `Needs your OK`, `Printing`, `Up next`, `Finished`. Also search and a printer filter.

@@ -1,0 +1,286 @@
+//! The server routes the window may reach through the `api` command, and
+//! nothing else (`desktop-app.md`, "How the window reaches the server").
+//! Every route is one the server already has and a spec names
+//! ([`Route::spec`]); a test reads each spec and fails on a route it does not
+//! list. A route that acts needs the press behind it
+//! ([`Access::Press`]); a read does not.
+//!
+//! Stop Printer is not here: the window's Stop is the tray's own
+//! `stop_printer` command, which reaches the bridge's gate directly and works
+//! with the server down (safety-policy.md, "Human-only actions").
+
+/// What a route needs from the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// A read: no press needed. May carry a query.
+    Read,
+    /// It acts (a human-only action, or a person's control): only with the
+    /// press of its own control ([`super::activation`]).
+    Press,
+}
+
+/// One route the window may call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// `GET`, `POST`, `PATCH`, `DELETE`.
+    pub method: &'static str,
+    /// The path; `{name}` matches one ID segment.
+    pub pattern: &'static str,
+    /// What it needs.
+    pub access: Access,
+    /// The server marks it human-only (an agent gets `403 human_only`).
+    pub human_only: bool,
+    /// The spec file under `docs/specs/` and the text in it that lists the
+    /// route.
+    pub spec: (&'static str, &'static str),
+}
+
+const fn read(pattern: &'static str, spec: (&'static str, &'static str)) -> Route {
+    Route {
+        method: "GET",
+        pattern,
+        access: Access::Read,
+        human_only: false,
+        spec,
+    }
+}
+
+const fn act(
+    method: &'static str,
+    pattern: &'static str,
+    human_only: bool,
+    spec: (&'static str, &'static str),
+) -> Route {
+    Route {
+        method,
+        pattern,
+        access: Access::Press,
+        human_only,
+        spec,
+    }
+}
+
+const PRINTERS: &str = "printers-api.md";
+const JOBS: &str = "jobs-api.md";
+const DESKTOP: &str = "desktop-app.md";
+
+/// Every route the window reaches.
+pub const ROUTES: &[Route] = &[
+    // Reads.
+    read("/v1/printers", (PRINTERS, "`GET /v1/printers`")),
+    read(
+        "/v1/printers/{printer_id}",
+        (PRINTERS, "`GET /v1/printers/{printer_id}`"),
+    ),
+    read(
+        "/v1/printers/{printer_id}/profile",
+        (PRINTERS, "`GET /v1/printers/{printer_id}/profile`"),
+    ),
+    read("/v1/devices", (PRINTERS, "`GET /v1/devices`")),
+    read(
+        "/v1/settings/printer/{printer_id}",
+        (PRINTERS, "`GET /v1/settings/{scope}/{id}`"),
+    ),
+    read(
+        "/v1/settings/install",
+        (PRINTERS, "`GET /v1/settings/install`"),
+    ),
+    read("/v1/jobs", (JOBS, "`GET /v1/jobs?")),
+    read("/v1/jobs/{job_id}", (JOBS, "`GET /v1/jobs/{job_id}`")),
+    read(
+        "/v1/approvals/{approval_request_id}",
+        (JOBS, "`GET /v1/approvals/{approval_request_id}`"),
+    ),
+    read("/v1/kill-switch", (JOBS, "`GET /v1/kill-switch`")),
+    read("/v1/notifications", (JOBS, "`GET /v1/notifications?")),
+    read("/v1/activity", (DESKTOP, "`GET /v1/activity?limit=`")),
+    // Printers (human-only).
+    act(
+        "POST",
+        "/v1/printers/scan",
+        true,
+        (PRINTERS, "`POST /v1/printers/scan`"),
+    ),
+    act(
+        "POST",
+        "/v1/printers",
+        true,
+        (PRINTERS, "`POST /v1/printers`"),
+    ),
+    act(
+        "DELETE",
+        "/v1/printers/{printer_id}",
+        true,
+        (PRINTERS, "`DELETE /v1/printers/{printer_id}`"),
+    ),
+    act(
+        "PATCH",
+        "/v1/settings/printer/{printer_id}",
+        true,
+        (PRINTERS, "`PATCH /v1/settings/{scope}/{id}`"),
+    ),
+    // Jobs (human-only, and pause: a person's control).
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/approve",
+        true,
+        (JOBS, "`POST /v1/jobs/{job_id}/approve`"),
+    ),
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/deny",
+        true,
+        (JOBS, "`POST /v1/jobs/{job_id}/deny`"),
+    ),
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/bed-clear",
+        true,
+        (JOBS, "`POST /v1/jobs/{job_id}/bed-clear`"),
+    ),
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/cancel",
+        true,
+        (JOBS, "`POST /v1/jobs/{job_id}/cancel`"),
+    ),
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/resume",
+        true,
+        (JOBS, "`POST /v1/jobs/{job_id}/resume`"),
+    ),
+    act(
+        "POST",
+        "/v1/jobs/{job_id}/pause",
+        false,
+        (JOBS, "`POST /v1/jobs/{job_id}/pause`"),
+    ),
+    // The printer's manual controls (a person's).
+    act(
+        "POST",
+        "/v1/printers/{printer_id}/temperature",
+        false,
+        (JOBS, "`POST /v1/printers/{printer_id}/temperature`"),
+    ),
+    act(
+        "POST",
+        "/v1/printers/{printer_id}/home",
+        false,
+        (JOBS, "`POST /v1/printers/{printer_id}/home`"),
+    ),
+    // The kill switch (human-only).
+    act(
+        "POST",
+        "/v1/kill-switch",
+        true,
+        (JOBS, "`POST /v1/kill-switch`"),
+    ),
+    act(
+        "POST",
+        "/v1/kill-switch/release",
+        true,
+        (JOBS, "`POST /v1/kill-switch/release`"),
+    ),
+];
+
+/// One ID in a path: letters, digits, `_` and `-`, 1–80 characters.
+fn id_segment(s: &str) -> bool {
+    (1..=80).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn matches(pattern: &str, path: &str) -> bool {
+    let mut want = pattern.split('/');
+    let mut got = path.split('/');
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return true,
+            (Some(w), Some(g)) if w.starts_with('{') && w.ends_with('}') => {
+                if !id_segment(g) {
+                    return false;
+                }
+            }
+            (Some(w), Some(g)) if w == g => {}
+            _ => return false,
+        }
+    }
+}
+
+/// A query the window may send with a read: `name=value` pairs of plain
+/// characters (IDs, numbers, `true`), at most 200 characters.
+fn plain_query(q: &str) -> bool {
+    q.len() <= 200
+        && q.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'=' | b'&' | b'.'))
+}
+
+/// The route for `method` and `path_and_query`, if the window may call it.
+pub fn find(method: &str, path_and_query: &str) -> Option<&'static Route> {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    if !path.starts_with("/v1/") {
+        return None;
+    }
+    let route = ROUTES
+        .iter()
+        .find(|r| r.method == method && matches(r.pattern, path))?;
+    match query {
+        None => Some(route),
+        Some(q) if route.access == Access::Read && plain_query(q) => Some(route),
+        Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listed_routes_match_with_their_ids() {
+        let r = find("GET", "/v1/printers/prn_01JD7X8K3M5N6P7Q8R9S0T1V2W/profile").unwrap();
+        assert_eq!(r.access, Access::Read);
+        let r = find("POST", "/v1/jobs/job_01JD7X8K3M5N6P7Q8R9S0T1V2W/approve").unwrap();
+        assert_eq!(r.access, Access::Press);
+        assert!(r.human_only);
+        assert!(find("GET", "/v1/jobs?printer_id=prn_1&active_only=true&limit=50").is_some());
+        assert!(find("GET", "/v1/notifications?after=evt_01JD").is_some());
+    }
+
+    #[test]
+    fn anything_else_is_not_found() {
+        for (m, p) in [
+            ("GET", "/v1/secrets"),
+            ("PUT", "/v1/secrets/model-api-key"),
+            ("POST", "/v1/grants"),
+            ("POST", "/v1/printers/prn_1/stop"),
+            ("GET", "/devices/pair"),
+            ("GET", "/healthz"),
+            ("GET", "/v1/printers/../secrets"),
+            ("GET", "/v1/printers/a%2Fb"),
+            ("GET", "/v1/printers/"),
+            ("GET", "/v1/printers//profile"),
+            ("PATCH", "/v1/settings/install"),
+            ("PATCH", "/v1/settings/bridge/dev_1"),
+            ("POST", "/v1/jobs"),
+            ("POST", "/v1/jobs/job_1/request-print"),
+            ("GET", "/v1/jobs?x=<script>"),
+            ("POST", "/v1/kill-switch?force=1"),
+            ("get", "/v1/printers"),
+            ("GET", "http://example.com/v1/printers"),
+        ] {
+            assert!(find(m, p).is_none(), "{m} {p}");
+        }
+    }
+
+    #[test]
+    fn every_write_needs_a_press_and_every_read_is_a_get() {
+        for r in ROUTES {
+            assert_eq!(r.method == "GET", r.access == Access::Read, "{}", r.pattern);
+            assert!(!r.human_only || r.access == Access::Press, "{}", r.pattern);
+        }
+    }
+}

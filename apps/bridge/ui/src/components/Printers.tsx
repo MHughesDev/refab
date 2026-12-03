@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage, type PrinterRow } from "../api";
 import { useApi } from "../context";
+import { onPress } from "../press";
 
 /**
  * A printer's access code, typed on the PC. A password field: the code is
@@ -32,7 +33,7 @@ export function AccessCodeField({ printerId }: { printerId: string }) {
   };
   const id = `access-code-${printerId}`;
   return (
-    <form className="row" onSubmit={save}>
+    <form className="row" onSubmit={onPress(save)}>
       <label htmlFor={id}>Access code</label>
       <input
         id={id}
@@ -77,7 +78,7 @@ export function AutoApproveBox({ printer }: { printer: PrinterRow }) {
         type="checkbox"
         checked={on}
         disabled={!available}
-        onChange={(e) => void change(e.target.checked)}
+        onChange={onPress((e) => void change(e.target.checked))}
       />
       <label htmlFor={id}>Allow auto-approve</label>
       {!available && <span className="note">comes in M2</span>}
@@ -86,8 +87,11 @@ export function AutoApproveBox({ printer }: { printer: PrinterRow }) {
   );
 }
 
-/** Stop Printer: through the bridge's own gate, server or not. */
-export function StopButton({ printerId }: { printerId: string }) {
+/**
+ * Stop Printer: the tray's own stop, through the bridge's gate, server or
+ * not. One click, red, never behind a shortcut.
+ */
+export function StopButton({ printerId, label = "Stop Printer", name }: { printerId: string; label?: string; name?: string }) {
   const api = useApi();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -96,7 +100,7 @@ export function StopButton({ printerId }: { printerId: string }) {
     setResult(null);
     try {
       const r = await api.stopPrinter(printerId);
-      setResult({ ok: r.accepted, text: r.detail });
+      setResult({ ok: r.accepted, text: r.accepted && name ? `${name} stopped` : r.detail });
     } catch (e) {
       setResult({ ok: false, text: errorMessage(e) });
     } finally {
@@ -105,33 +109,20 @@ export function StopButton({ printerId }: { printerId: string }) {
   };
   return (
     <div className="row">
-      <button type="button" className="danger" onClick={stop} disabled={busy}>
-        Stop Printer
+      <button
+        type="button"
+        className="danger"
+        onClick={onPress(stop)}
+        disabled={busy}
+        aria-label={name && label !== "Stop Printer" ? `${label} ${name}` : undefined}
+      >
+        {label}
       </button>
-      {result && <span className={result.ok ? "ok" : "error"}>{result.text}</span>}
+      {result && (
+        <span className={result.ok ? "ok" : "error"} role="status">
+          {result.text}
+        </span>
+      )}
     </div>
-  );
-}
-
-export function Printers({ printers }: { printers: PrinterRow[] }) {
-  return (
-    <section className="card" aria-label="Printers">
-      <h2>Printers</h2>
-      {printers.length === 0 && <p className="note">No printers on this bridge yet. Add one from the phone app.</p>}
-      <ul className="list">
-        {printers.map((p) => (
-          <li key={p.printer_id} className="printer">
-            <div className="row">
-              <strong>{p.name}</strong>
-              <span className="note">{p.state?.kind ?? "unknown"}</span>
-              {p.job_id && <span className="note">job {p.job_id}</span>}
-            </div>
-            <StopButton printerId={p.printer_id} />
-            <AccessCodeField printerId={p.printer_id} />
-            <AutoApproveBox printer={p} />
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }

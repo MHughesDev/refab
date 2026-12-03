@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, type Phone, type PhoneAccess, type QrView } from "../api";
 import { useApi } from "../context";
+import { onPress } from "../press";
 
 /** `m:ss` until `expiresAt`, never negative. */
 export function remaining(expiresAt: number, now: number): string {
@@ -119,7 +120,7 @@ export function PhoneList() {
             </span>
             {confirming === p.phone_id ? (
               <>
-                <button type="button" className="danger" onClick={() => void remove(p.phone_id)}>
+                <button type="button" className="danger" onClick={onPress(() => void remove(p.phone_id))}>
                   Remove {p.name}
                 </button>
                 <button type="button" onClick={() => setConfirming(null)}>
@@ -179,7 +180,7 @@ export function PhoneAccessSetup({ access, onChanged }: { access: PhoneAccess; o
             </option>
           ))}
         </select>
-        <button type="button" onClick={() => void turnOn()} disabled={!choice}>
+        <button type="button" onClick={onPress(() => void turnOn())} disabled={!choice}>
           Turn on phone access
         </button>
       </div>

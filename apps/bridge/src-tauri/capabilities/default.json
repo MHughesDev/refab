@@ -1,7 +1,35 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The tray window: the core event and window basics only. The app's own commands are the window's only way to act; no shell, file system or HTTP permission is granted.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "The window: its own commands (src/window/command_list.rs) and listening to the app's events, nothing else. No shell, file system, HTTP, window or webview permission is granted; the window acts only through these commands (desktop-app.md, \"How the window reaches the server\").",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-status",
+    "allow-printers",
+    "allow-phones",
+    "allow-grants",
+    "allow-logs",
+    "allow-autostart-enabled",
+    "allow-window-settings",
+    "allow-pairing-qr",
+    "allow-api",
+    "allow-stop-printer",
+    "allow-set-access-code",
+    "allow-set-allow-auto-approve",
+    "allow-enable-phone-access",
+    "allow-remove-phone",
+    "allow-rename-phone",
+    "allow-create-grant",
+    "allow-rotate-grant-token",
+    "allow-revoke-grant",
+    "allow-set-model-api-key",
+    "allow-pair-bridge",
+    "allow-set-autostart",
+    "allow-set-keep-running",
+    "allow-quit-app"
+  ]
 }

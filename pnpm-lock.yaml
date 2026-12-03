@@ -10,6 +10,12 @@ importers:
 
   apps/bridge/ui:
     dependencies:
+      '@refab/client':
+        specifier: workspace:*
+        version: link:../../../packages/client
+      '@refab/protocol':
+        specifier: workspace:*
+        version: link:../../../packages/protocol/ts
       '@tauri-apps/api':
         specifier: 2.12.5
         version: 2.12.5

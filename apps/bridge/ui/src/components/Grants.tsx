@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorMessage, type Grant } from "../api";
 import { useApi } from "../context";
+import { onPress } from "../press";
 
 /** The scopes a person can give an agent here. */
 export const SCOPES = ["view", "design", "prepare", "print", "control"] as const;
@@ -101,7 +102,7 @@ export function Grants() {
               <>
                 <button
                   type="button"
-                  onClick={() => void act(async () => setToken(await api.rotateGrantToken(g.agent_id)))}
+                  onClick={onPress(() => void act(async () => setToken(await api.rotateGrantToken(g.agent_id))))}
                 >
                   New token
                 </button>
@@ -109,12 +110,12 @@ export function Grants() {
                   <button
                     type="button"
                     className="danger"
-                    onClick={() =>
+                    onClick={onPress(() =>
                       void act(async () => {
                         await api.revokeGrant(g.agent_id);
                         setConfirmRevoke(null);
                       })
-                    }
+                    )}
                   >
                     Revoke {g.name}
                   </button>
@@ -128,7 +129,7 @@ export function Grants() {
           </li>
         ))}
       </ul>
-      <form onSubmit={create}>
+      <form onSubmit={onPress(create)}>
         <div className="row">
           <label htmlFor="grant-name">Name</label>
           <input id="grant-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />

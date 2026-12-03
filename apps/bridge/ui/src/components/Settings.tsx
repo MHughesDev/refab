@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { errorCode, errorMessage } from "../api";
 import { useApi } from "../context";
+import { onPress } from "../press";
 
 /**
  * The Refab Assistant's model API key. A password field, cleared once
@@ -26,7 +27,7 @@ export function ModelApiKey() {
   return (
     <section className="card" aria-label="Assistant">
       <h2>Refab Assistant</h2>
-      <form className="row" onSubmit={save}>
+      <form className="row" onSubmit={onPress(save)}>
         <label htmlFor="model-api-key">Model API key</label>
         <input
           id="model-api-key"
@@ -69,7 +70,7 @@ export function KillSwitch() {
       <p className="note">Stops every agent at once. It is not active yet: it arrives with work package M1-10.</p>
       {confirming ? (
         <div className="row">
-          <button type="button" className="danger" onClick={() => void engage()}>
+          <button type="button" className="danger" onClick={onPress(() => void engage())}>
             Engage the kill switch
           </button>
           <button type="button" onClick={() => setConfirming(false)}>
@@ -123,7 +124,7 @@ export function TraySettings() {
           type="checkbox"
           checked={autostart ?? false}
           disabled={autostart === null}
-          onChange={(e) => void change(e.target.checked)}
+          onChange={onPress((e) => void change(e.target.checked))}
         />
         <label htmlFor="autostart">Start Refab with Windows</label>
       </div>

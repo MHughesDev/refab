@@ -18,6 +18,7 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "enablePhoneAccess",
     "phones",
     "removePhone",
+    "renamePhone",
     "grants",
     "createGrant",
     "rotateGrantToken",
@@ -28,7 +29,12 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "pairBridge",
     "autostartEnabled",
     "setAutostart",
+    "windowSettings",
+    "setKeepRunning",
+    "quitApp",
+    "api",
     "onNotification",
+    "onConfirmQuit",
   ];
   const api = {} as Record<string, Mock>;
   for (const name of names) {

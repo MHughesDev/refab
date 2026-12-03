@@ -225,6 +225,44 @@ impl TrayClient {
         serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_answer())
     }
 
+    /// One request on the window's behalf (`crate::window::gateway`, which
+    /// checked the route first): the status and the body, whatever the
+    /// status. Only a request that got no HTTP answer is an error. The
+    /// credential is added here and nowhere else; the body is never logged.
+    pub async fn raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        let mut request = self
+            .http
+            .request(method, format!("{}{path}", self.base))
+            .header(AUTHORIZATION, self.bearer())
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
+        let response = request.send().await.map_err(ApiError::network)?;
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await.map_err(ApiError::network)?;
+        Ok((status, bytes.to_vec()))
+    }
+
+    /// Whether `bytes` hold this client's credential (the window's
+    /// gateway refuses to hand such an answer to the web view).
+    pub fn holds_credential(&self, bytes: &[u8]) -> bool {
+        let whole = self.credential.expose();
+        // The credential, and its random part alone (`rft.<hex>`).
+        let random = whole.rsplit('.').next().unwrap_or(whole);
+        [whole, random].iter().any(|s| {
+            let s = s.as_bytes();
+            s.len() >= 16 && bytes.windows(s.len()).any(|w| w == s)
+        })
+    }
+
     /// `GET /healthz`.
     pub async fn health(&self) -> Result<(), ApiError> {
         self.send(Method::GET, "/healthz", None).await.map(drop)

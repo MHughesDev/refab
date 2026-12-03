@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { errorMessage, type ServerStatus, type TrayStatus } from "../api";
 import { useApi } from "../context";
+import { onPress } from "../press";
+import { bridgeWord } from "../shell/Sidebar";
 
 export function serverText(server: ServerStatus): string {
   switch (server.state) {
@@ -51,11 +53,11 @@ export function Status({ status, onChanged }: { status: TrayStatus | null; onCha
       </p>
       {server.waiting_for_prints && <p className="note">{server.waiting_for_prints}</p>}
       <p>
-        <strong>Bridge:</strong> {bridge.paired ? `paired (${bridge.link})` : "not paired"}
+        <strong>Bridge:</strong> {bridgeWord(bridge).word}
         {bridge.message && <span className="note"> {bridge.message}</span>}
       </p>
       {!bridge.paired && (
-        <button type="button" onClick={pair} disabled={pairing || server.state !== "running"}>
+        <button type="button" onClick={onPress(pair)} disabled={pairing || server.state !== "running"}>
           Pair the bridge
         </button>
       )}

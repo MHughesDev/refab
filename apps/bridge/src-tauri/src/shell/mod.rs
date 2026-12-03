@@ -1,14 +1,20 @@
 //! The Tauri shell (Windows): the window, the tray icon, start with
 //! Windows, one instance, Windows notifications, and the commands the window
-//! calls. Every command is a thin wrapper over [`crate::commands`].
+//! calls. Every command is a thin wrapper over [`crate::commands`] and
+//! [`crate::window`].
 //!
-//! The window talks only to these commands (ADR-0019): never to the server,
-//! a printer or the internet. Secrets typed in the window (an access code,
-//! the model API key) arrive as plain strings over Tauri's IPC, are wrapped
-//! in [`Secret`] at once, and go to their one destination.
+//! The window talks only to these commands (ADR-0019, ADR-0035): never to
+//! the server, a printer or the internet. The commands are exactly
+//! [`crate::window::COMMANDS`]; the capability file allows exactly these.
+//! Each command that acts takes the press of its own control
+//! (`activation`) and checks it first ([`crate::window::activation`]).
+//! Secrets typed in the window (an access code, the model API key) arrive
+//! as plain strings over Tauri's IPC, are wrapped in [`Secret`] at once,
+//! and go to their one destination. The tray credential never leaves Rust.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use refab_bridge_core::protocol::Secret;
 use tauri::menu::{Menu, MenuItem};
@@ -20,12 +26,19 @@ use tauri_plugin_notification::{ActionPerformed, NotificationExt as _};
 use crate::channel::{Notification, NotificationKind};
 use crate::commands::{
     self, GrantWithToken, PhoneAccessChange, PrinterRow, QrView, StopResult, TrayStatus, UiError,
+    WindowSettings,
 };
 use crate::host::{BridgeStatus, Host, HostConfig, Notifier};
 use crate::http::{Grant, Phone};
+use crate::window::activation::{Activation, ActivationGuard};
+use crate::window::gateway::{self, WindowAnswer, WindowRequest};
+use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
 
 /// The argument the autostart entry passes: start in the tray, no window.
 const MINIMIZED: &str = "--minimized";
+
+/// The event that shows the quit question in the window.
+const CONFIRM_QUIT: &str = "refab://confirm-quit";
 
 type UiResult<T> = Result<T, UiError>;
 
@@ -66,9 +79,7 @@ impl Notifier for TauriNotifier {
 const KIND: &str = "refab_kind";
 
 /// A click on a notification (Windows reports it while the toast is on
-/// screen). `approval` opens the approval view when there is
-/// one: the tray has none (approvals are made on a paired phone), so it
-/// opens the tray window, as a click on any other notification does.
+/// screen) opens the window; an approval shows on Home's `Needs your OK`.
 fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
     if action.action_id() != "tap" {
         return;
@@ -78,10 +89,10 @@ fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
         .and_then(|n| n.extra().get(KIND))
         .and_then(|v| v.as_str())
         .map(NotificationKind::parse);
-    if kind == Some(NotificationKind::Approval) {
-        tracing::debug!("approval notification clicked; the tray has no approval view");
-    }
     show_window(app);
+    if kind == Some(NotificationKind::Approval) {
+        let _ = app.emit("refab://open", "home");
+    }
 }
 
 fn show_window(app: &AppHandle) {
@@ -89,6 +100,45 @@ fn show_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+/// The window and the app, for [`lifecycle`].
+struct Shell(AppHandle);
+
+impl WindowControl for Shell {
+    fn hide(&self) {
+        if let Some(window) = self.0.get_webview_window("main") {
+            let _ = window.hide();
+        }
+    }
+
+    fn ask_to_quit(&self, question: &QuitQuestion) {
+        show_window(&self.0);
+        let _ = self.0.emit(CONFIRM_QUIT, question);
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        if let Err(e) = self
+            .0
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+        {
+            tracing::warn!(error = %e, "cannot show a Windows notification");
+        }
+    }
+
+    fn quit(&self) {
+        let app = self.0.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Some(host) = app.try_state::<Host>() {
+                host.shutdown().await;
+            }
+            app.exit(0);
+        });
     }
 }
 
@@ -106,6 +156,50 @@ fn server_program() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("refab-api.exe")))
         .unwrap_or_else(|| PathBuf::from("refab-api.exe"))
+}
+
+/// `Stop everything` from the tray menu: the kill switch, a person's click
+/// on the tray's own menu (no agent reaches it).
+fn stop_everything(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(host) = app.try_state::<Host>() else {
+            return;
+        };
+        let shell = Shell(app.clone());
+        match commands::kill_switch(&host).await {
+            Ok(()) => shell.notify(
+                "Kill switch on",
+                "Every print was stopped and every agent paused. Release it in Refab when you are ready.",
+            ),
+            Err(e) => shell.notify("The kill switch did not engage", &e.message),
+        }
+        let _ = app.emit("refab://refresh", ());
+    });
+}
+
+/// Keep the tray icon's tooltip on the overall state.
+fn watch_tray_state(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut last = None;
+        loop {
+            if let Some(host) = app.try_state::<Host>() {
+                let state = crate::window::tray_state(
+                    &host.server_status(),
+                    host.bridge_status().paired,
+                    &host.core().snapshot_now(),
+                );
+                if last != Some(state)
+                    && let Some(tray) = app.tray_by_id("refab")
+                {
+                    let _ = tray.set_tooltip(Some(state.tooltip()));
+                    last = Some(state);
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
 }
 
 /// Run the tray app until the person quits.
@@ -135,8 +229,9 @@ pub fn run() {
                 notifier,
             ))?;
             // Start with Windows: on at the first start; the person can
-            // turn it off in the window.
-            if !host.inner.settings.get().autostart_initialized {
+            // turn it off in the window. The first run opens the window.
+            let first_run = !host.inner.settings.get().autostart_initialized;
+            if first_run {
                 if let Err(e) = app.autolaunch().enable() {
                     tracing::warn!(error = %e, "cannot turn start with Windows on");
                 }
@@ -146,23 +241,27 @@ pub fn run() {
                     .update(|s| s.autostart_initialized = true);
             }
             app.manage(host);
+            app.manage(ActivationGuard::new());
 
             let open = MenuItem::with_id(app, "open", "Open Refab", true, None::<&str>)?;
+            let stop = MenuItem::with_id(app, "stop", "Stop everything", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Refab", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &stop, &quit])?;
             let mut tray = TrayIconBuilder::with_id("refab")
                 .tooltip("Refab")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
+                    "stop" => stop_everything(app),
                     "quit" => {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            if let Some(host) = app.try_state::<Host>() {
-                                host.shutdown().await;
-                            }
-                            app.exit(0);
+                            let active = match app.try_state::<Host>() {
+                                Some(host) => crate::window::active_printers(&host).await,
+                                None => Vec::new(),
+                            };
+                            lifecycle::on_quit(&Shell(app.clone()), &active);
                         });
                     }
                     _ => {}
@@ -181,42 +280,62 @@ pub fn run() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+            watch_tray_state(app.handle());
 
+            // Started by Windows at sign-in: the tray only. The first run
+            // after install opens the window.
             if std::env::args().any(|a| a == MINIMIZED)
+                && !first_run
                 && let Some(window) = app.get_webview_window("main")
             {
                 let _ = window.hide();
             }
             Ok(())
         })
-        // Closing the window keeps the app in the tray (ADR-0019).
+        // Closing the window hides it; the server and the bridge keep
+        // running (desktop-app.md, "Running in the background").
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let Some(host) = app.try_state::<Host>() else {
+                        return;
+                    };
+                    let keep = host.inner.settings.get().keep_running_when_closed;
+                    let active = if keep {
+                        Vec::new()
+                    } else {
+                        crate::window::active_printers(&host).await
+                    };
+                    lifecycle::on_close(&Shell(app.clone()), keep, &active);
+                });
             }
         })
         .invoke_handler(tauri::generate_handler![
             status,
             printers,
+            phones,
+            grants,
+            logs,
+            autostart_enabled,
+            window_settings,
+            pairing_qr,
+            api,
+            stop_printer,
             set_access_code,
             set_allow_auto_approve,
-            stop_printer,
-            pairing_qr,
             enable_phone_access,
-            phones,
             remove_phone,
             rename_phone,
-            grants,
             create_grant,
             rotate_grant_token,
             revoke_grant,
             set_model_api_key,
-            kill_switch,
-            logs,
             pair_bridge,
-            autostart_enabled,
             set_autostart,
+            set_keep_running,
+            quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -230,6 +349,17 @@ pub fn run() {
     });
 }
 
+/// The press behind a command that acts, checked before anything else.
+fn pressed(
+    guard: &ActivationGuard,
+    command: &str,
+    activation: Option<&Activation>,
+) -> UiResult<()> {
+    guard.require(command, activation)
+}
+
+// --- Reads ----------------------------------------------------------------
+
 #[tauri::command]
 async fn status(host: State<'_, Host>) -> UiResult<TrayStatus> {
     Ok(commands::status(&host))
@@ -241,47 +371,8 @@ async fn printers(host: State<'_, Host>) -> UiResult<Vec<PrinterRow>> {
 }
 
 #[tauri::command]
-async fn set_access_code(host: State<'_, Host>, printer_id: String, code: String) -> UiResult<()> {
-    commands::set_access_code(&host, &printer_id, Secret::new(code))
-}
-
-#[tauri::command]
-async fn set_allow_auto_approve(
-    host: State<'_, Host>,
-    printer_id: String,
-    on: bool,
-) -> UiResult<bool> {
-    commands::set_allow_auto_approve(&host, &printer_id, on)
-}
-
-#[tauri::command]
-async fn stop_printer(host: State<'_, Host>, printer_id: String) -> UiResult<StopResult> {
-    commands::stop_printer(&host, &printer_id).await
-}
-
-#[tauri::command]
-async fn pairing_qr(host: State<'_, Host>) -> UiResult<QrView> {
-    commands::pairing_qr(&host).await
-}
-
-#[tauri::command]
-async fn enable_phone_access(host: State<'_, Host>, ip: String) -> UiResult<PhoneAccessChange> {
-    commands::enable_phone_access(&host, &ip).await
-}
-
-#[tauri::command]
 async fn phones(host: State<'_, Host>) -> UiResult<Vec<Phone>> {
     commands::phones(&host).await
-}
-
-#[tauri::command]
-async fn remove_phone(host: State<'_, Host>, phone_id: String) -> UiResult<()> {
-    commands::remove_phone(&host, &phone_id).await
-}
-
-#[tauri::command]
-async fn rename_phone(host: State<'_, Host>, phone_id: String, name: String) -> UiResult<()> {
-    commands::rename_phone(&host, &phone_id, &name).await
 }
 
 #[tauri::command]
@@ -290,43 +381,8 @@ async fn grants(host: State<'_, Host>) -> UiResult<Vec<Grant>> {
 }
 
 #[tauri::command]
-async fn create_grant(
-    host: State<'_, Host>,
-    name: String,
-    scopes: Vec<String>,
-    printers: Option<Vec<String>>,
-) -> UiResult<GrantWithToken> {
-    commands::create_grant(&host, &name, &scopes, printers.as_deref()).await
-}
-
-#[tauri::command]
-async fn rotate_grant_token(host: State<'_, Host>, agent_id: String) -> UiResult<String> {
-    commands::rotate_grant_token(&host, &agent_id).await
-}
-
-#[tauri::command]
-async fn revoke_grant(host: State<'_, Host>, agent_id: String) -> UiResult<Grant> {
-    commands::revoke_grant(&host, &agent_id).await
-}
-
-#[tauri::command]
-async fn set_model_api_key(host: State<'_, Host>, value: String) -> UiResult<()> {
-    commands::set_model_api_key(&host, Secret::new(value)).await
-}
-
-#[tauri::command]
-async fn kill_switch(host: State<'_, Host>) -> UiResult<()> {
-    commands::kill_switch(&host).await
-}
-
-#[tauri::command]
 async fn logs(host: State<'_, Host>, lines: usize) -> UiResult<Vec<String>> {
     Ok(commands::logs(&host, lines))
-}
-
-#[tauri::command]
-async fn pair_bridge(host: State<'_, Host>) -> UiResult<BridgeStatus> {
-    commands::pair_bridge(&host).await
 }
 
 #[tauri::command]
@@ -338,7 +394,165 @@ async fn autostart_enabled(app: AppHandle) -> UiResult<bool> {
 }
 
 #[tauri::command]
-async fn set_autostart(app: AppHandle, on: bool) -> UiResult<bool> {
+async fn window_settings(host: State<'_, Host>) -> UiResult<WindowSettings> {
+    Ok(commands::window_settings(&host))
+}
+
+#[tauri::command]
+async fn pairing_qr(host: State<'_, Host>) -> UiResult<QrView> {
+    commands::pairing_qr(&host).await
+}
+
+// --- The server, through the gateway -----------------------------------------
+
+#[tauri::command]
+async fn api(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    request: WindowRequest,
+    activation: Option<Activation>,
+) -> UiResult<WindowAnswer> {
+    let client = host.client();
+    gateway::forward(client.as_ref(), &guard, &request, activation.as_ref()).await
+}
+
+// --- Commands that act: each needs its own press ------------------------------
+
+#[tauri::command]
+async fn stop_printer(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    printer_id: String,
+    activation: Option<Activation>,
+) -> UiResult<StopResult> {
+    pressed(&guard, "stop_printer", activation.as_ref())?;
+    commands::stop_printer(&host, &printer_id).await
+}
+
+#[tauri::command]
+async fn set_access_code(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    printer_id: String,
+    code: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    let code = Secret::new(code);
+    pressed(&guard, "set_access_code", activation.as_ref())?;
+    commands::set_access_code(&host, &printer_id, code)
+}
+
+#[tauri::command]
+async fn set_allow_auto_approve(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    printer_id: String,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<bool> {
+    pressed(&guard, "set_allow_auto_approve", activation.as_ref())?;
+    commands::set_allow_auto_approve(&host, &printer_id, on)
+}
+
+#[tauri::command]
+async fn enable_phone_access(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    ip: String,
+    activation: Option<Activation>,
+) -> UiResult<PhoneAccessChange> {
+    pressed(&guard, "enable_phone_access", activation.as_ref())?;
+    commands::enable_phone_access(&host, &ip).await
+}
+
+#[tauri::command]
+async fn remove_phone(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    phone_id: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "remove_phone", activation.as_ref())?;
+    commands::remove_phone(&host, &phone_id).await
+}
+
+#[tauri::command]
+async fn rename_phone(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    phone_id: String,
+    name: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "rename_phone", activation.as_ref())?;
+    commands::rename_phone(&host, &phone_id, &name).await
+}
+
+#[tauri::command]
+async fn create_grant(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    name: String,
+    scopes: Vec<String>,
+    printers: Option<Vec<String>>,
+    activation: Option<Activation>,
+) -> UiResult<GrantWithToken> {
+    pressed(&guard, "create_grant", activation.as_ref())?;
+    commands::create_grant(&host, &name, &scopes, printers.as_deref()).await
+}
+
+#[tauri::command]
+async fn rotate_grant_token(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    agent_id: String,
+    activation: Option<Activation>,
+) -> UiResult<String> {
+    pressed(&guard, "rotate_grant_token", activation.as_ref())?;
+    commands::rotate_grant_token(&host, &agent_id).await
+}
+
+#[tauri::command]
+async fn revoke_grant(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    agent_id: String,
+    activation: Option<Activation>,
+) -> UiResult<Grant> {
+    pressed(&guard, "revoke_grant", activation.as_ref())?;
+    commands::revoke_grant(&host, &agent_id).await
+}
+
+#[tauri::command]
+async fn set_model_api_key(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    value: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    let value = Secret::new(value);
+    pressed(&guard, "set_model_api_key", activation.as_ref())?;
+    commands::set_model_api_key(&host, value).await
+}
+
+#[tauri::command]
+async fn pair_bridge(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<BridgeStatus> {
+    pressed(&guard, "pair_bridge", activation.as_ref())?;
+    commands::pair_bridge(&host).await
+}
+
+#[tauri::command]
+async fn set_autostart(
+    app: AppHandle,
+    guard: State<'_, ActivationGuard>,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<bool> {
+    pressed(&guard, "set_autostart", activation.as_ref())?;
     let launcher = app.autolaunch();
     let done = if on {
         launcher.enable()
@@ -350,4 +564,28 @@ async fn set_autostart(app: AppHandle, on: bool) -> UiResult<bool> {
             code: "autostart".into(),
             message: e.to_string(),
         })
+}
+
+#[tauri::command]
+async fn set_keep_running(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<WindowSettings> {
+    pressed(&guard, "set_keep_running", activation.as_ref())?;
+    commands::set_keep_running(&host, on)
+}
+
+/// `Quit anyway` in the quit question: stops the server and the bridge,
+/// then exits.
+#[tauri::command]
+async fn quit_app(
+    app: AppHandle,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "quit_app", activation.as_ref())?;
+    Shell(app).quit();
+    Ok(())
 }
