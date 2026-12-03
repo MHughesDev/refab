@@ -154,6 +154,8 @@ function emptyProfile(printerId: string): PrinterProfile {
   const none = { value: null, source: null };
   return {
     printer_id: printerId as PrinterProfile['printer_id'],
+    // Nothing read yet: only a layer nothing has changed is at version 0.
+    version: 0,
     catalog_profile: null,
     values: {
       build_volume_mm: none,
@@ -260,7 +262,8 @@ function same(a: unknown, b: unknown): boolean {
  * the chosen catalog profile with its values and identity; each field the
  * person changed and each field filled from the catalog as the person's
  * `machine.*` value; a cleared field of the person's unset. A value from the
- * printer is not copied. Empty (`{}`) when there is nothing to change.
+ * printer is not copied. It carries `base_version`, the profile's
+ * `version` (G-04). Empty (`{}`) when there is nothing to change.
  */
 export function profileChange(form: ProfileForm, profile: PrinterProfile, catalog: readonly CatalogProfile[]): ChangeRequest {
   const set: Record<string, unknown> = {};
@@ -292,11 +295,22 @@ export function profileChange(form: ProfileForm, profile: PrinterProfile, catalo
   const change: ChangeRequest = {};
   if (Object.keys(set).length > 0) change.set = set;
   if (unset.length > 0) change.unset = unset;
+  // Saved against the version the form was filled from (G-04): if the
+  // printer's layer moved on since, the server answers 409 version_conflict.
+  if (!isEmptyChange(change)) change.base_version = profile.version;
   return change;
 }
 
 export function isEmptyChange(change: ChangeRequest): boolean {
   return !change.set && !change.unset;
+}
+
+/** What a profile form says when its save met a `409 version_conflict` (printers-api.md, "Saving against the version shown"). */
+export const PROFILE_CHANGED_WORDS = "This printer's profile changed since. These are the values now: check them and save again.";
+
+/** Whether a refused profile change was a `409 version_conflict`: the form reads the profile again and shows the values now. */
+export function isVersionConflict(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'version_conflict';
 }
 
 // --- Words -----------------------------------------------------------------------

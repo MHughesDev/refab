@@ -88,7 +88,7 @@ test('add printer: scan, tap to add, Is this right?, Looks right, the printer pa
   await press(app.view.find('add-printer:looks-right'));
   assert.deepEqual(calls(pc), ['POST /v1/printers/scan', 'POST /v1/printers', 'PATCH /v1/settings/printer/prn_new']);
   const patch = JSON.parse(pc.actions[2].body ?? '{}');
-  assert.deepEqual(patch, { set: { ...ENDER3_CHANGE.set, 'identity.name': 'Workshop Ender' } });
+  assert.deepEqual(patch, { set: { ...ENDER3_CHANGE.set, 'identity.name': 'Workshop Ender' }, base_version: 4 });
   // The phone's own credential: the person, not an agent grant.
   assert.match(pc.actions[2].headers.Authorization, /^Bearer rfp\./);
   // Nothing went to the Assistant.

@@ -13,7 +13,8 @@ import { BASIC_CATALOG_ID, REFAB_CATALOG_ID } from '#a2ui';
 import { mountApp } from '../testkit/app.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, press, textOf } from '../testkit/render.ts';
-import { ENDER3_CHANGE, FramePc, profileOf, setUpEnder3 } from './frame-pc.ts';
+import { PROFILE_CHANGED_WORDS } from '@refab/client/status/profile';
+import { ENDER3_CHANGE, error, FramePc, profileOf, reportedEnder3, setUpEnder3 } from './frame-pc.ts';
 import { openPrinter, openPrinters, openSettings } from './nav.ts';
 
 const REFAB = { '@catalogId': REFAB_CATALOG_ID };
@@ -218,6 +219,7 @@ test('profile_form_saves_as_one_person_change: placed by the Assistant, saved by
   assert.deepEqual(pc.actions.map(r => `${r.method} ${r.path}`), ['PATCH /v1/settings/printer/prn_ender3']);
   assert.deepEqual(JSON.parse(pc.actions[0].body ?? '{}'), {
     set: { 'machine.nozzle_diameter_mm': 0.6, 'machine.extruder': 'bowden', 'machine.max_bed_c': 100 },
+    base_version: 4,
   });
   // The phone's own credential: the person, not an agent grant.
   assert.match(pc.actions[0].headers.Authorization, /^Bearer rfp\./);
@@ -228,7 +230,7 @@ test('profile_form_saves_as_one_person_change: placed by the Assistant, saved by
   pc.profiles.prn_ender3 = setUpEnder3('prn_ender3');
   await fire(form(view, 'chat:surface:srf_profile')('nozzle-material'), 'onChangeText', '');
   await press(form(view, 'chat:surface:srf_profile')('save'));
-  assert.deepEqual(JSON.parse(pc.actions[1].body ?? '{}'), { unset: ['machine.nozzle_material'] });
+  assert.deepEqual(JSON.parse(pc.actions[1].body ?? '{}'), { unset: ['machine.nozzle_material'], base_version: 4 });
   await view.unmount();
 });
 
@@ -282,4 +284,59 @@ test('profile_form_in_printer_settings_matches_add_flow', async () => {
   await press(b.find('add-printer:looks-right'));
   assert.deepEqual(JSON.parse(again.actions.at(-1)?.body ?? '{}'), fromForm);
   await b.unmount();
+});
+
+/** The just-added Ender 3 after the other app (or the printer) moved its layer to version 9: now it reports a probe. */
+function movedOn(printerId: string): ReturnType<typeof reportedEnder3> {
+  const was = reportedEnder3(printerId);
+  return { ...was, version: 9, values: { ...was.values, leveling: { value: 'abl', source: 'detected' } } };
+}
+
+test('profile_change_conflict_shows_values_now (G-04): Looks right sends the version shown; a conflict shows the values now and the next press sends theirs', async () => {
+  const pc = new FramePc();
+  const view = await addEnder3(pc);
+  assert.match(textOf(view.find('add-printer:profile:leveling')), /None/);
+  // Meanwhile the window saved (or the printer reported): the layer is at 9.
+  pc.newProfile = id => movedOn(id);
+  pc.patchError = error(409, 'version_conflict', 'the layer is at version 9, not 4');
+  await press(view.find('add-printer:looks-right'));
+  assert.equal(JSON.parse(pc.actions.at(-1)?.body ?? '{}').base_version, 4);
+  // The values now, in place of what the person saw; nothing moved on.
+  assert.equal(textOf(view.find('add-printer:error')), PROFILE_CHANGED_WORDS);
+  assert.match(textOf(view.find('add-printer:profile:leveling')), /Probe.*From printer/);
+  assert.equal(view.find('printer:prn_new'), undefined);
+  // The next press saves against the version it now shows.
+  pc.patchError = undefined;
+  await press(view.find('add-printer:looks-right'));
+  assert.deepEqual(JSON.parse(pc.actions.at(-1)?.body ?? '{}'), { ...ENDER3_CHANGE, base_version: 9 });
+  assert.ok(view.find('printer:prn_new'));
+  await view.unmount();
+});
+
+test('profile_change_conflict_shows_values_now (G-04): the profile form saves with the version shown; a conflict refills it with the values now and the next Save sends theirs', async () => {
+  const pc = new FramePc();
+  const view = await addEnder3(pc);
+  await press(view.find('add-printer:change'));
+  const f = (): Find => form(view, LOCAL('prn_new'));
+  await fire(f()('max-bed'), 'onChangeText', '100');
+  pc.newProfile = id => movedOn(id);
+  pc.patchError = error(409, 'version_conflict', 'the layer is at version 9, not 4');
+  await press(f()('save'));
+  const refused = JSON.parse(pc.actions.at(-1)?.body ?? '{}');
+  assert.equal(refused.base_version, 4);
+  assert.equal(refused.set['machine.max_bed_c'], 100);
+  await flush();
+  // The form shows the values now: the printer's probe, and the person's edit gone.
+  assert.ok(textOf(view.find(LOCAL('prn_new'))).includes(PROFILE_CHANGED_WORDS));
+  assert.equal(f()('leveling:abl')?.props.accessibilityState.checked, true);
+  assert.equal(f()('max-bed')?.props.value, '110');
+  // The person decides again; the next Save carries the new version.
+  pc.patchError = undefined;
+  await fire(f()('max-bed'), 'onChangeText', '100');
+  await press(f()('save'));
+  const saved = JSON.parse(pc.actions.at(-1)?.body ?? '{}');
+  assert.equal(saved.base_version, 9);
+  assert.equal(saved.set['machine.max_bed_c'], 100);
+  assert.match(textOf(view.find(LOCAL('prn_new'))), /Saved\./);
+  await view.unmount();
 });

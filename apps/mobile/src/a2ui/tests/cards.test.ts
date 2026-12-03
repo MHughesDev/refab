@@ -500,6 +500,7 @@ test('profile_form_saves_as_one_person_change: the SettingsCard machine_profile 
             'machine.max_bed_c': 110,
           },
           unset: [],
+          baseVersion: 6,
         },
       ],
     },
@@ -531,6 +532,7 @@ test('profile_form_saves_as_one_person_change: nothing to change sends nothing; 
     section: 'machine_profile',
     set: { 'machine.build_volume_mm': { x: 235, y: 235, z: 300 }, 'machine.max_bed_c': 100 },
     unset: [],
+    baseVersion: 6,
   });
   await view.unmount();
 });

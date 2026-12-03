@@ -102,7 +102,8 @@ describe("add a network printer", () => {
     await waitFor(() => expect(sent.some((r) => r.method === "PATCH")).toBe(true));
     const patch = sent.find((r) => r.method === "PATCH")!;
     expect(patch.path).toBe("/v1/settings/printer/prn_net");
-    expect(JSON.parse(patch.body!)).toEqual({ set: { "machine.max_nozzle_c": 280, "machine.max_bed_c": 120 } });
+    // Against the version of the profile shown (G-04).
+    expect(JSON.parse(patch.body!)).toEqual({ set: { "machine.max_nozzle_c": 280, "machine.max_bed_c": 120 }, base_version: 3 });
   });
 
   test("typed_address_is_checked_then_added_without_a_key", async () => {

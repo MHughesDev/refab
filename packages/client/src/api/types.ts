@@ -261,6 +261,8 @@ export interface ProfileValues {
 /** `{profile}`: a printer's effective profile. */
 export interface PrinterProfile {
   printer_id: PrinterId;
+  /** The printer settings layer's version it was read at; a profile change sends it as `base_version` (G-04). */
+  version: number;
   /** The catalog profile the person picked, or `null`. */
   catalog_profile: { id: string; name: string } | null;
   values: ProfileValues;

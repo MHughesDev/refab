@@ -13,11 +13,13 @@ import {
   editField,
   hasDetected,
   isEmptyChange,
+  isVersionConflict,
   matchCatalog,
   prefillProfileForm,
   profileChange,
   readPrinterProfile,
   readProfileForm,
+  PROFILE_CHANGED_WORDS,
 } from '../src/status/profile.ts';
 import type { CatalogProfile } from '../src/status/profile.ts';
 
@@ -36,6 +38,7 @@ const NONE: Sourced<never> = { value: null, source: null };
 function profile(values: Partial<PrinterProfile['values']> = {}, extra: Partial<PrinterProfile> = {}): PrinterProfile {
   return {
     printer_id: 'prn_1',
+    version: 3,
     catalog_profile: null,
     values: {
       build_volume_mm: NONE,
@@ -130,6 +133,7 @@ test('profile_form_saves_as_one_person_change: what the change writes', () => {
       'machine.max_nozzle_c': 260,
       'machine.max_bed_c': 110,
     },
+    base_version: 3,
   });
   // An edit to a value from the printer makes it the person's.
   assert.deepEqual(profileChange(editField(form, 'leveling', 'manual'), reported, CATALOG).set?.['machine.leveling'], 'manual');
@@ -149,8 +153,8 @@ test('profile_form_saves_as_one_person_change: what the change writes', () => {
   assert.ok(isEmptyChange(profileChange(savedForm, saved, CATALOG)));
   assert.ok(isEmptyChange(profileChange(editField(savedForm, 'nozzle_diameter_mm', 0.4), saved, CATALOG)));
   // Cleared: unset; None of these: the pick unset.
-  assert.deepEqual(profileChange(editField(savedForm, 'nozzle_material', null), saved, CATALOG), { unset: ['machine.nozzle_material'] });
-  assert.deepEqual(profileChange(chooseCatalog(savedForm, CATALOG, null), saved, CATALOG), { unset: ['machine.catalog_profile'] });
+  assert.deepEqual(profileChange(editField(savedForm, 'nozzle_material', null), saved, CATALOG), { unset: ['machine.nozzle_material'], base_version: 3 });
+  assert.deepEqual(profileChange(chooseCatalog(savedForm, CATALOG, null), saved, CATALOG), { unset: ['machine.catalog_profile'], base_version: 3 });
 });
 
 test('profile_form_marks_each_source: This printer and Is this right? rows', () => {
@@ -235,4 +239,30 @@ test('catalog_match_prefers_the_longest_machine_type (G-01)', () => {
     catalogChange(v2, MACHINE_PROFILES, reported, 'prn_1'),
     profileChange(chooseCatalog(prefillProfileForm(reported, MACHINE_PROFILES, []), MACHINE_PROFILES, v2.id), reported, MACHINE_PROFILES),
   );
+});
+
+test('profile_change_sends_base_version (G-04): every profile change carries the version the form was filled from', () => {
+  const reported = profile({ leveling: { value: 'none', source: 'detected' } }, { version: 7 });
+  const form = prefillProfileForm(reported, CATALOG, ['Ender 3']);
+  assert.equal(profileChange(form, reported, CATALOG).base_version, 7);
+  assert.equal(profileChange(editField(form, 'leveling', 'manual'), reported, CATALOG).base_version, 7);
+  // A catalog pick is the same change, with the same version.
+  assert.equal(catalogChange(ENDER3, CATALOG, reported, 'prn_1').base_version, 7);
+  // No profile read yet: only a layer nothing changed is at 0, so a moved one is a conflict.
+  assert.equal(catalogChange(ENDER3, CATALOG, undefined, 'prn_1').base_version, 0);
+  // Nothing to change: nothing to send, no version either.
+  const none = profileChange(prefillProfileForm(profile({}, { version: 7 }), CATALOG, []), profile({}, { version: 7 }), CATALOG);
+  assert.deepEqual(none, {});
+  assert.ok(isEmptyChange(none));
+
+  // A conflict: the values now, read again, give the next change its version.
+  assert.equal(isVersionConflict(Object.assign(new Error('the layer is at version 8, not 7'), { code: 'version_conflict' })), true);
+  assert.equal(isVersionConflict(Object.assign(new Error('over'), { code: 'over_cap' })), false);
+  assert.equal(isVersionConflict(new Error('plain')), false);
+  assert.equal(isVersionConflict(undefined), false);
+  assert.match(PROFILE_CHANGED_WORDS, /values now/);
+  const now = profile({ leveling: { value: 'mesh', source: 'detected' } }, { version: 8 });
+  const again = prefillProfileForm(now, CATALOG, ['Ender 3']);
+  assert.equal(again.fields.leveling.value, 'mesh');
+  assert.equal(profileChange(again, now, CATALOG).base_version, 8);
 });

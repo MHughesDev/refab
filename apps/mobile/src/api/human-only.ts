@@ -234,9 +234,10 @@ export class RefabHumanOnlyApi implements HumanOnlyApi {
     if (!printerId) throw new Error('Which printer?');
     if (patch.section === 'machine_profile') {
       // The profile form's one change by the person, as the card built it
-      // from the form (app-ui.md, "The profile form"), with no version to
-      // race: detection may write the printer's layer meanwhile.
-      const change: ChangeRequest = {};
+      // from the form (app-ui.md, "The profile form"), against the version
+      // the form was filled from (G-04): if the layer moved on since (the
+      // window, a proposal, detection), the server answers 409.
+      const change: ChangeRequest = { base_version: patch.baseVersion };
       if (Object.keys(patch.set).length > 0) change.set = { ...patch.set };
       if (patch.unset.length > 0) change.unset = [...patch.unset];
       if (!change.set && !change.unset) return;
