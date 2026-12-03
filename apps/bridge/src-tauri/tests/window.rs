@@ -42,8 +42,12 @@ fn repo_root() -> PathBuf {
     manifest_dir().join("../../..")
 }
 
+/// A source file's text with `\n` line ends: a Windows checkout has
+/// `\r\n`, and the scans below look for `\n}\n`.
 fn read(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .replace("\r\n", "\n")
 }
 
 fn now_ms() -> u64 {
