@@ -112,6 +112,15 @@ pub struct NetConfig {
     pub ping_interval: Duration,
     /// The WebSocket closes when nothing was heard for this long.
     pub idle_timeout: Duration,
+    /// Addresses never connected to although private (ADR-0045): the
+    /// bridge core puts Refab's own server listener here (its LAN address
+    /// and port).
+    pub refused_addresses: Vec<SocketAddr>,
+    /// Tests only: also allow loopback, so a fake printer can listen on
+    /// 127.0.0.1. Exists only with the `loopback-for-tests` feature, which
+    /// only dev-dependencies turn on; the bridge never builds with it.
+    #[cfg(any(test, feature = "loopback-for-tests"))]
+    pub allow_loopback_for_tests: bool,
 }
 
 impl Default for NetConfig {
@@ -123,6 +132,9 @@ impl Default for NetConfig {
             max_response_bytes: 16 * 1024 * 1024,
             ping_interval: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(45),
+            refused_addresses: Vec::new(),
+            #[cfg(any(test, feature = "loopback-for-tests"))]
+            allow_loopback_for_tests: false,
         }
     }
 }
@@ -132,6 +144,40 @@ impl NetConfig {
     pub fn timeout_for_upload(&self, upload_bytes: u64) -> Duration {
         let rate = self.upload_bytes_per_second.max(1);
         self.request_timeout + Duration::from_secs(upload_bytes.div_ceil(rate))
+    }
+
+    /// A config for tests whose fake printer listens on 127.0.0.1.
+    #[cfg(any(test, feature = "loopback-for-tests"))]
+    pub fn loopback_for_tests() -> Self {
+        NetConfig {
+            allow_loopback_for_tests: true,
+            ..NetConfig::default()
+        }
+    }
+
+    /// Checks one address the transport is about to connect to.
+    fn check(&self, addr: SocketAddr) -> Result<(), String> {
+        let ip = canonical(addr.ip());
+        if self
+            .refused_addresses
+            .iter()
+            .any(|r| canonical(r.ip()) == ip && r.port() == addr.port())
+        {
+            return Err("Refab's own server".to_owned());
+        }
+        #[cfg(any(test, feature = "loopback-for-tests"))]
+        if self.allow_loopback_for_tests && ip.is_loopback() {
+            return Ok(());
+        }
+        check_printer_ip(ip).map_err(|why| why.to_string())
+    }
+}
+
+/// An IPv4-mapped IPv6 address as its IPv4 address.
+fn canonical(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
     }
 }
 
@@ -160,20 +206,24 @@ impl fmt::Debug for SecretHeaders {
 
 /// Resolves `endpoint` and checks every address it resolves to; returns the
 /// address to connect to. A literal IP address is checked without a lookup.
+///
+/// The name is resolved here, by the system resolver, never through a proxy;
+/// the caller connects to exactly the address returned.
 pub(crate) async fn resolve_checked(
     endpoint: &Endpoint,
     clock: &SharedClock,
-    timeout: Duration,
+    config: &NetConfig,
 ) -> Result<SocketAddr, TransportError> {
     if let Ok(ip) = endpoint.host.parse::<IpAddr>() {
-        check_printer_ip(ip).map_err(|why| {
+        let addr = SocketAddr::new(ip, endpoint.port);
+        config.check(addr).map_err(|why| {
             TransportError::Unavailable(format!("refused to connect to {endpoint}: {why}"))
         })?;
-        return Ok(SocketAddr::new(ip, endpoint.port));
+        return Ok(addr);
     }
     let lookup = tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port));
     let addrs: Vec<SocketAddr> = clock
-        .timeout(timeout, lookup)
+        .timeout(config.connect_timeout, lookup)
         .await
         .map_err(|_| TransportError::Unavailable(format!("looking up {endpoint} timed out")))?
         .map_err(|e| TransportError::Unavailable(format!("cannot resolve {endpoint}: {e}")))?
@@ -185,7 +235,7 @@ pub(crate) async fn resolve_checked(
     };
     // A name with any address outside the allowed set is refused whole.
     for a in &addrs {
-        check_printer_ip(a.ip()).map_err(|why| {
+        config.check(*a).map_err(|why| {
             TransportError::Unavailable(format!(
                 "refused to connect to {endpoint}: it resolves to {why}"
             ))
@@ -200,7 +250,7 @@ pub(crate) async fn connect_checked(
     clock: &SharedClock,
     config: &NetConfig,
 ) -> Result<TcpStream, TransportError> {
-    let addr = resolve_checked(endpoint, clock, config.connect_timeout).await?;
+    let addr = resolve_checked(endpoint, clock, config).await?;
     let stream = clock
         .timeout(config.connect_timeout, TcpStream::connect(addr))
         .await
@@ -259,13 +309,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn localhost_name_resolves_to_an_allowed_address() {
+    async fn loopback_is_refused_by_address_and_by_name() {
         let clock = TokioClock::shared();
+        for host in ["127.0.0.1", "::1", "localhost"] {
+            let ep = Endpoint::new(host, 7125).unwrap();
+            let err = resolve_checked(&ep, &clock, &NetConfig::default())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&err, TransportError::Unavailable(m) if m.contains("loopback")),
+                "{host}: {err}"
+            );
+        }
+        // Only the test-only config lets a fake printer on 127.0.0.1 through.
         let ep = Endpoint::new("localhost", 7125).unwrap();
-        let addr = resolve_checked(&ep, &clock, Duration::from_secs(5))
+        let addr = resolve_checked(&ep, &clock, &NetConfig::loopback_for_tests())
             .await
             .unwrap();
         assert!(addr.ip().is_loopback());
+    }
+
+    #[tokio::test]
+    async fn refab_own_server_is_refused_even_on_a_private_address() {
+        let clock = TokioClock::shared();
+        let own: SocketAddr = "192.168.1.10:8787".parse().unwrap();
+        let config = NetConfig {
+            refused_addresses: vec![own],
+            ..NetConfig::default()
+        };
+        for host in ["192.168.1.10", "::ffff:192.168.1.10"] {
+            let ep = Endpoint::new(host, 8787).unwrap();
+            let err = resolve_checked(&ep, &clock, &config).await.unwrap_err();
+            assert!(
+                matches!(&err, TransportError::Unavailable(m) if m.contains("own server")),
+                "{err}"
+            );
+        }
+        // Other hosts on the private network are fine.
+        let ep = Endpoint::new("192.168.1.11", 8787).unwrap();
+        assert!(resolve_checked(&ep, &clock, &config).await.is_ok());
     }
 
     #[test]

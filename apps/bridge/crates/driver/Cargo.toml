@@ -24,6 +24,10 @@ net = [
     "tokio/fs",
     "tokio/net",
 ]
+# Tests only: lets `NetConfig::loopback_for_tests()` reach a fake printer on
+# 127.0.0.1. Turned on by dev-dependencies only; the bridge never builds
+# with it, and printers on loopback are otherwise refused (ADR-0045).
+loopback-for-tests = ["net"]
 
 # ADR-0018: refab-driver depends on nothing of ours. Every dependency here is
 # MIT or MIT/Apache-2.0 (docs/licensing.md, allowed in the bridge). The `net`

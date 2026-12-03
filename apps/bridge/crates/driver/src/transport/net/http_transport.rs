@@ -363,6 +363,7 @@ mod tests {
             Endpoint::new("127.0.0.1", port).unwrap(),
             TokioClock::shared(),
         )
+        .with_config(NetConfig::loopback_for_tests())
     }
 
     const OK: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"result\":\"ok\"}";
@@ -496,7 +497,7 @@ mod tests {
         let err = transport(port)
             .with_config(NetConfig {
                 request_timeout: Duration::from_millis(200),
-                ..NetConfig::default()
+                ..NetConfig::loopback_for_tests()
             })
             .send(Request::get("/server/info"))
             .await
@@ -516,7 +517,7 @@ mod tests {
         let (port, _rx) = raw_server(big).await;
         let t = transport(port).with_config(NetConfig {
             max_response_bytes: 1024,
-            ..NetConfig::default()
+            ..NetConfig::loopback_for_tests()
         });
         assert!(matches!(
             t.send(Request::get("/server/info")).await,

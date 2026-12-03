@@ -12,6 +12,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 /// Why an address is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressRefusal {
+    /// 127/8 or `::1`: this PC itself, where Refab's own server listens.
+    Loopback,
     /// `0.0.0.0` or `::`.
     Unspecified,
     /// `255.255.255.255`.
@@ -30,6 +32,7 @@ pub enum AddressRefusal {
 impl fmt::Display for AddressRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            AddressRefusal::Loopback => "this PC's own (loopback) address",
             AddressRefusal::Unspecified => "an unspecified address",
             AddressRefusal::Broadcast => "a broadcast address",
             AddressRefusal::Multicast => "a multicast address",
@@ -43,10 +46,11 @@ impl fmt::Display for AddressRefusal {
 
 impl std::error::Error for AddressRefusal {}
 
-/// Checks that `ip` is somewhere a printer may be: loopback, or a
-/// private-network address (IPv4 10/8, 172.16/12, 192.168/16; IPv6
-/// unique-local fc00::/7). An IPv4-mapped IPv6 address is checked as its
-/// IPv4 address. Everything else is refused with the reason.
+/// Checks that `ip` is somewhere a printer may be (ADR-0045): a
+/// private-network address, IPv4 10/8, 172.16/12, 192.168/16 or IPv6
+/// unique-local fc00::/7. An IPv4-mapped IPv6 address is checked as its
+/// IPv4 address. Everything else, loopback included, is refused with the
+/// reason.
 pub fn check_printer_ip(ip: IpAddr) -> Result<(), AddressRefusal> {
     match ip {
         IpAddr::V4(v4) => check_v4(v4),
@@ -64,10 +68,12 @@ pub fn is_printer_ip_allowed(ip: IpAddr) -> bool {
 
 fn check_v4(ip: Ipv4Addr) -> Result<(), AddressRefusal> {
     let o = ip.octets();
-    if ip.is_loopback() || ip.is_private() {
+    if ip.is_private() {
         return Ok(());
     }
-    Err(if ip.is_unspecified() || o[0] == 0 {
+    Err(if ip.is_loopback() {
+        AddressRefusal::Loopback
+    } else if ip.is_unspecified() || o[0] == 0 {
         AddressRefusal::Unspecified
     } else if ip.is_broadcast() {
         AddressRefusal::Broadcast
@@ -91,10 +97,12 @@ fn check_v4(ip: Ipv4Addr) -> Result<(), AddressRefusal> {
 
 fn check_v6(ip: Ipv6Addr) -> Result<(), AddressRefusal> {
     let seg = ip.segments();
-    if ip.is_loopback() || (seg[0] & 0xfe00) == 0xfc00 {
+    if (seg[0] & 0xfe00) == 0xfc00 {
         return Ok(());
     }
-    Err(if ip.is_unspecified() {
+    Err(if ip.is_loopback() {
+        AddressRefusal::Loopback
+    } else if ip.is_unspecified() {
         AddressRefusal::Unspecified
     } else if ip.is_multicast() {
         AddressRefusal::Multicast
@@ -116,20 +124,16 @@ mod tests {
     }
 
     #[test]
-    fn allows_loopback_and_private_networks() {
+    fn allows_private_networks_only() {
         for ok in [
-            "127.0.0.1",
-            "127.8.9.10",
             "10.0.0.5",
             "10.255.255.254",
             "172.16.0.1",
             "172.31.255.1",
             "192.168.1.50",
-            "::1",
             "fd12:3456::1",
             "fc00::1",
             "::ffff:192.168.1.20",
-            "::ffff:127.0.0.1",
         ] {
             assert_eq!(check(ok), Ok(()), "{ok}");
         }
@@ -154,6 +158,10 @@ mod tests {
     #[test]
     fn refuses_special_ranges_with_their_reason() {
         let cases = [
+            ("127.0.0.1", AddressRefusal::Loopback),
+            ("127.8.9.10", AddressRefusal::Loopback),
+            ("::1", AddressRefusal::Loopback),
+            ("::ffff:127.0.0.1", AddressRefusal::Loopback),
             ("0.0.0.0", AddressRefusal::Unspecified),
             ("0.1.2.3", AddressRefusal::Unspecified),
             ("::", AddressRefusal::Unspecified),

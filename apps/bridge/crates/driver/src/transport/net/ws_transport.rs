@@ -293,6 +293,7 @@ mod tests {
             "/websocket",
             TokioClock::shared(),
         )
+        .with_config(NetConfig::loopback_for_tests())
     }
 
     #[tokio::test]
@@ -393,7 +394,7 @@ mod tests {
         let mut t = transport(port).with_config(NetConfig {
             ping_interval: Duration::from_millis(50),
             idle_timeout: Duration::from_millis(200),
-            ..NetConfig::default()
+            ..NetConfig::loopback_for_tests()
         });
         let mut conn = t.open().await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), conn.disconnected.wait())
