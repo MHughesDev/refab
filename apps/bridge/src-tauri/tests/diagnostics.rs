@@ -83,7 +83,13 @@ fn save_diagnostics_needs_a_press() {
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = read(&path);
                 if text.contains("diagnostics::save(") {
-                    callers.push(path.strip_prefix(&src).unwrap().display().to_string());
+                    callers.push(
+                        path.strip_prefix(&src)
+                            .unwrap()
+                            .display()
+                            .to_string()
+                            .replace('\\', "/"),
+                    );
                 }
             }
         }
