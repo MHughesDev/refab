@@ -68,6 +68,7 @@ Core to v1. Built alongside M1 in separate paths (`services/workers`, the design
 - Auto-approve, with its limits, the standing bed-clear acknowledgment and the tray tick.
 
 ## M3 — Agents on the PC (MCP)
+_Brought forward (3 December 2026): the MCP server itself is package M3-01, built now alongside M1, so Claude Code, Claude Desktop and other agents on the PC can connect (ADR-0038)._
 - The MCP adapter over the same tool layer (ADR-0024).
 - Agents on the PC (Claude Desktop, Claude Code and others) connect through stdio or HTTP on loopback.
 - Each connection is an agent grant created in the tray, with scopes, a printer allow-list, a token shown once, the activity log and the kill switch.

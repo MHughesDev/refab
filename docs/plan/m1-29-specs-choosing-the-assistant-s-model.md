@@ -1,6 +1,6 @@
 # M1-29 · Specs: choosing the Assistant's model provider
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** nothing
+**Milestone:** M1 · **Status:** done · **Depends on:** nothing
 
 ## Goal
 Write the contract for ADR-0038 before any code: the keys `assistant.provider` (`anthropic` | `openai_compatible` | `none`), `assistant.base_url` and the wider `assistant.model`, their types and their class (safety: person-only); the OpenAI-compatible adapter (Chat Completions with tool calls: how messages, tool calls, tool results, errors and usage map, what is not used); the address rules (https, or http only for loopback and private-network addresses checked on every connection; no credentials in the URL; no redirects); the second secret `openai-compatible-api-key`, optional and bound to its origin; the degraded state `turned_off`; `Check connection` (a person-only route, its test tool and its four outcomes); usage estimated when a provider reports none; the phone's and the Windows app's Settings → Assistant and the chat when the Assistant is off; the Windows app's set-up text for Claude Code, Claude Desktop and other MCP clients; privacy. Specs only; no code.

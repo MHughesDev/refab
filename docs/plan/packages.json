@@ -561,7 +561,7 @@
    "id": "M1-29",
    "title": "Specs: choosing the Assistant's model provider",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-29-specs-choosing-the-assistant-s-model.md",
    "depends": [],
    "parts": []
@@ -800,6 +800,18 @@
    "file": "p1-15-build-the-engine-pack-and-the.md",
    "depends": [
     "P1-02"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M3-01",
+   "title": "The MCP server: stdio and loopback HTTP over the tool layer",
+   "milestone": "M3",
+   "status": "planned",
+   "file": "m3-01-the-mcp-server-stdio-and-loopback.md",
+   "depends": [
+    "M1-13",
+    "M1-29"
    ],
    "parts": []
   },
