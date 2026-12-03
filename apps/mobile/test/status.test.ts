@@ -1,9 +1,9 @@
 // What the status strip showed, now in the header's chips and each
-// printer's sheet (app-ui.md); degraded mode and the unreachable PC.
+// printer's page (app-ui.md); degraded mode and the unreachable PC.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lastSeenLabel, stateOf, switchesLabel } from '../src/status/strip.ts';
+import { approvalLabel, lastSeenLabel, stateOf } from '../src/status/strip.ts';
 import { mountApp, pairedStorage } from '../testkit/app.ts';
 import { FakePc, NOW_S, QR } from '../testkit/fake-pc.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
@@ -16,34 +16,49 @@ test('status_strip_shows_last_seen_and_both_auto_approve_switches', async () => 
   pc.printers[1].local_settings = { allow_auto_approve: false };
   const { view } = await mountApp({ paired: true, pc });
 
-  // The header's chips: name and one short status.
-  assert.match(textOf(view.find('chip:prn_ender3')), /Ender 3.*Printing 42%/);
-  assert.match(textOf(view.find('chip:prn_mk4')), /Workshop Mk4.*Idle/);
+  // The header's chips: a mark, the name and one short word.
+  assert.match(textOf(view.find('chip:prn_ender3')), /Ender 3.*42%/);
+  assert.match(textOf(view.find('chip:prn_mk4')), /Workshop Mk4.*Ready/);
 
-  // The sheet: everything the strip showed.
+  // The page: everything the strip showed.
   await openPrinter(view, 'prn_ender3');
-  assert.match(textOf(view.find('printer:prn_ender3:state')), /Printing · 42%/);
-  assert.match(textOf(view.find('printer:prn_ender3:temps')), /Nozzle 200\/200 °C · Bed 60\/60 °C/);
-  assert.equal(textOf(view.find('printer:prn_ender3:last-seen')), 'Last seen: 2 min ago');
-  assert.equal(textOf(view.find('printer:prn_ender3:switches')), 'Auto-approve · mode: off · PC: off');
+  assert.match(textOf(view.find('printer:prn_ender3:state')), /Printing/);
+  assert.equal(textOf(view.find('printer:prn_ender3:pct')), '42%');
+  assert.match(textOf(view.find('printer:prn_ender3:temp:nozzle')), /Nozzle.*200°.*of 200°/);
+  assert.match(textOf(view.find('printer:prn_ender3:temp:bed')), /Bed.*60°.*of 60°/);
+  assert.equal(view.find('printer:prn_ender3:temps')?.props.accessibilityLabel, 'Nozzle 200/200 °C · Bed 60/60 °C');
+  // Online: no last-seen line.
+  assert.equal(view.find('printer:prn_ender3:last-seen'), undefined);
+  assert.equal(textOf(view.find('printer:prn_ender3:settings:detail')), 'Always ask me');
 
   await openPrinter(view, 'prn_mk4');
   assert.match(textOf(view.find('printer:prn_mk4:state')), /Ready/);
-  assert.equal(textOf(view.find('printer:prn_mk4:last-seen')), 'Last seen: 2 min ago');
-  assert.equal(textOf(view.find('printer:prn_mk4:switches')), 'Auto-approve · mode: on · PC: off');
+  // Both switches: the mode is on, and the PC's tick is off.
+  assert.equal(textOf(view.find('printer:prn_mk4:settings:detail')), 'Auto-approve, but off on the PC');
   await view.unmount();
+
+  // The PC goes quiet: when it was last heard from, and what to check.
+  const quiet = new FakePc();
+  quiet.devices[0].online = false;
+  const b = await mountApp({ paired: true, pc: quiet });
+  assert.match(textOf(b.view.find('chip:prn_mk4')), /Offline/);
+  await openPrinter(b.view, 'prn_mk4');
+  assert.equal(textOf(b.view.find('printer:prn_mk4:last-seen')), 'Last seen 2 min ago');
+  assert.match(textOf(b.view.find('printer:prn_mk4:hint')), /Refab is running on the PC/);
+  await b.view.unmount();
 });
 
 test('status_strip_shows_last_seen_and_both_auto_approve_switches: labels', () => {
-  assert.equal(switchesLabel('auto_approve', true), 'Auto-approve · mode: on · PC: on');
-  assert.equal(switchesLabel('always_ask', true), 'Auto-approve · mode: off · PC: on');
-  assert.equal(switchesLabel(null, null), 'Auto-approve · mode: ? · PC: ?');
-  assert.equal(lastSeenLabel(null, false, NOW_S), 'Last seen: never');
-  assert.equal(lastSeenLabel(NOW_S - 5, true, NOW_S), 'Last seen: just now');
-  assert.equal(lastSeenLabel(NOW_S - 7200, false, NOW_S), 'Last seen: 2 h ago');
-  assert.equal(lastSeenLabel(NOW_S - 3 * 86400, false, NOW_S), 'Last seen: 3 d ago');
+  assert.equal(approvalLabel('auto_approve', true), 'Auto-approve');
+  assert.equal(approvalLabel('auto_approve', false), 'Auto-approve, but off on the PC');
+  assert.equal(approvalLabel('always_ask', true), 'Always ask me');
+  assert.equal(approvalLabel(null, null), 'Not known yet');
+  assert.equal(lastSeenLabel(null, false, NOW_S), 'Never seen');
+  assert.equal(lastSeenLabel(NOW_S - 5, true, NOW_S), 'Last seen just now');
+  assert.equal(lastSeenLabel(NOW_S - 7200, false, NOW_S), 'Last seen 2 h ago');
+  assert.equal(lastSeenLabel(NOW_S - 3 * 86400, false, NOW_S), 'Last seen 3 d ago');
   assert.deepEqual(stateOf({ kind: 'paused', reason: 'runout' }, true), { label: 'Paused: filament ran out', tone: 'attention' });
-  assert.deepEqual(stateOf({ kind: 'idle' }, false), { label: 'PC bridge offline', tone: 'offline' });
+  assert.deepEqual(stateOf({ kind: 'idle' }, false), { label: 'Offline: the PC is not connected', tone: 'offline' });
 });
 
 test('degraded_mode_when_assistant_unavailable: the model is down', async () => {

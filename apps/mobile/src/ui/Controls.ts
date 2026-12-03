@@ -1,5 +1,5 @@
 // The person's manual controls (jobs-api.md "Pause" and "Printer controls";
-// M1-18), in each printer's sheet (app-ui.md): Pause while a job prints,
+// M1-18), on each printer's page (app-ui.md): Pause while a job prints,
 // Resume while it is paused, and, while the printer is idle or paused, a bed
 // and a nozzle target and Home all.
 //
@@ -11,13 +11,15 @@
 // words it.
 
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { userActivationFromPress } from '#a2ui';
 import type { PrinterId } from '@refab/protocol';
 import { PcUnreachableError, RefabApiError } from '../api/client.ts';
 import type { RefabClient } from '../api/client.ts';
 import type { JobRecord } from '../api/pending.ts';
 import type { PrinterRecord } from '../api/types.ts';
-import { Button, h, styles, usePlatform } from './kit.ts';
+import { SPACE, useTheme } from '../theme/index.ts';
+import { Button, GroupLabel, h, usePlatform } from './kit.ts';
 import type { PressEvent } from './kit.ts';
 
 /** A printer as the controls see it. */
@@ -76,9 +78,25 @@ type Status = { phase: 'idle' } | { phase: 'busy' } | { phase: 'sent'; text: str
 type Heater = 'nozzle' | 'bed';
 const HEATER_NAME: Record<Heater, string> = { nozzle: 'Nozzle', bed: 'Bed' };
 
-/** Pause, Resume, heat and home for one printer, as its state allows (the printer sheet). */
-export function ControlRow({ client, target, onChanged }: { client: RefabClient; target: ControlTarget; onChanged: () => void }): ReturnType<typeof h> {
+/**
+ * A printer's controls, as its state allows (the printer page): `Pause` or
+ * `Resume` beside Stop (`stop`, always there), then `Home all` and the
+ * heaters while the printer is ready or paused, then what the last tap did.
+ */
+export function ControlRow({
+  client,
+  target,
+  stop,
+  onChanged,
+}: {
+  client: RefabClient;
+  target: ControlTarget;
+  /** The printer's Stop, drawn beside Pause or Resume. */
+  stop?: ReactNode;
+  onChanged: () => void;
+}): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
   const [status, setStatus] = useState<Status>({ phase: 'idle' });
   const [targets, setTargets] = useState<Record<Heater, string>>({ nozzle: '', bed: '' });
   const show = controlsFor(target);
@@ -115,19 +133,21 @@ export function ControlRow({ client, target, onChanged }: { client: RefabClient;
   const heaterRow = (heater: Heater): ReturnType<typeof h> =>
     h(
       P.View as never,
-      { key: heater, style: styles.row },
+      { key: heater, style: s.inline },
+      h(P.Text as never, { style: { ...s.body, width: 56 } }, HEATER_NAME[heater]),
       h(P.TextInput as never, {
         testID: `${base}:${heater}:input`,
         accessibilityLabel: `${HEATER_NAME[heater]} target °C on ${target.name}`,
-        placeholder: `${HEATER_NAME[heater]} °C`,
+        placeholder: '°C',
         keyboardType: 'numeric',
         value: targets[heater],
         onChangeText: (text: string) => setTargets(t => ({ ...t, [heater]: text })),
-        style: { ...styles.input, minWidth: 96 },
+        style: { ...s.input, flex: 1, minWidth: 72 },
       }),
       h(Button, {
         testID: `${base}:${heater}:set`,
-        label: `Set ${HEATER_NAME[heater].toLowerCase()}`,
+        label: 'Set',
+        accessibilityLabel: `Set ${HEATER_NAME[heater].toLowerCase()}`,
         tone: 'secondary',
         disabled: busy,
         onPress: event => setHeater(event, heater, false),
@@ -135,43 +155,53 @@ export function ControlRow({ client, target, onChanged }: { client: RefabClient;
       h(Button, {
         testID: `${base}:${heater}:off`,
         label: 'Off',
+        accessibilityLabel: `${HEATER_NAME[heater]} heater off`,
         tone: 'secondary',
         disabled: busy,
         onPress: event => setHeater(event, heater, true),
       }),
     );
 
-  if (!show.pause && !show.resume && !show.heatHome) return h(P.View as never, { testID: base });
-  return h(
-    P.View as never,
-    { testID: base, style: { gap: 12 }, accessibilityLabel: `Controls for ${target.name}` },
+  const jobButton =
     show.pause && target.job
       ? h(Button, {
           testID: `pause:${target.printerId}`,
-          label: `Pause ${target.job.name}`,
-          tone: 'primary',
+          label: 'Pause',
+          accessibilityLabel: `Pause ${target.job.name}`,
+          icon: 'pause',
+          tone: 'secondary',
+          grow: true,
           disabled: busy,
           onPress: event => run(event, () => client.pauseJob(target.job!.jobId), `Pause sent to ${target.name}.`),
         })
-      : null,
-    show.resume && target.job
-      ? h(Button, {
-          testID: `resume:${target.printerId}`,
-          label: `Resume ${target.job.name}`,
-          tone: 'primary',
-          disabled: busy,
-          onPress: event => run(event, () => client.resumeJob(target.job!.jobId), `Resume sent to ${target.name}.`),
-        })
-      : null,
+      : show.resume && target.job
+        ? h(Button, {
+            testID: `resume:${target.printerId}`,
+            label: 'Resume',
+            accessibilityLabel: `Resume ${target.job.name}`,
+            icon: 'play',
+            tone: 'secondary',
+            grow: true,
+            disabled: busy,
+            onPress: event => run(event, () => client.resumeJob(target.job!.jobId), `Resume sent to ${target.name}.`),
+          })
+        : null;
+
+  return h(
+    P.View as never,
+    { testID: base, style: { gap: SPACE.m }, accessibilityLabel: `Controls for ${target.name}` },
+    jobButton || stop ? h(P.View as never, { style: { flexDirection: 'row', gap: SPACE.s + 2 } }, jobButton, stop ?? null) : null,
     show.heatHome
       ? h(
           P.View as never,
-          { testID: `${base}:manual`, style: { gap: 8 } },
-          heaterRow('bed'),
+          { testID: `${base}:manual`, style: { gap: SPACE.s } },
+          h(GroupLabel, { text: 'Heat and home' }),
           heaterRow('nozzle'),
+          heaterRow('bed'),
           h(Button, {
             testID: `home:${target.printerId}`,
             label: 'Home all',
+            icon: 'home',
             tone: 'secondary',
             disabled: busy,
             onPress: event => run(event, () => client.homePrinter(target.printerId, { axes: ['x', 'y', 'z'] }), `Home sent to ${target.name}.`),
@@ -181,7 +211,7 @@ export function ControlRow({ client, target, onChanged }: { client: RefabClient;
     status.phase === 'sent' || status.phase === 'failed'
       ? h(
           P.Text as never,
-          { testID: `${base}:status`, style: status.phase === 'failed' ? styles.error : styles.detail, accessibilityLiveRegion: 'polite' },
+          { testID: `${base}:status`, style: status.phase === 'failed' ? s.error : s.secondaryStrong, accessibilityLiveRegion: 'polite' },
           status.text,
         )
       : null,

@@ -1,17 +1,21 @@
-// Add a USB printer from the phone (printers-api.md, "Finding printers",
-// "Machine profiles"): scan the PC's bridges, pick a port, name it, choose
-// a machine profile, add. This is the person's own screen, never placed by
-// the Assistant and not an A2UI card: every tap goes straight to the PC's
-// API with the phone's credential. Errors are shown as the server words
-// them. When the printer is added, the existing safety-limits card shows
-// the caps it got.
+// Add a USB printer from the phone (app-ui.md, "Add printer"; printers-api.md,
+// "Finding printers", "Machine profiles"). Step 1, `Find your printer`: the
+// scan of the PC's bridges starts when the screen opens; each found printer
+// is a row (`USB · COM3`) marked `New` or `Added`, and `Not listed?` opens
+// short help. A tap on a new one opens step 2: its name and machine profile,
+// then `Add printer`. This is the person's own screen, never placed by the
+// Assistant and not an A2UI card: every tap goes straight to the PC's API
+// with the phone's credential. Errors are shown as the server words them.
+// When the printer is added, the existing safety-limits card shows the caps
+// it got.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { MACHINE_PROFILES, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { FoundPrinter, PrinterRecord } from '../api/types.ts';
-import { Button, colors, h, Notice, styles, usePlatform } from './kit.ts';
+import { pressable, SPACE, useTheme } from '../theme/index.ts';
+import { Button, GroupLabel, h, Notice, Screen, usePlatform } from './kit.ts';
 import type { PressEvent } from './kit.ts';
 
 /** A USB printer's serial speed: Marlin on the Ender 3 talks at 115200 baud. */
@@ -27,6 +31,10 @@ export type MachineProfile = (typeof MACHINE_PROFILES)[number];
 
 const FAILED = 'That did not go through. Try again.';
 
+/** `Not listed?`: what to check. */
+export const NOT_LISTED_HELP =
+  'Use a USB data cable (some cables only charge) straight into the PC, and switch the printer on. If Windows does not see it, install the driver for its USB chip (often CH340), then scan again.';
+
 function messageOf(e: unknown): string {
   return e instanceof Error && e.message ? e.message : FAILED;
 }
@@ -36,32 +44,41 @@ export function addable(f: FoundPrinter): boolean {
   return f.transport === 'usb' && !!f.address && !!f.driver && !f.added_printer_id;
 }
 
-function foundLabel(f: FoundPrinter): string {
-  const where = f.address ?? f.discovery_key;
-  const what = f.name ?? f.model;
-  return what ? `${what} · ${where}` : where;
+/** Its connection: `USB · COM3`. */
+function whereOf(f: FoundPrinter): string {
+  return f.transport === 'usb' && f.address ? `USB · ${f.address}` : (f.address ?? f.discovery_key);
 }
 
-function foundDetail(f: FoundPrinter): string | undefined {
-  if (f.added_printer_id) return 'Already added';
-  if (f.transport !== 'usb' || !f.address || !f.driver) return 'Not supported yet';
-  return undefined;
+/** The row's words: its name where known, else its connection. */
+function foundLabel(f: FoundPrinter): string {
+  return f.name ?? f.model ?? whereOf(f);
+}
+
+function foundMark(f: FoundPrinter): string {
+  if (f.added_printer_id) return 'Added';
+  if (!addable(f)) return 'Not supported yet';
+  return 'New';
 }
 
 type Phase =
-  | { kind: 'start' }
   | { kind: 'scanning' }
+  | { kind: 'failed' }
   | { kind: 'results'; found: FoundPrinter[]; note?: string }
   | { kind: 'adding'; found: FoundPrinter[]; note?: string }
   | { kind: 'done'; printer: PrinterRecord; profileError?: string };
 
 function Toggle({ testID, label, on, onChange }: { testID: string; label: string; on: boolean; onChange: (on: boolean) => void }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles: s, color } = useTheme();
   return h(
     P.Pressable as never,
-    { testID, role: 'switch', accessibilityLabel: label, accessibilityState: { checked: on }, style: styles.row, onPress: () => onChange(!on) },
-    h(P.Text as never, { accessible: false, style: { ...styles.body, fontWeight: '700', color: on ? colors.text : colors.muted } }, on ? 'On' : 'Off'),
-    h(P.Text as never, { accessible: false, style: styles.body }, label),
+    { testID, role: 'switch', accessibilityLabel: label, accessibilityState: { checked: on }, style: pressable({ ...s.inline, minHeight: 44, gap: SPACE.m }), onPress: () => onChange(!on) },
+    h(
+      P.View as never,
+      { accessible: false, style: { width: 44, height: 26, borderRadius: 13, padding: 3, backgroundColor: on ? color.accent : color.outline, alignItems: on ? 'flex-end' : 'flex-start' } },
+      h(P.View as never, { style: { width: 20, height: 20, borderRadius: 10, backgroundColor: color.surface } }),
+    ),
+    h(P.Text as never, { accessible: false, style: { ...s.body, flex: 1 } }, label),
   );
 }
 
@@ -71,31 +88,44 @@ export function AddPrinterScreen({
   limitsCard,
 }: {
   client: RefabClient;
-  /** Back to the settings. */
+  /** Back to where it was opened from. */
   onClose: () => void;
   /** The safety-limits card for a printer (the Settings screen's own). */
   limitsCard: (printerId: string) => ReactNode;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
-  const [phase, setPhase] = useState<Phase>({ kind: 'start' });
+  const { styles: s, color } = useTheme();
+  const [phase, setPhase] = useState<Phase>({ kind: 'scanning' });
   const [picked, setPicked] = useState<FoundPrinter | undefined>(undefined);
   const [name, setName] = useState(DEFAULT_PRINTER_NAME);
   const [profileOn, setProfileOn] = useState(true);
+  const [help, setHelp] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const profile: MachineProfile = MACHINE_PROFILES[0];
+  const live = useRef(true);
 
   const scan = (): void => {
     setError(undefined);
     setPicked(undefined);
     setPhase({ kind: 'scanning' });
     client.scanPrinters().then(
-      res => setPhase({ kind: 'results', found: res.found, note: res.note }),
+      res => live.current && setPhase({ kind: 'results', found: res.found, note: res.note }),
       (e: unknown) => {
+        if (!live.current) return;
         setError(messageOf(e));
-        setPhase({ kind: 'start' });
+        setPhase({ kind: 'failed' });
       },
     );
   };
+
+  // The scan starts when the screen opens: it lists ports, it moves and heats nothing.
+  useEffect(() => {
+    live.current = true;
+    scan();
+    return () => {
+      live.current = false;
+    };
+  }, []);
 
   const add = (event: PressEvent): void => {
     try {
@@ -137,111 +167,110 @@ export function AddPrinterScreen({
     })();
   };
 
-  const back = h(Button, { testID: 'add-printer:back', label: phase.kind === 'done' ? 'Done' : 'Back', tone: 'secondary', onPress: onClose });
-  const errorLine = error ? h(P.Text as never, { testID: 'add-printer:error', style: styles.error, accessibilityLiveRegion: 'polite' }, error) : null;
+  const errorLine = error ? h(P.Text as never, { testID: 'add-printer:error', style: s.error, accessibilityLiveRegion: 'polite' }, error) : null;
 
   if (phase.kind === 'done') {
     return h(
-      P.ScrollView as never,
-      { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-      h(P.Text as never, { style: styles.heading, role: 'header' }, 'Printer added'),
-      h(
-        P.Text as never,
-        { testID: 'add-printer:done', style: styles.body },
-        `${phase.printer.name} is added. Every print on it asks you first. Check its safety limits:`,
-      ),
+      Screen,
+      { testID: 'add-printer', title: 'Printer added', onBack: onClose, footer: h(Button, { testID: 'add-printer:back', label: 'Done', tone: 'primary', onPress: onClose }) },
+      h(P.Text as never, { testID: 'add-printer:done', style: s.body }, `${phase.printer.name} is added. Every print on it asks you first. Check its safety limits:`),
       phase.profileError ? h(Notice, { testID: 'add-printer:profile-error', text: phase.profileError, tone: 'error' }) : null,
       limitsCard(phase.printer.printer_id),
-      back,
     );
   }
 
   const results = phase.kind === 'results' || phase.kind === 'adding' ? phase : undefined;
   const busy = phase.kind === 'scanning' || phase.kind === 'adding';
   const nameOk = name.trim().length >= 1 && name.trim().length <= 64;
+  const pickedKey = picked ? `${picked.device_id}:${picked.discovery_key}` : undefined;
 
-  return h(
-    P.ScrollView as never,
-    { testID: 'add-printer', contentContainerStyle: { gap: 12 } },
-    h(P.Text as never, { style: styles.heading, role: 'header' }, 'Add a printer'),
-    h(
-      P.Text as never,
-      { style: styles.detail },
-      "Plug the printer into the PC's USB port and turn it on. Scanning lists the PC's USB ports; it does not move or heat anything.",
-    ),
-    h(Button, {
-      testID: 'add-printer:scan',
-      label: phase.kind === 'scanning' ? 'Scanning…' : results ? 'Scan again' : 'Scan for printers',
-      tone: results ? 'secondary' : 'primary',
-      disabled: busy,
-      onPress: scan,
-    }),
-    results?.note ? h(Notice, { testID: 'add-printer:note', text: results.note }) : null,
-    results && results.found.length === 0 && !results.note
-      ? h(
-          P.Text as never,
-          { testID: 'add-printer:none', style: styles.body },
-          'No USB printers found. Check the cable and that the printer is on, then scan again.',
-        )
-      : null,
-    results
-      ? h(
-          P.View as never,
-          { testID: 'add-printer:found', style: { gap: 8 }, accessibilityLabel: 'Printers found' },
-          results.found.map(f => {
-            const id = `${f.device_id}:${f.discovery_key}`;
-            const ok = addable(f);
-            const chosen = picked !== undefined && `${picked.device_id}:${picked.discovery_key}` === id;
-            const detail = foundDetail(f);
-            return h(
-              P.Pressable as never,
-              {
-                key: id,
-                testID: `add-printer:port:${f.discovery_key}`,
-                role: 'radio',
-                accessibilityLabel: detail ? `${foundLabel(f)}, ${detail}` : foundLabel(f),
-                accessibilityState: { disabled: !ok, selected: chosen },
-                disabled: !ok || busy,
-                style: { ...styles.link, opacity: ok ? 1 : 0.5, backgroundColor: chosen ? colors.fill : colors.page },
-                onPress: () => setPicked(f),
-              },
-              h(P.Text as never, { style: styles.strong }, foundLabel(f)),
-              detail ? h(P.Text as never, { style: styles.detail }, detail) : null,
-            );
-          }),
-        )
-      : null,
+  // Step 2: the picked printer's name and profile.
+  const form =
     results && picked
       ? h(
           P.View as never,
-          { testID: 'add-printer:form', style: styles.section },
-          h(P.Text as never, { style: styles.strong }, 'Name'),
+          { testID: 'add-printer:form', style: { gap: SPACE.m } },
+          h(GroupLabel, { text: 'Name' }),
           h(P.TextInput as never, {
             testID: 'add-printer:name',
             accessibilityLabel: 'Printer name',
             value: name,
             onChangeText: setName,
             maxLength: 64,
-            style: styles.input,
+            style: s.input,
           }),
           h(Toggle, { testID: 'add-printer:profile', label: profile.label, on: profileOn, onChange: setProfileOn }),
           h(
             P.Text as never,
-            { style: styles.detail },
+            { style: s.secondary },
             profileOn
-              ? 'Sets the build volume (220 × 220 × 250 mm), the 0.4 mm nozzle and the printer\'s limits: nozzle 260 °C, bed 110 °C. You can lower them after.'
+              ? "Sets the build volume (220 × 220 × 250 mm), the 0.4 mm nozzle and the printer's limits: nozzle 260 °C, bed 110 °C. You can lower them after."
               : 'Without a profile the temperature limits are unknown, so the printer will not heat or print until you set them.',
           ),
-          h(Button, {
-            testID: 'add-printer:add',
-            label: phase.kind === 'adding' ? 'Adding…' : 'Add printer',
-            tone: 'primary',
-            disabled: busy || !nameOk,
-            onPress: add,
+        )
+      : null;
+
+  return h(
+    Screen,
+    {
+      testID: 'add-printer',
+      title: picked ? 'Add printer' : 'Find your printer',
+      onBack: onClose,
+      footer: form
+        ? h(Button, { testID: 'add-printer:add', label: phase.kind === 'adding' ? 'Adding…' : 'Add printer', tone: 'primary', disabled: busy || !nameOk, onPress: add })
+        : null,
+    },
+    h(P.Text as never, { style: s.secondary }, 'Plug it in by USB and switch it on.'),
+    phase.kind === 'scanning' ? h(P.Text as never, { testID: 'add-printer:looking', style: s.body, accessibilityLiveRegion: 'polite' }, 'Looking…') : null,
+    results?.note ? h(Notice, { testID: 'add-printer:note', text: results.note }) : null,
+    results && results.found.length === 0 && !results.note
+      ? h(P.Text as never, { testID: 'add-printer:none', style: s.body }, 'No USB printers found. Check the cable and that the printer is on, then scan again.')
+      : null,
+    results && results.found.length > 0
+      ? h(
+          P.View as never,
+          { testID: 'add-printer:found', accessibilityLabel: 'Printers found' },
+          results.found.map((f, i) => {
+            const id = `${f.device_id}:${f.discovery_key}`;
+            const ok = addable(f);
+            const chosen = pickedKey === id;
+            const mark = foundMark(f);
+            return h(
+              P.Pressable as never,
+              {
+                key: id,
+                testID: `add-printer:port:${f.discovery_key}`,
+                role: 'radio',
+                accessibilityLabel: [foundLabel(f), f.name ?? f.model ? whereOf(f) : undefined, chosen ? 'chosen' : mark].filter(Boolean).join(', '),
+                accessibilityState: { disabled: !ok, selected: chosen },
+                disabled: !ok || busy,
+                style: pressable({
+                  ...s.row,
+                  ...(i === results.found.length - 1 ? { borderBottomWidth: 0 } : {}),
+                  ...(chosen ? { backgroundColor: color.tile, borderRadius: 12, paddingHorizontal: SPACE.m } : {}),
+                  opacity: ok ? 1 : 0.55,
+                }),
+                onPress: () => setPicked(f),
+              },
+              h(
+                P.View as never,
+                { style: { flex: 1, gap: 2 } },
+                h(P.Text as never, { style: s.strong }, foundLabel(f)),
+                f.name ?? f.model ? h(P.Text as never, { style: s.meta }, whereOf(f)) : null,
+              ),
+              h(P.Text as never, { style: ok ? { ...s.secondaryStrong, color: color.accent } : s.secondary }, chosen ? 'Chosen' : mark),
+            );
           }),
         )
       : null,
+    form,
     errorLine,
-    back,
+    h(
+      P.View as never,
+      { style: { ...s.inline, flexWrap: 'wrap', gap: SPACE.s } },
+      h(Button, { testID: 'add-printer:scan', label: phase.kind === 'scanning' ? 'Looking…' : 'Scan again', tone: 'secondary', compact: true, disabled: busy, onPress: scan }),
+      h(Button, { testID: 'add-printer:help', label: 'Not listed?', tone: 'secondary', compact: true, onPress: () => setHelp(v => !v) }),
+    ),
+    help ? h(P.Text as never, { testID: 'add-printer:help-text', style: s.secondary }, NOT_LISTED_HELP) : null,
   );
 }

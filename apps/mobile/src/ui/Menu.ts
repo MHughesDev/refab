@@ -1,11 +1,16 @@
-// The menu (app-ui.md): the kill switch on top, then Printers, Jobs and
-// Settings (Jobs.ts holds the Jobs screen). Printers lists each printer with
-// its chip status, and Add printer.
+// The menu (app-ui.md, "Menu"): Printers, Jobs and Settings as rows that
+// say what they hold, and `Stop everything` (the kill switch) at the bottom.
+// Printers (app-ui.md, "Printers and the printer page") lists each printer:
+// its mark, its name, its status word and at most one fact; a tap opens its
+// page. `Add printer` is the screen's one primary button.
 
 import type { HumanOnlyGate } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
+import type { JobRecord } from '../api/pending.ts';
+import { chipOf, jobsCount, printerLine, printersCount } from '../status/frame.ts';
 import type { StripItem } from '../status/strip.ts';
-import { Button, h, LinkRow, styles, usePlatform } from './kit.ts';
+import { SPACE, useTheme } from '../theme/index.ts';
+import { Button, h, LinkRow, usePlatform } from './kit.ts';
 import { KillSwitchControl } from './Safety.ts';
 
 export type MenuEntry = 'printers' | 'jobs' | 'settings';
@@ -13,42 +18,78 @@ export type MenuEntry = 'printers' | 'jobs' | 'settings';
 export function MenuBody({
   gate,
   client,
+  items,
+  jobs,
   killSwitchOn,
   onOpen,
   onChanged,
 }: {
   gate: HumanOnlyGate;
   client: RefabClient;
+  items: readonly StripItem[];
+  jobs: readonly JobRecord[] | null;
   killSwitchOn: boolean;
   onOpen: (entry: MenuEntry) => void;
   onChanged: () => void;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
+  const count = jobsCount(jobs);
   return h(
     P.View as never,
-    { testID: 'menu', style: { gap: 12 } },
-    h(P.View as never, { style: styles.section }, h(KillSwitchControl, { gate, client, engaged: killSwitchOn, onDone: onChanged })),
-    h(LinkRow, { testID: 'menu:printers', label: 'Printers', onPress: () => onOpen('printers') }),
-    h(LinkRow, { testID: 'menu:jobs', label: 'Jobs', onPress: () => onOpen('jobs') }),
-    h(LinkRow, { testID: 'menu:settings', label: 'Settings', onPress: () => onOpen('settings') }),
+    { testID: 'menu', style: { gap: SPACE.xxl } },
+    h(
+      P.View as never,
+      null,
+      h(LinkRow, { testID: 'menu:printers', icon: 'printer', label: 'Printers', detail: printersCount(items), onPress: () => onOpen('printers') }),
+      h(LinkRow, { testID: 'menu:jobs', icon: 'list', label: 'Jobs', detail: count.line, badge: count.badge, onPress: () => onOpen('jobs') }),
+      h(LinkRow, { testID: 'menu:settings', icon: 'settings', label: 'Settings', detail: 'Approvals, limits, API key', last: true, onPress: () => onOpen('settings') }),
+    ),
+    h(P.View as never, { style: { ...s.hairline } }),
+    h(KillSwitchControl, { gate, client, engaged: killSwitchOn, onDone: onChanged }),
   );
 }
 
 export function PrintersBody({
   printers,
+  needsYou,
+  nowS,
   onPrinter,
-  onAdd,
 }: {
   printers: readonly StripItem[];
+  /** Printers with a job waiting for the person. */
+  needsYou: ReadonlySet<string>;
+  nowS: number;
   onPrinter: (printerId: string) => void;
-  onAdd: () => void;
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
+  const { styles: s } = useTheme();
+  if (printers.length === 0) {
+    return h(
+      P.View as never,
+      { testID: 'printers', style: { paddingVertical: SPACE.xxl, alignItems: 'center' } },
+      h(P.Text as never, { testID: 'printers:none', style: s.title }, 'No printers yet'),
+    );
+  }
   return h(
     P.View as never,
-    { testID: 'printers', style: { gap: 12 } },
-    printers.map(p => h(LinkRow, { key: p.printerId, testID: `printers:${p.printerId}`, label: p.name, detail: p.chip, onPress: () => onPrinter(p.printerId) })),
-    printers.length === 0 ? h(P.Text as never, { testID: 'printers:none', style: styles.detail }, 'No printers yet.') : null,
-    h(Button, { testID: 'printers:add', label: 'Add printer', tone: 'secondary', onPress: onAdd }),
+    { testID: 'printers' },
+    printers.map((p, i) => {
+      const chip = chipOf(p, needsYou);
+      return h(LinkRow, {
+        key: p.printerId,
+        testID: `printers:${p.printerId}`,
+        label: p.name,
+        detail: printerLine(p, needsYou, nowS),
+        mark: { mark: chip.mark, progressPct: p.progressPct },
+        last: i === printers.length - 1,
+        onPress: () => onPrinter(p.printerId),
+      });
+    }),
   );
+}
+
+/** The Printers screen's footer: its one primary button. */
+export function AddPrinterButton({ onAdd }: { onAdd: () => void }): ReturnType<typeof h> {
+  return h(Button, { testID: 'printers:add', label: 'Add printer', tone: 'primary', icon: 'plus', onPress: onAdd });
 }

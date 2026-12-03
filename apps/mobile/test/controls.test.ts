@@ -1,5 +1,5 @@
 // The person's manual controls (jobs-api.md "Pause" and "Printer controls";
-// M1-18), in each printer's sheet (app-ui.md): Pause and Resume only while a
+// M1-18), on each printer's page (app-ui.md): Pause and Resume only while a
 // job prints or is paused, heat and home only while the printer is idle or
 // paused, and a refusal shown in the server's own words. The app holds no
 // cap: the server decides.
@@ -112,7 +112,8 @@ test('controls: Pause and Resume shown only while printing or paused', async () 
   assert.equal(view.find('resume:prn_mk4'), undefined);
   // The Ender prints job_cube: Pause, no Resume, no heat or home.
   await openPrinter(view, 'prn_ender3');
-  assert.match(textOf(view.find('pause:prn_ender3')), /Pause 20 mm cube/);
+  assert.equal(textOf(view.find('pause:prn_ender3')), 'Pause');
+  assert.equal(view.find('pause:prn_ender3')?.props.accessibilityLabel, 'Pause 20 mm cube');
   assert.equal(view.find('resume:prn_ender3'), undefined);
   assert.equal(view.find('controls:prn_ender3:manual'), undefined);
 
@@ -121,7 +122,8 @@ test('controls: Pause and Resume shown only while printing or paused', async () 
   assert.match(textOf(view.find('controls:prn_ender3:status')), /Pause sent to Ender 3/);
   // Paused now: Resume, and the manual controls.
   assert.equal(view.find('pause:prn_ender3'), undefined);
-  assert.match(textOf(view.find('resume:prn_ender3')), /Resume 20 mm cube/);
+  assert.equal(textOf(view.find('resume:prn_ender3')), 'Resume');
+  assert.equal(view.find('resume:prn_ender3')?.props.accessibilityLabel, 'Resume 20 mm cube');
   assert.ok(view.find('controls:prn_ender3:manual'));
 
   await press(view.find('resume:prn_ender3'));

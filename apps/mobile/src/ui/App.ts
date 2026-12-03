@@ -1,8 +1,10 @@
 // The app: an unpaired phone shows only pairing; a paired phone shows the
 // chat inside a thin frame (ADR-0029, docs/specs/app-ui.md): a one-line
 // header (menu, printer chips, Stop) on every screen, the Assistant chat
-// with the approvals banner above its composer, and the sheets and menu
-// screens the header opens (Stop, a printer, Printers, Jobs, Settings).
+// with the oldest waiting approval card pinned above its composer, and the
+// screens the header opens (a printer's page, the menu, Printers, Jobs,
+// Settings) and the Stop sheet. Colours come from the theme for the phone's
+// light or dark setting; Android's Back goes back one screen.
 // The frame reads everything from the API, never from the app socket or the
 // model, and none of its taps go to the Assistant.
 
@@ -12,20 +14,21 @@ import type { PairedServer } from '../api/client.ts';
 import { RefabHumanOnlyApi } from '../api/human-only.ts';
 import { AppLink } from '../assistant/link.ts';
 import { PairingStore } from '../pairing/store.ts';
-import { approvalsWaiting, bannerText, loadFrame } from '../status/frame.ts';
+import { approvalsWaiting, chipOf, loadFrame, printersNeedingYou, suggestions } from '../status/frame.ts';
 import type { FrameData } from '../status/frame.ts';
 import { AddPrinterScreen } from './AddPrinter.ts';
 import { Chat } from './Chat.ts';
 import { controlTargets } from './Controls.ts';
 import { Header } from './Header.ts';
-import { h, Notice, PlatformContext, Sheet, styles, usePlatform } from './kit.ts';
+import { schemeOf, SPACE, ThemeContext, themeFor, useTheme } from '../theme/index.ts';
+import { BottomSheet, Button, h, Notice, PlatformContext, Screen, setActiveTheme, usePlatform } from './kit.ts';
 import type { Platform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
 import { JobsBody } from './Jobs.ts';
-import { MenuBody, PrintersBody } from './Menu.ts';
+import { AddPrinterButton, MenuBody, PrintersBody } from './Menu.ts';
 import { NoticesScreen } from './Notices.ts';
 import { PairingScreen } from './PairingScreen.ts';
-import { askAbout, PrinterSheetBody } from './PrinterSheet.ts';
+import { askAbout, PrinterPage } from './PrinterPage.ts';
 import { StopSheetBody } from './Safety.ts';
 import { PrinterSettings, SettingsBody } from './Settings.ts';
 
@@ -41,17 +44,17 @@ type View =
   | { kind: 'add-printer' }
   | { kind: 'printer'; printerId: string }
   | { kind: 'printer-settings'; printerId: string }
-  | { kind: 'stop' }
-  | { kind: 'approvals' };
+  | { kind: 'stop' };
 
 const CERT_TEXT =
   "Your PC answered with a different certificate from the one this phone paired with, so the app is not talking to it. If you reinstalled Refab on the PC, remove this phone in the tray and pair again.";
 
-const EMPTY_FRAME: FrameData & { loaded: boolean } = { printers: [], items: [], networkPrinterIds: new Set(), jobs: null, killSwitch: null, loaded: false };
+const EMPTY_FRAME: FrameData & { loaded: boolean } = { printers: [], items: [], networkPrinterIds: new Set(), jobs: null, killSwitch: null, settings: new Map(), loaded: false };
 
 function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => void }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles } = useTheme();
   const client = useMemo(() => new RefabClient(platform.transport, server), [platform.transport, server]);
   const api = useMemo(() => new RefabHumanOnlyApi(client), [client]);
   const link = useMemo(() => new AppLink({ client, humanOnlyApi: api, openUrl: platform.openUrl }), [client, api, platform.openUrl]);
@@ -125,15 +128,28 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   const home = (): void => setStack([]);
   const top = stack.at(-1);
 
+  // Android's Back goes back one screen, then leaves the app from the chat.
+  const depth = useRef(0);
+  depth.current = stack.length;
+  useEffect(() => {
+    const sub = P.backHandler?.addEventListener('hardwareBackPress', () => {
+      if (depth.current === 0) return false;
+      setStack(s => s.slice(0, -1));
+      return true;
+    });
+    return () => sub?.remove();
+  }, [P]);
+
   const unreachable = connection === 'unreachable' || snapshot.link === 'unreachable';
   const mismatch = connection === 'certificate_mismatch' || snapshot.link === 'certificate_mismatch';
   const killSwitchOn = frame.killSwitch?.engaged === true;
   const waiting = approvalsWaiting(frame.jobs);
-  const banner = bannerText(waiting);
+  const needsYou = printersNeedingYou(frame.jobs);
+  const chips = frame.items.map(i => ({ printerId: i.printerId, name: i.name, progressPct: i.progressPct, ...chipOf(i, needsYou) }));
   const itemOf = (printerId: string) => frame.items.find(i => i.printerId === printerId);
 
   let content: ReturnType<typeof h>;
-  if (!top) {
+  if (!top || top.kind === 'stop') {
     content = h(Chat, {
       link,
       snapshot,
@@ -141,28 +157,39 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       draft,
       setDraft,
       onEnterApiKey: () => push({ kind: 'settings' }),
-      banner: banner
-        ? h(
-            P.Pressable as never,
-            { testID: 'approvals-banner', role: 'button', accessibilityLabel: banner, style: styles.notice, onPress: () => push({ kind: 'approvals' }) },
-            h(P.Text as never, { style: styles.strong }, banner),
-          )
-        : null,
+      openUrl: platform.openUrl,
+      suggestions: suggestions(frame.items, frame.jobs),
+      // The oldest print waiting for this person, pinned above the composer while one waits.
+      pinned:
+        waiting.length > 0
+          ? h(
+              P.View as never,
+              { style: { gap: SPACE.s } },
+              h(LocalCardView, { key: waiting[0].approvalRequestId, session: link.session, card: { component: 'ApprovalCard', approvalRequestId: waiting[0].approvalRequestId } }),
+              waiting.length > 1
+                ? h(Button, { testID: 'approval-pin:more', label: `+${waiting.length - 1} more waiting`, tone: 'secondary', compact: true, onPress: () => setStack([{ kind: 'jobs' }]) })
+                : null,
+            )
+          : null,
     });
   } else if (top.kind === 'menu') {
-    content = h(Sheet, { testID: 'sheet:menu', title: 'Menu', onBack: back }, h(MenuBody, { gate, client, killSwitchOn, onOpen: entry => push({ kind: entry }), onChanged: reload }));
+    content = h(
+      Screen,
+      { testID: 'screen:menu', title: 'Refab', onBack: back },
+      h(MenuBody, { gate, client, items: frame.items, jobs: frame.jobs, killSwitchOn, onOpen: entry => push({ kind: entry }), onChanged: reload }),
+    );
   } else if (top.kind === 'printers') {
     content = h(
-      Sheet,
-      { testID: 'sheet:printers', title: 'Printers', onBack: back },
-      h(PrintersBody, { printers: frame.items, onPrinter: printerId => push({ kind: 'printer', printerId }), onAdd: () => push({ kind: 'add-printer' }) }),
+      Screen,
+      { testID: 'screen:printers', title: 'Printers', onBack: back, footer: h(AddPrinterButton, { onAdd: () => push({ kind: 'add-printer' }) }) },
+      h(PrintersBody, { printers: frame.items, needsYou, nowS, onPrinter: printerId => push({ kind: 'printer', printerId }) }),
     );
   } else if (top.kind === 'jobs') {
-    content = h(Sheet, { testID: 'sheet:jobs', title: 'Jobs', onBack: back }, h(JobsBody, { client, session: link.session, tick, nowS }));
+    content = h(Screen, { testID: 'screen:jobs', title: 'Jobs', onBack: back }, h(JobsBody, { client, session: link.session, tick, nowS }));
   } else if (top.kind === 'settings') {
     content = h(
-      Sheet,
-      { testID: 'sheet:settings', title: 'Settings', onBack: back },
+      Screen,
+      { testID: 'screen:settings', title: 'Settings', onBack: back },
       h(SettingsBody, {
         client,
         session: link.session,
@@ -182,54 +209,38 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       },
       limitsCard: (printerId: string) => h(LocalCardView, { session: link.session, card: { component: 'SettingsCard', printerId, section: 'safety_limits' } }),
     });
-  } else if (top.kind === 'stop') {
-    content = h(Sheet, { testID: 'sheet:stop', title: 'Stop', onBack: back }, h(StopSheetBody, { gate, client, printers: frame.items, onDone: reload }));
-  } else if (top.kind === 'approvals') {
-    content = h(
-      Sheet,
-      { testID: 'sheet:approvals', title: 'Approvals', onBack: back },
-      waiting.length > 0
-        ? waiting.map(w =>
-            h(
-              P.View as never,
-              { key: w.approvalRequestId, testID: `approvals:${w.approvalRequestId}`, style: styles.section },
-              h(LocalCardView, { session: link.session, card: { component: 'ApprovalCard', approvalRequestId: w.approvalRequestId } }),
-            ),
-          )
-        : h(P.Text as never, { testID: 'approvals:none', style: styles.detail }, 'Nothing is waiting for you.'),
-    );
   } else {
     const item = itemOf(top.printerId);
     const title = item?.name ?? 'Printer';
     if (!item) {
-      content = h(Sheet, { testID: `sheet:${top.kind}`, title, onBack: back }, h(P.Text as never, { style: styles.detail }, 'This printer is no longer on your PC.'));
+      content = h(Screen, { testID: `screen:${top.kind}`, title, onBack: back }, h(P.Text as never, { style: styles.muted }, 'This printer is no longer on your PC.'));
     } else if (top.kind === 'printer-settings') {
       content = h(
-        Sheet,
-        { testID: 'sheet:printer-settings', title: `${item.name} settings`, onBack: back },
+        Screen,
+        { testID: 'screen:printer-settings', title: `${item.name} settings`, onBack: back },
         h(PrinterSettings, { session: link.session, printer: item, network: frame.networkPrinterIds.has(item.printerId) }),
       );
     } else {
       const target = controlTargets(frame.printers, frame.jobs ?? []).find(t => t.printerId === item.printerId);
-      content = h(
-        Sheet,
-        { testID: 'sheet:printer', title: item.name, onBack: back },
-        h(PrinterSheetBody, {
-          gate,
-          client,
-          session: link.session,
-          item,
-          target,
-          tick,
-          nowS,
-          onChanged: reload,
-          onSettings: () => push({ kind: 'printer-settings', printerId: item.printerId }),
-          onAsk: () => {
-            setDraft(askAbout(item.name));
-            home();
-          },
-        }),
-      );
+      content = h(PrinterPage, {
+        gate,
+        client,
+        session: link.session,
+        item,
+        chip: chips.find(c => c.printerId === item.printerId) ?? { printerId: item.printerId, name: item.name, word: item.word, mark: item.mark },
+        printer: frame.printers.find(p => p.printer_id === item.printerId),
+        settings: frame.settings.get(item.printerId),
+        target,
+        tick,
+        nowS,
+        onBack: back,
+        onChanged: reload,
+        onSettings: () => push({ kind: 'printer-settings', printerId: item.printerId }),
+        onAsk: () => {
+          setDraft(askAbout(item.name));
+          home();
+        },
+      });
     }
   }
 
@@ -239,6 +250,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     h(Header, {
       gate,
       printers: frame.items,
+      chips,
       loaded: frame.loaded,
       killSwitchOn,
       onMenu: () => setStack(s => (s.at(-1)?.kind === 'menu' ? s.slice(0, -1) : [{ kind: 'menu' }])),
@@ -253,6 +265,10 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         ? h(Notice, { testID: 'connection', text: PC_UNREACHABLE_MESSAGE, tone: 'error' })
         : null,
     content,
+    // The Stop sheet slides up over the chat.
+    top?.kind === 'stop'
+      ? h(BottomSheet, { testID: 'stop', title: 'Stop', onClose: back }, h(StopSheetBody, { gate, client, printers: frame.items, onDone: reload }))
+      : null,
   );
 }
 
@@ -261,6 +277,7 @@ type AppState = { phase: 'loading' } | { phase: 'unpaired'; notice?: string } | 
 function Root(): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
+  const { styles } = useTheme();
   const store = useMemo(() => new PairingStore(platform.storage), [platform.storage]);
   const [state, setState] = useState<AppState>({ phase: 'loading' });
 
@@ -289,6 +306,14 @@ function Root(): ReturnType<typeof h> {
   });
 }
 
+/** The theme for the phone's light or dark setting, for every screen under it. */
+function Themed(): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const theme = themeFor(schemeOf(P.useColorScheme?.()));
+  setActiveTheme(theme);
+  return h(ThemeContext.Provider, { value: theme }, h(Root, null));
+}
+
 export function App({ platform }: { platform: Platform }): ReturnType<typeof h> {
-  return h(PlatformContext.Provider, { value: platform }, h(Root, null));
+  return h(PlatformContext.Provider, { value: platform }, h(Themed, null));
 }
