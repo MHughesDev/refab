@@ -1,8 +1,12 @@
 # Python packages in services/workers allowed under LGPL, by name.
-# docs/licensing.md "Policy" item 2: the only LGPL library allowed to ship is
-# Open CASCADE (ADR-0032), as unmodified, replaceable dynamic libraries loaded
-# only by the CAD worker. GPL and AGPL are never allowed, listed here or not.
+# docs/licensing.md "Policy" items 2 and 6, ADR-0032, ADR-0034: the only LGPL
+# library allowed to ship is Open CASCADE (OCCT), as unmodified, replaceable
+# dynamic libraries loaded only by the CAD worker. So this list may name only
+# Open CASCADE's packages (check_licenses.py OCCT_PACKAGES: cadquery-ocp,
+# cadquery-ocp-novtk), and only with an LGPL licence. GPL and AGPL are never
+# allowed, listed here or not; the check fails on a line that names anything else.
 # Every other Python package needs a licence in permissive.txt.
 #
-# One package per line: <PyPI name>  <licence as published>  <why it is here>.
-# Only the name is read. Add a package only once docs/licensing.md lists it as OK.
+# One package per line: <PyPI name>  <its LGPL licence id>  <why it is here>.
+# Add a package only once docs/licensing.md lists it as OK. Our own OCP build
+# (P1-15) reports Apache-2.0 in its metadata, so today nothing needs listing.

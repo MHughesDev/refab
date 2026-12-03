@@ -1,0 +1,107 @@
+# The workers' reviewed licences (P1-05, ADR-0034, docs/licensing.md item 6),
+# read by .github/license-allowlists/check_licenses.py.
+#
+# [[file]]: every native file (DLL, .pyd, EXE, shared object) in the workers
+# folder (target/workers, shipped as <install>\workers), with the licence a
+# person read for it. First matching pattern wins (fnmatch on the path relative
+# to the workers folder, case-insensitive; `*` crosses folders). An unmatched
+# native file fails. A file a wheel installed needs `package` and `version`,
+# so an upgrade fails until the new version is reviewed. Licences are SPDX
+# expressions: permissive.txt, plus what ADR-0034 allows in native code
+# (notice-only licences, EPL-1.0, public domain), plus by file name only
+# Open CASCADE's LGPL, the GCC runtime in OpenBLAS and the Microsoft C++ runtime.
+#
+# [python.<package>]: a package whose metadata says UNKNOWN, with the licence a
+# person read in its files (`file`), for one exact version.
+#
+# Changing a licence here needs a reason in the same commit; a licence outside
+# docs/licensing.md and ADR-0034 needs an ADR.
+
+# --- The Windows embeddable CPython (runtime.toml; PSF-2.0, ADR-0026) -------------
+# Versions of the libraries CPython 3.13 builds in on Windows: its
+# PCbuild/get_externals.bat (bzip2 1.0.8, xz 5.2.5, zlib 1.3.1, mpdecimal 4.0,
+# libffi 3.4, OpenSSL 3.0, SQLite 3.45+). Their notices are in the runtime's
+# LICENSE.txt, which ships next to python.exe.
+
+[[file]]
+pattern = "python/python.exe"
+licence = "PSF-2.0"
+source = "CPython (Windows embeddable package)"
+
+[[file]]
+pattern = "python/python3.dll"
+licence = "PSF-2.0"
+source = "CPython (Windows embeddable package)"
+
+[[file]]
+pattern = "python/python3[0-9][0-9].dll"
+licence = "PSF-2.0 AND Zlib AND MIT"
+source = "CPython (Windows embeddable package)"
+note = "zlib built in (Zlib); HACL* hashes (MIT)"
+
+[[file]]
+pattern = "python/vcruntime140*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft Visual C++ runtime, as CPython ships it"
+note = "redistributable under Visual Studio's terms (ADR-0034)"
+
+[[file]]
+pattern = "python/libcrypto-3*.dll"
+licence = "Apache-2.0"
+source = "OpenSSL 3, as CPython ships it"
+
+[[file]]
+pattern = "python/libssl-3*.dll"
+licence = "Apache-2.0"
+source = "OpenSSL 3, as CPython ships it"
+
+[[file]]
+pattern = "python/libffi-*.dll"
+licence = "MIT"
+source = "libffi, as CPython ships it"
+
+[[file]]
+pattern = "python/sqlite3.dll"
+licence = "LicenseRef-Public-Domain"
+source = "SQLite, as CPython ships it"
+
+[[file]]
+pattern = "python/_bz2.pyd"
+licence = "PSF-2.0 AND bzip2-1.0.6"
+source = "CPython; bzip2 built in"
+
+[[file]]
+pattern = "python/_lzma.pyd"
+licence = "PSF-2.0 AND LicenseRef-Public-Domain"
+source = "CPython; liblzma (xz 5.2.5, public domain) built in"
+
+[[file]]
+pattern = "python/_decimal.pyd"
+licence = "PSF-2.0 AND BSD-2-Clause"
+source = "CPython; mpdecimal built in"
+
+[[file]]
+pattern = "python/pyexpat.pyd"
+licence = "PSF-2.0 AND MIT"
+source = "CPython; expat built in"
+
+[[file]]
+pattern = "python/_elementtree.pyd"
+licence = "PSF-2.0 AND MIT"
+source = "CPython; expat built in"
+
+[[file]]
+pattern = "python/*.pyd"
+licence = "PSF-2.0"
+source = "CPython's own extension modules"
+note = "_ssl, _hashlib, _ctypes and _sqlite3 load the DLLs above; they do not build them in"
+
+# --- Wheels from uv.lock (refab-workers' dependencies, win_amd64) ----------------
+
+[[file]]
+pattern = "**/pydantic_core/_pydantic_core.*"
+licence = "MIT"
+source = "pydantic-core (PyPI wheel, win_amd64)"
+package = "pydantic-core"
+version = "2.50.5"
+note = "Rust; the crates it compiles in are MIT or Apache-2.0 (and Unicode-3.0 tables), to confirm from its Cargo.lock at each upgrade"

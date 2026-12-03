@@ -3,6 +3,7 @@
 
     python3 check_licenses.py npm -- pnpm --filter A --filter B licenses list --json
     python3 check_licenses.py python -- <command printing `pip-licenses --format=json --from=all`>
+    python3 check_licenses.py native <workers folder> [--out <licence list .md>]
     python3 check_licenses.py deny-sync deny.toml
     python3 check_licenses.py --self-test
 
@@ -11,12 +12,22 @@ package it reports:
   - npm (apps/mobile, apps/bridge/ui; distributed): every licence in permissive.txt,
     except that a package named in npm-build-only.txt (a build tool, never in the
     app's bundle) may also carry the licence listed for it there.
-  - python (services/workers; cloud): every licence in permissive.txt, except that a
-    package named in workers-copyleft.txt may also be GPL or LGPL. AGPL never.
+  - python (services/workers; distributed in the Windows install): every licence in
+    permissive.txt, except that a package named in workers-copyleft.txt, which may
+    name only Open CASCADE's packages, may also be LGPL. GPL and AGPL never, even
+    when listed. A package whose metadata says UNKNOWN takes the licence reviewed
+    for its exact version in services/workers/packaging/reviewed-licences.toml.
+`native` lists every DLL, .pyd, EXE and shared object under the workers folder and
+fails unless each matches a reviewed rule in that file with a licence ADR-0034
+allows there (docs/licensing.md item 6): permissive.txt, the notice-only licences,
+EPL-1.0, and by file name only Open CASCADE's LGPL, the GCC runtime exception in
+OpenBLAS and the Microsoft C++ runtime. A file a wheel installed must be reviewed
+for that package and version.
 `deny-sync` fails unless deny.toml [licenses].allow equals permissive.txt.
 
 Licences are SPDX expressions: `A OR B` passes if either side passes, `A AND B`
-only if both do, and `A WITH exception` as A. Anything that is not a known SPDX id
+only if both do, and `A WITH exception` as A unless the pair itself is allowed by
+name. Anything that is not a known SPDX id
 in the lists, including "UNKNOWN", "SEE LICENSE IN ..." and "UNLICENSED", fails:
 docs/licensing.md item 4 forbids unknown licences. Standard library only.
 """
@@ -35,6 +46,9 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PERMISSIVE_FILE = HERE / "permissive.txt"
 COPYLEFT_FILE = HERE / "workers-copyleft.txt"
+# The workers' reviewed licences: native files ([[file]]) and Python packages
+# whose metadata says UNKNOWN ([python.<name>]); ADR-0034.
+WORKERS_REVIEWED_FILE = REPO / "services" / "workers" / "packaging" / "reviewed-licences.toml"
 BUILD_ONLY_FILE = HERE / "npm-build-only.txt"
 
 # The only licences npm-build-only.txt may name (docs/licensing.md, item 6).
@@ -143,11 +157,15 @@ def evaluate(text: str, allowed) -> bool:
         if t == ")" or t.upper() in ("AND", "OR", "WITH"):
             raise BadExpression(f"licence {text!r} has {t!r} where a licence id belongs")
         take()
-        if op("WITH"):  # an exception only grants more permissions
+        if op("WITH"):
             take()
             if peek() is None:
                 raise BadExpression(f"licence {text!r} ends after WITH")
-            take()
+            exception = take()
+            # The pair may be allowed by name (the GCC runtime exception in
+            # native code); otherwise an exception only grants more
+            # permissions, so the licence alone decides.
+            return bool(allowed(f"{t} WITH {exception}") or allowed(t))
         return bool(allowed(t))
 
     value = expr()
@@ -169,6 +187,11 @@ def is_gpl_or_lgpl(lid: str) -> bool:
 
 def is_agpl(lid: str) -> bool:
     return lid.upper().startswith("AGPL-")
+
+
+def is_lgpl(lid: str) -> bool:
+    """LGPL in any version, alone or with an exception."""
+    return lid.upper().startswith("LGPL-")
 
 
 def licence_ok(text: str, allowed) -> tuple[bool, str]:
@@ -243,18 +266,76 @@ def normalize_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+# Licence texts the P1 audit found in package metadata, as SPDX ids (ADR-0034:
+# "the Python checker learns the licence spellings the audit found").
+SPELLINGS = {
+    "apache 2.0": "Apache-2.0",
+    "apache-2": "Apache-2.0",
+    "apache license 2.0": "Apache-2.0",
+    "apache license, version 2.0": "Apache-2.0",
+    "apache software license 2.0": "Apache-2.0",
+    "mit license": "MIT",
+}
+
+# The only packages workers-copyleft.txt may name: Open CASCADE's (OCCT), inside
+# CadQuery's OCP bindings (docs/licensing.md item 2, ADR-0032, ADR-0034).
+OCCT_PACKAGES = ("cadquery-ocp", "cadquery-ocp-novtk")
+
+
 def python_licence(pkg: dict) -> str:
     """One SPDX expression for a `pip-licenses --from=all` entry: the License-Expression
     if there is one, else the classifiers (all must pass), else the License field."""
     expr = pkg.get("License-Expression", "UNKNOWN")
     if expr and expr != "UNKNOWN":
-        return expr
+        return SPELLINGS.get(expr.strip().lower(), expr)
     classifiers = pkg.get("License-Classifier", "UNKNOWN")
     if classifiers and classifiers != "UNKNOWN":
         ids = [CLASSIFIERS.get(c.strip().lower(), "UNKNOWN-CLASSIFIER") for c in classifiers.split(";")]
         return " AND ".join(ids)
     meta = (pkg.get("License-Metadata") or "UNKNOWN").strip()
-    return CLASSIFIERS.get(meta.lower(), meta)
+    return CLASSIFIERS.get(meta.lower()) or SPELLINGS.get(meta.lower(), meta)
+
+
+def read_copyleft(path: Path) -> dict[str, str]:
+    """workers-copyleft.txt: {package: its LGPL licence}. Each line is
+    `<package> <licence> <why>`. Fails unless the package is one of Open
+    CASCADE's (OCCT_PACKAGES) and the licence an LGPL: a GPL or AGPL licence,
+    another package or a name listed twice fails (docs/licensing.md item 6)."""
+    out: dict[str, str] = {}
+    allowed = {normalize_name(n) for n in OCCT_PACKAGES}
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        words = line.split()
+        if len(words) < 3:
+            raise ValueError(f"{path.name}:{n}: expected '<package> <licence> <why>'")
+        name, licence = normalize_name(words[0]), words[1]
+        if name not in allowed:
+            raise ValueError(
+                f"{path.name}:{n}: {words[0]} may not be listed (only Open CASCADE's packages: {', '.join(OCCT_PACKAGES)})"
+            )
+        if not is_lgpl(licence):
+            raise ValueError(f"{path.name}:{n}: {words[0]}: {licence} may not be listed (LGPL only; GPL and AGPL never)")
+        if name in out:
+            raise ValueError(f"{path.name}:{n}: {words[0]} is listed twice")
+        out[name] = licence
+    return out
+
+
+def read_reviewed_python(path: Path | None) -> dict[str, dict]:
+    """[python.<package>] of the workers' reviewed list: the licence a person read
+    in the files of a package whose metadata says UNKNOWN, for one version."""
+    if path is None or not path.is_file():
+        return {}
+    data = tomllib.loads(path.read_text(encoding="utf-8")).get("python", {})
+    out = {}
+    for name, entry in data.items():
+        for key in ("version", "licence", "file"):
+            if key not in entry:
+                raise ValueError(f"{path.name}: [python.{name}] has no {key}")
+        out[normalize_name(name)] = entry
+    return out
 
 
 def workspace_python_names() -> set[str]:
@@ -269,25 +350,194 @@ def workspace_python_names() -> set[str]:
     return names
 
 
-def check_python(report: list[dict], permissive: list[str], copyleft: list[str], ours: set[str]) -> list[str]:
+def check_python(report: list[dict], permissive: list[str], copyleft, ours: set[str],
+                 reviewed: dict[str, dict] | None = None) -> list[str]:
+    """Every package's licence in `permissive`. A package named in
+    workers-copyleft.txt may also be LGPL; GPL and AGPL never, named or not.
+    A package whose metadata says UNKNOWN takes the licence reviewed for its
+    exact version, if there is one (still checked like any other)."""
     plain = permissive_predicate(permissive)
     named = {normalize_name(n) for n in copyleft}
+    reviewed = reviewed or {}
     problems = []
     for pkg in report:
         name = normalize_name(pkg["Name"])
         if name in ours:
             continue
         licence = python_licence(pkg)
+        entry = reviewed.get(name)
+        if licence.upper() == "UNKNOWN" and entry is not None and str(entry["version"]) == pkg.get("Version"):
+            licence = entry["licence"]
         if name in named:
-            allowed = lambda lid: plain(lid) or (is_gpl_or_lgpl(lid) and not is_agpl(lid))  # noqa: E731
-            where = "for a package in workers-copyleft.txt"
+            allowed = lambda lid: plain(lid) or is_lgpl(lid)  # noqa: E731
+            where = "for a package in workers-copyleft.txt (LGPL only, never GPL)"
         else:
             allowed = plain
-            where = "in services/workers (GPL/LGPL only by name in workers-copyleft.txt)"
+            where = "in services/workers (LGPL only by name in workers-copyleft.txt; GPL never)"
         ok, why = licence_ok(licence, allowed)
         if not ok:
             problems.append(f"{pkg['Name']}=={pkg.get('Version', '?')}: {licence} is not allowed {where} {why}".rstrip())
     return problems
+
+
+# --- native files in the workers' folder (ADR-0034) -------------------------------
+
+NATIVE_SUFFIXES = (".dll", ".pyd", ".exe", ".so", ".dylib")
+
+# Licences ADR-0034 allows in native code inside the Windows install, on top of
+# permissive.txt; the same list as tools/engine-pack/licences.py.
+NATIVE_ALLOWED = (
+    "BSL-1.0", "IJG", "libpng-2.0", "libtiff", "bzip2-1.0.6", "0BSD", "FTL", "MIT-CMU",  # notice-only
+    "EPL-1.0",  # like MPL-2.0: unmodified, changes published
+    # netlib LAPACK inside OpenBLAS (NumPy, SciPy): BSD-3-Clause with Open MPI's
+    # header lines. No ADR names it yet; allowed pending confirmation, as in the
+    # engine pack (docs/licensing.md, "LAPACK").
+    "BSD-3-Clause-Open-MPI",
+    "LicenseRef-Public-Domain",  # docs/licensing.md item 1 (SQLite, liblzma)
+)
+
+# Licences ADR-0032 and ADR-0034 allow only for named files (patterns on the path
+# relative to the workers folder). Any other GPL, LGPL or AGPL fails.
+NATIVE_RESTRICTED = {
+    # Open CASCADE: its own DLLs, real names, own folder (ADR-0032).
+    "LGPL-2.1-only WITH OCCT-exception-1.0": ("**/OCP/occt/TK*.dll",),
+    # The GCC runtime compiled into OpenBLAS in NumPy and SciPy, and nothing else.
+    "GPL-3.0-or-later WITH GCC-exception-3.1": (
+        "**/numpy.libs/libscipy_openblas*.dll",
+        "**/scipy.libs/libscipy_openblas*.dll",
+    ),
+    # The Microsoft C++ runtime, under Visual Studio's redistribution terms.
+    "LicenseRef-MSVC-Redist": ("**/vcruntime140*.dll", "**/msvcp140*.dll", "**/vcomp140.dll", "**/concrt140.dll"),
+}
+
+
+def is_native(rel: str) -> bool:
+    base = rel.rsplit("/", 1)[-1].lower()
+    return base.endswith(NATIVE_SUFFIXES) or ".so." in base
+
+
+def glob_regex(pattern: str) -> re.Pattern:
+    """A path glob: `*` and `?` stay within one folder, `**/` is any number of
+    folders, `[...]` a set of characters. Case-insensitive."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif pattern[i] == "[" and "]" in pattern[i + 1 :]:
+            j = pattern.index("]", i + 1)
+            body = pattern[i + 1 : j]
+            body = body.replace("\\", "\\\\")
+            out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            i = j + 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z", re.I)
+
+
+def path_matches(rel: str, patterns) -> bool:
+    return any(glob_regex(p).match(rel) for p in patterns)
+
+
+def native_licence_ok(text: str, rel: str, permissive: list[str]) -> tuple[bool, str]:
+    base = {i.lower() for i in permissive} | {i.lower() for i in NATIVE_ALLOWED}
+    restricted = {k.lower(): v for k, v in NATIVE_RESTRICTED.items()}
+
+    def allowed(lid: str) -> bool:
+        if lid.lower() in restricted:
+            return path_matches(rel, restricted[lid.lower()])
+        if is_gpl_or_lgpl(lid) or is_agpl(lid):
+            return False
+        return lid.lower() in base
+
+    return licence_ok(text, allowed)
+
+
+def read_native_rules(path: Path) -> list[dict]:
+    """[[file]] of the workers' reviewed list: pattern, licence, source, and for a
+    file a Python package installed, that package and its exact version."""
+    rules = []
+    for n, entry in enumerate(tomllib.loads(path.read_text(encoding="utf-8")).get("file", []), 1):
+        for key in ("pattern", "licence", "source"):
+            if key not in entry:
+                raise ValueError(f"{path.name}: [[file]] #{n} has no {key}")
+        if ("package" in entry) != ("version" in entry):
+            raise ValueError(f"{path.name}: [[file]] #{n} needs both package and version, or neither")
+        rules.append(entry)
+    return rules
+
+
+def installed_owners(root: Path) -> dict[str, tuple[str, str]]:
+    """Path (relative to `root`, posix) of every file a wheel installed ->
+    (package, version), from each *.dist-info/RECORD."""
+    owners = {}
+    top = root.resolve()
+    for record in root.rglob("*.dist-info/RECORD"):
+        name, _, version = record.parent.name[: -len(".dist-info")].partition("-")
+        site = record.parent.parent
+        for line in record.read_text(encoding="utf-8").splitlines():
+            entry = line.split(",", 1)[0].strip()
+            if not entry:
+                continue
+            try:
+                rel = (site / entry).resolve().relative_to(top).as_posix()
+            except ValueError:
+                continue
+            owners[rel] = (normalize_name(name), version)
+    return owners
+
+
+def check_native(root: Path, rules: list[dict], permissive: list[str]) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Every native file under `root` (DLL, .pyd, EXE, shared object) maps to the
+    first reviewed rule its path matches, with a licence ADR-0034 allows there. A
+    file a package installed needs a rule naming that package and its exact
+    version, so an upgrade is reviewed again. Returns (rows, problems)."""
+    owners = installed_owners(root)
+    rows, problems = [], []
+    files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+    for rel in files:
+        if not is_native(rel):
+            continue
+        owner = owners.get(rel)
+        rule = next((r for r in rules if path_matches(rel, [r["pattern"]])), None)
+        if rule is None:
+            problems.append(f"{rel}: no reviewed licence (read its licence, then add a [[file]] rule)")
+            continue
+        if "package" in rule:
+            want = (normalize_name(rule["package"]), str(rule["version"]))
+            if owner != want:
+                found = f"{owner[0]} {owner[1]}" if owner else "no package"
+                problems.append(f"{rel}: reviewed for {want[0]} {want[1]}, found {found}: review it again")
+                continue
+        elif owner is not None:
+            problems.append(f"{rel}: installed by {owner[0]} {owner[1]}; its rule must name that package and version")
+            continue
+        ok, why = native_licence_ok(rule["licence"], rel, permissive)
+        if not ok:
+            problems.append(f"{rel}: {rule['licence']} is not allowed here (ADR-0034) {why}".rstrip())
+            continue
+        rows.append((rel, rule["licence"], rule["source"]))
+    if not rows and not problems:
+        problems.append(f"{root}: no native files found; is this the workers folder?")
+    return rows, problems
+
+
+def render_native(rows: list[tuple[str, str, str]]) -> str:
+    out = ["# Native files in the workers folder", "",
+           "Generated by .github/license-allowlists/check_licenses.py (P1-05, ADR-0034).", "",
+           "| File | Licence | From |", "|---|---|---|"]
+    out += [f"| `{rel}` | {lic} | {src} |" for rel, lic, src in rows]
+    return "\n".join(out) + "\n"
 
 
 # --- deny.toml ------------------------------------------------------------------
@@ -336,8 +586,17 @@ def main(argv: list[str]) -> int:
         return finish("npm (apps/mobile, apps/bridge/ui)", f"{count} package(s) checked", problems)
     if len(argv) >= 4 and argv[1] == "python" and argv[2] == "--":
         report = json.loads(run(argv[3:]))
-        problems = check_python(report, permissive, read_list(COPYLEFT_FILE), workspace_python_names())
+        problems = check_python(report, permissive, read_copyleft(COPYLEFT_FILE), workspace_python_names(),
+                                read_reviewed_python(WORKERS_REVIEWED_FILE))
         return finish("python (services/workers)", f"{len(report)} package(s) checked", problems)
+    if len(argv) in (3, 5) and argv[1] == "native" and (len(argv) == 3 or argv[3] == "--out"):
+        root = Path(argv[2])
+        if not root.is_dir():
+            raise SystemExit(f"licences: {root} is not a folder")
+        rows, problems = check_native(root, read_native_rules(WORKERS_REVIEWED_FILE), permissive)
+        if len(argv) == 5:
+            Path(argv[4]).write_text(render_native(rows), encoding="utf-8")
+        return finish(f"native files ({root})", f"{len(rows)} file(s) checked", problems)
     if len(argv) == 3 and argv[1] == "deny-sync":
         return finish("deny.toml", f"its allow-list equals {PERMISSIVE_FILE.name}", check_deny_sync(Path(argv[2]), permissive))
     print(__doc__)
@@ -445,8 +704,8 @@ class Npm(unittest.TestCase):
 
 
 class Python(unittest.TestCase):
-    def check(self, pkgs, copyleft=()):
-        return check_python(pkgs, POLICY, list(copyleft), {"refab-workers"})
+    def check(self, pkgs, copyleft=(), reviewed=None):
+        return check_python(pkgs, POLICY, list(copyleft), {"refab-workers"}, reviewed)
 
     def test_expression_classifier_and_metadata_sources(self):
         pkgs = [py_pkg("pytest", expression="MIT"),
@@ -463,43 +722,215 @@ class Python(unittest.TestCase):
         self.assertEqual(len(self.check([py_pkg("mystery")])), 1)
         self.assertEqual(len(self.check([py_pkg("odd", classifier="Other/Proprietary License")])), 1)
 
-    def test_gpl_fails_unless_named(self):
-        pkg = py_pkg("PyMeshLab", expression="GPL-3.0-only")
-        self.assertEqual(len(self.check([pkg])), 1)
-        self.assertEqual(self.check([pkg], copyleft=["pymeshlab"]), [])
+    def test_gpl_is_refused_even_when_listed(self):
+        """docs/licensing.md item 6: GPL never, named in workers-copyleft.txt or not."""
+        for pkg in (py_pkg("cadquery-ocp", expression="GPL-3.0-only"),
+                    py_pkg("cadquery-ocp", expression="GPL-2.0-or-later WITH Classpath-exception-2.0"),
+                    py_pkg("cadquery-ocp", expression="LGPL-2.1-only AND GPL-3.0-only"),
+                    py_pkg("cadquery-ocp", classifier="GNU General Public License v3 (GPLv3)"),
+                    py_pkg("cadquery-ocp", classifier="GNU General Public License (GPL)")):
+            with self.subTest(pkg=pkg):
+                self.assertEqual(len(self.check([pkg])), 1)
+                self.assertEqual(len(self.check([pkg], copyleft=["cadquery-ocp"])), 1)
 
-    def test_named_package_may_be_lgpl_or_classifier_gpl(self):
-        pkgs = [py_pkg("pymeshfix", classifier="GNU General Public License v3 (GPLv3)"),
-                py_pkg("cadquery-ocp", expression="LGPL-2.1-only")]
-        self.assertEqual(self.check(pkgs, copyleft=["pymeshfix", "cadquery_ocp"]), [])
-
-    def test_agpl_fails_even_when_named(self):
-        pkgs = [py_pkg("someagpl", expression="AGPL-3.0-or-later"),
-                py_pkg("other", classifier="GNU Affero General Public License v3")]
-        self.assertEqual(len(self.check(pkgs, copyleft=["someagpl", "other"])), 2)
-
-    def test_naming_one_package_does_not_allow_gpl_in_another(self):
-        pkgs = [py_pkg("pymeshlab", expression="GPL-3.0-only"), py_pkg("sneaky", expression="GPL-2.0-only")]
-        problems = self.check(pkgs, copyleft=["pymeshlab"])
+    def test_lgpl_only_for_listed_packages(self):
+        """LGPL passes for a package named in workers-copyleft.txt, and only for it."""
+        ocp = py_pkg("cadquery-ocp-novtk", expression="LGPL-2.1-only WITH OCCT-exception-1.0")
+        self.assertEqual(len(self.check([ocp])), 1)
+        self.assertEqual(self.check([ocp], copyleft=["cadquery-ocp-novtk"]), [])
+        classifier = py_pkg("cadquery_ocp", classifier="GNU Lesser General Public License v2 (LGPLv2)")
+        self.assertEqual(self.check([classifier], copyleft=["cadquery-ocp"]), [])
+        sneaky = py_pkg("sneaky", expression="LGPL-3.0-only")
+        problems = self.check([ocp, sneaky], copyleft=["cadquery-ocp-novtk"])
         self.assertEqual(len(problems), 1)
         self.assertIn("sneaky", problems[0])
 
+    def test_agpl_fails_even_when_named(self):
+        pkgs = [py_pkg("cadquery-ocp", expression="AGPL-3.0-or-later"),
+                py_pkg("cadquery-ocp-novtk", classifier="GNU Affero General Public License v3")]
+        self.assertEqual(len(self.check(pkgs, copyleft=["cadquery-ocp", "cadquery-ocp-novtk"])), 2)
+
     def test_names_are_normalized(self):
-        self.assertEqual(self.check([py_pkg("Py_Mesh.Lab", expression="GPL-3.0-only")], copyleft=["py-mesh-lab"]), [])
+        pkg = py_pkg("CadQuery_OCP.NoVTK", expression="LGPL-2.1-only")
+        self.assertEqual(self.check([pkg], copyleft=["cadquery-ocp-novtk"]), [])
 
     def test_our_workspace_packages_are_skipped(self):
         self.assertEqual(self.check([py_pkg("refab_workers", expression="LicenseRef-Proprietary")]), [])
+
+    def test_audit_spellings_are_read(self):
+        """ADR-0034: the spellings the P1 audit found (asttokens' "Apache 2.0")."""
+        pkgs = [py_pkg("asttokens", metadata="Apache 2.0"), py_pkg("x", expression="Apache License 2.0")]
+        self.assertEqual(self.check(pkgs), [])
+
+    def test_unknown_metadata_takes_the_reviewed_licence_for_its_version(self):
+        reviewed = {"ocpsvg": {"version": "1.0", "licence": "Apache-2.0", "file": "LICENSE"}}
+        self.assertEqual(self.check([py_pkg("ocpsvg")], reviewed=reviewed), [])
+        other = dict(py_pkg("ocpsvg"), Version="1.1")
+        self.assertEqual(len(self.check([other], reviewed=reviewed)), 1)  # a new version is reviewed again
+
+    def test_a_reviewed_licence_never_overrides_stated_metadata(self):
+        reviewed = {"pymeshlab": {"version": "1.0", "licence": "MIT", "file": "LICENSE"}}
+        self.assertEqual(len(self.check([py_pkg("pymeshlab", expression="GPL-3.0-only")], reviewed=reviewed)), 1)
+
+    def test_a_reviewed_licence_is_still_checked(self):
+        reviewed = {"odd": {"version": "1.0", "licence": "GPL-2.0-only", "file": "COPYING"}}
+        self.assertEqual(len(self.check([py_pkg("odd")], reviewed=reviewed)), 1)
+
+
+class CopyleftFile(unittest.TestCase):
+    def read(self, text):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "workers-copyleft.txt"
+            p.write_text(text, encoding="utf-8")
+            return read_copyleft(p)
+
+    def test_the_committed_file_reads(self):
+        for name in read_copyleft(COPYLEFT_FILE):
+            self.assertIn(name, OCCT_PACKAGES)
+
+    def test_open_cascade_with_lgpl_is_accepted(self):
+        self.assertEqual(self.read("cadquery-ocp-novtk LGPL-2.1-only OCCT, ADR-0032\n"),
+                         {"cadquery-ocp-novtk": "LGPL-2.1-only"})
+
+    def test_only_open_cascade_and_only_lgpl(self):
+        for bad in ("pymeshlab LGPL-2.1-only mesh", "cadquery-ocp GPL-3.0-only why",
+                    "cadquery-ocp AGPL-3.0-only why", "cadquery-ocp MIT why", "cadquery-ocp",
+                    "cadquery-ocp LGPL-2.1-only a\ncadquery_ocp LGPL-2.1-only b"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.read(bad + "\n")
+
+
+# A fake workers folder: the runtime, a wheel with its RECORD, and native files.
+RULES = [
+    {"pattern": "python/python313.dll", "licence": "PSF-2.0 AND Zlib", "source": "CPython"},
+    {"pattern": "python/_bz2.pyd", "licence": "PSF-2.0 AND bzip2-1.0.6", "source": "CPython"},
+    {"pattern": "python/vcruntime140.dll", "licence": "LicenseRef-MSVC-Redist", "source": "MSVC"},
+    {"pattern": "**/pydantic_core/*.pyd", "licence": "MIT", "source": "pydantic-core",
+     "package": "pydantic-core", "version": "2.50.5"},
+]
+
+
+def make_workers(d: Path, files=("python/python313.dll", "python/_bz2.pyd", "python/vcruntime140.dll"),
+                 wheel=("pydantic_core", "2.50.5", ["pydantic_core/_pydantic_core.cp313-win_amd64.pyd"])) -> Path:
+    root = d / "workers"
+    for rel in files:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(b"MZ")
+    if wheel:
+        name, version, members = wheel
+        site = root / "python/Lib/site-packages"
+        info = site / f"{name}-{version}.dist-info"
+        info.mkdir(parents=True)
+        for rel in members:
+            (site / rel).parent.mkdir(parents=True, exist_ok=True)
+            (site / rel).write_bytes(b"MZ")
+        (info / "RECORD").write_text("".join(f"{m},sha256=x,2\n" for m in members) + f"{info.name}/RECORD,,\n")
+    return root
+
+
+class Native(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, root, rules=RULES):
+        return check_native(root, rules, POLICY)
+
+    def test_reviewed_files_pass(self):
+        rows, problems = self.check(make_workers(self.dir))
+        self.assertEqual(problems, [])
+        self.assertEqual(len(rows), 4)
+        self.assertIn("| `python/_bz2.pyd` | PSF-2.0 AND bzip2-1.0.6 | CPython |", render_native(rows))
+
+    def test_an_unreviewed_native_file_fails(self):
+        root = make_workers(self.dir, files=("python/python313.dll", "python/mystery.dll"))
+        _, problems = self.check(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("python/mystery.dll: no reviewed licence", problems[0])
+
+    def test_a_wheel_upgrade_is_reviewed_again(self):
+        root = make_workers(self.dir, wheel=("pydantic_core", "2.51.0", ["pydantic_core/_pydantic_core.pyd"]))
+        _, problems = self.check(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("reviewed for pydantic-core 2.50.5, found pydantic-core 2.51.0", problems[0])
+
+    def test_a_wheels_file_needs_a_rule_naming_the_package(self):
+        root = make_workers(self.dir, wheel=("evil", "1.0", ["python313.dll"]))
+        rules = [{"pattern": "**/python313.dll", "licence": "PSF-2.0", "source": "x"}] + RULES
+        _, problems = self.check(root, rules)
+        self.assertTrue(any("installed by evil 1.0" in p for p in problems), problems)
+
+    def test_gpl_and_lgpl_fail_in_native_code(self):
+        for licence in ("GPL-3.0-only", "LGPL-2.1-only", "AGPL-3.0-only", "GPL-2.0-only WITH Classpath-exception-2.0",
+                        "MIT AND LGPL-3.0-or-later", "UNKNOWN", "LicenseRef-NVIDIA-CUDA-EULA"):
+            with self.subTest(licence=licence):
+                rules = [{"pattern": "python/python313.dll", "licence": licence, "source": "x"}] + RULES
+                _, problems = self.check(make_workers(self.dir / licence.replace(" ", "_")), rules)
+                self.assertEqual(len(problems), 1, problems)
+
+    def test_adr_0034_licences_pass_in_native_code(self):
+        for licence in ("BSL-1.0", "IJG", "libpng-2.0", "libtiff", "bzip2-1.0.6", "0BSD", "FTL", "MIT-CMU",
+                        "EPL-1.0", "LicenseRef-Public-Domain", "BSD-3-Clause-Open-MPI"):
+            with self.subTest(licence=licence):
+                rules = [{"pattern": "python/python313.dll", "licence": licence, "source": "x"}] + RULES
+                self.assertEqual(self.check(make_workers(self.dir / licence), rules)[1], [])
+
+    def test_restricted_licences_only_for_their_files(self):
+        occt = "LGPL-2.1-only WITH OCCT-exception-1.0"
+        gcc = "BSD-3-Clause AND GPL-3.0-or-later WITH GCC-exception-3.1"
+        cases = [
+            (occt, "python/Lib/site-packages/OCP/occt/TKernel.dll", True),
+            (occt, "python/Lib/site-packages/OCP/libs/freetype.dll", False),
+            (occt, "python/Lib/site-packages/other/TKernel.dll", False),
+            (gcc, "python/Lib/site-packages/numpy.libs/libscipy_openblas64_-1234.dll", True),
+            (gcc, "python/Lib/site-packages/other.libs/libgcc_s.dll", False),
+            ("LicenseRef-MSVC-Redist", "python/vcruntime140_1.dll", True),
+            ("LicenseRef-MSVC-Redist", "python/python3.dll", False),
+        ]
+        for licence, rel, ok in cases:
+            with self.subTest(licence=licence, rel=rel):
+                self.assertEqual(native_licence_ok(licence, rel, POLICY)[0], ok)
+
+    def test_globs_keep_star_within_a_folder(self):
+        self.assertTrue(path_matches("python/_bz2.pyd", ["python/*.pyd"]))
+        self.assertFalse(path_matches("python/Lib/site-packages/x/y.pyd", ["python/*.pyd"]))
+        self.assertTrue(path_matches("python/Lib/site-packages/OCP/occt/TKernel.dll", ["**/OCP/occt/TK*.dll"]))
+        self.assertTrue(path_matches("OCP/occt/TKernel.dll", ["**/OCP/occt/TK*.dll"]))
+        self.assertTrue(path_matches("python/python313.dll", ["python/python3[0-9][0-9].dll"]))
+        self.assertFalse(path_matches("python/python3.dll", ["python/python3[0-9][0-9].dll"]))
+        self.assertTrue(path_matches("PYTHON/VCRUNTIME140_1.DLL", ["**/vcruntime140*.dll"]))
+
+    def test_an_empty_folder_fails(self):
+        (self.dir / "empty").mkdir()
+        self.assertEqual(len(self.check(self.dir / "empty")[1]), 1)
+
+    def test_with_exception_pair_is_judged_by_name_first(self):
+        allowed = {"gpl-3.0-or-later with gcc-exception-3.1"}
+        self.assertTrue(evaluate("GPL-3.0-or-later WITH GCC-exception-3.1", lambda lid: lid.lower() in allowed))
+        self.assertFalse(evaluate("GPL-3.0-or-later", lambda lid: lid.lower() in allowed))
+
+    def test_the_committed_reviewed_list_reads(self):
+        rules = read_native_rules(WORKERS_REVIEWED_FILE)
+        self.assertTrue(rules)
+        for rule in rules:
+            with self.subTest(pattern=rule["pattern"]):
+                self.assertTrue(native_licence_ok(rule["licence"], rule["pattern"], read_list(PERMISSIVE_FILE))[0]
+                                or any(rule["licence"].lower() == k.lower() for k in NATIVE_RESTRICTED))
+        read_reviewed_python(WORKERS_REVIEWED_FILE)
 
 
 class Files(unittest.TestCase):
     def test_permissive_file_is_the_policy(self):
         self.assertEqual(sorted(read_list(PERMISSIVE_FILE)), sorted(POLICY))
 
-    def test_copyleft_file_has_no_agpl(self):
-        text = COPYLEFT_FILE.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            if not line.lstrip().startswith("#"):
-                self.assertNotIn("AGPL", line.upper())
+    def test_copyleft_file_has_no_gpl_or_agpl(self):
+        for licence in read_copyleft(COPYLEFT_FILE).values():
+            self.assertTrue(is_lgpl(licence))
 
     def test_build_only_file_names_only_build_only_licences(self):
         listed = read_build_only(BUILD_ONLY_FILE)
