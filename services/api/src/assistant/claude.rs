@@ -199,16 +199,20 @@ impl ClaudeModel {
             error_type = code.as_deref().unwrap_or("unknown"),
             "the model API refused a request"
         );
-        // Read, never kept: whether the refusal names the fallback beta.
-        let names_beta = error["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("anthropic-beta") || m.contains("fallbacks"));
+        // Read, never kept: whether the refusal names the fallback beta, or
+        // a thinking block that does not belong to this conversation.
+        let message = error["error"]["message"].as_str().unwrap_or("");
+        let names_beta = message.contains("anthropic-beta") || message.contains("fallbacks");
+        let thinking_mismatch = is_thinking_mismatch(message);
         Err(match status {
             401 | 403 => Failure::Model(ModelError::Unauthorized { key_sent: true }),
             408 => Failure::Model(ModelError::Unreachable(Unreach::Timeout)),
             409 | 429 => Failure::Model(ModelError::Unreachable(Unreach::RateLimited)),
             500..=599 => Failure::Model(ModelError::Unreachable(Unreach::ServerError)),
             400 if use_fallbacks && names_beta => Failure::FallbacksRefused,
+            400 if thinking_mismatch && has_thinking(request) => {
+                Failure::ThinkingMismatch(ModelError::Rejected { status, code })
+            }
             _ => Failure::Model(ModelError::Rejected { status, code }),
         })
     }
@@ -218,6 +222,45 @@ enum Failure {
     Model(ModelError),
     /// The account does not take the fallback beta: send again without it.
     FallbacksRefused,
+    /// A `thinking` block in the history does not belong to this
+    /// conversation (its signature does not check, e.g. after a change of
+    /// key or model): send again once without the thinking blocks. The
+    /// error is what a second failure answers.
+    ThinkingMismatch(ModelError),
+}
+
+/// Does a `400`'s message say a thinking block does not belong here? The
+/// message is only read for this, never kept or logged.
+fn is_thinking_mismatch(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("thinking")
+        && (m.contains("signature") || m.contains("does not belong") || m.contains("conversation"))
+}
+
+fn is_thinking(block: &Value) -> bool {
+    matches!(
+        block["type"].as_str(),
+        Some("thinking" | "redacted_thinking")
+    )
+}
+
+/// Does the request's history hold a thinking block?
+fn has_thinking(request: &ModelRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|m| m.content.iter().any(is_thinking))
+}
+
+/// `request` with every thinking block left out of the history sent. A
+/// message left empty by it is dropped (the API takes no empty message).
+pub fn without_thinking(request: &ModelRequest) -> ModelRequest {
+    let mut out = request.clone();
+    for m in &mut out.messages {
+        m.content.retain(|b| !is_thinking(b));
+    }
+    out.messages.retain(|m| !m.content.is_empty());
+    out
 }
 
 #[derive(Deserialize)]
@@ -237,19 +280,36 @@ impl Model for ClaudeModel {
         api_key: &Secret,
         request: &ModelRequest,
     ) -> Result<ModelResponse, ModelError> {
-        let fallbacks = self.fallbacks.load(Ordering::Relaxed);
-        match self.post(api_key, request, fallbacks).await {
-            Ok(res) => Ok(res),
-            Err(Failure::Model(e)) => Err(e),
-            Err(Failure::FallbacksRefused) => {
-                self.fallbacks.store(false, Ordering::Relaxed);
-                match self.post(api_key, request, false).await {
-                    Ok(res) => Ok(res),
-                    Err(Failure::Model(e)) => Err(e),
-                    Err(Failure::FallbacksRefused) => Err(ModelError::Rejected {
+        // At most one resend for each cause: the fallback beta refused (then
+        // never asked for again), and a thinking block that does not belong
+        // to this conversation (app-socket.md, "The Anthropic adapter").
+        let mut stripped: Option<ModelRequest> = None;
+        let mut beta_retried = false;
+        loop {
+            let fallbacks = self.fallbacks.load(Ordering::Relaxed);
+            let sent = stripped.as_ref().unwrap_or(request);
+            match self.post(api_key, sent, fallbacks).await {
+                Ok(res) => return Ok(res),
+                Err(Failure::Model(e)) => return Err(e),
+                Err(Failure::FallbacksRefused) if !beta_retried => {
+                    beta_retried = true;
+                    self.fallbacks.store(false, Ordering::Relaxed);
+                }
+                Err(Failure::FallbacksRefused) => {
+                    return Err(ModelError::Rejected {
                         status: 400,
                         code: None,
-                    }),
+                    });
+                }
+                Err(Failure::ThinkingMismatch(e)) => {
+                    if stripped.is_some() {
+                        return Err(e);
+                    }
+                    tracing::info!(
+                        target: "refab_api::assistant",
+                        "a thinking block did not belong to this conversation; sending once more without thinking blocks"
+                    );
+                    stripped = Some(without_thinking(request));
                 }
             }
         }
