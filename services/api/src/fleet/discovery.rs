@@ -11,15 +11,20 @@
 //! Each found port says whether a printer on this install already uses it
 //! (`added_printer_id`), so the app can grey it out. The bridge stays the
 //! source of truth for what it sees (ADR-0004); nothing found is stored.
+//!
+//! [`add_found`] is how an agent adds a printer (the `add_printer` tool,
+//! M1-20; ADR-0029): it names a scan entry, the server looks it up in a
+//! fresh scan of that bridge and builds the request itself, USB only and
+//! never with an access code, then adds it as a person's add does.
 
 use std::collections::HashMap;
 use std::task::Poll;
 use std::time::Duration;
 
 use refab_config::GrantScope;
-use refab_protocol::commands::Empty;
+use refab_protocol::commands::{Connection, Empty};
 use refab_protocol::events::{PrinterDiscovered, TransportKind};
-use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId};
+use refab_protocol::{AckStatus, BridgeBody, CommandBody, DeviceId, DriverName};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -70,7 +75,7 @@ pub struct ScanResult {
 }
 
 /// Scan for printers as `who`: a person, or (for the `scan_for_printers`
-/// tool, M2) an agent whose grant holds `prepare`.
+/// tool) an agent whose grant holds `prepare`.
 pub async fn scan(app: &AppState, who: &Principal) -> Result<ScanResult, ServiceError> {
     scan_within(app, who, SCAN_WAIT).await
 }
@@ -79,6 +84,16 @@ pub async fn scan(app: &AppState, who: &Principal) -> Result<ScanResult, Service
 pub(crate) async fn scan_within(
     app: &AppState,
     who: &Principal,
+    wait: Duration,
+) -> Result<ScanResult, ServiceError> {
+    scan_bridges(app, who, None, wait).await
+}
+
+/// [`scan`], of every connected bridge or `only` that one.
+async fn scan_bridges(
+    app: &AppState,
+    who: &Principal,
+    only: Option<&DeviceId>,
     wait: Duration,
 ) -> Result<ScanResult, ServiceError> {
     if !who.may(GrantScope::Prepare) {
@@ -99,7 +114,13 @@ pub(crate) async fn scan_within(
     let mut live = hub.as_ref().map(|h| h.subscribe());
     let devices: Vec<DeviceId> = hub
         .as_ref()
-        .map(|h| h.sessions().into_iter().map(|s| s.device_id).collect())
+        .map(|h| {
+            h.sessions()
+                .into_iter()
+                .map(|s| s.device_id)
+                .filter(|d| only.is_none_or(|o| o == d))
+                .collect()
+        })
         .unwrap_or_default();
 
     let mut waiting: Vec<(DeviceId, mpsc::UnboundedReceiver<Delivery>)> = Vec::new();
@@ -289,6 +310,97 @@ async fn mark_added(app: &AppState, found: &mut [FoundPrinter]) -> Result<(), Se
             .map(|p| p.printer_id.clone());
     }
     Ok(())
+}
+
+// --- Adding a found printer (the `add_printer` tool) -------------------------
+
+/// The baud rate a USB printer added from a scan entry is reached at.
+pub const USB_BAUD: u32 = 115_200;
+
+/// What a person reads when an entry cannot be added from the chat.
+const NOT_FROM_THE_CHAT: &str = "only a USB printer the bridge has a driver for can be added from the chat; the person can add this one from Printers in the Refab app";
+
+/// A request to add a printer a scan found (printers-api spec, "An agent
+/// adding a found printer"). It names the entry only: the driver and the
+/// connection come from the bridge's own report, and there is no access
+/// code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddFound {
+    /// The bridge that sees it.
+    pub device_id: DeviceId,
+    /// The entry's `discovery_key`.
+    pub discovery_key: String,
+    /// The printer's name.
+    pub name: String,
+}
+
+/// Add a printer a scan found, as `who`: a person, or an agent whose grant
+/// holds `prepare` (the `add_printer` tool). The entry is looked up in a
+/// fresh scan of that bridge: `not_found` if the bridge does not see it now,
+/// `already_added` if a printer on this install uses it, `bad_request`
+/// unless it is a USB entry with a driver. Then it is added exactly as
+/// `POST /v1/printers` adds one, `always_ask` with no machine profile, no
+/// access code and no settings change, and logged with `who`.
+pub async fn add_found(
+    app: &AppState,
+    who: &Principal,
+    req: AddFound,
+) -> Result<super::Added, ServiceError> {
+    add_found_within(app, who, req, SCAN_WAIT).await
+}
+
+/// [`add_found`] with a chosen scan wait (tests).
+pub(crate) async fn add_found_within(
+    app: &AppState,
+    who: &Principal,
+    req: AddFound,
+    wait: Duration,
+) -> Result<super::Added, ServiceError> {
+    if !who.may(GrantScope::Prepare) {
+        let err = ServiceError::Forbidden {
+            code: "scope_missing",
+            message: "the agent grant lacks the prepare scope".into(),
+        };
+        activity::record_alone(
+            &app.db,
+            Entry::new(ActorRef::from(who), "printer.add_failed", Outcome::Refused)
+                .detail(json!({"device_id": req.device_id, "code": err.code()})),
+        )
+        .await?;
+        return Err(err);
+    }
+    let name = super::printer_name(&req.name)?;
+    let scan = scan_bridges(app, who, Some(&req.device_id), wait).await?;
+    let entry = scan
+        .found
+        .into_iter()
+        .find(|f| f.device_id == req.device_id.as_str() && f.discovery_key == req.discovery_key)
+        .ok_or(ServiceError::NotFound("printer"))?;
+    if let Some(id) = entry.added_printer_id {
+        return Err(ServiceError::Conflict {
+            code: "already_added",
+            message: format!("this printer is already added on this install as {id}"),
+        });
+    }
+    let (TransportKind::Usb, Some(driver), Some(port)) =
+        (entry.transport, entry.driver, entry.address)
+    else {
+        return Err(ServiceError::BadRequest(NOT_FROM_THE_CHAT.into()));
+    };
+    let driver = DriverName::parse(&driver)
+        .map_err(|_| ServiceError::BadRequest(NOT_FROM_THE_CHAT.into()))?;
+    let add = super::AddPrinter {
+        device_id: req.device_id,
+        name,
+        driver,
+        connection: Connection::Usb {
+            port,
+            baud: Some(USB_BAUD),
+        },
+        access_code: None,
+        discovery_key: Some(entry.discovery_key),
+    };
+    super::add_as(app, ActorRef::from(who), add).await
 }
 
 #[cfg(test)]
@@ -823,7 +935,7 @@ mod tests {
         let (status, _) = call(&s.lan, Method::POST, "/v1/printers/scan", None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-        // The service (the M2 tool's path) takes a grant only with `prepare`.
+        // The service (the `scan_for_printers` tool's path) takes a grant only with `prepare`.
         let err = super::scan(&s.w.app, &S::agent(vec![GrantScope::View]))
             .await
             .unwrap_err();
@@ -1127,5 +1239,519 @@ mod tests {
                 .unwrap()
                 .contains("power switch")
         );
+    }
+
+    // --- Agents: the `scan_for_printers` and `add_printer` tools (M1-20) ----
+    // Through the real tool layer (`tools::call`, with the grant, scope and
+    // kill-switch checks), the real services and the real hub, with the
+    // fake bridge answering each fresh scan.
+
+    use crate::tools::{ToolError, ToolOutput};
+    use refab_protocol::AgentId;
+
+    /// The baud an agent-added USB printer gets (printers-api spec).
+    const BAUD: u32 = 115_200;
+
+    /// A network printer, as a bridge would report one.
+    fn network(host: &str) -> PrinterDiscovered {
+        PrinterDiscovered {
+            discovery_key: format!("net:{host}"),
+            transport: TransportKind::Network,
+            driver: DriverName::parse("moonraker").ok(),
+            name: Some("Voron 2.4".into()),
+            model: None,
+            address: Some(format!("{host}:7125")),
+        }
+    }
+
+    impl S {
+        /// An outside agent's grant, as a person creates it in the tray.
+        async fn agent_grant(
+            &self,
+            scopes: &[GrantScope],
+            printers: Option<Vec<PrinterId>>,
+        ) -> AgentId {
+            let person = Person::new(PersonVia::Tray, self.w.app.install.person_id.clone());
+            crate::grants::create(
+                &self.w.app.db,
+                &person,
+                crate::grants::NewGrant {
+                    name: "Claude Desktop".into(),
+                    scopes: scopes.to_vec(),
+                    printers,
+                },
+            )
+            .await
+            .unwrap()
+            .grant
+            .agent_id
+        }
+
+        /// Run `tool` as `agent` in the background, so the test can play
+        /// the bridges meanwhile.
+        fn tool(
+            &self,
+            agent: &AgentId,
+            tool: &'static str,
+            input: Value,
+        ) -> tokio::task::JoinHandle<Result<ToolOutput, ToolError>> {
+            let app = self.w.app.clone();
+            let agent = agent.clone();
+            tokio::spawn(async move { crate::tools::call(&app, &agent, tool, input).await })
+        }
+
+        /// `add_printer` for the entry `key` on `bridge`, the bridge
+        /// answering the fresh scan with `ports`.
+        async fn agent_add(
+            &self,
+            agent: &AgentId,
+            bridge: &mut Bridge,
+            key: &str,
+            ports: &[PrinterDiscovered],
+        ) -> Result<ToolOutput, ToolError> {
+            let pending = self.tool(
+                agent,
+                "add_printer",
+                json!({"device_id": bridge.device_id, "discovery_key": key, "name": "  Ender 3  "}),
+            );
+            bridge.answer_scan(ports).await;
+            pending.await.unwrap()
+        }
+
+        /// Printers on this install (not removed).
+        async fn printer_count(&self) -> i64 {
+            let (n,): (i64,) =
+                sqlx::query_as("SELECT COUNT(*) FROM printers WHERE removed_at IS NULL")
+                    .fetch_one(self.w.app.db.pool())
+                    .await
+                    .unwrap();
+            n
+        }
+
+        /// Activity entries with this action: (actor kind, actor ID,
+        /// result, detail).
+        async fn log_of(&self, action: &str) -> Vec<(String, Option<String>, String, Value)> {
+            let rows: Vec<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+                "SELECT actor_kind, actor_id, result, detail FROM activity WHERE action = ? ORDER BY seq",
+            )
+            .bind(action)
+            .fetch_all(self.w.app.db.pool())
+            .await
+            .unwrap();
+            rows.into_iter()
+                .map(|(k, id, r, d)| {
+                    let d = d.and_then(|d| serde_json::from_str(&d).ok());
+                    (k, id, r, d.unwrap_or(Value::Null))
+                })
+                .collect()
+        }
+    }
+
+    const PREPARE: &[GrantScope] = &[GrantScope::View, GrantScope::Prepare];
+
+    #[tokio::test]
+    async fn scan_for_printers_returns_found_and_note() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+
+        // No bridge connected: nothing found, and the note says why.
+        let out = s
+            .tool(&agent, "scan_for_printers", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            out.result,
+            json!({"found": [], "note": super::NO_BRIDGE_NOTE})
+        );
+        crate::tools::check_output("scan_for_printers", &out.result).unwrap();
+        assert!(out.summary.contains("not connected"), "{}", out.summary);
+
+        // A bridge sees two ports, one of them already added by a person.
+        let mut bridge = s.bridge("Workshop PC").await;
+        let taken = s.add(&bridge, "COM3", Some("usb:COM3")).await;
+        let pending = s.tool(&agent, "scan_for_printers", json!({}));
+        let scan = bridge
+            .answer_scan(&[usb("COM3", None), usb("COM4", Some("USB-SERIAL CH340"))])
+            .await;
+        let out = pending.await.unwrap().unwrap();
+        // The bridge got one device-scoped scan with an ID and an expiry.
+        assert!(scan.printer_id().is_none());
+        assert!(scan.expires_at() > scan.ts());
+        crate::tools::check_output("scan_for_printers", &out.result).unwrap();
+        assert!(out.result.get("note").is_none(), "{}", out.result);
+        assert_eq!(
+            out.result["found"],
+            json!([
+                {
+                    "device_id": bridge.device_id, "discovery_key": "usb:COM3", "transport": "usb",
+                    "driver": "marlin_usb", "name": null, "model": null, "address": "COM3",
+                    "added_printer_id": taken,
+                },
+                {
+                    "device_id": bridge.device_id, "discovery_key": "usb:COM4", "transport": "usb",
+                    "driver": "marlin_usb", "name": "USB-SERIAL CH340", "model": null,
+                    "address": "COM4", "added_printer_id": null,
+                },
+            ])
+        );
+        assert_eq!(out.summary, "2 printer(s) found, 1 not added yet.");
+
+        // Each scan is logged with the agent; nothing found is stored.
+        let log = s.log_of("printer.scan").await;
+        assert_eq!(log.len(), 2);
+        for (kind, id, result, _) in &log {
+            assert_eq!(kind, "agent");
+            assert_eq!(id.as_deref(), Some(agent.as_str()));
+            assert_eq!(result, "ok");
+        }
+        assert_eq!(log[1].3, json!({"bridges": 1, "found": 2, "unfinished": 0}));
+        assert_eq!(s.printer_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_usb_only() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        let no_driver = PrinterDiscovered {
+            driver: None,
+            ..usb("COM9", None)
+        };
+        let ports = [network("192.168.1.50"), no_driver, usb("COM3", None)];
+
+        // A network printer, and a USB port no driver handles: refused,
+        // with a pointer to the app; nothing stored or sent.
+        for key in ["net:192.168.1.50", "usb:COM9"] {
+            let err = s
+                .agent_add(&agent, &mut bridge, key, &ports)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_input", "{key}");
+            assert!(
+                err.message.contains("Printers in the Refab app"),
+                "{key}: {}",
+                err.message
+            );
+        }
+        assert_eq!(s.printer_count().await, 0);
+        assert!(s.log_of("printer.added").await.is_empty());
+
+        // A USB port with a driver: added, the connection built by the server.
+        let out = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &ports)
+            .await
+            .unwrap();
+        crate::tools::check_output("add_printer", &out.result).unwrap();
+        let add = bridge.command_of("printer.add").await;
+        let CommandBody::PrinterAdd(body) = add.body() else {
+            panic!("not printer.add")
+        };
+        assert_eq!(
+            body.connection,
+            Connection::Usb {
+                port: "COM3".into(),
+                baud: Some(BAUD)
+            }
+        );
+        assert_eq!(body.driver.as_str(), "marlin_usb");
+        assert_eq!(body.discovery_key.as_deref(), Some("usb:COM3"));
+        assert_eq!(body.name, "Ender 3", "trimmed");
+        assert_eq!(
+            add.printer_id().map(|p| p.to_string()),
+            out.result["printer_id"].as_str().map(str::to_owned)
+        );
+        assert_eq!(s.printer_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_never_takes_an_access_code() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+
+        // No field of the tool's input takes a secret, a driver or a
+        // connection; trying one is `bad_input`, before any scan.
+        let def = crate::tools::registry()
+            .iter()
+            .find(|d| d.name == "add_printer")
+            .unwrap();
+        let fields: Vec<&String> = def.input_schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(fields, ["device_id", "discovery_key", "name"]);
+        for (field, value) in [
+            ("access_code", json!(CODE)),
+            ("driver", json!("marlin_usb")),
+            ("connection", json!({"kind": "usb", "port": "COM3"})),
+        ] {
+            let mut input = json!({"device_id": bridge.device_id, "discovery_key": "usb:COM3", "name": "Ender 3"});
+            input[field] = value;
+            let err = s
+                .tool(&agent, "add_printer", input)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, "bad_input", "{field}");
+            assert!(!err.message.contains(CODE));
+        }
+        assert!(s.log_of("printer.scan").await.is_empty(), "no scan ran");
+
+        // Added: printer.add carries no code, and none is relayed or logged.
+        let out = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
+            .await
+            .unwrap();
+        let add = bridge.command_of("printer.add").await;
+        let CommandBody::PrinterAdd(body) = add.body() else {
+            panic!("not printer.add")
+        };
+        assert!(body.access_code.is_none());
+        let added = s.log_of("printer.added").await;
+        assert_eq!(added[0].3["access_code_relayed"], false);
+        assert!(!out.result.to_string().contains("access_code"));
+        let all: Vec<(String,)> = sqlx::query_as("SELECT COALESCE(detail, '') FROM activity")
+            .fetch_all(s.w.app.db.pool())
+            .await
+            .unwrap();
+        assert!(all.iter().all(|(d,)| !d.contains(CODE)));
+        assert!(!s.w.on_disk(CODE));
+    }
+
+    #[tokio::test]
+    async fn agent_added_printer_is_always_ask_with_no_profile() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        let out = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
+            .await
+            .unwrap();
+        let printer = PrinterId::parse(out.result["printer_id"].as_str().unwrap()).unwrap();
+        assert_eq!(out.result["in_allow_list"], true);
+        assert_eq!(out.result["printer"]["driver"], "marlin_usb");
+        assert_eq!(
+            out.result["printer"]["connection"],
+            json!({"kind": "usb", "port": "COM3", "baud": BAUD})
+        );
+        assert!(out.summary.contains("always_ask"), "{}", out.summary);
+        assert!(out.summary.contains("settings card"), "{}", out.summary);
+
+        // Its layer is empty: always_ask, nothing inherited, no profile.
+        let (status, doc) = s
+            .phone(
+                Method::GET,
+                &format!("/v1/settings/printer/{printer}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{doc}");
+        assert_eq!(doc["version"], 0);
+        assert_eq!(doc["layer"], json!({}));
+        assert_eq!(doc["resolved"]["approval_mode"], "always_ask");
+        assert_eq!(doc["resolved"]["machine"]["max_nozzle_c"], Value::Null);
+        assert_eq!(doc["resolved"]["machine"]["max_bed_c"], Value::Null);
+        assert_eq!(doc["resolved"]["identity"]["model"], Value::Null);
+        // No settings change followed the add.
+        let (_, versions) = s
+            .phone(
+                Method::GET,
+                &format!("/v1/settings/printer/{printer}/versions"),
+                None,
+            )
+            .await;
+        assert_eq!(versions["versions"], json!([]), "{versions}");
+        // So its caps are unknown, and the policy refuses heating.
+        let mut tx = s.w.app.db.read().await.unwrap();
+        let ctx = crate::jobs::facts::printer_ctx(&mut tx, &printer)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(ctx.settings.nozzle_cap_c(), None);
+        assert_eq!(ctx.settings.bed_cap_c(), None);
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_not_seen_now_is_not_found() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+
+        // Seen in an earlier scan, unplugged since: the fresh scan decides.
+        let err = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM4", None)])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "not_found");
+        assert!(err.message.contains("scan_for_printers"), "{}", err.message);
+
+        // The same key on a bridge that is not connected, or unknown.
+        let other = s.bridge("Garage PC").await;
+        let other_id = other.device_id.clone();
+        drop(other);
+        for _ in 0..300 {
+            if !s.hub.is_online(&other_id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        for device in [other_id, crate::ids::device()] {
+            let started = Instant::now();
+            let err = s
+                .tool(
+                    &agent,
+                    "add_printer",
+                    json!({"device_id": device, "discovery_key": "usb:COM3", "name": "Ender 3"}),
+                )
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(err.code, "not_found", "{device}");
+            assert!(
+                started.elapsed() < Duration::from_secs(1),
+                "nothing to wait for"
+            );
+        }
+        assert_eq!(s.printer_count().await, 0);
+        assert!(s.log_of("printer.added").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_already_added_is_conflict() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        // A person added COM3 by hand, without a discovery key.
+        let taken = s.add(&bridge, "COM3", None).await;
+
+        let err = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "already_added");
+        assert!(err.message.contains(taken.as_str()), "{}", err.message);
+        assert_eq!(s.printer_count().await, 1);
+        let tool_log = s.log_of("tool.called").await;
+        let last = tool_log.last().unwrap();
+        assert_eq!(last.2, "refused");
+        assert_eq!(
+            last.3,
+            json!({"tool": "add_printer", "code": "already_added"})
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_suspended_by_kill_switch() {
+        let s = S::new().await;
+        let agent = s.agent_grant(PREPARE, None).await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        crate::kill_switch::engage(&s.w.app, &s.tray())
+            .await
+            .unwrap();
+
+        for (tool, input) in [
+            ("scan_for_printers", json!({})),
+            (
+                "add_printer",
+                json!({"device_id": bridge.device_id, "discovery_key": "usb:COM3", "name": "Ender 3"}),
+            ),
+        ] {
+            let err = s.tool(&agent, tool, input).await.unwrap().unwrap_err();
+            assert_eq!(err.code, "suspended_by_kill_switch", "{tool}");
+        }
+        // The service refuses the suspended grant on its own too.
+        let mut tx = s.w.app.db.read().await.unwrap();
+        let grant = crate::grants::get(&mut tx, &agent).await.unwrap().unwrap();
+        tx.rollback().await.unwrap();
+        let req = super::AddFound {
+            device_id: bridge.device_id.clone(),
+            discovery_key: "usb:COM3".into(),
+            name: "Ender 3".into(),
+        };
+        let err = super::add_found(&s.w.app, &Principal::Agent(grant.principal()), req)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "scope_missing");
+
+        // No scan reached the bridge and nothing was added.
+        assert!(
+            s.log_of("printer.scan").await.is_empty(),
+            "no scan while suspended"
+        );
+        assert_eq!(s.printer_count().await, 0);
+        let refused = s.log_of("printer.add_failed").await;
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].2, "refused");
+
+        // A person re-enables agents: the next call works.
+        crate::kill_switch::release(&s.w.app, &s.tray())
+            .await
+            .unwrap();
+        s.agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
+            .await
+            .unwrap();
+        assert_eq!(s.printer_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn agent_add_printer_logged_with_the_agent() {
+        let s = S::new().await;
+        let mut bridge = s.bridge("Workshop PC").await;
+        let existing = s.add(&bridge, "COM4", Some("usb:COM4")).await;
+        // This agent's grant lists printers: the new one is not among them.
+        let agent = s.agent_grant(PREPARE, Some(vec![existing.clone()])).await;
+
+        let out = s
+            .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
+            .await
+            .unwrap();
+        let printer = out.result["printer_id"].as_str().unwrap().to_owned();
+
+        let added = s.log_of("printer.added").await;
+        let (kind, id, result, detail) = added.last().unwrap();
+        assert_eq!(kind, "agent");
+        assert_eq!(id.as_deref(), Some(agent.as_str()));
+        assert_eq!(result, "ok");
+        assert_eq!(detail["device_id"], json!(bridge.device_id));
+        assert_eq!(detail["access_code_relayed"], false);
+        let (printer_logged,): (Option<String>,) = sqlx::query_as(
+            "SELECT printer_id FROM activity WHERE action = 'printer.added' ORDER BY seq DESC LIMIT 1",
+        )
+        .fetch_one(s.w.app.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(printer_logged.as_deref(), Some(printer.as_str()));
+        // The fresh scan and the tool call are the agent's too.
+        let scans = s.log_of("printer.scan").await;
+        assert_eq!(scans.last().unwrap().1.as_deref(), Some(agent.as_str()));
+        let calls = s.log_of("tool.called").await;
+        let (kind, id, result, detail) = calls.last().unwrap();
+        assert_eq!((kind.as_str(), result.as_str()), ("agent", "ok"));
+        assert_eq!(id.as_deref(), Some(agent.as_str()));
+        assert_eq!(detail, &json!({"tool": "add_printer", "code": "ok"}));
+
+        // The new printer is in no grant's allow-list, and the result says so.
+        assert_eq!(out.result["in_allow_list"], false);
+        assert!(
+            out.summary
+                .contains("not in this agent's printer allow-list"),
+            "{}",
+            out.summary
+        );
+        let listed = s
+            .tool(&agent, "list_printers", json!({}))
+            .await
+            .unwrap()
+            .unwrap();
+        let ids: Vec<&str> = listed.result["printers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["printer_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [existing.as_str()]);
     }
 }

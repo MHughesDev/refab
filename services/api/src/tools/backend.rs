@@ -15,7 +15,8 @@ use crate::activity::{self, Record};
 use crate::config::{self, SettingsDoc, Target};
 use crate::error::ServiceError;
 use crate::files::{self, NewFile, UploadUrl};
-use crate::fleet::{self, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
+use crate::fleet::discovery::{self, AddFound, ScanResult};
+use crate::fleet::{self, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
 use crate::grants;
 use crate::jobs::{self, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
@@ -55,6 +56,14 @@ pub(crate) trait Backend: Send + Sync {
         who: &Principal,
         printer: &PrinterId,
     ) -> Result<PrinterRecord, ServiceError>;
+    /// `fleet::discovery::scan`.
+    async fn scan_for_printers(&self, who: &Principal) -> Result<ScanResult, ServiceError>;
+    /// `fleet::discovery::add_found`.
+    async fn add_found_printer(
+        &self,
+        who: &Principal,
+        req: AddFound,
+    ) -> Result<Added, ServiceError>;
     /// `files::create_upload`.
     async fn create_upload(&self, who: &Principal, req: NewFile)
     -> Result<UploadUrl, ServiceError>;
@@ -131,6 +140,18 @@ impl Backend for AppBackend<'_> {
         let record = fleet::get_printer(&mut tx, printer).await?;
         tx.rollback().await?;
         Ok(record)
+    }
+
+    async fn scan_for_printers(&self, who: &Principal) -> Result<ScanResult, ServiceError> {
+        discovery::scan(self.0, who).await
+    }
+
+    async fn add_found_printer(
+        &self,
+        who: &Principal,
+        req: AddFound,
+    ) -> Result<Added, ServiceError> {
+        discovery::add_found(self.0, who, req).await
     }
 
     async fn create_upload(

@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use refab_config::Scope;
 use refab_policy::{Reason, SettingsLink};
+use refab_protocol::events::TransportKind;
 use refab_protocol::{CommandBody, DeviceId, Secret, Timestamp};
 use serde_json::{Map, Value, json};
 
@@ -21,8 +22,11 @@ use crate::activity::Record;
 use crate::clock::{Clock, FixedClock};
 use crate::config::{ChangeRequest, SettingsDoc};
 use crate::files::{NewFile, UploadUrl};
+use crate::fleet::discovery::{AddFound, FoundPrinter, ScanResult};
 use crate::fleet::relay::{CommandRelay, RelayError};
-use crate::fleet::{AddPrinter, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest};
+use crate::fleet::{
+    AddPrinter, Added, HomeRequest, PrinterRecord, SentCommand, SetTemperatureRequest,
+};
 use crate::grants::NewGrant;
 use crate::ids;
 use crate::jobs::ApprovalNeed;
@@ -288,6 +292,38 @@ impl Backend for Fake {
         Ok(printer_record(printer))
     }
 
+    async fn scan_for_printers(&self, who: &Principal) -> Result<ScanResult, ServiceError> {
+        self.record("scan_for_printers", json!({"who": agent_of(who)}))?;
+        Ok(ScanResult {
+            found: vec![FoundPrinter {
+                device_id: ids::device().to_string(),
+                discovery_key: "usb:COM3".into(),
+                transport: TransportKind::Usb,
+                driver: Some("marlin_usb".into()),
+                name: Some("USB-SERIAL CH340".into()),
+                model: None,
+                address: Some("COM3".into()),
+                added_printer_id: None,
+            }],
+            note: None,
+        })
+    }
+
+    async fn add_found_printer(
+        &self,
+        who: &Principal,
+        req: AddFound,
+    ) -> Result<Added, ServiceError> {
+        self.record(
+            "add_found_printer",
+            json!({"who": agent_of(who), "device_id": req.device_id, "discovery_key": req.discovery_key, "name": req.name}),
+        )?;
+        Ok(Added {
+            printer: printer_record(&ids::printer()),
+            access_code_relayed: false,
+        })
+    }
+
     async fn create_upload(
         &self,
         who: &Principal,
@@ -475,6 +511,8 @@ fn tool_registry_is_stable() {
     let want = vec![
         ("list_printers", json!("view")),
         ("get_printer_status", json!("view")),
+        ("scan_for_printers", json!("prepare")),
+        ("add_printer", json!("prepare")),
         ("upload_file", json!("design")),
         ("queue_job", json!("prepare")),
         ("request_print", json!("print")),
@@ -763,6 +801,7 @@ struct Case {
 }
 
 fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
+    let device = ids::device();
     vec![
         Case {
             tool: "list_printers",
@@ -777,6 +816,20 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             required: &["printer_id"],
             method: "get_printer",
             args: json!({"who": agent, "printer_id": p}),
+        },
+        Case {
+            tool: "scan_for_printers",
+            input: json!({}),
+            required: &[],
+            method: "scan_for_printers",
+            args: json!({"who": agent}),
+        },
+        Case {
+            tool: "add_printer",
+            input: json!({"device_id": device, "discovery_key": "usb:COM3", "name": "Ender 3"}),
+            required: &["device_id", "discovery_key", "name"],
+            method: "add_found_printer",
+            args: json!({"who": agent, "device_id": device, "discovery_key": "usb:COM3", "name": "Ender 3"}),
         },
         Case {
             tool: "upload_file",
@@ -992,6 +1045,8 @@ macro_rules! per_tool {
 per_tool!(
     list_printers,
     get_printer_status,
+    scan_for_printers,
+    add_printer,
     upload_file,
     queue_job,
     request_print,
@@ -1082,6 +1137,8 @@ async fn tool_without_scope_refused() {
     }
     let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
     for m in [
+        "scan_for_printers",
+        "add_found_printer",
         "create_upload",
         "queue_job",
         "request_print",
@@ -1108,7 +1165,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 8);
+    assert_eq!(not_view, 10);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
@@ -1275,6 +1332,8 @@ async fn suspended_by_kill_switch_refused_except_view() {
         }
         let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
         for m in [
+            "scan_for_printers",
+            "add_found_printer",
             "create_upload",
             "queue_job",
             "request_print",
@@ -1812,4 +1871,73 @@ async fn get_job_lists_every_agents_jobs_with_actor() {
             );
         }
     }
+}
+
+// --- Printers from the chat: scan and add (M1-20) ---------------------------
+
+/// `scan_for_printers` and `add_printer` need `prepare` (mcp-tools spec,
+/// Tools): without it each is `scope_missing` and reaches no service; the
+/// service itself also refuses a grant without it. With it, the real scan
+/// answers (no bridge here: nothing found, and the note says why).
+#[tokio::test]
+async fn scan_for_printers_needs_prepare_scope() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let viewer = w.grant(&[GrantScope::View], None).await;
+    let fake = Fake::new(&p, &viewer);
+    for (tool, input) in [
+        ("scan_for_printers", json!({})),
+        (
+            "add_printer",
+            json!({"device_id": w.device, "discovery_key": "usb:COM3", "name": "Ender 3"}),
+        ),
+    ] {
+        let err = w.fake(&fake, &viewer, tool, input).await.unwrap_err();
+        assert_eq!(err.code, "scope_missing", "{tool}");
+        assert!(err.message.contains("prepare"), "{}", err.message);
+    }
+    assert!(fake.calls().is_empty(), "no service was called");
+
+    // The service refuses on its own too (the person's route is the other
+    // caller), and logs it with the agent.
+    let principal = |scopes: Vec<GrantScope>| {
+        Principal::Agent(crate::principal::AgentPrincipal::new(
+            viewer.clone(),
+            AgentKind::Mcp,
+            scopes,
+            None,
+        ))
+    };
+    let err = crate::fleet::discovery::scan(&w.app, &principal(vec![GrantScope::View]))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "scope_missing");
+    let req = AddFound {
+        device_id: w.device.clone(),
+        discovery_key: "usb:COM3".into(),
+        name: "Ender 3".into(),
+    };
+    let err = crate::fleet::discovery::add_found(&w.app, &principal(vec![GrantScope::View]), req)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "scope_missing");
+    let log = w.activity().await;
+    for action in ["printer.scan", "printer.add_failed"] {
+        let e = log.iter().find(|e| e.action == action).unwrap();
+        assert_eq!(e.result, "refused", "{action}");
+        assert_eq!(e.actor_id.as_deref(), Some(viewer.as_str()), "{action}");
+    }
+
+    // With `prepare` (the Assistant's grant), through the real service.
+    let out = w
+        .real(&w.assistant, "scan_for_printers", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(out.result["found"], json!([]));
+    assert_eq!(
+        out.result["note"],
+        json!(crate::fleet::discovery::NO_BRIDGE_NOTE)
+    );
+    schema::validate(&def("scan_for_printers").output_schema, &out.result).unwrap();
+    assert!(out.summary.contains("not connected"), "{}", out.summary);
 }
