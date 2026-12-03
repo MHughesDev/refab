@@ -39,7 +39,8 @@ A sheet that slides up over the chat, opened from a chip or from Printers; swipe
 A list that replaces the chat until Back. Each entry is a row with a mark, a title and one muted line of counts (`2 connected`, `1 printing · 2 waiting`, `5 saved`); a number badge shows on Jobs while something needs this person. At the bottom, apart from the list: **`Stop everything`** (the kill switch, red, full width) with one muted line under it, `Stops all printers and pauses agents`.
 - **Printers:** each printer with its chip status; a tap opens its sheet. `Add printer` opens the M1-19 flow.
 - **Jobs:** every job from `GET /v1/jobs`, newest first, grouped as `Waiting for approval` (`awaiting_approval`), `Active` (`delivering`, `awaiting_bed_clear`, `starting`, `printing`, `paused`), `Queued` (`draft`, `slicing`, `ready`, `queued`) and `Finished` (`completed`, `failed`, `cancelled`, `not_delivered`). A row shows the job's name, printer, state and time. A waiting job shows its approval card; an active or queued job shows `Cancel` (human-only `CancelJobButton`). There is no button that creates a job.
-- **Settings:** the model API key; each printer's approval mode, safety limits and (network printers) access code. At the bottom, one `Open-source licences` link opens the third-party notices (as today).
+- **Projects** (P1-14; `projects.md`): every project from `GET /v1/projects`, most recently updated first, with its thumbnail, and `Archived` below. A tap opens the project: its photos, renders and files; its designs and their versions, each opening the 3D preview (with the human-only `Approve for printing` on a design's latest built version while it is in review); its notes (add, edit, delete); its print jobs; and the person's own `Rename`, `Archive`, `Export` (Android's share sheet) and `Delete` (with a confirmation naming what goes). `Ask about this project` fills the composer with the project's name and sends nothing. No button there starts a design, slices or prints.
+- **Settings:** the model API key; each printer's approval mode, safety limits and (network printers) access code; from P1 the scan tier: the detected tier, the GPU and the pin (`photos-to-cad.md`, "A pinned lower tier"). At the bottom, one `Open-source licences` link opens the third-party notices (as today).
 
 ## Design
 The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer sheet, the menu, Add printer confirm, Projects, a project). Where this text and the screens differ, this text wins.
@@ -82,6 +83,12 @@ Everything a person can do in the frame can be done from the chat, by a tool the
 | Approval mode, safety limits | `get_settings`; `request_settings_change` places `SettingsCard` |
 | A network printer's access code | `SecureInput` (`access_code`) |
 | The model API key | `SecureInput` (once the Assistant can answer) |
+| See projects: files, photos, renders, versions, notes, print jobs (P1) | `list_projects`, `get_project` (places `ProjectCard`) |
+| Add a note to a project (P1) | `add_project_note` (the Assistant writes it, as the author) |
+| Edit or delete a note; rename, archive, export or delete a project (P1) | `request_project_change` places `ProjectCard` |
+| See a design version in 3D (P1) | `render_preview` places `DesignPreview` |
+| Approve a design version for printing (P1) | `ApproveDesignButton`, pinned to `DesignPreview` |
+| Pin a lower scan tier, detect again (P1) | `get_compute_status` places `ComputeTierCard` |
 
 Not from the chat: the API key while the Assistant has none, releasing the kill switch (the Assistant is suspended while it is engaged, `app-socket.md` "Degraded states"; the tray can release it too), and the licence notices. A change that adds an action to the frame adds its row here and its way from the chat in the same change. A test lists the frame's actions and fails if one has no row.
 

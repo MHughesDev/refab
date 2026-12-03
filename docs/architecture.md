@@ -93,6 +93,16 @@ The agent is the in-app Assistant or an outside MCP agent on the PC; the path is
 ### File → print
 In v1 a print job starts from an uploaded file: ready G-code, or a model the server slices with the user's slicer. A **print job** goes `draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear (if required) → starting → printing → completed | failed | cancelled | not_delivered`. A **design** (Photos → CAD, ADR-0031) turns photos, a description with measurements, or an uploaded model into a printable part through the Python workers; an approved design version is sliced and becomes a print job. The state machines are defined in `docs/specs/job-lifecycle.md`, which is authoritative.
 
+### Photos → CAD (P1)
+Specified in `docs/specs/photos-to-cad.md` (the flow, the scale card, the compute tiers), `docs/specs/design-document.md` (the JSON feature tree), `docs/specs/worker-protocol.md` (the workers) and `docs/specs/projects.md` (where it is all kept).
+1. In the chat the Assistant starts a design (`create_design`) in a project, from photos, an uploaded model, or a description with measurements.
+2. **Photos:** the person prints the scale card (CCTag markers), puts the object on it and takes 20–200 photos in the capture card; they go to the PC over the paired connection only. The engine pack (our own build of AliceVision, optional; ADR-0034) reconstructs a mesh in mm, by the PC's compute tier: `cuda` full quality; `other_gpu` and `cpu` a coarse draft on the processor, which the Assistant says before the scan. The mesh worker checks the scale, removes the ground and repairs it.
+3. **Intake:** one round of questions: purpose, replicate or remodel, material, the exact dimensions, the printer. The chosen printer's effective profile (`printers-api.md`) is the target; with none chosen, the largest of the person's printers, and the Assistant says so.
+4. **Modeling:** the Assistant writes a design document (JSON data, never code) and the CAD worker (build123d on Open CASCADE) builds a version: STEP, STL, 3MF, a 3D preview, key dimensions. A part larger than the target is split into pieces with pins, dowels or dovetails, which the Assistant explains.
+5. **Review and approval:** the app shows the version in 3D; changes are new versions. The person approves a version with a human-only tap; no agent can.
+6. **Print:** `slice` makes a print job from the approved version (or one piece) with the user's installed slicer and the printer's effective profile; from there it is the ordinary print path above, with its own approval.
+Workers run in Windows job objects with no network, no secrets and limits on time, memory and disk; nothing in this flow touches a printer until a print job does.
+
 ## 5. Deployment (v1)
 | Component | Where |
 |---|---|

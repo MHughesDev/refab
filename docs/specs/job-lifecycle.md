@@ -3,18 +3,51 @@
 A **design** turns inputs into a printable model; a **print job** puts a sliced model on a printer. Both are explicit state machines stored in the server's SQLite database on the PC (ADR-0007, ADR-0028). Every transition is logged with actor and timestamp.
 
 ## Design states
-In v1, milestone P1 (ADR-0031). Until P1's specs package lands, a print job starts from a file the user or an agent uploads: ready G-code, or a model (STL, 3MF) that the server slices. The design state machine below is the starting point; P1's specs package revises it.
+In v1, milestone P1 (ADR-0031). The flow, the workers and the errors are in `photos-to-cad.md`; the document a version holds is in `design-document.md`. A design (`dsn_…`) has a source (`photos`, `model` or `description`), a state, and versions, and always belongs to one project (`prj_…`, `projects.md`): the one `create_design` named, or a new one made with it. Its photos, scan, versions' files and the print jobs made from it are in that project, and stay with it when the design is final.
 ```
 created
-  → capturing            (photos being uploaded; optional for text-only designs)
-  → reconstructing       (photos → mesh, worker)
-  → cleaning             (mesh cleanup + scaling, worker)
-  → intake               (agent asks one round of questions; waits for user answers)
-  → modeling             (CAD agent writes build123d code, worker)
-  → review               (renders + key dimensions shown to the user)
-  → approved | changes_requested (→ modeling) | abandoned
+  → capturing            (source photos: the person takes photos in the capture card)
+  → reconstructing       (photos → mesh: photogrammetry worker)
+  → cleaning             (scale, ground, repair, measure: mesh worker; also an uploaded model)
+  → intake               (the Assistant asks one round of questions; waits for the answers)
+  → modeling             (a version is being built from its design document: CAD worker)
+  → review               (the latest built version is shown; revisions go back to modeling)
+  → approved             (a person approved the latest built version for printing)
+  failed | abandoned     (final)
 ```
-Text-only designs and "modify an existing STL/STEP" skip `capturing`/`reconstructing`.
+A design from a description goes from `created` to `intake`; one from an uploaded model skips `capturing` and `reconstructing`.
+
+**Transitions.** Every transition is stored with its actor and time and written to the activity log (`design.state_changed`). "Agent" means a design tool called under an agent grant; the server checks the grant (`mcp-tools.md`). "Person" means the tray or a paired phone, through the HTTP API.
+
+| From | To | Actor | When |
+|---|---|---|---|
+| — | `created` | agent | `create_design`, in the project it names or in a new one |
+| `created` | `capturing` | system | Source `photos` (refused at `create_design` without an engine pack: `engine_missing`) |
+| `created` | `cleaning` | system | Source `model`: `mesh.prepare` or `cad.inspect` starts |
+| `created` | `intake` | system | Source `description` |
+| `capturing` | `reconstructing` | person | Capture finished (`POST /v1/designs/{design_id}/capture/finish`) with 20–200 photos; `photogrammetry.reconstruct` starts |
+| `reconstructing` | `cleaning` | system | The reconstruction succeeded; `mesh.clean_scale` starts |
+| `reconstructing`, `cleaning` | `capturing` | system | `scale_card_not_found`, `too_few_photos_registered`, `scale_inconsistent`, `mesh_empty` or `ground_not_found`: `state_reason: more_photos_needed`; the photos stay and more can be added |
+| `reconstructing`, `cleaning` | `failed` | system | Any other worker failure, after the worker's retries |
+| `cleaning` | `intake` | system | The scan or model is clean, scaled and measured |
+| `intake` | `modeling` | agent | The first `update_design` accepted (every required intake answer given) |
+| `review`, `approved` | `modeling` | agent | `update_design` accepted: a new version |
+| `modeling` | `review` | system | The build succeeded: the new version is `built` |
+| `modeling` | `intake`, `review` or `approved` | system | The build failed: the version is `build_failed`, and the design goes back to where it was before the revision |
+| `review` | `approved` | person (human-only) | The latest built version approved (`POST /v1/design-versions/{version_id}/approve`) |
+| any but `failed`, `abandoned` | `abandoned` | agent or person | `abandon_design`, or the person's `POST /v1/designs/{design_id}/abandon`; its queued and running worker runs are cancelled |
+
+`answer_intake` changes answers without changing the state. `update_design` is refused while the design is `created`, `capturing`, `reconstructing`, `cleaning` or `modeling` (`design_busy`), or final (`design_final`), and in `intake` until the required answers are in (`intake_incomplete`).
+
+**Versions.** Each accepted `update_design` makes the next version (`dsv_…`, numbered from 1): an immutable, complete design document with its parent version, the change's kind (`document`, `parameters` or `patch`) and summary, and who made it. A version's own states:
+```
+building → built | build_failed
+built → approved   (person, human-only; only the latest built version, while the design is in review)
+```
+A version records the target printer it was built against (the printer's effective profile, `photos-to-cad.md`, "The target printer"), whether it fits, and, with a `split`, its pieces (`design-document.md`, "Split"). The approval covers the version with all its pieces. A version imported or re-read from a project folder is never `approved` (`projects.md`).
+An approved version stays approved when later versions are made, and can still be sliced. Only one version builds at a time per design.
+
+**Hand-off to a print job.** `slice` (`mcp-tools.md`, scope `prepare`) with an approved version creates a print job in `draft` that references the design, the version, the piece (for a split version: one piece, or the plate) and the model it slices (the version's 3MF or STL, or the piece's STL) by hash, puts the job in the design's project, and moves it to `slicing`. The slicer gets the effective profile of the job's printer (`printers-api.md`); a model that does not fit that printer is refused (`model_too_large`) and no job is made. A split version prints as one job per piece, each with its own approval. From there it is an ordinary print job (below): `ready` with its G-code hash, then `request_print` and the approval policy. Slicing a version that is not approved is refused (`design_not_approved`), and so is slicing a file that is the output of an unapproved version. The design does not change state when it is sliced or printed.
 
 ## Print job states
 ```

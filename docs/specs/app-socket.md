@@ -25,6 +25,7 @@ The socket **never carries a human-only action or a secret** (`safety-policy.md`
 | `assistant.a2ui` | `payload` | One A2UI v1.0 agent-to-renderer message (`agent_to_renderer.json`), from the Refab catalog (see "Cards"). |
 | `user.text` | `message_id`, `text` | A person's message as the conversation stored it, sent to every open socket, so every phone and the tray show the same conversation. The sender gets its own back (same `message_id`). |
 | `event` | `event` | Every `AppEvent` the server publishes (`notifications`), as the app's `AppEvent` shape. |
+| `design.progress` | `design_id`, `task`, `stage`, `fraction` (0–1), `message?`, `queued` (bool) | A design's worker run in progress (P1; `photos-to-cad.md`), as `get_design`'s `progress`: on each stage change and at most every 2 s per design otherwise, to every open socket. Not stored and not an `AppEvent`; the capture card and the 3D preview card show it. |
 | `error` | `code`, `message`, `message_id?` | A refused frame. `code`: `bad_frame`, `too_large`, `human_only` (a frame that tries a human-only action), `not_allowed` (an A2UI message the Assistant does not take). |
 
 ## App → server
@@ -88,12 +89,26 @@ The Assistant places A2UI v1.0 cards from the Refab catalog (`apps/mobile/src/a2
 |---|---|
 | `request_print` with `status: "awaiting_approval"`: the job (`job.job_id`) is remembered; once the server's `job.awaiting_approval` event for that job names its `approval_request_id` (in either order), the card is placed, once. A result that itself carries `approval_request_id` places it at once. | `ApprovalCard` |
 | `request_print` with `status: "started"`, or `get_job` with a job `starting`, `printing` or `paused`, and its `job_id` (top level or in `job`) | `PrintProgress` (the app pins the human-only Cancel to it); with the `printer_id`, also `StopPrinterButton` |
-| `slice` with `print_time_s` and `filament_g` (no such tool in v0) | `SliceSummary` |
+| `get_slice` with a `slice` whose `state` is `done` (P1-10) | `SliceSummary` (from `slice`: time, filament, temperatures, profile) |
+| `create_design` with `source: "photos"` and the design `capturing`, or `get_design` with a design `capturing` (P1) | `CaptureCard` (`designId`) |
+| `render_preview` with a version (`version.version_id`), or with the scan only (P1) | `DesignPreview` (`designId`, and `designVersionId` for a version). The app pins the human-only `ApproveDesignButton` (`designVersionId`) to it when, by the API, the version is the design's latest, `built`, and the design is in `review` |
+| `get_compute_status` (P1) | `ComputeTierCard` (no ID: there is one PC) |
+| `get_project` (P1), placed once per project per conversation unless the person asks again | `ProjectCard` (`projectId`) |
+| `request_project_change` refused (`human_only`): `ProjectImportCard` (`fileId`) for `action: "import"` with the call's `file_id`, else `ProjectCard` (`projectId`) for the call's `project_id` | `ProjectCard` or `ProjectImportCard` |
 | `pick_best_printer` with `candidates: [{printer_id, name, status?, detail?}]` (no such tool in v0) | `PrinterPicker` (action `printer_picked`, context `printerId`) |
 | `add_printer` with `printer_id` | `SettingsCard` (`machine_profile`) for that printer |
 | `request_settings_change` refused (`settings_change_refused`), for the printer in the error's `detail.printer_id`, else the call's input `printer_id` | `SettingsCard` (`approval_mode` when the refused key is the approval mode or an `auto_approve.*` field, `machine_profile` when it is a `machine.*` or `identity.*` field, else `safety_limits`) |
 
-**Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
+**Human-only cards** (`ApprovalCard`, `SecureInput`, `SettingsCard`, `StopPrinterButton`, `CancelJobButton`, `KillSwitch`, and from P1 `CaptureCard`, `ApproveDesignButton`, `ComputeTierCard`, `ProjectCard`, `ProjectImportCard`) carry only their ID properties, as plain strings matching the catalog's ID pattern, and the identity keys `id` and `component`: no labels, no data model, no metadata, no other value. The app fills them from the API by those IDs. A card whose ID is missing or malformed is not placed. No card refers to a human-only function.
+
+**Photos → CAD and projects (P1).** P1-11 builds the design cards, P1-14 the project cards.
+- `CaptureCard`: the scale card step (`Open the scale card`, the check bar's length), the camera with the capture guidance and the two rings, the photo list with remove, and `Done`. Its buttons are renderer-only functions the app runs itself over the person's paired connection (`openScaleCard`, `uploadPhoto`, `removePhoto`, `finishCapture`, calling `jobs-api.md` "Designs"); photos never pass through the socket or the Assistant.
+- `DesignPreview`: an agent card that carries IDs only and shows what the API says: the GLB in 3D (three.js), the key dimensions, the bounding box, the target printer and whether it fits, and for a split each piece apart, numbered, with its size; the renders; which version it is. It has no action: the person asks for changes in the chat.
+- `ApproveDesignButton`: `Approve for printing` calls `approveDesign` (`POST /v1/design-versions/{version_id}/approve`). A design version is approved only here, in the tray, or on the design's page in the app's Projects.
+- `ComputeTierCard`: the tier, the GPU, the engine pack and the pin, which the person changes there (`setComputePin`, `PUT /v1/compute/pin`).
+- `ProjectCard`: a project's files, versions, print jobs and notes, and the person's own controls: rename, archive, export, delete, and edit or delete a note (`renameProject`, `archiveProject`, `exportProject`, `deleteProject`, `editProjectNote`, `deleteProjectNote`, calling `projects.md` "HTTP API"). `ProjectImportCard`: the `.refab` file's name and size and `Import` (`importProject`).
+- None of these functions is ever an agent function. The socket refuses an `a2ui` message that names one (`approveDesign`, `finishCapture`, `uploadPhoto`, `removePhoto`, `setComputePin`, `renameProject`, `archiveProject`, `exportProject`, `deleteProject`, `importProject`, `editProjectNote`, `deleteProjectNote`) or one of these cards: `human_only`.
+- **What the Assistant learns.** Nothing from the renderer. The design events (`jobs-api.md`, "Designs": photos needed, ready for intake, version built, approved, failed) and the project events add short system notes to the conversation, as job events do, and the Assistant reads the state with `get_design` and `get_project`.
 
 ## The model API key
 The user's own key (ADR-0028), a secret named **`model-api-key`** in the server's secret store (DPAPI on the PC). A person sets it through `PUT /v1/secrets/model-api-key` from a secure input card or the tray, and clears it with `DELETE`. The server reads it only to call the model API; it is never logged, never in the conversation, never in a model request body, and never sent on the socket.
