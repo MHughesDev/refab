@@ -157,13 +157,10 @@ impl World {
             .await
     }
 
-    /// Add the fake printer as `fleet::add_printer` does, without holding a
-    /// database write transaction across the relay: the printer's rows,
-    /// then `printer.add` through the hub. A stand-in for
-    /// `POST /v1/printers`, which cannot reach a bridge through the real hub
-    /// (`e2e_phone_adds_printer`, ignored with the bug); switch
-    /// [`World::add_printer`] back to [`World::add_printer_via_api`] once it
-    /// is fixed.
+    /// Add the fake printer as `fleet::add_printer` does: the printer's
+    /// rows, then `printer.add` through the hub with the access code. Used
+    /// only when a code is relayed; [`World::add_printer`] otherwise goes
+    /// through `POST /v1/printers`.
     async fn add_printer_stand_in(&self, access_code: Option<&str>) -> PrinterId {
         let printer = refab_api::ids::printer();
         let device = self.bridge.device_id();
@@ -214,7 +211,16 @@ impl World {
     /// [`World::add_printer`] with a printer access code relayed once in
     /// `printer.add`, as the app's secure input does.
     pub async fn add_printer_with(&self, settings: Value, access_code: Option<&str>) -> PrinterId {
-        let printer = self.add_printer_stand_in(access_code).await;
+        // Without a code, the phone's own route (`POST /v1/printers`); with
+        // one, the stand-in, which relays it as the app's secure input does.
+        let printer = match access_code {
+            None => {
+                let (status, res) = self.add_printer_via_api().await;
+                assert_eq!(status, 201, "add printer: {res}");
+                PrinterId::parse(res["printer"]["printer_id"].as_str().unwrap()).unwrap()
+            }
+            Some(_) => self.add_printer_stand_in(access_code).await,
+        };
         self.settle(&printer, settings).await;
         printer
     }
