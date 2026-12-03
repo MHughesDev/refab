@@ -10,6 +10,7 @@
 
 mod capabilities;
 mod faults;
+mod forget;
 mod jobs;
 mod network;
 mod ordering;

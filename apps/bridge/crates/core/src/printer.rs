@@ -196,6 +196,10 @@ pub(crate) enum Op {
     CloudPause,
     /// Disconnect and stop the task.
     Shutdown(oneshot::Sender<()>),
+    /// The printer is forgotten (absent from a `config.sync`, G-07): cancel
+    /// its job on the printer and turn its heaters off first, then
+    /// disconnect and stop the task.
+    Forget(oneshot::Sender<()>),
 }
 
 impl Op {
@@ -972,6 +976,10 @@ impl Actor {
     async fn op(&mut self, op: Op) -> Option<oneshot::Sender<()>> {
         match op {
             Op::Shutdown(done) => return Some(done),
+            Op::Forget(done) => {
+                self.forget().await;
+                return Some(done);
+            }
             Op::CloudPause => {
                 if self.st.job.is_some()
                     && self.st.held.is_none()
@@ -1093,6 +1101,30 @@ impl Actor {
             },
         );
         self.st.publish();
+    }
+
+    /// Before the task stops for good: a job still on the printer is
+    /// cancelled there, and the after-print reaction turns the heaters off
+    /// (stop direction; nothing is reported for the forgotten printer).
+    async fn forget(&mut self) {
+        if self.st.job.is_none() && self.st.held.is_none() {
+            return;
+        }
+        tracing::info!(printer = %self.st.id, "printer forgotten with a job: cancelling it");
+        if self.st.held.is_none() && !is_lost(&self.st.driver_state) {
+            self.st.cancelling = true;
+            if let Err(e) = self.driver.cancel().await {
+                tracing::warn!(printer = %self.st.id, error = %e, "cancel of a forgotten printer's job failed");
+            }
+            self.st.cancelling = false;
+            self.drain_events();
+        }
+        self.st.end_job(true);
+        while let Some(reaction) = self.st.reactions.pop_front() {
+            if matches!(reaction, Reaction::AfterPrint) {
+                self.react(reaction).await;
+            }
+        }
     }
 
     async fn exec(&mut self, command_id: MessageId, action: Action) {

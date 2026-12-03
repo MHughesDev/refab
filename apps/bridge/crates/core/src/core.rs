@@ -815,6 +815,10 @@ impl BridgeCore {
         for (printer, caps) in lock(&self.inner.caps).iter() {
             caps.set(temp_caps(config.as_ref(), printer));
         }
+        // The sync is the whole set of printers: forget the others.
+        if let Some(config) = &config {
+            self.forget_absent(config);
+        }
         match from_settings::<ResolvedBridge>(&sync.bridge) {
             Ok(bridge) => {
                 self.inner.env.keep_awake.set_mode(bridge.keep_awake);
@@ -969,25 +973,10 @@ impl BridgeCore {
             return Err("the printer has a job; cancel it first".into());
         }
         let core = self.clone();
-        let prepared = view.prepared.clone();
+        let files: Vec<PathBuf> = view.prepared.iter().map(|p| p.path.clone()).collect();
         tokio::spawn(async move {
             core.stop_printer(&printer).await;
-            let mut errors = Vec::new();
-            if let Err(e) = core.inner.env.registry.update(&printer, |_| None) {
-                errors.push(e.to_string());
-            }
-            if let Err(e) = core.inner.codes.remove(&printer) {
-                errors.push(e.to_string());
-            }
-            if let Err(e) = core.inner.local.remove(&printer) {
-                errors.push(e.to_string());
-            }
-            core.inner.standing.remove(&printer);
-            core.inner.changes.forget(&printer);
-            lock(&core.inner.caps).remove(&printer);
-            if let Some(p) = prepared {
-                core.inner.cache.remove(&p.path);
-            }
+            let errors = core.drop_printer(&printer, &files);
             let outcome = if errors.is_empty() {
                 Outcome::Ok
             } else {
@@ -999,6 +988,74 @@ impl BridgeCore {
             core.result(Some(printer), command_id, outcome);
         });
         Ok(())
+    }
+
+    /// Everything the bridge keeps about a printer whose task has stopped:
+    /// registry entry, stored access code (DPAPI), local settings,
+    /// interruption record, connection changes, caps and its cached `files`.
+    /// Returns what could not be removed.
+    fn drop_printer(&self, printer: &PrinterId, files: &[PathBuf]) -> Vec<String> {
+        let mut errors = Vec::new();
+        if let Err(e) = self.inner.env.registry.update(printer, |_| None) {
+            errors.push(e.to_string());
+        }
+        if let Err(e) = self.inner.codes.remove(printer) {
+            errors.push(e.to_string());
+        }
+        if let Err(e) = self.inner.local.remove(printer) {
+            errors.push(e.to_string());
+        }
+        self.inner.standing.remove(printer);
+        self.inner.changes.forget(printer);
+        lock(&self.inner.caps).remove(printer);
+        for path in files {
+            self.inner.cache.remove(path);
+        }
+        errors
+    }
+
+    /// Forget every printer the bridge has that `config` does not name
+    /// (bridge-hub protocol, "Delivery rules", G-07): its task is stopped
+    /// (a job on it cancelled and its heaters turned off first), then
+    /// everything kept about it is dropped as for `printer.remove`.
+    fn forget_absent(&self, config: &SyncedConfig) {
+        let named: std::collections::BTreeSet<&PrinterId> = config.printer_ids().collect();
+        let mut absent: std::collections::BTreeSet<PrinterId> =
+            self.inner.env.registry.all().into_keys().collect();
+        absent.extend(lock(&self.inner.printers).keys().cloned());
+        absent.retain(|id| !named.contains(id));
+        for printer in absent {
+            tracing::info!(printer = %printer, "printer not in config.sync: forgetting it");
+            let files: Vec<PathBuf> = self
+                .view(&printer)
+                .map(|v| {
+                    let mut files: Vec<PathBuf> =
+                        v.prepared.iter().map(|p| p.path.clone()).collect();
+                    files.extend(
+                        v.job
+                            .iter()
+                            .map(|j| self.inner.cache.path_for(&j.job_id, &j.gcode_sha256)),
+                    );
+                    files
+                })
+                .unwrap_or_default();
+            // No longer driven from here on: commands for it find no task.
+            let handle = lock(&self.inner.printers).remove(&printer);
+            let core = self.clone();
+            tokio::spawn(async move {
+                if let Some(handle) = handle {
+                    let (done, wait) = oneshot::channel();
+                    if handle.tx.send(Op::Forget(done)).is_ok() {
+                        let _ = wait.await;
+                    }
+                    let _ = handle.task.await;
+                }
+                let errors = core.drop_printer(&printer, &files);
+                if !errors.is_empty() {
+                    tracing::warn!(printer = %printer, errors = %errors.join("; "), "forgetting the printer was incomplete");
+                }
+            });
+        }
     }
 
     /// Download into the cache (hash-checked), then let the printer task
