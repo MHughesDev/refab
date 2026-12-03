@@ -48,8 +48,11 @@ getrandom = "0.4.3"
 if-addrs = "0.15.0"
 # SVG output only (no `image`): the phone-pairing QR code.
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
-# Plain HTTP to 127.0.0.1 only: the tray never talks to anything else. The
-# TLS set-up is the link's (rustls with `ring`), as in the bridge core.
+# Plain HTTP to 127.0.0.1 for the server; the one HTTPS request out is the
+# scan engine's download from this version's GitHub release (P1-26,
+# `src/engine_pack`: github.com and its release-asset hosts only, on a
+# person's press). The TLS set-up is the link's (rustls with `ring` and
+# Windows' certificate store), as in the bridge core.
 # `stream` sends a project's `.refab` file to the server without holding it
 # in memory (P1-16).
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider", "stream"] }
@@ -78,6 +81,10 @@ flate2 = { version = "=1.1.11", default-features = false, features = ["rust_back
 # Tauri writes the updater public key and each signature as base64 of the
 # minisign text. Licence: MIT OR Apache-2.0.
 base64 = "0.22.1"
+# The scan engine's download (P1-26): its SHA-256 while it streams, against
+# the value built into the app. The version the server already uses.
+# Licence: MIT OR Apache-2.0.
+sha2 = "=0.11.3"
 
 # The Tauri shell (Windows). Tauri 2 (ADR-0019) and four official plugins,
 # all MIT OR Apache-2.0, pinned exactly so they move together.

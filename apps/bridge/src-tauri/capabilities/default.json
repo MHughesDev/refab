@@ -56,6 +56,10 @@
     "allow-set-openai-compatible-api-key",
     "allow-remove-model-api-key",
     "allow-copy-secret-text",
-    "allow-add-to-claude-desktop"
+    "allow-add-to-claude-desktop",
+    "allow-scan-engine",
+    "allow-add-scan-engine",
+    "allow-update-scan-engine",
+    "allow-remove-scan-engine"
   ]
 }

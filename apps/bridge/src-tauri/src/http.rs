@@ -445,6 +445,23 @@ impl TrayClient {
             .await
             .map(drop)
     }
+
+    /// Hold the engine pack while the tray changes its folder
+    /// (`worker-protocol.md`, "Adding, updating and removing it"):
+    /// `scan_running` while a scan runs. The tray's own route.
+    pub async fn engine_hold(&self) -> Result<(), ApiError> {
+        self.send(Method::POST, "/v1/compute/engine/hold", None)
+            .await
+            .map(drop)
+    }
+
+    /// The engine pack's folder changed: the server reads its manifest
+    /// again, and the hold ends.
+    pub async fn engine_reload(&self) -> Result<(), ApiError> {
+        self.send(Method::POST, "/v1/compute/engine/reload", None)
+            .await
+            .map(drop)
+    }
 }
 
 fn default_code(status: StatusCode) -> &'static str {
