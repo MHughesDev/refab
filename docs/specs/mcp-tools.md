@@ -113,7 +113,7 @@ The Assistant helps the person set printers up and keeps each printer's logbook 
 - **Refusals** add these codes to the check order's: `settings_change_refused`, `not_your_entry`, `no_question`, `not_found`, `invalid_value`, `over_cap` (a calibration value outside `calibration.agent_range_mm`).
 
 ### Network printers in the tools (M2)
-ADR-0045; `printers-api.md`, "Network printers (M2)". M2-04 builds it, and in the same change adds `source`, `needs_key` and `checked` to the shared `FoundPrinter` definition, `identity_check` and `address_changed_to` to `Printer`, and changes `add_printer`'s description; the schemas above stay as served until then.
+ADR-0045; `printers-api.md`, "Network printers (M2)". Built by M2-04, which added `source`, `needs_key` and `checked` to the shared `FoundPrinter` definition, `identity_check` and `address_changed_to` to `Printer`, and changed `add_printer`'s description.
 - `scan_for_printers` also returns the network printers the bridges found by mDNS. It never probes a typed address: there is no tool that names an address.
 - `add_printer` also takes a found network entry that is `checked` and does not `needs_key`; the server builds the connection from the entry. Anything else is `bad_input`, telling the person to add it from Printers in the app. No tool takes, returns or proposes an API key: `request_settings_change` naming `access_code` places the `SecureInput` and stores nothing.
 - No tool changes a connection, follows a printer to a new address or confirms an identity check: those are the person's (`printers-api.md`).
@@ -193,6 +193,17 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
             "null"
           ],
           "description": "Last telemetry (temperatures, progress)."
+        },
+        "identity_check": {
+          "type": "boolean",
+          "description": "Held until the person confirms in the app that it is the same machine: no start, heating, moving or raw G-code until then."
+        },
+        "address_changed_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A scan found this network printer at this host:port; only the person can switch to it."
         }
       },
       "required": [
@@ -204,7 +215,9 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         "discovery_key",
         "state",
         "local_settings",
-        "telemetry"
+        "telemetry",
+        "identity_check",
+        "address_changed_to"
       ],
       "additionalProperties": false
     },
@@ -255,6 +268,33 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
           ],
           "description": "The COM port, or host:port."
         },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "usb",
+            "mdns",
+            "typed",
+            null
+          ],
+          "description": "How the bridge found it: a USB port, an mDNS answer, or an address the person typed."
+        },
+        "needs_key": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Network only: the printer needs an API key, so only the person can add it, in the app."
+        },
+        "checked": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Network only: the bridge identified it with a read-only request."
+        },
         "added_printer_id": {
           "type": [
             "string",
@@ -271,6 +311,9 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         "name",
         "model",
         "address",
+        "source",
+        "needs_key",
+        "checked",
         "added_printer_id"
       ],
       "additionalProperties": false

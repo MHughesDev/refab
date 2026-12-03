@@ -89,6 +89,9 @@ pub struct Hub {
     codes: codes::PairingCodes,
     auth: Mutex<auth::AuthState>,
     sessions: Mutex<HashMap<DeviceId, session::SessionHandle>>,
+    /// What each bridge said it can do in its last `hello` (`usb`,
+    /// `network`).
+    capabilities: Mutex<HashMap<DeviceId, Vec<String>>>,
     pending: Mutex<HashMap<MessageId, dispatch::Pending>>,
     live: broadcast::Sender<LiveEvent>,
     timing: Timing,
@@ -143,6 +146,7 @@ impl Hub {
             key: Arc::new(key),
             auth: Mutex::new(auth::AuthState::default()),
             sessions: Mutex::new(HashMap::new()),
+            capabilities: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             live: broadcast::channel(fanout::CAPACITY).0,
             timing,

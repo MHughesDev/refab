@@ -7,8 +7,24 @@
 //! the server never writes it to the database, the activity log, the secret
 //! store or a log line.
 
+/// The SQL (one `0`/`1` column) for a printer `p` held for an identity
+/// check: its latest identity entry is a change, not a person's confirmation
+/// (printers-api spec, "A changed address"). Read from the activity log, so
+/// a restart never lifts it.
+macro_rules! identity_check_sql {
+    () => {
+        "COALESCE((SELECT a.action = 'printer.identity_changed'
+            FROM activity a WHERE a.printer_id = p.printer_id AND a.result = 'ok'
+              AND a.action IN ('printer.identity_changed', 'printer.identity_confirmed')
+            ORDER BY a.seq DESC LIMIT 1), 0)"
+    };
+}
+
 pub mod discovery;
 pub mod logbook;
+pub mod network;
+#[cfg(test)]
+mod network_tests;
 pub mod profile;
 pub mod relay;
 pub mod setup;
@@ -148,6 +164,10 @@ pub struct PrinterRecord {
     pub local_settings: Option<Value>,
     /// Last telemetry.
     pub telemetry: Option<Value>,
+    /// M2: held until a person confirms it is the same machine.
+    pub identity_check: bool,
+    /// M2: a scan found this printer's identity at this `host:port`.
+    pub address_changed_to: Option<String>,
 }
 
 type PrinterRow = (
@@ -160,13 +180,16 @@ type PrinterRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    i64,
 );
 
 macro_rules! printer_select {
     ($rest:literal) => {
         concat!(
             "SELECT p.printer_id, p.device_id, p.name, p.driver, p.connection, p.discovery_key,
-                    s.state, s.local_settings, s.telemetry
+                    s.state, s.local_settings, s.telemetry, ",
+            identity_check_sql!(),
+            "
              FROM printers p LEFT JOIN printer_shadow s ON s.printer_id = p.printer_id
              WHERE p.removed_at IS NULL ",
             $rest
@@ -185,7 +208,9 @@ fn printer_from_row(r: PrinterRow) -> PrinterRecord {
         state,
         local_settings,
         telemetry,
+        identity_check,
     ) = r;
+    let address_changed_to = network::address_changed_to(&printer_id);
     PrinterRecord {
         printer_id,
         device_id,
@@ -196,6 +221,8 @@ fn printer_from_row(r: PrinterRow) -> PrinterRecord {
         state: parse_json(state),
         local_settings: parse_json(local_settings),
         telemetry: parse_json(telemetry),
+        identity_check: identity_check != 0,
+        address_changed_to,
     }
 }
 
@@ -267,13 +294,75 @@ pub async fn add_printer(
     app: &AppState,
     person: &Person,
     req: AddPrinter,
-) -> Result<Added, ServiceError> {
+) -> Result<Added, network::NetError> {
     add_as(app, ActorRef::from(person), req).await
 }
 
-/// [`add_printer`] as `actor`, who is logged as having added it.
-async fn add_as(app: &AppState, actor: ActorRef, req: AddPrinter) -> Result<Added, ServiceError> {
+/// Store a printer row and its empty settings layer.
+async fn insert_printer(
+    tx: &mut Tx,
+    printer: &PrinterId,
+    req: &AddPrinter,
+    name: &str,
+) -> Result<(), ServiceError> {
+    sqlx::query(
+        "INSERT INTO printers (printer_id, device_id, name, driver, connection, discovery_key, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, unixepoch())",
+    )
+    .bind(printer.as_str())
+    .bind(req.device_id.as_str())
+    .bind(name)
+    .bind(req.driver.as_str())
+    .bind(json_text(&req.connection)?)
+    .bind(req.discovery_key.as_deref())
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
+         VALUES ('printer', ?, '{}', 0, unixepoch())",
+    )
+    .bind(printer.as_str())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Undo [`insert_printer`] after an add that did not go through: nothing
+/// of the printer stays (its shadow, settings and row).
+async fn unstore_printer(app: &AppState, printer: &PrinterId) -> Result<(), ServiceError> {
+    let mut tx = app.db.write().await?;
+    sqlx::query("DELETE FROM printer_shadow WHERE printer_id = ?")
+        .bind(printer.as_str())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM settings_layers WHERE scope = 'printer' AND scope_id = ?")
+        .bind(printer.as_str())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM printers WHERE printer_id = ?")
+        .bind(printer.as_str())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// [`add_printer`] as `actor`, who is logged as having added it. A network
+/// printer goes through [`network::add`] (the probe and the bridge's check).
+async fn add_as(
+    app: &AppState,
+    actor: ActorRef,
+    req: AddPrinter,
+) -> Result<Added, network::NetError> {
     let name = printer_name(&req.name)?;
+    if let Connection::Network { host, port, tls } = &req.connection {
+        if network::NETWORK_DRIVERS.contains(&req.driver.as_str()) {
+            return network::add(app, actor, name, req).await;
+        }
+        // A network driver this server has no check for (a later package's):
+        // the address rules at save still apply.
+        network::check_address(host, *port, *tls, req.driver.as_str())?;
+    }
     // No write transaction is open while a command is sent: the hub records
     // each command in its own write transaction, and SQLite has one writer.
     // The printer is stored first, so a bridge report about it is never
@@ -287,25 +376,7 @@ async fn add_as(app: &AppState, actor: ActorRef, req: AddPrinter) -> Result<Adde
     device.ok_or(ServiceError::NotFound("bridge"))?;
 
     let printer = ids::printer();
-    sqlx::query(
-        "INSERT INTO printers (printer_id, device_id, name, driver, connection, discovery_key, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, unixepoch())",
-    )
-    .bind(printer.as_str())
-    .bind(req.device_id.as_str())
-    .bind(&name)
-    .bind(req.driver.as_str())
-    .bind(json_text(&req.connection)?)
-    .bind(req.discovery_key.as_deref())
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO settings_layers (scope, scope_id, settings, version, updated_at)
-         VALUES ('printer', ?, '{}', 0, unixepoch())",
-    )
-    .bind(printer.as_str())
-    .execute(&mut *tx)
-    .await?;
+    insert_printer(&mut tx, &printer, &req, &name).await?;
     tx.commit().await?;
 
     let has_code = req.access_code.is_some();
@@ -339,7 +410,8 @@ async fn add_as(app: &AppState, actor: ActorRef, req: AddPrinter) -> Result<Adde
             code: "bridge_offline",
             message: "the bridge is not connected; nothing was stored, try again when it is online"
                 .into(),
-        });
+        }
+        .into());
     }
     let mut tx = app.db.write().await?;
     activity::record(
@@ -380,6 +452,7 @@ pub async fn remove_printer(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    network::forget_printer(printer);
     let relayed = app
         .relay
         .send(&device, Some(printer), CommandBody::PrinterRemove(Empty {}))
@@ -590,6 +663,22 @@ async fn manual_control(
     log_action: &'static str,
 ) -> Result<SentCommand, ServiceError> {
     let actor = jobs::facts::actor(app, who).await?;
+    // A network printer held for an identity check gets no heat or move
+    // (printers-api spec, "A changed address").
+    let mut tx = app.db.read().await?;
+    let held = network::identity_check(&mut tx, printer).await?;
+    tx.rollback().await?;
+    if held {
+        let err = network::identity_refusal();
+        activity::record_alone(
+            &app.db,
+            Entry::new(ActorRef::from(who), log_action, Outcome::Refused)
+                .printer(printer)
+                .detail(err.detail()),
+        )
+        .await?;
+        return Err(err);
+    }
     let ctx = jobs::ctx_of(app, printer).await?;
     let decision = jobs::decide(app, &actor, Some(printer), ctx.as_ref(), action).await?;
     if !decision.is_allow() {

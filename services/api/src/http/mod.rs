@@ -137,6 +137,8 @@ pub fn router(state: AppState) -> Router {
         // Saved projects (P1-13, projects spec): reading with `view`; every
         // change is a person's (agents create and add notes through tools).
         .merge(projects::routes())
+        // Network printers (M2-04, printers-api spec): a person only.
+        .merge(fleet::network::routes())
         // The printer logbook, Undo, confirming and proposals (M1-26,
         // printers-api spec): reading with `view`, writing a person's.
         .merge(logbook::routes())
