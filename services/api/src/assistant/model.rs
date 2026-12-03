@@ -1,6 +1,8 @@
-//! The model behind the Assistant, behind one trait ([`Model`]): the real
-//! Claude Messages API ([`super::claude::ClaudeModel`]) in the server, a
-//! scripted fake in tests (no network in CI).
+//! The model behind the Assistant, behind one trait ([`Model`]): one adapter
+//! per provider (ADR-0038; app-socket.md, "Model providers"): the Claude
+//! Messages API ([`super::claude::ClaudeModel`]) and Chat Completions
+//! ([`super::openai::OpenAiModel`]) in the server, a scripted fake in tests
+//! (no network in CI). Adapters only translate; neither decides anything.
 //!
 //! A [`ModelRequest`] is exactly what the model sees: the system prompt, the
 //! conversation and the tool definitions. The API key is a separate argument
@@ -37,7 +39,8 @@ pub enum Role {
     Assistant,
 }
 
-/// One message of the conversation: the model API's content blocks.
+/// One message of the conversation: the server's own content blocks
+/// (`text`, `tool_use`, `tool_result`, `thinking`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ModelMessage {
     /// Who wrote it.
@@ -63,7 +66,8 @@ pub struct ModelRequest {
     pub tools: Vec<ModelTool>,
 }
 
-/// Token counts the model API reports for one response.
+/// Token counts the model API reports for one response. A count the
+/// provider did not report is `None` (the server then estimates it).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Usage {
     /// Uncached input tokens.
@@ -105,7 +109,14 @@ pub struct ToolUse {
     pub name: String,
     /// Its input.
     pub input: Value,
+    /// The provider sent a call that could not be read (no name, or
+    /// arguments that are not a JSON object): it is never run.
+    pub unreadable: bool,
 }
+
+/// The mark the OpenAI-compatible adapter puts on a `tool_use` block it
+/// could not read. The Anthropic adapter strips it before sending.
+pub const UNREADABLE: &str = "refab_unreadable";
 
 /// One model response.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +156,23 @@ impl ModelResponse {
     pub fn cut_off(&self) -> bool {
         self.stop_reason.as_deref() == Some("max_tokens")
     }
+
+    /// Characters of the reply's text and of its tool calls' names and
+    /// arguments: what an output estimate counts (app-socket.md, "Usage
+    /// meter").
+    pub fn output_chars(&self) -> usize {
+        self.content
+            .iter()
+            .map(|b| match b["type"].as_str() {
+                Some("text") => b["text"].as_str().map_or(0, |t| t.chars().count()),
+                Some("tool_use") => {
+                    b["name"].as_str().map_or(0, |n| n.chars().count())
+                        + b.get("input").map_or(0, |i| i.to_string().chars().count())
+                }
+                _ => 0,
+            })
+            .sum()
+    }
 }
 
 /// The `tool_use` blocks of `content`.
@@ -157,36 +185,117 @@ pub fn tool_uses(content: &[Value]) -> Vec<ToolUse> {
                 id: b["id"].as_str()?.to_owned(),
                 name: b["name"].as_str()?.to_owned(),
                 input: b.get("input").cloned().unwrap_or(Value::Null),
+                unreadable: b[UNREADABLE] == true,
             })
         })
         .collect()
 }
 
-/// Why the model could not answer. Messages never hold the API key.
+/// Why a model could not be reached or did not answer as a model: the
+/// Assistant's `model_unreachable`, and Check connection's `detail`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unreach {
+    /// The address rules refuse the address; nothing was sent.
+    AddressNotAllowed,
+    /// The name was not found.
+    Dns,
+    /// Nothing answered.
+    Connect,
+    /// The TLS handshake failed (an untrusted certificate, …).
+    Tls,
+    /// It took too long (or 408).
+    Timeout,
+    /// A 3xx: never followed.
+    Redirect,
+    /// 404: no such model or API at the address.
+    NotFound,
+    /// 429 (or 409): busy.
+    RateLimited,
+    /// 5xx.
+    ServerError,
+    /// The answer was not a model response.
+    BadResponse,
+}
+
+impl Unreach {
+    /// The `detail` code.
+    pub fn code(self) -> &'static str {
+        match self {
+            Unreach::AddressNotAllowed => "address_not_allowed",
+            Unreach::Dns => "dns",
+            Unreach::Connect => "connect",
+            Unreach::Tls => "tls",
+            Unreach::Timeout => "timeout",
+            Unreach::Redirect => "redirect",
+            Unreach::NotFound => "not_found",
+            Unreach::RateLimited => "rate_limited",
+            Unreach::ServerError => "server_error",
+            Unreach::BadResponse => "bad_response",
+        }
+    }
+}
+
+/// Why the model could not answer. It carries codes and an HTTP status
+/// only: never a key, a URL, a header or anything of a provider's error
+/// text (some providers echo the key or the prompt in it; ADR-0038).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
-    /// Not reached, timed out, rate-limited, overloaded or a server error:
-    /// try again later.
-    Unreachable(String),
-    /// The model API refused the key (401/403).
-    Unauthorized,
-    /// The model API refused the request itself (another 4xx).
-    Rejected(String),
+    /// Not reached, timed out, redirected, rate-limited, overloaded, a
+    /// server error, or not a model's answer: try again later.
+    Unreachable(Unreach),
+    /// The provider refused the key, or asked for one (401/403).
+    Unauthorized {
+        /// Whether a key was sent.
+        key_sent: bool,
+    },
+    /// The provider refused the request itself (another 4xx), with its
+    /// `error.type` or `error.code` (at most 64 of `A-Z a-z 0-9 _ . -`).
+    Rejected {
+        /// The HTTP status.
+        status: u16,
+        /// The provider's error type or code, if any.
+        code: Option<String>,
+    },
 }
 
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ModelError::Unreachable(why) => write!(f, "the model API is unreachable: {why}"),
-            ModelError::Unauthorized => f.write_str("the model API refused the API key"),
-            ModelError::Rejected(why) => write!(f, "the model API refused the request: {why}"),
+            ModelError::Unreachable(why) => {
+                write!(f, "the model API is unreachable ({})", why.code())
+            }
+            ModelError::Unauthorized { key_sent: true } => {
+                f.write_str("the model API refused the API key")
+            }
+            ModelError::Unauthorized { key_sent: false } => {
+                f.write_str("the model API needs an API key")
+            }
+            ModelError::Rejected { status, code } => write!(
+                f,
+                "the model API refused the request (HTTP {status}, {})",
+                code.as_deref().unwrap_or("no code")
+            ),
         }
     }
 }
 
 impl std::error::Error for ModelError {}
 
-/// A model the Assistant can talk to.
+/// A provider's error `type` or `code`, cut to what is safe to keep: at most
+/// 64 of `A-Z a-z 0-9 _ . -`, else nothing.
+pub fn safe_code(value: &Value) -> Option<String> {
+    let s = match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    let ok = (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'));
+    ok.then_some(s)
+}
+
+/// A model the Assistant can talk to: one provider's adapter.
 #[async_trait]
 pub trait Model: Send + Sync + 'static {
     /// Send one request with the user's own `api_key`.
@@ -195,16 +304,61 @@ pub trait Model: Send + Sync + 'static {
         api_key: &Secret,
         request: &ModelRequest,
     ) -> Result<ModelResponse, ModelError>;
+
+    /// Send one request with the key bound to this endpoint, or none. A
+    /// provider whose key is required never sends without one.
+    async fn send_with(
+        &self,
+        api_key: Option<&Secret>,
+        request: &ModelRequest,
+    ) -> Result<ModelResponse, ModelError> {
+        match api_key {
+            Some(key) => self.send(key, request).await,
+            None => Err(ModelError::Unauthorized { key_sent: false }),
+        }
+    }
+
+    /// Characters of the body this adapter sends for `request`: what an
+    /// input estimate counts when the provider reports no usage.
+    fn body_chars(&self, request: &ModelRequest) -> usize {
+        serde_json::to_string(request).map_or(0, |s| s.chars().count())
+    }
 }
 
 /// A model that is never reachable: used when the real client cannot be
 /// built on this PC (no trust store), so the Assistant reports
 /// `model_unreachable` instead of failing to start.
-pub struct NoModel(pub String);
+pub struct NoModel;
 
 #[async_trait]
 impl Model for NoModel {
     async fn send(&self, _key: &Secret, _req: &ModelRequest) -> Result<ModelResponse, ModelError> {
-        Err(ModelError::Unreachable(self.0.clone()))
+        Err(ModelError::Unreachable(Unreach::Tls))
+    }
+
+    async fn send_with(
+        &self,
+        _key: Option<&Secret>,
+        _req: &ModelRequest,
+    ) -> Result<ModelResponse, ModelError> {
+        Err(ModelError::Unreachable(Unreach::Tls))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn provider_codes_are_kept_only_when_safe() {
+        assert_eq!(
+            safe_code(&json!("invalid_api_key")).as_deref(),
+            Some("invalid_api_key")
+        );
+        assert_eq!(safe_code(&json!(401)).as_deref(), Some("401"));
+        assert_eq!(safe_code(&json!("Incorrect key sk-abc...")), None);
+        assert_eq!(safe_code(&json!("a".repeat(65))), None);
+        assert_eq!(safe_code(&json!({"x": 1})), None);
     }
 }

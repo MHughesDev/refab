@@ -21,6 +21,8 @@ pub const MAX_CONTEXT_KEYS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unavailable {
+    /// The provider is `none`: no model request is made (ADR-0038).
+    TurnedOff,
     /// No model API key, or the model API refused it.
     NoApiKey,
     /// The model API could not be reached or is overloaded.
@@ -31,6 +33,9 @@ pub enum Unavailable {
     SuspendedByKillSwitch,
     /// No grant, a revoked grant, or the model API refused the request.
     NotAvailable,
+    /// The last Check connection of the saved settings found the model
+    /// cannot call tools.
+    ToolsUnsupported,
 }
 
 /// The Assistant's availability, as `assistant.status` carries it.
@@ -44,6 +49,10 @@ pub struct Status {
     /// One sentence for the person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// `anthropic`, `openai_compatible` or `none`, so the app can word its
+    /// notice. Never a key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<&'static str>,
 }
 
 impl Status {
@@ -53,6 +62,7 @@ impl Status {
             available: true,
             reason: None,
             message: None,
+            provider: None,
         }
     }
 
@@ -62,7 +72,14 @@ impl Status {
             available: false,
             reason: Some(reason),
             message: Some(message.into()),
+            provider: None,
         }
+    }
+
+    /// The same status, naming the provider.
+    pub fn with_provider(mut self, provider: &'static str) -> Self {
+        self.provider = Some(provider);
+        self
     }
 }
 
@@ -178,6 +195,10 @@ pub enum AppFrame {
     },
 }
 
+/// The Settings → Assistant card's renderer-only functions (ADR-0038): run
+/// only from the person's own press, never through the socket.
+const ASSISTANT_SETTINGS_FUNCTIONS: &[&str] = &["checkAssistantConnection"];
+
 /// Words that mark a frame type as an attempt at a human-only action.
 const HUMAN_ONLY_WORDS: &[&str] = &[
     "approv", "deny", "bed", "cancel", "stop", "kill", "setting", "secret", "access", "grant",
@@ -213,7 +234,8 @@ fn names_human_only(value: &Value, depth: usize) -> Option<&'static str> {
         Value::Object(obj) => {
             for key in ["@call", "call", "name"] {
                 if let Some(Value::String(name)) = obj.get(key)
-                    && HUMAN_ONLY_FUNCTIONS.contains(&name.as_str())
+                    && (HUMAN_ONLY_FUNCTIONS.contains(&name.as_str())
+                        || ASSISTANT_SETTINGS_FUNCTIONS.contains(&name.as_str()))
                 {
                     return Some("human_only");
                 }
