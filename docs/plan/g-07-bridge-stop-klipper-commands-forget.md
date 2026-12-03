@@ -1,6 +1,6 @@
 # G-07 · The bridge: Stop never waits for a scan, Klipper's own commands are checked, a removed printer is forgotten
 
-**Milestone:** M2 gaps · **Status:** planned · **Depends on:** M2-02, M2-04, M2-06
+**Milestone:** M2 gaps · **Status:** done · **Depends on:** M2-02, M2-04, M2-06
 
 ## Goal
 Three safety gaps in the bridge (CLAUDE.md rules 1-3), found in review:

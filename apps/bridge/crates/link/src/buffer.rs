@@ -5,10 +5,13 @@
 //! their original `ts`. The buffer is bounded. When it is full, state
 //! messages (`printer.state`, `printer.telemetry`, `printer.local_settings`,
 //! `job.progress`) collapse to the newest per printer and type; if it is still
-//! full, the oldest `log`, then the oldest message, is dropped.
+//! full, the oldest `log`, then the oldest message that is not an `ack` or
+//! `result`, is dropped; those go last.
 //!
 //! Only bridge messages (B → C) are ever held here. Commands are never
-//! buffered or queued: the link hands each one to the gate as it arrives.
+//! kept across a reconnect: the link hands each one to the gate as it
+//! arrives, where a non-stop command may wait for an earlier one for the
+//! same printer (G-07; a stop waits for nothing).
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -91,10 +94,18 @@ impl OutboundBuffer {
             self.collapse_state();
         }
         while self.queue.len() > self.capacity {
+            // A log first, then the oldest message that is not a command's
+            // ack or result (the server learns a command's outcome only from
+            // them), and only if every message is one, the oldest.
             let victim = self
                 .queue
                 .iter()
                 .position(|m| matches!(m.body(), BridgeBody::Log(_)))
+                .or_else(|| {
+                    self.queue.iter().position(|m| {
+                        !matches!(m.body(), BridgeBody::Ack(_) | BridgeBody::Result(_))
+                    })
+                })
                 .unwrap_or(0);
             self.queue.remove(victim);
             self.dropped += 1;
@@ -212,6 +223,32 @@ mod tests {
             target: None,
         });
         message(n, None, body)
+    }
+
+    fn ack(n: u32) -> BridgeMessage {
+        let body = BridgeBody::Ack(refab_protocol::Ack {
+            command_id: MessageId::parse(&format!("cmd_01JD7X8K3M5N6P7Q8R9S{n:06}")).unwrap(),
+            status: refab_protocol::AckStatus::Accepted,
+            detail: None,
+        });
+        message(n, None, body)
+    }
+
+    #[test]
+    fn a_full_buffer_drops_acks_last() {
+        let mut buffer = OutboundBuffer::new(3);
+        buffer.push(ack(1));
+        buffer.push(finished(2, 1));
+        buffer.push(log(3));
+        buffer.push(ack(4));
+        // The log goes first.
+        assert_eq!(ids(&buffer), vec![id(1), id(2), id(4)]);
+        buffer.push(ack(5));
+        // Then the oldest message that is not an ack, though it is newer.
+        assert_eq!(ids(&buffer), vec![id(1), id(4), id(5)]);
+        buffer.push(ack(6));
+        // Only acks: the oldest goes.
+        assert_eq!(ids(&buffer), vec![id(4), id(5), id(6)]);
     }
 
     fn ids(buffer: &OutboundBuffer) -> Vec<MessageId> {

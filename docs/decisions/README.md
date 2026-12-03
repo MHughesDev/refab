@@ -53,3 +53,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0047 | [Auto-approve in M2: how a standing token is minted and checked, how long the acknowledgment lasts, and what ends it](0047-auto-approve-standing-tokens-ack-lifetime-and-bridge-checks.md) | Accepted |
 | 0048 | [The server's inbound rule for phones, in the same administrator prompt](0048-server-inbound-rule-for-phones-in-the-same-prompt.md) | Accepted |
 | 0049 | [Time zones come from the IANA database built into the server](0049-time-zones-from-the-bundled-iana-database.md) | Accepted |
+| 0050 | [Klipper's extended commands and macros are checked by the bridge gate](0050-klipper-extended-commands-in-the-gate.md) | Accepted |
