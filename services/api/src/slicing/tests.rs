@@ -643,6 +643,12 @@ async fn model_sliced_to_ready_job() {
     assert_eq!(row.facts.material.as_deref(), Some("PLA"));
 
     let s = slice_of(&t, &job.job_id).await;
+    let v = serde_json::to_value(&s).unwrap();
+    crate::tools::check_output(
+        "get_slice",
+        &json!({"job": serde_json::to_value(&view).unwrap(), "slice": v}),
+    )
+    .unwrap();
     assert_eq!(s.state, "done");
     assert_eq!(s.source.kind, "file");
     assert_eq!(s.source.file_id, model);
@@ -1165,6 +1171,49 @@ async fn agent_slice_needs_prepare() {
     assert_eq!(code(&e), "suspended_by_kill_switch");
     assert!(runner.runs().is_empty());
     assert_eq!(jobs_count(&t).await, 0);
+}
+
+#[test]
+fn slice_result_fits_schema_when_failed_or_slicing() {
+    let job_view = json!({
+        "job_id": crate::ids::new_id("job"), "printer_id": crate::ids::printer(),
+        "file_id": crate::ids::new_id("fil"), "name": "x", "state": "slicing",
+        "pause_reason": null, "reason": null, "held": false, "queue_position": null,
+        "approval": null, "queued_by": {"kind": "agent", "id": crate::ids::new_id("agt")},
+        "created_at": "2026-12-02T15:00:00Z", "updated_at": "2026-12-02T15:00:00Z",
+    });
+    let r = SliceResult {
+        state: "failed".into(),
+        source: SliceSource {
+            kind: "file".into(),
+            design_id: None,
+            version: None,
+            piece: None,
+            file_id: crate::ids::new_id("fil"),
+        },
+        slicer: None,
+        profile: None,
+        material: None,
+        quality: None,
+        print_time_s: None,
+        filament_g: None,
+        filament_mm: None,
+        nozzle_c: None,
+        bed_c: None,
+        layer_height_mm: None,
+        gcode_file_id: None,
+        warnings: vec![],
+        error: Some(SliceError {
+            code: "timed_out".into(),
+            message: "too long".into(),
+        }),
+    };
+    crate::tools::check_output(
+        "get_slice",
+        &json!({"job": job_view, "slice": serde_json::to_value(&r).unwrap()}),
+    )
+    .unwrap();
+    crate::tools::check_output("get_slice", &json!({"job": job_view, "slice": null})).unwrap();
 }
 
 #[test]

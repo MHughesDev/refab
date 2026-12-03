@@ -3672,6 +3672,102 @@
         ],
         "additionalProperties": false
       }
+    },
+    "slice": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "design_id": {
+            "type": "string",
+            "pattern": "^dsn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "piece": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16,
+            "description": "One piece of a split version (with design_id and version)."
+          },
+          "file_id": {
+            "type": "string",
+            "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The job's display name; defaults to the design's or the file's name."
+          },
+          "material": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "quality": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "printer_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "$ref": "#/$defs/Job"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "get_slice": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "$ref": "#/$defs/Job"
+          },
+          "slice": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A SliceResult (shared definitions), or null."
+          }
+        },
+        "required": [
+          "job",
+          "slice"
+        ],
+        "additionalProperties": false
+      }
     }
   }
 }

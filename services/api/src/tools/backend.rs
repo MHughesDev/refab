@@ -25,6 +25,7 @@ use crate::jobs::{self, JobView, ListJobs, QueueJob};
 use crate::principal::Principal;
 use crate::projects::manifest::Note;
 use crate::projects::{self, ListProjects, NewProject, PersonAction, Project, Summary};
+use crate::slicing::{self, SliceRequest, SliceView};
 use crate::state::AppState;
 use crate::tools::guides::{self, GuideSearch, GuideSummary, GuideText};
 
@@ -99,6 +100,10 @@ pub(crate) trait Backend: Send + Sync {
     -> Result<UploadUrl, ServiceError>;
     /// `jobs::queue`.
     async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError>;
+    /// `slicing::slice`.
+    async fn slice(&self, who: &Principal, req: SliceRequest) -> Result<JobView, ServiceError>;
+    /// `slicing::get_slice`.
+    async fn get_slice(&self, who: &Principal, job: &JobId) -> Result<SliceView, ServiceError>;
     /// `jobs::request_print`.
     async fn request_print(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError>;
     /// `jobs::get`.
@@ -267,6 +272,14 @@ impl Backend for AppBackend<'_> {
 
     async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError> {
         jobs::queue(self.0, who, req).await
+    }
+
+    async fn slice(&self, who: &Principal, req: SliceRequest) -> Result<JobView, ServiceError> {
+        slicing::slice(self.0, who, req).await
+    }
+
+    async fn get_slice(&self, who: &Principal, job: &JobId) -> Result<SliceView, ServiceError> {
+        slicing::get_slice(self.0, who, job).await
     }
 
     async fn request_print(&self, who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
