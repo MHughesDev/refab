@@ -3,11 +3,13 @@
 // `Approve for printing`, files by role with `Show in folder`, notes and
 // prints; `Rename`, `Archive`, `Export…` and `Delete`. Every change is the
 // person's own click with its press: nothing here acts on its own, and
-// nothing here starts a print.
+// nothing here starts a print. A project that needs attention (projects.md,
+// "Needs attention"; G-06) shows its name, the mark, what to do and
+// `Try again`, which reads it again; nothing else.
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { NOTE_MAX_CHARS, RefabApiError, stateText } from "@refab/client";
-import type { Project, ProjectDesign, ProjectNote, ProjectVersion } from "@refab/client";
+import { NEEDS_ATTENTION_MARK, NOTE_MAX_CHARS, RefabApiError, attentionOf, needsAttentionWords, stateText } from "@refab/client";
+import type { AttentionRefusal, Project, ProjectDesign, ProjectNote, ProjectVersion } from "@refab/client";
 import { errorMessage, type TrayApi } from "../api";
 import { useApi } from "../context";
 import { onPress } from "../press";
@@ -75,6 +77,7 @@ export function ProjectPage({ projectId, onBack, onGone }: { projectId: string; 
   const server = useMemo(() => projectsApi(tray), [tray]);
   const [project, setProject] = useState<Project | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [attention, setAttention] = useState<AttentionRefusal | null>(null);
   const [seq, setSeq] = useState(0);
   const reload = useCallback(() => setSeq((n) => n + 1), []);
   const header = useAct(reload);
@@ -88,8 +91,15 @@ export function ProjectPage({ projectId, onBack, onGone }: { projectId: string; 
         if (gone) return;
         setProject(p);
         setLoadError(null);
+        setAttention(null);
       },
-      (e: unknown) => !gone && setLoadError(errorMessage(e)),
+      (e: unknown) => {
+        if (gone) return;
+        const a = attentionOf(e);
+        setAttention(a ?? null);
+        if (a) setProject(null);
+        setLoadError(a ? null : errorMessage(e));
+      },
     );
     return () => {
       gone = true;
@@ -105,6 +115,29 @@ export function ProjectPage({ projectId, onBack, onGone }: { projectId: string; 
       {project && <span>{project.name}</span>}
     </>
   );
+
+  if (attention) {
+    return (
+      <>
+        <PageHeader
+          title={attention.name ?? "Project"}
+          crumbs={
+            <>
+              {crumbs}
+              {attention.name && <span aria-hidden="true"> › </span>}
+              {attention.name && <span>{attention.name}</span>}
+            </>
+          }
+        />
+        <Card title={NEEDS_ATTENTION_MARK} label="Needs attention">
+          <p data-testid="project-attention">{needsAttentionWords(attention.problem)}</p>
+          <button type="button" className="outlined" onClick={reload}>
+            Try again
+          </button>
+        </Card>
+      </>
+    );
+  }
 
   if (!project) {
     return (
