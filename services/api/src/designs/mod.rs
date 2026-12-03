@@ -1571,7 +1571,8 @@ pub async fn finish_capture(
 
 /// Approve a built version for printing. Takes a [`Person`]: there is no
 /// agent path to it (`safety-policy.md`, "Designs (P1)"). Records the
-/// person, the time and the SHA-256 of the version's STL, 3MF and pieces.
+/// person, the time and the SHA-256 of each of the version's design
+/// outputs ([`store::outputs`]).
 /// It is not an approval to print.
 pub async fn approve(
     app: &AppState,
@@ -1603,24 +1604,22 @@ pub async fn approve(
             "the design is not in review",
         ));
     }
-    // The hashes of what will be printed, from the files store's records.
+    // The hashes of what can be printed: every design output (STEP, STL,
+    // 3MF, each piece's STL, the plate), from the files store's records,
+    // each only if it is still the hash its build made. One missing or
+    // changed is not recorded, so it can never be sliced.
     let mut hashes = Map::new();
     let mut tx = app.db.read().await?;
-    let mut wanted: Vec<(String, String)> = Vec::new();
-    if let Some(f) = &v.v.files.stl {
-        wanted.push(("stl".into(), f.clone()));
-    }
-    if let Some(f) = &v.v.files.threemf {
-        wanted.push(("threemf".into(), f.clone()));
-    }
-    for p in &v.v.pieces {
-        if let Some(f) = p["file_id"].as_str() {
-            wanted.push((format!("piece_{}", p["index"]), f.to_owned()));
-        }
-    }
-    for (k, f) in wanted {
-        if let Some(r) = projects::index::file(&mut tx, &f).await? {
-            hashes.insert(k, json!(r.sha256));
+    for (name, file) in store::outputs(&v.v) {
+        let built = store::built_hash(&mut tx, &v.version_id, &file).await?;
+        let now = projects::index::file(&mut tx, &file)
+            .await?
+            .filter(|r| r.deleted_at.is_none())
+            .map(|r| r.sha256);
+        if let (Some(built), Some(now)) = (built, now)
+            && built == now
+        {
+            hashes.insert(name, json!(now));
         }
     }
     tx.rollback().await?;

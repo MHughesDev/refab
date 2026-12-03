@@ -566,8 +566,12 @@ async fn description_design_to_approval() {
     assert_eq!(body["version"]["state"], "approved");
     assert_eq!(body["version"]["approved"]["by"], "tray");
     let v = w.versions(&id).await.pop().unwrap();
+    // Every design output's hash (P1-24): the STEP, STL and 3MF; not the
+    // preview or the renders, which no slicer takes.
     let hashes = &v.v.approved.as_ref().unwrap().hashes;
-    assert!(hashes.contains_key("stl") && hashes.contains_key("threemf"));
+    let mut names: Vec<&str> = hashes.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["step", "stl", "threemf"]);
     // Approving again: the design is no longer in review.
     let (status, body) = w.http(Method::POST, &path, "tray", None).await;
     assert_eq!(status, StatusCode::CONFLICT);

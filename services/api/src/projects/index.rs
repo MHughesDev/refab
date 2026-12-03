@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use refab_protocol::Timestamp;
 use serde_json::json;
 
-use super::manifest::{JobEntry, Manifest, Status, VersionState};
+use super::manifest::{FileEntry, FromKind, JobEntry, Manifest, Role, Status, VersionState};
 use crate::db::{Tx, from_epoch, ts};
 
 /// A project's row.
@@ -413,6 +413,27 @@ pub async fn store(
         .execute(&mut **tx)
         .await?;
     }
+    // A design version's model files are design outputs (migration
+    // `0012_design_outputs`) even when the design service does not hold the
+    // version (an imported project): linked here, never approved here. A
+    // file the design service linked already keeps its link.
+    for f in &m.files {
+        let Some((version_id, output)) = design_output(m, f) else {
+            continue;
+        };
+        sqlx::query(
+            "INSERT OR IGNORE INTO design_outputs
+                 (file_id, version_id, design_id, output, built_sha256, approved_sha256)
+             VALUES (?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(&f.file_id)
+        .bind(version_id)
+        .bind(f.from.design_id.as_deref())
+        .bind(output)
+        .bind(&f.sha256)
+        .execute(&mut **tx)
+        .await?;
+    }
     let ids: Vec<&str> = m.files.iter().map(|f| f.file_id.as_str()).collect();
     sqlx::query(
         "UPDATE files SET project_id = NULL
@@ -423,6 +444,41 @@ pub async fn store(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// If `f` is a model file (STL, 3MF or STEP) made for one of `m`'s design
+/// versions: that version's ID and the output's name (`step`, `stl`,
+/// `threemf`, `plate`, `piece_<n>`), from the file's name, else its type.
+fn design_output<'a>(m: &'a Manifest, f: &FileEntry) -> Option<(&'a str, String)> {
+    if f.from.kind != FromKind::DesignVersion || !matches!(f.role, Role::Model | Role::Cad) {
+        return None;
+    }
+    let design = f.from.design_id.as_deref()?;
+    let version = f.from.version?;
+    let version_id = m
+        .designs
+        .iter()
+        .find(|d| d.design_id == design)?
+        .versions
+        .iter()
+        .find(|v| v.version == version)?
+        .version_id
+        .as_str();
+    let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_lowercase();
+    let piece = name
+        .strip_prefix("piece_")
+        .and_then(|r| r.strip_suffix(".stl"))
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| (1..=99).contains(n));
+    let output = match (name.as_str(), piece) {
+        (_, Some(n)) => format!("piece_{n}"),
+        ("plate.3mf", _) => "plate".to_owned(),
+        (n, _) if n.ends_with(".stl") => "stl".to_owned(),
+        (n, _) if n.ends_with(".3mf") => "threemf".to_owned(),
+        (n, _) if n.ends_with(".step") || n.ends_with(".stp") => "step".to_owned(),
+        _ => return None,
+    };
+    Some((version_id, output))
 }
 
 /// Drop a project's row and its versions (its folder is gone or needs

@@ -1498,6 +1498,27 @@ async fn import_never_trusts_approvals_or_jobs() {
             .is_empty()
     );
     tx.rollback().await.unwrap();
+    // Its versions' model files are design outputs all the same, linked to
+    // their version and never approved (migration 0012): slicing them by
+    // `file_id` is `design_not_approved`, like any unapproved design's.
+    let mut linked: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT o.output, o.version_id, o.approved_sha256 FROM design_outputs o
+           JOIN files f ON f.file_id = o.file_id WHERE f.project_id = ?",
+    )
+    .bind(&p.project_id)
+    .fetch_all(w.app.db.pool())
+    .await
+    .unwrap();
+    linked.sort();
+    let version_id = p.designs[0].versions[0].version_id.clone();
+    assert_eq!(
+        linked,
+        vec![
+            ("stl".to_owned(), version_id.clone(), None),
+            ("threemf".to_owned(), version_id, None),
+        ],
+        "the STL and 3MF, not the design document or the photo"
+    );
 
     // Without its exports a version comes in build_failed, its design in
     // intake.

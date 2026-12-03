@@ -860,38 +860,9 @@ async fn design_version_must_be_approved() {
     let t = T::new().await;
     use_runner(&t, FakeRunner::new(&[]));
     let (_b, printer, _client) = t.setup(ender3()).await;
-    let bytes = binary_stl(30.0, 30.0, 30.0);
-    let sha = crate::files::sha256_hex(&bytes);
-    let model = upload(&t, FileKind::Mesh, "part.stl", bytes).await;
-    let project = crate::ids::new_id("prj");
+    let model = upload(&t, FileKind::Mesh, "part.stl", binary_stl(30.0, 30.0, 30.0)).await;
+    let project = seed_project(&t, "Part").await;
     let design = crate::ids::new_id("dsn");
-    sqlx::query(
-        "INSERT INTO projects (project_id, name, status, manifest_sha256, designs, files, notes,
-                               bytes_total, created_at, updated_at)
-         VALUES (?, 'Part', 'active', ?, 1, 1, 0, 0, 0, 0)",
-    )
-    .bind(&project)
-    .bind("0".repeat(64))
-    .execute(t.app.db.pool())
-    .await
-    .unwrap();
-    sqlx::query("UPDATE files SET project_id = ? WHERE file_id = ?")
-        .bind(&project)
-        .bind(&model)
-        .execute(t.app.db.pool())
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO project_versions (version_id, project_id, design_id, version, state, stl_sha256)
-         VALUES (?, ?, ?, 1, 'built', ?)",
-    )
-    .bind(crate::ids::new_id("dsv"))
-    .bind(&project)
-    .bind(&design)
-    .bind(&sha)
-    .execute(t.app.db.pool())
-    .await
-    .unwrap();
     // The design service's own rows (P1-09): a built version whose STL is
     // the model.
     seed_built_design(&t, &project, &design, &model).await;
@@ -914,16 +885,7 @@ async fn design_version_must_be_approved() {
     assert_eq!(code(&e), "design_not_approved");
     assert_eq!(jobs_count(&t).await, 0);
 
-    sqlx::query("UPDATE project_versions SET state = 'approved' WHERE design_id = ?")
-        .bind(&design)
-        .execute(t.app.db.pool())
-        .await
-        .unwrap();
-    sqlx::query("UPDATE design_versions SET state = 'approved' WHERE design_id = ?")
-        .bind(&design)
-        .execute(t.app.db.pool())
-        .await
-        .unwrap();
+    approve_v1(&t, &design).await;
     let job = slice(&t.app, &agent, by_design(None)).await.unwrap().job_id;
     t.wait(&job, JobState::Ready).await;
     let s = slice_of(&t, &job).await;
@@ -951,9 +913,11 @@ async fn split_version_slices_each_piece_as_its_own_job() {
     let (_b, printer, _client) = t.setup(ender3()).await;
     let piece1 = binary_stl(100.0, 40.0, 15.0);
     let piece2 = binary_stl(120.0, 40.0, 15.0);
+    let plate_bytes = binary_stl(200.0, 200.0, 15.0);
     let hashes = [
         ("piece_1", crate::files::sha256_hex(&piece1)),
         ("piece_2", "0".repeat(64)), // not what is stored: changed since
+        ("plate", crate::files::sha256_hex(&plate_bytes)),
     ];
     let p1 = upload(&t, FileKind::Mesh, "piece_1.stl", piece1).await;
     let p2 = upload(&t, FileKind::Mesh, "piece_2.stl", piece2).await;
@@ -964,13 +928,7 @@ async fn split_version_slices_each_piece_as_its_own_job() {
         binary_stl(300.0, 40.0, 15.0),
     )
     .await;
-    let plate = upload(
-        &t,
-        FileKind::Mesh,
-        "plate.stl",
-        binary_stl(200.0, 200.0, 15.0),
-    )
-    .await;
+    let plate = upload(&t, FileKind::Mesh, "plate.stl", plate_bytes).await;
     let project = crate::ids::new_id("prj");
     let design = crate::ids::new_id("dsn");
     sqlx::query(
@@ -1340,6 +1298,269 @@ fn time_limit_said_plainly() {
     assert_eq!(limit_text(TIMEOUT), "10 minutes");
     assert_eq!(limit_text(Duration::from_secs(60)), "1 minute");
     assert_eq!(limit_text(Duration::from_secs(2)), "2 seconds");
+}
+
+/// Every design output (STEP, STL, 3MF, each piece's STL, the plate),
+/// sliced straight by `file_id`, needs its version's approval (P1-24;
+/// photos-to-cad spec, "Approval of a design version"): refused before,
+/// sliced after; a copy uploaded again is refused like the output; the
+/// approval records every output's hash; a plain upload slices as before.
+#[tokio::test]
+async fn every_design_output_needs_the_approval_by_file_id() {
+    let t = T::new().await;
+    use_runner(&t, FakeRunner::new(&[]));
+    let (_b, printer, _client) = t.setup(ender3()).await;
+    let s = SplitDesign::seed(&t).await;
+    let agent = t.assistant().await;
+
+    let copy = upload(&t, FileKind::Mesh, "my-piece.stl", s.piece1_bytes.clone()).await;
+    for (name, file) in s
+        .outputs()
+        .into_iter()
+        .chain([("copy of piece_1", copy.clone())])
+    {
+        let e = slice(&t.app, &agent, by_file(&printer, &file))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(&e),
+            "design_not_approved",
+            "{name} before the approval"
+        );
+        // The job service's own path (`POST /v1/jobs`, `queue_job`), by a
+        // person, too.
+        let e = jobs::queue(
+            &t.app,
+            &t.tray(),
+            QueueJob {
+                printer_id: printer.clone(),
+                file_id: file.clone(),
+                name: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            code(&e),
+            "design_not_approved",
+            "{name}, queued by a person"
+        );
+    }
+    assert_eq!(jobs_count(&t).await, 0);
+
+    // A plain upload is not a design output: sliced as in M1.
+    let plain = upload(
+        &t,
+        FileKind::Mesh,
+        "bracket.stl",
+        binary_stl(20.0, 20.0, 5.0),
+    )
+    .await;
+    let job = slice(&t.app, &agent, by_file(&printer, &plain))
+        .await
+        .unwrap()
+        .job_id;
+    t.wait(&job, JobState::Ready).await;
+
+    let version = approve_v1(&t, &s.design).await;
+    let recorded = &version.v.approved.as_ref().unwrap().hashes;
+    let mut names: Vec<&str> = recorded.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["piece_1", "piece_2", "plate", "step", "stl", "threemf"],
+        "the approval records every design output"
+    );
+    for (name, file) in s.outputs() {
+        let sha = crate::files::get_file(&t.app, &t.tray(), &file)
+            .await
+            .unwrap()
+            .sha256;
+        assert_eq!(recorded[name], json!(sha), "{name}'s hash");
+    }
+
+    for (name, file) in s.outputs().into_iter().chain([("copy of piece_1", copy)]) {
+        let job = slice(&t.app, &agent, by_file(&printer, &file))
+            .await
+            .unwrap_or_else(|e| panic!("{name} after the approval: {e:?}"))
+            .job_id;
+        t.wait(&job, JobState::Ready).await;
+        let r = slice_of(&t, &job).await;
+        assert_eq!(r.source.kind, "file", "{name}");
+    }
+}
+
+/// A design output whose file changed after the approval is refused, by
+/// `file_id` and by design and piece (P1-24): the approval is bound to the
+/// bytes the person approved, the plate and each piece included.
+#[tokio::test]
+async fn output_changed_after_approval_is_refused() {
+    let t = T::new().await;
+    use_runner(&t, FakeRunner::new(&[]));
+    let (_b, printer, _client) = t.setup(ender3()).await;
+    let s = SplitDesign::seed(&t).await;
+    approve_v1(&t, &s.design).await;
+    let agent = t.assistant().await;
+    let by_design = |piece| SliceRequest {
+        printer_id: printer.clone(),
+        design_id: Some(s.design.clone()),
+        version: Some(1),
+        piece,
+        file_id: None,
+        name: None,
+        material: None,
+        quality: None,
+    };
+    // Changed as a re-read project folder would change it: new bytes and
+    // the record's hash with them.
+    for (file, bytes) in [
+        (&s.piece2, binary_stl(121.0, 40.0, 15.0)),
+        (&s.plate, three_mf(201.0, 200.0, 15.0)),
+    ] {
+        std::fs::write(t.app.files.dir().join(file), &bytes).unwrap();
+        sqlx::query("UPDATE files SET sha256 = ?, size_bytes = ? WHERE file_id = ?")
+            .bind(crate::files::sha256_hex(&bytes))
+            .bind(bytes.len() as i64)
+            .bind(file)
+            .execute(t.app.db.pool())
+            .await
+            .unwrap();
+        let e = slice(&t.app, &agent, by_file(&printer, file))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "design_not_approved", "{file} by file_id");
+    }
+    let e = slice(&t.app, &agent, by_design(Some(2))).await.unwrap_err();
+    assert_eq!(code(&e), "design_not_approved", "the changed piece");
+    let e = slice(&t.app, &agent, by_design(None)).await.unwrap_err();
+    assert_eq!(code(&e), "design_not_approved", "the changed plate");
+    assert_eq!(jobs_count(&t).await, 0);
+    // The unchanged piece still slices.
+    let job = slice(&t.app, &agent, by_design(Some(1)))
+        .await
+        .unwrap()
+        .job_id;
+    t.wait(&job, JobState::Ready).await;
+}
+
+/// A split design in review, version 1 built with every kind of output.
+struct SplitDesign {
+    design: String,
+    stl: String,
+    threemf: String,
+    step: String,
+    piece1: String,
+    piece2: String,
+    plate: String,
+    piece1_bytes: Vec<u8>,
+}
+
+impl SplitDesign {
+    async fn seed(t: &T) -> Self {
+        let piece1_bytes = binary_stl(100.0, 40.0, 15.0);
+        let stl = upload(t, FileKind::Mesh, "part.stl", binary_stl(200.0, 40.0, 15.0)).await;
+        let threemf = upload(t, FileKind::Mesh, "part.3mf", three_mf(200.0, 40.0, 15.0)).await;
+        let step = upload(
+            t,
+            FileKind::Cad,
+            "part.step",
+            b"ISO-10303-21;\nEND-ISO-10303-21;\n".to_vec(),
+        )
+        .await;
+        let piece1 = upload(t, FileKind::Mesh, "piece_1.stl", piece1_bytes.clone()).await;
+        let piece2 = upload(
+            t,
+            FileKind::Mesh,
+            "piece_2.stl",
+            binary_stl(110.0, 40.0, 15.0),
+        )
+        .await;
+        let plate = upload(t, FileKind::Mesh, "plate.3mf", three_mf(200.0, 200.0, 15.0)).await;
+        let project = seed_project(t, "Long bracket").await;
+        let design = crate::ids::new_id("dsn");
+        let piece = |index: u32, file: &str| {
+            json!({"index": index, "kind": "part", "file_id": file,
+                   "bounding_box_mm": {"x": 100, "y": 40, "z": 15}, "fits_target": true})
+        };
+        seed_design(
+            t,
+            &project,
+            &design,
+            crate::designs::store::VersionFiles {
+                step: Some(step.clone()),
+                stl: Some(stl.clone()),
+                threemf: Some(threemf.clone()),
+                glb: None,
+                plate: Some(plate.clone()),
+            },
+            vec![piece(1, &piece1), piece(2, &piece2)],
+            None,
+        )
+        .await;
+        SplitDesign {
+            design,
+            stl,
+            threemf,
+            step,
+            piece1,
+            piece2,
+            plate,
+            piece1_bytes,
+        }
+    }
+
+    fn outputs(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("stl", self.stl.clone()),
+            ("threemf", self.threemf.clone()),
+            ("step", self.step.clone()),
+            ("piece_1", self.piece1.clone()),
+            ("piece_2", self.piece2.clone()),
+            ("plate", self.plate.clone()),
+        ]
+    }
+}
+
+/// A project for seeded designs, made through the project service so its
+/// folder and manifest exist.
+async fn seed_project(t: &T, name: &str) -> String {
+    crate::projects::create(
+        &t.app,
+        &t.tray(),
+        crate::projects::NewProject {
+            name: name.into(),
+            file_ids: Vec::new(),
+            note: None,
+        },
+    )
+    .await
+    .unwrap()
+    .manifest
+    .project_id
+}
+
+/// A person at the PC approves version 1 of `design` through the design
+/// service's own human-only path; the version as approved.
+async fn approve_v1(t: &T, design: &str) -> crate::designs::store::VersionRow {
+    use crate::principal::{Person, PersonVia};
+    let (version_id,): (String,) = sqlx::query_as(
+        "SELECT version_id FROM design_versions WHERE design_id = ? AND version = 1",
+    )
+    .bind(design)
+    .fetch_one(t.app.db.pool())
+    .await
+    .unwrap();
+    let person = Person::new(PersonVia::Tray, t.app.install.person_id.clone());
+    crate::designs::approve(&t.app, &person, &version_id)
+        .await
+        .unwrap();
+    let mut tx = t.app.db.read().await.unwrap();
+    let v = crate::designs::store::version_by_id(&mut tx, &version_id)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.rollback().await.unwrap();
+    v
 }
 
 /// A design in review with version 1 built, its STL being `model`, in the
