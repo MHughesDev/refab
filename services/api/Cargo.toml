@@ -67,7 +67,8 @@ doc = false
 # - Worker host (P1-04): libc 0.2.191 (MIT OR Apache-2.0) on Linux and macOS
 #   only (process groups, killpg, statvfs); on Windows, windows-sys (above)
 #   for the job object and windows 0.62.2 (MIT OR Apache-2.0, the version
-#   the bridge pins) for DXGI's COM interfaces. NVML is loaded from the
+#   the bridge pins) for DXGI's COM interfaces and, for the workers' firewall
+#   rules (P1-22), Windows Firewall's (INetFwPolicy2). NVML is loaded from the
 #   NVIDIA driver at run time with LoadLibraryExW; nothing of NVIDIA's is
 #   linked or shipped.
 # - MCP server (M3-01, ADR-0024): rmcp =3.12.0 (Apache-2.0, checked on
@@ -123,13 +124,19 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dxgi"] }
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_System_Com",
+] }
 
 # The worker host on Linux and macOS (development and CI).
 [target.'cfg(unix)'.dependencies]

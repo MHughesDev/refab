@@ -6,6 +6,9 @@
 //!   Windows) to the detected tier; a person's pin is a ceiling. Detection
 //!   runs in the background with a 5 s limit and never stops the server.
 //! - [`engine`]: the optional engine pack's manifest.
+//! - [`firewall`]: the workers' outbound block rules in Windows Firewall,
+//!   checked before every run, and `refab-api firewall …` that the
+//!   installer runs to add and remove them (P1-22).
 //! - [`host`]: runs, queued in their lane, retried by the table, reused by
 //!   input hash, recorded in SQLite; outputs checked and stored as files.
 //! - [`attempt`]: one worker process, contained (a Windows job object;
@@ -25,6 +28,9 @@ pub mod detect;
 #[cfg(windows)]
 mod detect_windows;
 pub mod engine;
+pub mod firewall;
+#[cfg(windows)]
+mod firewall_windows;
 pub mod host;
 pub mod http;
 pub mod limits;
