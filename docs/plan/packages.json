@@ -664,7 +664,7 @@
    "id": "P1-06",
    "title": "Photogrammetry worker (AliceVision)",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-06-photogrammetry-worker-alicevision.md",
    "depends": [
     "P1-02",
@@ -693,7 +693,7 @@
    "id": "P1-08",
    "title": "CAD worker: the design document on build123d",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-08-cad-worker-the-design-document-on.md",
    "depends": [
     "P1-02",

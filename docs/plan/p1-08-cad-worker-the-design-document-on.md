@@ -1,6 +1,6 @@
 # P1-08 · CAD worker: the design document on build123d
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md), [P1-15](p1-15-build-the-engine-pack-and-the.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md), [P1-03](p1-03-worker-protocol-and-design-document-types.md), [P1-05](p1-05-python-worker-runtime-packaging-and-licence.md), [P1-15](p1-15-build-the-engine-pack-and-the.md)
 
 ## Goal
 The worker that builds a part from a design document with build123d on Open CASCADE, refuses anything outside the schema, splits a part larger than the target printer's build volume into pieces that fit with joints (ADR-0033), and exports STEP, STL, 3MF, a GLB for the 3D preview, PNG renders and the key dimensions.

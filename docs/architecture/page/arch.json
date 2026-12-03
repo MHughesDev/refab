@@ -3515,7 +3515,7 @@
    "name": "Photos to Mesh",
    "group": "Worker",
    "where": "services/workers",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0032, ADR-0034): runs AliceVision's command-line pipeline for the PC's compute tier: full quality on CUDA; a coarse draft on the CPU, which is also what AMD and Intel GPUs get until an allowed GPU engine exists. AliceVision ships as our own engine pack, built in CI without GPL or LGPL parts.",
    "specs": [
     "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
@@ -3550,7 +3550,7 @@
    "name": "CAD Worker",
    "group": "Worker",
    "where": "services/workers",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0031, ADR-0032): builds a part from the design document, a JSON feature tree the Assistant writes and the schema checks, with build123d on Open CASCADE; outputs STEP, STL, 3MF and key dimensions.",
    "specs": [
     "roadmap.md#P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)",
@@ -3586,7 +3586,7 @@
    "name": "Preview Renders",
    "group": "Worker",
    "where": "services/workers",
-   "state": "t",
+   "state": "b",
    "text": "P1 (ADR-0032): PNG renders and a GLB for the 3D preview card, with key dimensions, for review and approval.",
    "specs": [
     "specs/job-lifecycle.md#Design states",
