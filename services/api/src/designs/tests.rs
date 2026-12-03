@@ -1396,3 +1396,62 @@ async fn progress_reaches_people_paced() {
     assert_eq!(out.result["design"]["progress"]["fraction"], json!(0.3));
     assert_eq!(out.result["design"]["progress"]["queued"], false);
 }
+
+// --- Deleting a project ----------------------------------------------------------------------
+
+/// A project deleted by a person takes its designs with it: their rows,
+/// versions, transitions and photos, and their worker runs are cancelled.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_project_removes_its_designs() {
+    let w = World::new(false).await;
+    let id = intake_design(&w).await;
+    w.tool(
+        "update_design",
+        json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": l_bracket()}),
+    )
+    .await
+    .unwrap();
+    w.until_runs(1).await;
+    let other = intake_design(&w).await;
+    let project = w.row(&id).await.project_id;
+    assert_ne!(w.row(&other).await.project_id, project);
+    let count = |table: &'static str, design: String| {
+        let app = w.app.clone();
+        async move {
+            let mut tx = app.db.read().await.unwrap();
+            let (n,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM {table} WHERE design_id = ?"
+            )))
+            .bind(&design)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+            tx.rollback().await.unwrap();
+            n
+        }
+    };
+    assert_eq!(count("design_versions", id.clone()).await, 1);
+    assert!(count("design_transitions", id.clone()).await > 0);
+
+    crate::projects::delete(&w.app, &w.person, &project)
+        .await
+        .unwrap();
+    for table in [
+        "designs",
+        "design_versions",
+        "design_transitions",
+        "design_photos",
+    ] {
+        assert_eq!(count(table, id.clone()).await, 0, "{table}");
+    }
+    assert_eq!(
+        w.tool("get_design", json!({"design_id": id}))
+            .await
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    assert_eq!(*w.host.cancelled.lock().unwrap(), vec![id.clone()]);
+    // Another project's design stays.
+    assert_eq!(w.row(&other).await.state, State::Intake);
+}
