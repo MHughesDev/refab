@@ -25,6 +25,14 @@ export interface NativeDownloadResult {
   contentType: string | null;
 }
 
+/** A binary GET streamed into the app's cache folder: the file's `file://` URI for a 2xx answer, else the body as text. */
+export interface NativeFileDownloadResult {
+  status: number;
+  body: string;
+  uri: string | null;
+  bytes: number;
+}
+
 export interface NativeSocketEvent {
   socketId: string;
   /** `open`, `message`, `closed` or `failed`. */
@@ -50,6 +58,12 @@ declare class RefabPinnedHttpNative extends NativeModule<Events> {
   upload(url: string, headers: Record<string, string>, fileUri: string, contentType: string, fingerprint: string): Promise<NativeHttpResult>;
   /** A body longer than `maxBytes` rejects with `ERR_TOO_LARGE`. */
   download(url: string, headers: Record<string, string>, fingerprint: string, maxBytes: number): Promise<NativeDownloadResult>;
+  /**
+   * The same download, streamed into `<cache>/exports/<fileName>` (the folder
+   * emptied first, the name cleaned): a body longer than `maxBytes` rejects
+   * with `ERR_TOO_LARGE` and leaves no file.
+   */
+  downloadToFile(url: string, headers: Record<string, string>, fingerprint: string, maxBytes: number, fileName: string): Promise<NativeFileDownloadResult>;
   openSocket(socketId: string, url: string, headers: Record<string, string>, fingerprint: string): void;
   sendSocket(socketId: string, text: string): boolean;
   closeSocket(socketId: string): void;

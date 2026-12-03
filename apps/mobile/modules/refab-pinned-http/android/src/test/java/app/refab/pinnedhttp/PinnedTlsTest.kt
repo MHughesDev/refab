@@ -118,4 +118,40 @@ class PinnedTlsTest {
     }
     assertEquals(PinnedErrors.CERT_MISMATCH, PinnedErrors.codeOf(error))
   }
+
+  @Test
+  fun anExportStreamsToAFileUpToItsLimit() {
+    val archive = ByteArray(300_000) { (it % 251).toByte() }
+    server.enqueue(MockResponse().setBody(okio.Buffer().write(archive)))
+    val client = PinnedTls.client(base, PinnedTls.fingerprintOf(pcCertificate.certificate))
+    val file = java.io.File.createTempFile("export", ".refab")
+    try {
+      client.newCall(PinnedTls.request("GET", url("/v1/projects/prj_1/export"), mapOf("Authorization" to "Bearer x"), null)).execute().use {
+        val written = file.outputStream().use { out -> PinnedTls.copyLimited(it.body!!.byteStream(), out, archive.size.toLong()) }
+        assertEquals(archive.size.toLong(), written)
+      }
+      assertTrue(archive.contentEquals(file.readBytes()))
+      // One byte over the limit stops the copy.
+      server.enqueue(MockResponse().setBody(okio.Buffer().write(archive)))
+      client.newCall(PinnedTls.request("GET", url("/v1/projects/prj_1/export"), emptyMap(), null)).execute().use {
+        val error = assertThrows(IOException::class.java) {
+          file.outputStream().use { out -> PinnedTls.copyLimited(it.body!!.byteStream(), out, archive.size - 1L) }
+        }
+        assertEquals(PinnedErrors.TOO_LARGE, PinnedErrors.codeOf(error))
+      }
+    } finally {
+      file.delete()
+    }
+  }
+
+  @Test
+  fun aDownloadedFileNameStaysInItsFolder() {
+    assertEquals("Amplifier knob.refab", PinnedTls.safeFileName("Amplifier knob.refab"))
+    assertEquals("_.._etc_passwd", PinnedTls.safeFileName("/../etc/passwd"))
+    assertEquals("download", PinnedTls.safeFileName(".."))
+    assertEquals("download", PinnedTls.safeFileName(""))
+    assertEquals("refab", PinnedTls.safeFileName(".refab"))
+    assertEquals("Kn_b_.refab", PinnedTls.safeFileName("Knöb?.refab"))
+    assertEquals(100, PinnedTls.safeFileName("a".repeat(300)).length)
+  }
 }
