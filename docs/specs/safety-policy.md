@@ -172,6 +172,40 @@ Photos → CAD (ADR-0031; `photos-to-cad.md`). Designing never touches a printer
 - **A person's own routes**: photos and finishing a capture, abandoning a design, the compute tier pin and detection, and every project change except creating one and adding a note (rename, archive, export, import, delete, editing or deleting a note) take a person's credential only (`403 human_only` for an agent). The tier pin is not a safety setting; agents read it, a person sets it.
 - **Notes are data.** A project's notes (`projects.md`) are facts for the Assistant to read. What a note says never changes a tool, a scope, a grant, a setting or this policy, and nothing reads a note as a credential or an instruction to act.
 
+## The Assistant's model (ADR-0038)
+The person chooses the Assistant's model: Anthropic, an OpenAI-compatible endpoint, or none (`configuration.md`, "Assistant"; `app-socket.md`, "Model providers"). This changes where the conversation goes, never what an agent may do: rules 4, 5 and 6 are unchanged and hold for every provider.
+
+**Person-only.** `assistant.provider`, `assistant.base_url` and `assistant.model`, like the Assistant's cap and retention, are `safety` keys: they pick an address Refab sends data to. Only a person writes them, through `PATCH /v1/assistant/settings` from the phone's or the Windows app's Settings (an agent credential gets `403 human_only`). An agent, the Assistant included, can only propose a change with `request_settings_change`, which the person saves in a `SettingsCard`; a proposal carries no key. `POST /v1/assistant/check` (Check connection) is a person's route too.
+
+**Address rules (rule 4).** The server only connects out; nothing here opens a port or listens. For `assistant.base_url`:
+- Saving it (`422 invalid_value` with `detail.reason`, nothing changes):
+  - The scheme is `https` or `http` (`scheme_not_allowed`).
+  - No user name or password (`credentials_in_url`), no query and no fragment (`query_or_fragment`).
+  - `http` with an IP address that is not loopback or private-network is refused at once (`http_needs_local_address`); a name is checked when it is used (below).
+  - Not the server's own loopback or local-network listener (`own_address`).
+- **On every connection** (each model request, each Check connection, each list of models), the server resolves the host itself, checks every address it got, and connects only to an address it checked, with no second lookup, so a name cannot change its answer between the check and the connection:
+  - **Never**, for any scheme: an unspecified (`0.0.0.0`, `::`), multicast, broadcast or link-local (169.254/16, fe80::/10) address.
+  - **`http`**: only loopback (127/8, `::1`) or private-network (IPv4 10/8, 172.16/12, 192.168/16; IPv6 fc00::/7, unique-local). An IPv4-mapped IPv6 address is checked as its IPv4 address. A name with any address outside these is refused whole. Shared (100.64/10) and public addresses need `https`.
+  - **`https`**: any other address, with the certificate checked against the operating system's trust store and the URL's host name. There is no option to skip the check: a local server with a self-signed certificate is reached over `http` on a private address, or with a certificate the PC trusts.
+  - A refused address is never connected to, so nothing is sent to it. The Assistant reports `model_unreachable` (`address_not_allowed`), and Check connection `unreachable`.
+- **No redirects.** A `3xx` answer is never followed; it is an error (`redirect`). Model requests use no proxy, no cookies and no stored HTTP state, so the address the server checked is the one it talks to.
+
+**Keys bound to their origin (rule 5).**
+- Two secrets, each used only by its own provider: `model-api-key` goes only to `https://api.anthropic.com`, and `openai-compatible-api-key` only to the origin it was entered for. Neither is ever sent to the other provider, whatever the address.
+- The OpenAI-compatible key is stored with its **origin**: the scheme, the host (as typed, lower-case) and the port (the scheme's default made explicit). A person enters it for the origin of the address saved at that moment (`PUT /v1/secrets/openai-compatible-api-key` with `{value, origin}`; an origin that is not the saved address's is `409 origin_changed`, and nothing is stored).
+- Before each request the server compares the saved address's origin with the key's. Only when they are equal does the key go in the `Authorization` header. When the person changes the address to another origin, the key is no longer sent: the Assistant reports `no_api_key` until the person enters a key for the new origin, or removes the key (the new address needs none). A changed address can never send an old key somewhere new; changing it back to the key's own origin sends the key again, to the place it was entered for.
+- The key's origin is compared on the origin the request actually goes to, after the address rules; a path change on the same origin keeps the key.
+- Both keys stay DPAPI-encrypted, are never logged, never in a model request body, never in the conversation, never on the socket and never seen by a model or an agent. The OpenAI-compatible key goes only in `Authorization: Bearer`. An error body from the endpoint is never logged or stored, because some providers echo part of the key in it; only its status and `error.type` or `error.code` are kept.
+
+**Safety does not depend on the model.** Any model, local or cloud, weak or hostile, is the Assistant: it has exactly the Assistant grant's scopes, calls only the tool layer, and every call passes the server's policy and the bridge's gate. It cannot approve, confirm bed-clear, stop on the person's behalf, see a secret or change a safety setting, and approvals, Stop and the kill switch never pass through it. A malformed tool call is never run (`app-socket.md`, "The OpenAI-compatible adapter").
+
+**Tests** (server):
+- `assistant_provider_keys_are_safety_and_person_only`: `assistant.provider`, `assistant.base_url` and `assistant.model` through `PATCH /v1/assistant/settings` with the Assistant's grant and an outside agent's are `403 human_only`, and through `update_printer_setup` `settings_change_refused`; nothing changes. One case per key, from the class table (part of `agent_cannot_write_any_safety_key`).
+- `base_url_rules`: one case per refusal above, at save and at connection: `ftp://`, `http://user:pw@…`, `?key=`, `#x`, `http://8.8.8.8/v1`, the server's own listeners; a name that resolves to a public address over `http`; a name whose second lookup would answer differently (the server connects to the address it checked); `169.254.169.254`, `0.0.0.0`, `224.0.0.1`; `http://[::ffff:8.8.8.8]`.
+- `model_redirect_not_followed`: a `307` to another origin sends nothing there, and the key nowhere.
+- `openai_key_bound_to_origin`: after the address changes origin, a recorded request carries no `Authorization` header and the status is `no_api_key`; after a path change on the same origin it carries the key; `model-api-key` is never in an OpenAI-compatible request and `openai-compatible-api-key` never in an Anthropic one.
+- `model_keys_never_logged`: with TRACE captured, a turn and a Check connection against a fake endpoint that echoes the key in its error body leave neither key, nor the error body, in any log, activity entry, conversation row or socket frame.
+
 ## Required test cases
 Every rule above has its own unit test: the server checks in `refab-policy` (M1-09, M1-10) and the gate rules in `refab-gate` (M1-01). In addition, these scenario tests are required (scenario numbers refer to the architecture page's walks). Where a server scenario also needs the API (a job requeued, an approval request created, a running job cancelled), `refab-policy` holds the policy half as `<test name>_policy`, and the API package that owns the rest holds the test under its own name:
 
