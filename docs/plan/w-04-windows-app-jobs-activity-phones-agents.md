@@ -1,9 +1,9 @@
 # W-04 · Windows app: Jobs, Activity, Phones & agents, Settings
 
-**Milestone:** W · **Status:** planned · **Depends on:** [W-03](w-03-windows-app-shell-home-printers-and.md)
+**Milestone:** W · **Status:** planned · **Depends on:** [W-03](w-03-windows-app-shell-home-printers-and.md), [M1-30](m1-30-server-model-providers-openai-compatible-none.md)
 
 ## Goal
-The rest of `desktop-app.md`: Jobs (filters, search, table, detail panel with the timeline; `Print a file` and `Print again`, which create the job and ask for approval, never approve); Activity (needs a read route: spec it first in `jobs-api.md`, add `GET /v1/activity` to the server, person and tray only, no secrets); Phones & agents (moved from M1-06, plus the MCP set-up text); Settings (General, Assistant key field, Printers & safety, Slicer, Scanning, Data with back-up and restore, Diagnostics with the support bundle, About). Back-up and restore need server support: spec them first (`desktop-app.md` and a new section in `jobs-api.md` or `configuration.md`), then build them in the server.
+The rest of `desktop-app.md`: Jobs (filters, search, table, detail panel with the timeline; `Print a file` and `Print again`, which create the job and ask for approval, never approve); Activity (needs a read route: spec it first in `jobs-api.md`, add `GET /v1/activity` to the server, person and tray only, no secrets); Phones & agents (moved from M1-06, plus, for each grant, the ready-made set-up for Claude Code (`claude mcp add`), Claude Desktop (its JSON block) and other MCP clients, ADR-0038); Settings (General, Assistant (provider, address, model, key and `Check connection`, ADR-0038), Printers & safety, Slicer, Scanning, Data with back-up and restore, Diagnostics with the support bundle, About). Back-up and restore need server support: spec them first (`desktop-app.md` and a new section in `jobs-api.md` or `configuration.md`), then build them in the server.
 
 ## Owns (may create and change)
 - apps/bridge/ui/** (these pages)
@@ -26,10 +26,12 @@ The rest of `desktop-app.md`: Jobs (filters, search, table, detail panel with th
 - [jobs-api](../specs/jobs-api.md)
 - [safety-policy](../specs/safety-policy.md)
 - [configuration](../specs/configuration.md)
+- [app-socket](../specs/app-socket.md)
 
 ## Decisions it follows
 - [ADR-0028](../decisions/0028-local-only-single-install-no-accounts.md)
 - [ADR-0035](../decisions/0035-windows-app-is-the-full-control-centre.md)
+- [ADR-0038](../decisions/0038-choose-the-assistant-model-provider.md)
 
 ## Done when (proof)
 Every item is a test or command that must pass, run by the orchestrator on review.
@@ -40,6 +42,8 @@ Every item is a test or command that must pass, run by the orchestrator on revie
 - [ ] `restore_refused_unless_every_printer_idle`
 - [ ] `support_bundle_has_no_secrets`
 - [ ] `phones_and_grants_tray_only`
+- [ ] `agent_setup_text_shows_token_only_once`
+- [ ] `assistant_provider_change_needs_a_click`
 - [ ] `just check`
 - [ ] `just check` passes; no new warnings
 - [ ] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint

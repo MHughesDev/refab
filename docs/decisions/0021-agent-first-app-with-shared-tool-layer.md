@@ -1,7 +1,7 @@
 # Agent-first app: the Refab Assistant and outside agents share one tool layer
 
 ## Status
-Accepted (2026-12-02). Owner's product decision. Amended by ADR-0029 (the app's layout: a minimal UI around the chat).
+Accepted (2026-12-02). Owner's product decision. Amended by ADR-0029 (the app's layout: a minimal UI around the chat) and ADR-0038 (the person chooses the Assistant's model provider).
 
 ## Context and Problem Statement
 The owner decided that the Android app has no manual workflows. Scanning, designing, slicing, choosing a printer and printing all happen by talking to Refab's own agent, the **Refab Assistant**, in a chat with rich cards. Outside agents (Claude, ChatGPT, any MCP client) remain a second way in. Both must follow exactly the same rules, and the human safety controls must never pass through any agent.

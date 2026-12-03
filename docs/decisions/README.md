@@ -24,14 +24,14 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0018 | [Crate layout and module boundaries](0018-crate-layout-and-module-boundaries.md) | Accepted |
 | 0019 | [Bridge tray UI: Tauri 2 with React, hosting the bridge core in-process](0019-bridge-ui-tauri.md) | Accepted; amended by 0035 |
 | 0020 | [Drivers talk to a transport trait; simulators run in-process](0020-driver-transports-and-in-process-simulators.md) | Accepted |
-| 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted; amended by 0029 |
+| 0021 | [Agent-first app: the Refab Assistant and outside agents share one tool layer](0021-agent-first-app-with-shared-tool-layer.md) | Accepted; amended by 0029 and 0038 |
 | 0022 | [A2UI v1.0 for the cards in the Assistant chat, with human-only cards outside the agent's reach](0022-a2ui-for-agent-rendered-cards.md) | Accepted |
 | 0023 | [Auto-approve: a standing approval that needs both the cloud setting and a local opt-in on the bridge](0023-auto-approve-with-cloud-and-bridge-opt-in.md) | Accepted; amended by 0028 |
 | 0024 | [Use rmcp, the official Rust MCP SDK, for the MCP adapter](0024-rmcp-for-the-mcp-server.md) | Accepted |
 | 0025 | [Hosting and managed services for v1](0025-hosting-and-managed-services.md) | Superseded by 0028 |
 | 0026 | [Allow the PSF-2.0 and Python-2.0 licences](0026-allow-psf-and-python-licences.md) | Accepted |
 | 0027 | [Local server mode: the whole server on the control PC](0027-local-server-mode-on-the-control-pc.md) | Superseded by 0028 |
-| 0028 | [Local only: one install on the control PC, no cloud, no accounts](0028-local-only-single-install-no-accounts.md) | Accepted; amended by 0030, 0031 and 0032 |
+| 0028 | [Local only: one install on the control PC, no cloud, no accounts](0028-local-only-single-install-no-accounts.md) | Accepted; amended by 0030, 0031, 0032 and 0038 |
 | 0029 | [Chat-first app with a minimal UI around the chat](0029-chat-first-app-with-a-minimal-ui.md) | Accepted; amended by 0035 |
 | 0030 | [Refab is open source under the MIT licence](0030-open-source-under-mit.md) | Accepted |
 | 0031 | [Photos → CAD is a core v1 feature, on the PC](0031-photos-to-cad-is-core-on-the-pc.md) | Accepted |
@@ -41,3 +41,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0035 | [The Windows app is the full control centre; the phone stays minimal](0035-windows-app-is-the-full-control-centre.md) | Accepted |
 | 0036 | [Releases from GitHub with no servers: the installer, in-app updates and Google Play testing](0036-releases-from-github-with-no-servers.md) | Accepted |
 | 0037 | [The Assistant sets up printers with the person, and each printer keeps a logbook](0037-assistant-sets-up-printers-and-keeps-a-logbook.md) | Accepted |
+| 0038 | [The person chooses the Assistant's model: Anthropic, any OpenAI-compatible endpoint, or none](0038-choose-the-assistant-model-provider.md) | Accepted |

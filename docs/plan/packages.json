@@ -558,6 +558,39 @@
    "parts": []
   },
   {
+   "id": "M1-29",
+   "title": "Specs: choosing the Assistant's model provider",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-29-specs-choosing-the-assistant-s-model.md",
+   "depends": [],
+   "parts": []
+  },
+  {
+   "id": "M1-30",
+   "title": "Server: model providers (OpenAI-compatible, none) and Check connection",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-30-server-model-providers-openai-compatible-none.md",
+   "depends": [
+    "M1-29"
+   ],
+   "parts": []
+  },
+  {
+   "id": "M1-31",
+   "title": "App: Settings → Assistant with the provider choice",
+   "milestone": "M1",
+   "status": "planned",
+   "file": "m1-31-app-settings-assistant-with-the-provider.md",
+   "depends": [
+    "M1-30",
+    "M1-24",
+    "W-02"
+   ],
+   "parts": []
+  },
+  {
    "id": "P1-01",
    "title": "Photos → CAD specs",
    "milestone": "P1",
@@ -806,7 +839,8 @@
    "status": "planned",
    "file": "w-04-windows-app-jobs-activity-phones-agents.md",
    "depends": [
-    "W-03"
+    "W-03",
+    "M1-30"
    ],
    "parts": [
     "win-jobs",
@@ -840,6 +874,17 @@
    "parts": [
     "win-assistant"
    ]
+  },
+  {
+   "id": "W-07",
+   "title": "Optional: a one-click Claude Desktop extension",
+   "milestone": "W",
+   "status": "planned",
+   "file": "w-07-optional-a-one-click-claude-desktop.md",
+   "depends": [
+    "W-04"
+   ],
+   "parts": []
   },
   {
    "id": "P1-16",

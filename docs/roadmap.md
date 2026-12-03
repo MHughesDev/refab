@@ -34,6 +34,8 @@ Refab is local only (ADR-0028): one install on the control PC, no cloud, no acco
 
 **Added (3 December 2026, ADR-0037):** the Assistant sets up printers with the person: it changes set-up facts directly (logged, undoable) and prepares safety changes as a filled-in card only the person's tap saves; each printer keeps a logbook of hand work (from the person, the Assistant and detection); the Assistant reads a library of set-up guides (M1-25 to M1-28).
 
+**Added (3 December 2026, ADR-0038):** the person chooses the Assistant's model in Settings: Anthropic (the default), any OpenAI-compatible endpoint (a cloud such as OpenAI or OpenRouter, or a local server such as Ollama or LM Studio, with an optional key bound to that address), or none, with Claude Desktop, Claude Code or another MCP client on the PC connected through a grant. No accounts and no server. Packages M1-29 (specs), M1-30 (server) and M1-31 (phone); the Windows app's Settings and agent set-up text join W-04; an optional Claude Desktop extension is W-07.
+
 Auto-approve (ADR-0023) is designed now and built in M2, with the tray's "Allow auto-approve" tick. Until then every printer is `always_ask`.
 
 ## P1 — Photos → CAD (in parallel with M1; ADR-0031, ADR-0032)

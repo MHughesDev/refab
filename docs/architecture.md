@@ -70,7 +70,7 @@ Refab is local only (ADR-0028): one install on the user's Windows control PC, no
 | Slicing | Runs the slicer the user installed, unmodified, through its command line | The user's slicer |
 | Notifications | Events to the open app and Windows notifications on the PC | — |
 | Tool layer | Every agent tool, defined once: schema, scope, the one service call it makes | All services |
-| Refab Assistant | The agent the user talks to in the app: conversation, model calls with the user's own API key, A2UI cards; acts under its own agent grant | Tool layer, model API |
+| Refab Assistant | The agent the user talks to in the app: conversation, model calls to the provider the person chose (Anthropic, any OpenAI-compatible endpoint, cloud or local, or none; ADR-0038), A2UI cards; acts under its own agent grant | Tool layer, model API |
 | MCP server | Exposes the tool layer to agents on the PC over stdio and Streamable HTTP on 127.0.0.1, with grant tokens | Tool layer |
 | Windows app (tray + window) | Hosts the bridge core, supervises the server, and keeps both running in the background. Its window is the full control centre (ADR-0035, `specs/desktop-app.md`): every printer, job, project, approval, phone, grant, setting and log, plus the tray-only controls (pairing, agent grants, the "Allow auto-approve" tick) and the kill switch and Stop. It reaches the server only through its own Rust commands with the tray credential | Bridge, server |
 | Bridge | Driving printers locally and safely | Device Hub |
@@ -88,7 +88,7 @@ The agent is the in-app Assistant or an outside MCP agent on the PC; the path is
 ### Outage mid-print
 - **The server stops** (crash, restart or update): USB prints keep streaming from the bridge's local job cache (`on_server_disconnect: continue`, the default). Wi-Fi printers already hold the file. The tray restarts the server; updates are never applied mid-print.
 - The bridge buffers telemetry. On reconnect it sends a full state snapshot; the server reconciles. Commands that expired meanwhile are rejected, never replayed.
-- **The PC loses its internet:** printing, the app and approvals carry on over the PC and the local network. Only the Assistant stops, because it needs the model API.
+- **The PC loses its internet:** printing, the app and approvals carry on over the PC and the local network. Only the Assistant stops, because it needs the model API, unless its model runs on the PC or the local network (ADR-0038).
 
 ### File → print
 In v1 a print job starts from an uploaded file: ready G-code, or a model the server slices with the user's slicer. A **print job** goes `draft → slicing → ready → awaiting_approval → queued → delivering → awaiting_bed_clear (if required) → starting → printing → completed | failed | cancelled | not_delivered`. A **design** (Photos → CAD, ADR-0031) turns photos, a description with measurements, or an uploaded model into a printable part through the Python workers; an approved design version is sliced and becomes a print job. The state machines are defined in `docs/specs/job-lifecycle.md`, which is authoritative.
