@@ -208,6 +208,7 @@ fn defaults_match_spec() {
         ("connection.driver", json!(null)),
         ("connection.host", json!(null)),
         ("connection.port", json!(null)),
+        ("connection.tls", json!(false)),
         ("connection.send_mode", json!("stream")),
         // Printer: capabilities
         ("capabilities.firmware", json!(null)),

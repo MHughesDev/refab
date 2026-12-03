@@ -456,6 +456,9 @@ pub struct Connection {
     pub host: Option<String>,
     /// Network: port.
     pub port: Option<u16>,
+    /// Network: `https` with a checked certificate (M2; default `false`).
+    #[serde(default)]
+    pub tls: bool,
     /// Stream or SD upload.
     pub send_mode: SendMode,
 }
@@ -707,6 +710,7 @@ impl Default for ResolvedPrinter {
                 driver: None,
                 host: None,
                 port: None,
+                tls: false,
                 send_mode: SendMode::Stream,
             },
             capabilities: Capabilities {
