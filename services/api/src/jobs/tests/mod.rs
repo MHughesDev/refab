@@ -9,6 +9,7 @@ mod controls;
 mod flow;
 mod kill;
 mod people;
+mod removed;
 mod routing;
 mod tokens;
 
