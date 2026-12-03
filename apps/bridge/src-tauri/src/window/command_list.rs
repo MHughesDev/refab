@@ -19,7 +19,10 @@ pub const COMMANDS: &[&str] = &[
     "pairing_qr",
     // The server, through the gateway (a route that acts needs a press).
     "api",
+    // The Assistant's app socket, held in Rust (W-06): start it (a read).
+    "assistant_connect",
     // Acts: each needs the press of its own control.
+    "assistant_send",
     "stop_printer",
     "set_access_code",
     "set_allow_auto_approve",

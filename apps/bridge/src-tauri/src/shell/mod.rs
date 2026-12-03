@@ -31,6 +31,7 @@ use crate::commands::{
 use crate::host::{BridgeStatus, Host, HostConfig, Notifier};
 use crate::http::{Grant, Phone};
 use crate::window::activation::{Activation, ActivationGuard};
+use crate::window::assistant::{self, AssistantLink};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
 use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
 
@@ -242,6 +243,7 @@ pub fn run() {
             }
             app.manage(host);
             app.manage(ActivationGuard::new());
+            app.manage(AssistantLink::new());
 
             let open = MenuItem::with_id(app, "open", "Open Refab", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop everything", true, None::<&str>)?;
@@ -322,6 +324,8 @@ pub fn run() {
             window_settings,
             pairing_qr,
             api,
+            assistant_connect,
+            assistant_send,
             stop_printer,
             set_access_code,
             set_allow_auto_approve,
@@ -416,7 +420,47 @@ async fn api(
     gateway::forward(client.as_ref(), &guard, &request, activation.as_ref()).await
 }
 
+// --- The Assistant's app socket, held here (W-06) -----------------------------
+
+/// Whether the Assistant's socket is open now.
+#[derive(serde::Serialize)]
+struct LinkState {
+    open: bool,
+}
+
+/// Start the window's app socket (once) and say whether it is open. Frames
+/// reach the window as [`assistant::EVENT`]; the tray credential stays here.
+#[tauri::command]
+async fn assistant_connect(app: AppHandle, link: State<'_, AssistantLink>) -> UiResult<LinkState> {
+    let source_app = app.clone();
+    let source: assistant::ClientSource = Arc::new(move || {
+        source_app
+            .try_state::<Host>()
+            .and_then(|host| host.client())
+    });
+    let sink: assistant::Sink = Arc::new(move |frame| {
+        let _ = app.emit(assistant::EVENT, frame);
+    });
+    link.start(source, sink);
+    Ok(LinkState {
+        open: link.is_open(),
+    })
+}
+
 // --- Commands that act: each needs its own press ------------------------------
+
+/// One chat message or agent-card action, with the press of `Send` or the
+/// card's own button. Sent only while the socket is open; never queued.
+#[tauri::command]
+async fn assistant_send(
+    link: State<'_, AssistantLink>,
+    guard: State<'_, ActivationGuard>,
+    frame: serde_json::Value,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "assistant_send", activation.as_ref())?;
+    link.send(&frame)
+}
 
 #[tauri::command]
 async fn stop_printer(

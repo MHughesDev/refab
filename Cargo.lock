@@ -3763,6 +3763,7 @@ dependencies = [
 name = "refab-bridge"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "getrandom 0.4.3",
  "if-addrs",
  "qrcode",
@@ -3777,6 +3778,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "zeroize",
