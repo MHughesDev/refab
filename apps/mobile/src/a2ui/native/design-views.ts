@@ -69,7 +69,7 @@ export const REAPPROVAL_NEEDED = 'reapproval_needed';
 /** The app's own words for a design whose approval must be given again (app-socket.md, `ApproveDesignButton`). */
 export const REAPPROVAL_TITLE = 'Needs your approval again';
 export const REAPPROVAL_WORDS =
-  "This design's files changed after it was approved, or it was approved before an update. Check it, then approve it again before it can be printed.";
+  "This design's files changed after it was approved, or it was approved before an update. Check it, then approve it again before it can be printed. If a file was changed on purpose, ask the Assistant for a new version instead.";
 
 /** Does the design need the person's approval again? */
 export function needsReapproval(design: DesignInfo | undefined): boolean {
