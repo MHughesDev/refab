@@ -218,6 +218,10 @@ fn job_view(job: &JobId, printer: &PrinterId, state: JobState, by: &AgentId) -> 
         },
         created_at: ts(),
         updated_at: ts(),
+        routing: crate::jobs::Routing::Fixed,
+        routed: None,
+        waiting_for: None,
+        slice_profile_sha256: None,
     }
 }
 
@@ -268,6 +272,21 @@ impl Fake {
 
     fn calls(&self) -> Vec<(String, Value)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn route(&self) -> crate::jobs::routing::Route {
+        crate::jobs::routing::Route {
+            printer_id: Some(self.printer.clone()),
+            candidates: vec![crate::jobs::routing::Candidate {
+                printer_id: self.printer.clone(),
+                name: "Ender 3".into(),
+                eligible: true,
+                reason: None,
+                jobs_ahead: 0,
+                can_start_now: true,
+                last_finished_at: None,
+            }],
+        }
     }
 
     fn job(&self, method: &str, job: &JobId, state: JobState) -> Result<JobView, ServiceError> {
@@ -400,14 +419,15 @@ impl Backend for Fake {
         })
     }
 
-    async fn queue_job(&self, who: &Principal, req: QueueJob) -> Result<JobView, ServiceError> {
+    async fn queue_job(&self, who: &Principal, req: QueueRequest) -> Result<JobView, ServiceError> {
         self.record(
             "queue_job",
-            json!({"who": agent_of(who), "printer_id": req.printer_id, "file_id": req.file_id, "name": req.name}),
+            json!({"who": agent_of(who), "printer_id": req.printer_id, "printer": req.printer,
+                   "file_id": req.file_id, "name": req.name}),
         )?;
         Ok(job_view(
             &new_job_id(),
-            &req.printer_id,
+            req.printer_id.as_ref().unwrap_or(&self.printer),
             JobState::Ready,
             &self.agent,
         ))
@@ -420,13 +440,14 @@ impl Backend for Fake {
     ) -> Result<JobView, ServiceError> {
         self.record(
             "slice",
-            json!({"who": agent_of(who), "printer_id": req.printer_id, "file_id": req.file_id,
+            json!({"who": agent_of(who), "printer_id": req.printer_id, "printer": req.printer,
+                   "file_id": req.file_id,
                    "design_id": req.design_id, "version": req.version, "piece": req.piece,
                    "name": req.name, "material": req.material, "quality": req.quality}),
         )?;
         Ok(job_view(
             &new_job_id(),
-            &req.printer_id,
+            req.printer_id.as_ref().unwrap_or(&self.printer),
             JobState::Slicing,
             &self.agent,
         ))
@@ -469,8 +490,37 @@ impl Backend for Fake {
         })
     }
 
-    async fn request_print(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
-        self.job("request_print", job, JobState::AwaitingApproval)
+    async fn request_print(
+        &self,
+        _who: &Principal,
+        job: &JobId,
+        best: Option<crate::jobs::Best>,
+    ) -> Result<JobView, ServiceError> {
+        self.record("request_print", json!({"job_id": job, "printer": best}))?;
+        Ok(job_view(
+            job,
+            &self.printer,
+            JobState::AwaitingApproval,
+            &self.agent,
+        ))
+    }
+
+    async fn route_job(
+        &self,
+        _who: &Principal,
+        job: &JobId,
+    ) -> Result<crate::jobs::routing::Route, ServiceError> {
+        self.record("route_job", json!({"job_id": job}))?;
+        Ok(self.route())
+    }
+
+    async fn route_file(
+        &self,
+        _who: &Principal,
+        file_id: &str,
+    ) -> Result<crate::jobs::routing::Route, ServiceError> {
+        self.record("route_file", json!({"file_id": file_id}))?;
+        Ok(self.route())
     }
 
     async fn get_job(&self, _who: &Principal, job: &JobId) -> Result<JobView, ServiceError> {
@@ -1077,6 +1127,7 @@ fn tool_registry_is_stable() {
         ("upload_file", json!("design")),
         ("queue_job", json!("prepare")),
         ("request_print", json!("print")),
+        ("pick_best_printer", json!("prepare")),
         ("get_job", json!("view")),
         ("list_jobs", json!("view")),
         ("cancel_job", json!("control")),
@@ -1527,6 +1578,13 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             args: json!({"job_id": job}),
         },
         Case {
+            tool: "pick_best_printer",
+            input: json!({"job_id": job}),
+            required: &[],
+            method: "route_job",
+            args: json!({"job_id": job}),
+        },
+        Case {
             tool: "get_job",
             input: json!({"job_id": job}),
             required: &["job_id"],
@@ -1882,6 +1940,7 @@ per_tool!(
     upload_file,
     queue_job,
     request_print,
+    pick_best_printer,
     get_job,
     list_jobs,
     cancel_job,
@@ -2030,7 +2089,7 @@ async fn tool_without_scope_refused() {
         .filter(|d| d.scope != GrantScope::View)
         .count();
     assert_eq!(refused, not_view);
-    assert_eq!(not_view, 21);
+    assert_eq!(not_view, 22);
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without

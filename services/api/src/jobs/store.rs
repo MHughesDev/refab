@@ -10,7 +10,7 @@ use sqlx::Row;
 
 use super::gcode::GcodeFacts;
 use super::machine::{self, Event, Illegal, parse_state, state_name};
-use super::{ApprovalNeed, JobState, JobView};
+use super::{ApprovalNeed, JobState, JobView, Routed, Routing};
 use crate::activity::{self, ActorRef, Entry, Outcome};
 use crate::db::{Tx, from_epoch};
 use crate::error::ServiceError;
@@ -40,6 +40,26 @@ pub(crate) struct JobRow {
     pub bed_clear_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// `fixed` or `best` (ADR-0046).
+    pub routing: String,
+    pub routed_at: Option<i64>,
+    pub routed_from: Option<String>,
+    pub routed_reason: Option<String>,
+    pub waiting_for: Option<String>,
+    pub slice_profile_sha256: Option<String>,
+    /// The printer and G-code the approval (a person's, or the standing
+    /// decision) was for.
+    pub approved_printer_id: Option<String>,
+    pub approved_gcode_sha256: Option<String>,
+}
+
+impl JobRow {
+    /// Is the job's approval for the printer and G-code it has now? A token
+    /// is minted only then (ADR-0046).
+    pub fn approval_bound_here(&self) -> bool {
+        self.approved_printer_id.as_deref() == Some(self.printer_id.as_str())
+            && self.approved_gcode_sha256.as_deref() == Some(self.gcode_sha256.as_str())
+    }
 }
 
 /// The activity actor kinds, as `&'static str`.
@@ -58,7 +78,9 @@ macro_rules! job_select {
             "SELECT job_id, printer_id, file_id, name, state, pause_reason, reason, held,
              queue_seq, gcode_sha256, facts, approval_code, approval_message, queued_by_kind,
              queued_by_id, requested_by_kind, requested_by_id, approved_by_user, approved_at,
-             bed_clear_by_user, bed_clear_at, command_id, created_at, updated_at FROM jobs ",
+             bed_clear_by_user, bed_clear_at, command_id, created_at, updated_at, routing,
+             routed_at, routed_from, routed_reason, waiting_for, slice_profile_sha256,
+             approved_printer_id, approved_gcode_sha256 FROM jobs ",
             $rest
         )
     };
@@ -96,6 +118,14 @@ fn from_row(r: &sqlx::sqlite::SqliteRow) -> Result<JobRow, ServiceError> {
         bed_clear_at: r.try_get("bed_clear_at")?,
         created_at: r.try_get("created_at")?,
         updated_at: r.try_get("updated_at")?,
+        routing: r.try_get("routing")?,
+        routed_at: r.try_get("routed_at")?,
+        routed_from: r.try_get("routed_from")?,
+        routed_reason: r.try_get("routed_reason")?,
+        waiting_for: r.try_get("waiting_for")?,
+        slice_profile_sha256: r.try_get("slice_profile_sha256")?,
+        approved_printer_id: r.try_get("approved_printer_id")?,
+        approved_gcode_sha256: r.try_get("approved_gcode_sha256")?,
     })
 }
 
@@ -230,6 +260,27 @@ pub(crate) async fn view(tx: &mut Tx, job: &JobRow) -> Result<JobView, ServiceEr
         queued_by: job.queued_by.clone(),
         created_at: from_epoch(job.created_at),
         updated_at: from_epoch(job.updated_at),
+        routing: if job.routing == "best" {
+            Routing::Best
+        } else {
+            Routing::Fixed
+        },
+        routed: match (job.routed_at, job.routed_reason.as_deref()) {
+            (Some(at), Some(reason)) => Some(Routed {
+                at: from_epoch(at),
+                from_printer_id: job
+                    .routed_from
+                    .as_deref()
+                    .and_then(|p| PrinterId::parse(p).ok()),
+                reason: reason.to_owned(),
+            }),
+            _ => None,
+        },
+        waiting_for: job.waiting_for.clone(),
+        slice_profile_sha256: job
+            .slice_profile_sha256
+            .as_deref()
+            .and_then(|h| Sha256Hex::parse(h).ok()),
     })
 }
 

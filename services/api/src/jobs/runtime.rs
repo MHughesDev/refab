@@ -77,6 +77,8 @@ pub struct Runtime {
     /// open sends nothing more (jobs-api spec, "Pause"). Held across the
     /// check and the send, so two pauses at once send one command.
     pauses: tokio::sync::Mutex<HashMap<JobId, MessageId>>,
+    /// Asks the re-route sweep to run now.
+    reroute_kick: Arc<tokio::sync::Notify>,
     me: std::sync::Weak<Runtime>,
 }
 
@@ -192,6 +194,7 @@ impl Runtime {
             hub: hub.clone(),
             runners: Mutex::new(HashMap::new()),
             pauses: tokio::sync::Mutex::new(HashMap::new()),
+            reroute_kick: Arc::new(tokio::sync::Notify::new()),
             me: me.clone(),
         });
         rt.recover().await.map_err(|e| e.to_string())?;
@@ -205,6 +208,22 @@ impl Runtime {
                 every.tick().await;
                 if let Err(e) = auto_approve::sweep(&sweeper).await {
                     tracing::error!(error = %e, "auto-approve expiry sweep");
+                }
+            }
+        });
+        // Re-routing (ADR-0046): every 30 s, and after a queue pass.
+        let rerouter = app.clone();
+        let kick = rt.reroute_kick.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(super::route::SWEEP_EVERY);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = every.tick() => {}
+                    () = kick.notified() => {}
+                }
+                if let Err(e) = super::route::sweep(&rerouter).await {
+                    tracing::error!(error = %e, "re-route sweep");
                 }
             }
         });
@@ -310,6 +329,7 @@ impl Runtime {
             if let Err(e) = self.step(&printer, &mut retry_at).await {
                 tracing::error!(printer_id = %printer, error = %e, "job runtime");
             }
+            self.reroute_kick.notify_one();
         }
     }
 
@@ -420,6 +440,23 @@ impl Runtime {
 
     /// The check before a delivery: go, or fail / ask a person.
     async fn check_queued(&self, ctx: &PrinterCtx, job: &JobRow) -> Result<Verdict, ServiceError> {
+        // The approval is bound to a printer and a G-code (ADR-0046): a job
+        // on another printer, or with another G-code, than its approval's
+        // asks again before anything is sent.
+        if !job.approval_bound_here() {
+            super::ask_approval(
+                &self.app,
+                job,
+                "approval_printer_changed",
+                &format!(
+                    "{} is now on {}, not the printer or G-code it was approved for; a person approves it on {}",
+                    job.name, ctx.name, ctx.name
+                ),
+                system(),
+            )
+            .await?;
+            return Ok(Verdict::Stopped);
+        }
         let decision = self.decide_start(ctx, job).await?;
         match decision.outcome {
             refab_policy::Outcome::Allow(Grounds::Person { .. } | Grounds::Standing { .. }) => {
@@ -658,6 +695,17 @@ impl Runtime {
             Approval::Standing { .. } => "standing",
         };
         let has_bed_clear = bed_clear.is_some();
+        // A token is never minted for another printer or G-code than the
+        // approval's (ADR-0046): back to the queue, where the check asks a
+        // person again.
+        if !job.approval_bound_here() || job.printer_id != ctx.printer_id {
+            self.change(
+                &job.job_id,
+                requeue("the approval is for another printer or G-code"),
+            )
+            .await?;
+            return Ok(());
+        }
         let token = self.mint(ctx, job, approval, bed_clear)?;
         let token_id = token.unverified_claims().token_id.clone();
         let body = CommandBody::JobStart(JobStart {

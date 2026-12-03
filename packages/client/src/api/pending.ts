@@ -159,6 +159,7 @@ export interface AppEvent {
     | 'job.failed'
     | 'job.cancelled'
     | 'job.needs_attention'
+    | 'job.rerouted'
     | 'printer.changed'
     | 'settings.changed'
     | 'kill_switch.engaged'

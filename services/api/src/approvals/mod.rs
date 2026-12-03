@@ -10,7 +10,7 @@
 
 use refab_config::GrantScope;
 use refab_policy::{Action, Actor, HumanOnlyAction};
-use refab_protocol::{JobId, PrinterId, Timestamp, UserId};
+use refab_protocol::{JobId, PrinterId, Sha256Hex, Timestamp, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -71,6 +71,11 @@ pub struct ApprovalRequestView {
     pub reason: ApprovalReason,
     /// The printer's `safety.require_bed_clear`, resolved.
     pub bed_clear_required: bool,
+    /// The G-code this request approves; with `printer_id`, what the
+    /// approval is bound to (ADR-0046).
+    pub gcode_sha256: Option<Sha256Hex>,
+    /// The router chose the printer: the card says `Picked for you`.
+    pub routed: bool,
     /// When it was made.
     pub created_at: Timestamp,
 }
@@ -126,7 +131,19 @@ async fn human(
     }
 }
 
-type RequestRow = (String, String, String, String, String, String, String, i64);
+type RequestRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+    bool,
+);
 
 /// One approval request (`view`).
 pub async fn get(
@@ -143,18 +160,35 @@ pub async fn get(
     let mut tx = app.db.read().await?;
     let row: Option<RequestRow> = sqlx::query_as(
         "SELECT approval_request_id, job_id, status, reason_code, reason_message,
-                requested_by_kind, requested_by_name, created_at
+                requested_by_kind, requested_by_name, created_at, printer_id, gcode_sha256,
+                routed
          FROM approval_requests WHERE approval_request_id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
     tx.rollback().await?;
-    let (approval_request_id, job_id, status, code, message, kind, name, created_at) =
-        row.ok_or(ServiceError::NotFound("approval request"))?;
+    let (
+        approval_request_id,
+        job_id,
+        status,
+        code,
+        message,
+        kind,
+        name,
+        created_at,
+        bound_printer,
+        gcode,
+        routed,
+    ) = row.ok_or(ServiceError::NotFound("approval request"))?;
     let job_id = JobId::parse(&job_id).map_err(ServiceError::internal)?;
     let job = jobs::load(app, &job_id).await?;
-    let ctx = jobs::ctx_of(app, &job.printer_id).await.ok().flatten();
+    // The printer the request names: what approving it approves.
+    let printer_id = bound_printer
+        .as_deref()
+        .and_then(|p| PrinterId::parse(p).ok())
+        .unwrap_or_else(|| job.printer_id.clone());
+    let ctx = jobs::ctx_of(app, &printer_id).await.ok().flatten();
     let printer_name = match &ctx {
         Some(c) => c.name.clone(),
         None => {
@@ -164,7 +198,7 @@ pub async fn get(
                 crate::fleet::display_name_sql!(),
                 " FROM printers p WHERE p.printer_id = ?"
             ))
-            .bind(job.printer_id.as_str())
+            .bind(printer_id.as_str())
             .fetch_optional(&mut *tx)
             .await?;
             tx.rollback().await?;
@@ -176,7 +210,7 @@ pub async fn get(
         job_id,
         status,
         job_name: job.name.clone(),
-        printer_id: job.printer_id.clone(),
+        printer_id,
         printer_name,
         material: job
             .facts
@@ -190,6 +224,8 @@ pub async fn get(
         reason: ApprovalReason { code, message },
         // Unknown settings: say a confirmation is needed (the safe side).
         bed_clear_required: ctx.is_none_or(|c| c.settings.safety.require_bed_clear),
+        gcode_sha256: gcode.as_deref().and_then(|g| Sha256Hex::parse(g).ok()),
+        routed,
         created_at: from_epoch(created_at),
     })
 }
@@ -245,10 +281,16 @@ pub async fn approve(
         tx.rollback().await?;
         return Err(not_pending());
     }
+    // The approval is for the printer and G-code the request named
+    // (ADR-0046); the token is minted only while the job has them.
     sqlx::query(
         "UPDATE jobs SET approved_by_user = ?, approved_by_id = ?, approved_at = ?,
                 bed_clear_by_user = CASE WHEN ? THEN ? ELSE NULL END,
-                bed_clear_at = CASE WHEN ? THEN ? ELSE NULL END
+                bed_clear_at = CASE WHEN ? THEN ? ELSE NULL END,
+                approved_printer_id = (SELECT r.printer_id FROM approval_requests r
+                                       WHERE r.approval_request_id = ?),
+                approved_gcode_sha256 = (SELECT r.gcode_sha256 FROM approval_requests r
+                                         WHERE r.approval_request_id = ?)
          WHERE job_id = ?",
     )
     .bind(person.user.as_str())
@@ -258,6 +300,8 @@ pub async fn approve(
     .bind(person.user.as_str())
     .bind(req.bed_clear_confirmed)
     .bind(now)
+    .bind(&req.approval_request_id)
+    .bind(&req.approval_request_id)
     .bind(job.as_str())
     .execute(&mut *tx)
     .await?;

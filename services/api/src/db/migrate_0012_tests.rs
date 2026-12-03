@@ -278,7 +278,7 @@ async fn approvals_carried_over_only_with_every_output_unchanged() {
     )
     .await;
 
-    assert_eq!(super::run(&db).await.unwrap(), vec![12]);
+    assert_eq!(super::run(&db).await.unwrap(), vec![12, 13]);
 
     // A: every output linked, every hash recorded, still approved.
     assert_eq!(

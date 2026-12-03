@@ -10,7 +10,9 @@
 use std::path::Path;
 
 use refab_config::{Leveling, Quality, ResolvedPrinter};
+use refab_protocol::Sha256Hex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::locate::SlicerKind;
 use super::model::{Format, Turn};
@@ -336,125 +338,170 @@ fn ini_line(key: &str, value: &str) -> String {
     )
 }
 
+/// The slicer profile's files for `slicer` with `quality` and `s`:
+/// `(name, contents)`. They hold no printer name or ID, so two printers
+/// with the same numbers get the same files (configuration spec, "Routing
+/// rules", constraint 8).
+pub fn profile_files(
+    slicer: SlicerKind,
+    quality: &str,
+    s: &Settings,
+) -> Vec<(&'static str, String)> {
+    match slicer {
+        SlicerKind::PrusaSlicer => {
+            let mut ini = String::from("# Made by Refab from the printer's effective profile\n");
+            let (x, y) = (s.bed_x_mm, s.bed_y_mm);
+            for (k, v) in [
+                ("bed_shape", format!("0x0,{x}x0,{x}x{y},0x{y}")),
+                ("max_print_height", s.height_mm.to_string()),
+                ("nozzle_diameter", s.nozzle_mm.to_string()),
+                ("printer_technology", "FFF".into()),
+                ("gcode_flavor", "marlin2".into()),
+                ("gcode_comments", "0".into()),
+                ("use_relative_e_distances", "0".into()),
+                ("layer_height", s.layer_mm.to_string()),
+                ("first_layer_height", s.first_layer_mm.to_string()),
+                ("perimeters", s.walls.to_string()),
+                ("top_solid_layers", s.top_layers.to_string()),
+                ("bottom_solid_layers", s.bottom_layers.to_string()),
+                ("fill_density", format!("{}%", s.infill_pct)),
+                ("filament_type", s.material.clone()),
+                ("filament_diameter", "1.75".into()),
+                ("temperature", s.nozzle_c.to_string()),
+                ("first_layer_temperature", s.nozzle_c.to_string()),
+                ("bed_temperature", s.bed_c.to_string()),
+                ("first_layer_bed_temperature", s.bed_c.to_string()),
+                ("skirts", "1".into()),
+                ("brim_width", "0".into()),
+                ("support_material", "0".into()),
+                ("complete_objects", "0".into()),
+                ("wipe_tower", "0".into()),
+            ] {
+                ini.push_str(&ini_line(k, &v));
+            }
+            if let Some(v) = s.max_speed_mm_s {
+                ini.push_str(&ini_line("machine_max_feedrate_x", &v.to_string()));
+                ini.push_str(&ini_line("machine_max_feedrate_y", &v.to_string()));
+            }
+            if let Some(v) = s.max_accel_mm_s2 {
+                ini.push_str(&ini_line("machine_max_acceleration_x", &v.to_string()));
+                ini.push_str(&ini_line("machine_max_acceleration_y", &v.to_string()));
+            }
+            ini.push_str(&ini_line("start_gcode", &s.start_gcode));
+            ini.push_str(&ini_line("end_gcode", &s.end_gcode));
+            vec![("refab.ini", ini)]
+        }
+        SlicerKind::OrcaSlicer => {
+            let (x, y) = (s.bed_x_mm, s.bed_y_mm);
+            let mut machine = serde_json::json!({
+                "type": "machine",
+                "name": "Refab printer",
+                "from": "User",
+                "instantiation": "true",
+                "printer_technology": "FFF",
+                "gcode_flavor": "marlin2",
+                "printable_area": ["0x0", format!("{x}x0"), format!("{x}x{y}"), format!("0x{y}")],
+                "printable_height": s.height_mm.to_string(),
+                "nozzle_diameter": [s.nozzle_mm.to_string()],
+                "use_relative_e_distances": "0",
+                "machine_start_gcode": s.start_gcode,
+                "machine_end_gcode": s.end_gcode,
+            });
+            if let Some(v) = s.max_speed_mm_s {
+                machine["machine_max_speed_x"] = serde_json::json!([v.to_string()]);
+                machine["machine_max_speed_y"] = serde_json::json!([v.to_string()]);
+            }
+            if let Some(v) = s.max_accel_mm_s2 {
+                machine["machine_max_acceleration_x"] = serde_json::json!([v.to_string()]);
+                machine["machine_max_acceleration_y"] = serde_json::json!([v.to_string()]);
+            }
+            let process = serde_json::json!({
+                "type": "process",
+                "name": format!("Refab {}", quality),
+                "from": "User",
+                "instantiation": "true",
+                "layer_height": s.layer_mm.to_string(),
+                "initial_layer_print_height": s.first_layer_mm.to_string(),
+                "wall_loops": s.walls.to_string(),
+                "top_shell_layers": s.top_layers.to_string(),
+                "bottom_shell_layers": s.bottom_layers.to_string(),
+                "sparse_infill_density": format!("{}%", s.infill_pct),
+                "enable_support": "0",
+                "brim_type": "no_brim",
+                "skirt_loops": "1",
+                "enable_prime_tower": "0",
+            });
+            let bed = s.bed_c.to_string();
+            let nozzle = s.nozzle_c.to_string();
+            let filament = serde_json::json!({
+                "type": "filament",
+                "name": format!("Refab {}", s.material),
+                "from": "User",
+                "instantiation": "true",
+                "filament_type": [s.material],
+                "filament_diameter": ["1.75"],
+                "nozzle_temperature": [nozzle],
+                "nozzle_temperature_initial_layer": [nozzle],
+                "hot_plate_temp": [bed],
+                "hot_plate_temp_initial_layer": [bed],
+                "cool_plate_temp": [bed],
+                "cool_plate_temp_initial_layer": [bed],
+                "textured_plate_temp": [bed],
+                "textured_plate_temp_initial_layer": [bed],
+                "eng_plate_temp": [bed],
+                "eng_plate_temp_initial_layer": [bed],
+            });
+            let pretty = |v: serde_json::Value| {
+                serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into())
+            };
+            vec![
+                ("machine.json", pretty(machine)),
+                ("process.json", pretty(process)),
+                ("filament.json", pretty(filament)),
+            ]
+        }
+    }
+}
+
+/// The SHA-256 of a slicer profile's files, names and contents in order
+/// (`slice_profile_sha256`; configuration spec, "Routing rules",
+/// constraint 8).
+pub fn profile_sha256(slicer: SlicerKind, quality: &str, s: &Settings) -> Sha256Hex {
+    let mut h = Sha256::new();
+    for (name, text) in profile_files(slicer, quality, s) {
+        h.update((name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text.as_bytes());
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Sha256Hex::parse(&hex).expect("a SHA-256 is 64 hex digits")
+}
+
+/// The profile hash `printer` would get for a job sliced with `slicer`,
+/// `material` and `quality` (names as a plan stores them), or `None` when
+/// the printer's profile is incomplete or a preset is unknown.
+pub fn profile_sha256_for(
+    printer: &ResolvedPrinter,
+    slicer: SlicerKind,
+    material: &str,
+    quality: &str,
+) -> Option<Sha256Hex> {
+    let m = self::material(material)?;
+    let q = self::quality(parse_quality(quality)?);
+    let (s, _) = settings(printer, m, q).ok()?;
+    Some(profile_sha256(slicer, q.name, &s))
+}
+
 impl Plan {
     /// The config files to write in the run folder: `(name, contents)`.
     pub fn files(&self) -> Vec<(&'static str, String)> {
-        let s = &self.settings;
-        match self.slicer {
-            SlicerKind::PrusaSlicer => {
-                let mut ini =
-                    String::from("# Made by Refab from the printer's effective profile\n");
-                let (x, y) = (s.bed_x_mm, s.bed_y_mm);
-                for (k, v) in [
-                    ("bed_shape", format!("0x0,{x}x0,{x}x{y},0x{y}")),
-                    ("max_print_height", s.height_mm.to_string()),
-                    ("nozzle_diameter", s.nozzle_mm.to_string()),
-                    ("printer_technology", "FFF".into()),
-                    ("gcode_flavor", "marlin2".into()),
-                    ("gcode_comments", "0".into()),
-                    ("use_relative_e_distances", "0".into()),
-                    ("layer_height", s.layer_mm.to_string()),
-                    ("first_layer_height", s.first_layer_mm.to_string()),
-                    ("perimeters", s.walls.to_string()),
-                    ("top_solid_layers", s.top_layers.to_string()),
-                    ("bottom_solid_layers", s.bottom_layers.to_string()),
-                    ("fill_density", format!("{}%", s.infill_pct)),
-                    ("filament_type", s.material.clone()),
-                    ("filament_diameter", "1.75".into()),
-                    ("temperature", s.nozzle_c.to_string()),
-                    ("first_layer_temperature", s.nozzle_c.to_string()),
-                    ("bed_temperature", s.bed_c.to_string()),
-                    ("first_layer_bed_temperature", s.bed_c.to_string()),
-                    ("skirts", "1".into()),
-                    ("brim_width", "0".into()),
-                    ("support_material", "0".into()),
-                    ("complete_objects", "0".into()),
-                    ("wipe_tower", "0".into()),
-                ] {
-                    ini.push_str(&ini_line(k, &v));
-                }
-                if let Some(v) = s.max_speed_mm_s {
-                    ini.push_str(&ini_line("machine_max_feedrate_x", &v.to_string()));
-                    ini.push_str(&ini_line("machine_max_feedrate_y", &v.to_string()));
-                }
-                if let Some(v) = s.max_accel_mm_s2 {
-                    ini.push_str(&ini_line("machine_max_acceleration_x", &v.to_string()));
-                    ini.push_str(&ini_line("machine_max_acceleration_y", &v.to_string()));
-                }
-                ini.push_str(&ini_line("start_gcode", &s.start_gcode));
-                ini.push_str(&ini_line("end_gcode", &s.end_gcode));
-                vec![("refab.ini", ini)]
-            }
-            SlicerKind::OrcaSlicer => {
-                let (x, y) = (s.bed_x_mm, s.bed_y_mm);
-                let mut machine = serde_json::json!({
-                    "type": "machine",
-                    "name": "Refab printer",
-                    "from": "User",
-                    "instantiation": "true",
-                    "printer_technology": "FFF",
-                    "gcode_flavor": "marlin2",
-                    "printable_area": ["0x0", format!("{x}x0"), format!("{x}x{y}"), format!("0x{y}")],
-                    "printable_height": s.height_mm.to_string(),
-                    "nozzle_diameter": [s.nozzle_mm.to_string()],
-                    "use_relative_e_distances": "0",
-                    "machine_start_gcode": s.start_gcode,
-                    "machine_end_gcode": s.end_gcode,
-                });
-                if let Some(v) = s.max_speed_mm_s {
-                    machine["machine_max_speed_x"] = serde_json::json!([v.to_string()]);
-                    machine["machine_max_speed_y"] = serde_json::json!([v.to_string()]);
-                }
-                if let Some(v) = s.max_accel_mm_s2 {
-                    machine["machine_max_acceleration_x"] = serde_json::json!([v.to_string()]);
-                    machine["machine_max_acceleration_y"] = serde_json::json!([v.to_string()]);
-                }
-                let process = serde_json::json!({
-                    "type": "process",
-                    "name": format!("Refab {}", self.quality),
-                    "from": "User",
-                    "instantiation": "true",
-                    "layer_height": s.layer_mm.to_string(),
-                    "initial_layer_print_height": s.first_layer_mm.to_string(),
-                    "wall_loops": s.walls.to_string(),
-                    "top_shell_layers": s.top_layers.to_string(),
-                    "bottom_shell_layers": s.bottom_layers.to_string(),
-                    "sparse_infill_density": format!("{}%", s.infill_pct),
-                    "enable_support": "0",
-                    "brim_type": "no_brim",
-                    "skirt_loops": "1",
-                    "enable_prime_tower": "0",
-                });
-                let bed = s.bed_c.to_string();
-                let nozzle = s.nozzle_c.to_string();
-                let filament = serde_json::json!({
-                    "type": "filament",
-                    "name": format!("Refab {}", s.material),
-                    "from": "User",
-                    "instantiation": "true",
-                    "filament_type": [s.material],
-                    "filament_diameter": ["1.75"],
-                    "nozzle_temperature": [nozzle],
-                    "nozzle_temperature_initial_layer": [nozzle],
-                    "hot_plate_temp": [bed],
-                    "hot_plate_temp_initial_layer": [bed],
-                    "cool_plate_temp": [bed],
-                    "cool_plate_temp_initial_layer": [bed],
-                    "textured_plate_temp": [bed],
-                    "textured_plate_temp_initial_layer": [bed],
-                    "eng_plate_temp": [bed],
-                    "eng_plate_temp_initial_layer": [bed],
-                });
-                let pretty = |v: serde_json::Value| {
-                    serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into())
-                };
-                vec![
-                    ("machine.json", pretty(machine)),
-                    ("process.json", pretty(process)),
-                    ("filament.json", pretty(filament)),
-                ]
-            }
-        }
+        profile_files(self.slicer, &self.quality, &self.settings)
+    }
+
+    /// The SHA-256 of this plan's slicer profile.
+    pub fn profile_sha256(&self) -> Sha256Hex {
+        profile_sha256(self.slicer, &self.quality, &self.settings)
     }
 
     /// The slicer's command line (without the program), for a run in

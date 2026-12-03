@@ -9,8 +9,8 @@
 //! The validator covers exactly the keywords the schemas use: `type`,
 //! `enum`, `const`, `properties`, `required`, `additionalProperties: false`,
 //! `items`, `minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`,
-//! `minProperties`/`maxProperties`, `$ref` to `#/$defs/…`, `not` and
-//! `pattern` for entity IDs (`^xxx_` and a ULID). Any other keyword or
+//! `minProperties`/`maxProperties`, `$ref` to `#/$defs/…`, `not`, `oneOf`
+//! and `pattern` for entity IDs (`^xxx_` and a ULID). Any other keyword or
 //! pattern is a bug, caught by `every_schema_keyword_is_supported`.
 
 use std::sync::OnceLock;
@@ -47,6 +47,7 @@ pub(crate) const SUPPORTED: &[&str] = &[
     "$ref",
     "$defs",
     "not",
+    "oneOf",
     "pattern",
 ];
 
@@ -161,6 +162,24 @@ fn check(schema: &Value, value: &Value, defs: &Map<String, Value>, at: &str) -> 
         && check(not, value, defs, at).is_ok()
     {
         return Err(format!("{at}: not allowed"));
+    }
+    if let Some(options) = s.get("oneOf").and_then(Value::as_array) {
+        let matching = options
+            .iter()
+            .filter(|o| check(o, value, defs, at).is_ok())
+            .count();
+        if matching != 1 {
+            let names: Vec<&str> = options
+                .iter()
+                .flat_map(|o| o["required"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
+            return Err(if names.is_empty() {
+                format!("{at}: must match exactly one of its alternatives")
+            } else {
+                format!("{at}: give exactly one of {}", names.join(", "))
+            });
+        }
     }
     if let Some(t) = s.get("type") {
         let ok = match t {
@@ -319,6 +338,11 @@ pub(crate) fn keywords(schema: &Value, out: &mut Vec<String>) {
                     }
                 }
                 "items" | "not" => keywords(v, out),
+                "oneOf" => {
+                    if let Value::Array(options) = v {
+                        options.iter().for_each(|o| keywords(o, out));
+                    }
+                }
                 _ => {}
             }
         }
