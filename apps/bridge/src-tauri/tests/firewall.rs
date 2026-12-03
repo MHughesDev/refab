@@ -261,7 +261,12 @@ fn fix_needs_a_press() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let text = read(&path);
-                let rel = path.strip_prefix(&src).unwrap().display().to_string();
+                let rel = path
+                    .strip_prefix(&src)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
                 if text.contains("commands::fix_firewall(") {
                     callers.push(rel.clone());
                 }
