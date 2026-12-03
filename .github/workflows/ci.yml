@@ -311,7 +311,9 @@ jobs:
       # only those failures, after a pause; any other failure stops the job.
       - name: Android test APK (just mobile-apk)
         run: |
-          set -uo pipefail
+          # Actions runs bash with -e; turn it off so a failed attempt
+          # reaches the retry check instead of ending the step.
+          set +e -uo pipefail
           for attempt in 1 2 3; do
             just mobile-apk 2>&1 | tee "$RUNNER_TEMP/apk.log"
             status=${PIPESTATUS[0]}
