@@ -306,9 +306,9 @@ jobs:
         run: |
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
-      # Maven Central answers busy CI runners with 429 Too Many Requests while
-      # Gradle resolves plugins. Retry only that failure, after a pause; any
-      # other failure stops the job at once.
+      # Maven Central and the Gradle plugin portal answer busy CI runners with
+      # 429 or 5xx, or drop the download, while Gradle resolves plugins. Retry
+      # only those failures, after a pause; any other failure stops the job.
       - name: Android test APK (just mobile-apk)
         run: |
           set -uo pipefail
@@ -316,10 +316,10 @@ jobs:
             just mobile-apk 2>&1 | tee "$RUNNER_TEMP/apk.log"
             status=${PIPESTATUS[0]}
             [ "$status" -eq 0 ] && exit 0
-            if ! grep -q "Received status code 429" "$RUNNER_TEMP/apk.log" || [ "$attempt" -eq 3 ]; then
+            if ! grep -Eq "Received status code (429|5[0-9][0-9])|Could not get resource|Could not GET|Read timed out|Connection reset" "$RUNNER_TEMP/apk.log" || [ "$attempt" -eq 3 ]; then
               exit "$status"
             fi
-            echo "::warning::Maven Central rate-limited the runner (429); retrying in $((attempt * 60)) s."
+            echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
             sleep $((attempt * 60))
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
