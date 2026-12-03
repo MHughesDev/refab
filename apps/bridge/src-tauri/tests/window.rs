@@ -325,7 +325,11 @@ async fn human_only_commands_refuse_without_activation() {
         let check = body
             .find(&format!("pressed(&guard, \"{c}\", activation.as_ref())?"))
             .unwrap_or_else(|| panic!("{c} does not check the press"));
-        let call = body.find("commands::").unwrap_or(body.len());
+        let call = ["commands::", "desk::", "clipboard::", "Command::new"]
+            .iter()
+            .filter_map(|w| body.find(w))
+            .min()
+            .unwrap_or(body.len());
         let quit = body.find(".quit()").unwrap_or(body.len());
         let launcher = body.find("autolaunch()").unwrap_or(body.len());
         assert!(
@@ -384,6 +388,97 @@ async fn human_only_commands_refuse_without_activation() {
             .status,
         200
     );
+}
+
+/// Phones & agents is tray-only (desktop-app.md; W-04): pairing, phones and
+/// grants are the tray's own commands, each with its own press; no window
+/// route reaches them, nor a secret; the set-up text's values come from the
+/// tray (`install_info`, a read with no secret) and its `Copy` is a press.
+#[tokio::test]
+async fn phones_and_grants_tray_only() {
+    for c in [
+        "enable_phone_access",
+        "remove_phone",
+        "rename_phone",
+        "create_grant",
+        "rotate_grant_token",
+        "revoke_grant",
+        "copy_secret_text",
+        "set_model_api_key",
+        "set_openai_compatible_api_key",
+        "remove_model_api_key",
+    ] {
+        assert!(COMMANDS.contains(&c), "{c}");
+        assert!(PRESS_COMMANDS.contains(&c), "{c} acts without a press");
+    }
+    for c in ["phones", "grants", "pairing_qr", "install_info"] {
+        assert!(COMMANDS.contains(&c), "{c}");
+        assert!(!PRESS_COMMANDS.contains(&c), "{c}");
+    }
+    // No window route reaches pairing, phones, grants or secrets, whatever
+    // the method.
+    for r in ROUTES {
+        for p in [
+            "/v1/pairing",
+            "/v1/phones",
+            "/v1/grants",
+            "/v1/secrets",
+            "/devices/pair",
+        ] {
+            assert!(
+                !r.pattern.starts_with(p),
+                "{} {} is a window route",
+                r.method,
+                r.pattern
+            );
+        }
+    }
+    let (addr, rec) = test_server("never").await;
+    let client = client_for(addr);
+    let guard = ActivationGuard::new();
+    for (method, path) in [
+        ("GET", "/v1/grants"),
+        ("POST", "/v1/grants"),
+        ("POST", "/v1/grants/agt_1/token"),
+        ("DELETE", "/v1/grants/agt_1"),
+        ("GET", "/v1/phones"),
+        ("DELETE", "/v1/phones/phn_1"),
+        ("POST", "/v1/pairing/qr"),
+        ("PUT", "/v1/secrets/model-api-key"),
+        ("PUT", "/v1/secrets/openai-compatible-api-key"),
+        ("DELETE", "/v1/secrets/model-api-key"),
+    ] {
+        let one = press();
+        let e = forward(
+            Some(&client),
+            &guard,
+            &request(method, path, Some("{}")),
+            Some(&one),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(e.code, "not_allowed", "{method} {path}");
+    }
+    assert!(
+        rec.requests().is_empty(),
+        "a tray-only request went through the gateway"
+    );
+
+    // The set-up values hold no secret: the server's path, port, folder and
+    // version only.
+    let shell = read(&manifest_dir().join("src/shell/mod.rs"));
+    let start = shell.find("async fn install_info(").unwrap();
+    let body = &shell[start..start + shell[start..].find("\n}\n").unwrap()];
+    assert!(!body.contains("client"), "install_info reaches the server");
+    let desk = read(&manifest_dir().join("src/window/desk.rs"));
+    let start = desk.find("pub struct InstallInfo").unwrap();
+    let fields = &desk[start..start + desk[start..].find('}').unwrap()];
+    for secret in ["token", "credential", "key", "secret"] {
+        assert!(
+            !fields.to_lowercase().contains(&format!("pub {secret}")),
+            "{fields}"
+        );
+    }
 }
 
 // --- The content security policy and the capability file --------------------

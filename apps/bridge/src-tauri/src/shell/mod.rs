@@ -36,6 +36,7 @@ use crate::updater::tauri::TauriSource;
 use crate::updater::{HostMachine, UpdateStatus, Updater, UpdaterConfig};
 use crate::window::activation::{Activation, ActivationGuard};
 use crate::window::assistant::{self, AssistantLink};
+use crate::window::desk::{self, ActivityFilter};
 use crate::window::gateway::{self, WindowAnswer, WindowRequest};
 use crate::window::lifecycle::{self, QuitQuestion, WindowControl};
 use crate::window::projects::{self, Exported};
@@ -378,6 +379,18 @@ pub fn run() {
             install_update,
             install_update_when_idle,
             cancel_update_wait,
+            install_info,
+            print_file,
+            print_again,
+            export_activity,
+            back_up,
+            restore_backup,
+            open_data_folder,
+            restart_server,
+            save_support_bundle,
+            set_openai_compatible_api_key,
+            remove_model_api_key,
+            copy_secret_text,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -828,4 +841,234 @@ async fn cancel_update_wait(
 ) -> UiResult<UpdateStatus> {
     pressed(&guard, "cancel_update_wait", activation.as_ref())?;
     Ok(updater.cancel_wait().await)
+}
+
+// --- W-04: Jobs, Activity, Settings › Data, Diagnostics and Assistant -------
+
+/// This install's folder, version, server path and port (no secret).
+#[tauri::command]
+async fn install_info(host: State<'_, Host>) -> UiResult<desk::InstallInfo> {
+    Ok(desk::install_info(&host))
+}
+
+/// The open or save dialog with one filter; `None` when cancelled.
+async fn choose_file(
+    app: &AppHandle,
+    filter: (&str, &[&str]),
+    save_as: Option<String>,
+) -> Option<PathBuf> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let dialog = app.dialog().file().add_filter(filter.0, filter.1);
+    match save_as {
+        Some(name) => dialog.set_file_name(name).save_file(move |p| {
+            let _ = tx.send(p);
+        }),
+        None => dialog.pick_file(move |p| {
+            let _ = tx.send(p);
+        }),
+    }
+    rx.await.ok().flatten().and_then(|p| p.into_path().ok())
+}
+
+/// `Print a file`: the open dialog, then upload, create the job and ask
+/// for approval. Never approves. `None` when the person cancels.
+#[tauri::command]
+async fn print_file(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    printer_id: String,
+    activation: Option<Activation>,
+) -> UiResult<Option<serde_json::Value>> {
+    pressed(&guard, "print_file", activation.as_ref())?;
+    let filter = (
+        "G-code or model",
+        &[
+            "gcode", "gco", "g", "bgcode", "stl", "3mf", "obj", "step", "stp",
+        ][..],
+    );
+    let Some(source) = choose_file(&app, filter, None).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    desk::print_file(
+        client.as_ref(),
+        &source,
+        &printer_id,
+        desk::SLICE_WAIT,
+        Duration::from_secs(2),
+    )
+    .await
+    .map(Some)
+}
+
+/// `Print again`: the same file and printer as a finished job; asks for
+/// approval, never approves.
+#[tauri::command]
+async fn print_again(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    job_id: String,
+    activation: Option<Activation>,
+) -> UiResult<serde_json::Value> {
+    pressed(&guard, "print_again", activation.as_ref())?;
+    let client = host.client();
+    desk::print_again(
+        client.as_ref(),
+        &job_id,
+        desk::SLICE_WAIT,
+        Duration::from_secs(2),
+    )
+    .await
+}
+
+/// `Export CSV…`: the save dialog, then every matching entry.
+#[tauri::command]
+async fn export_activity(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    filter: ActivityFilter,
+    activation: Option<Activation>,
+) -> UiResult<Option<usize>> {
+    pressed(&guard, "export_activity", activation.as_ref())?;
+    let name = format!("refab-activity-{}.csv", &crate::data::stamp_now()[..8]);
+    let Some(dest) = choose_file(&app, ("CSV", &["csv"]), Some(name)).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    desk::export_activity(client.as_ref(), &filter, &dest)
+        .await
+        .map(Some)
+}
+
+/// `Back up now`: the save dialog, then the archive streamed to it.
+#[tauri::command]
+async fn back_up(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<u64>> {
+    pressed(&guard, "back_up", activation.as_ref())?;
+    let name = format!("refab-backup-{}.zip", &crate::data::stamp_now()[..8]);
+    let Some(dest) = choose_file(&app, ("Refab back-up", &["zip"]), Some(name)).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    desk::back_up(client.as_ref(), &dest).await.map(Some)
+}
+
+/// `Restore…` (after the window asked first): the open dialog, the archive
+/// to the server, which stages it; then, with every printer idle, the
+/// server restarts with the staged data.
+#[tauri::command]
+async fn restore_backup(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<serde_json::Value>> {
+    pressed(&guard, "restore_backup", activation.as_ref())?;
+    let Some(source) = choose_file(&app, ("Refab back-up", &["zip"]), None).await else {
+        return Ok(None);
+    };
+    let client = host.client();
+    let staged = desk::restore_backup(client.as_ref(), &source).await?;
+    desk::apply_restore(&host).await?;
+    Ok(Some(staged))
+}
+
+/// `Open folder`: the data folder in Explorer.
+#[tauri::command]
+async fn open_data_folder(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "open_data_folder", activation.as_ref())?;
+    std::process::Command::new("explorer.exe")
+        .arg(host.data_dir())
+        .spawn()
+        .map(drop)
+        .map_err(|_| UiError {
+            code: "cannot_open".into(),
+            message: "Refab could not open the folder.".into(),
+        })
+}
+
+/// `Restart server`: refused while a printer is active.
+#[tauri::command]
+async fn restart_server(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "restart_server", activation.as_ref())?;
+    desk::restart_server(&host).await
+}
+
+/// `Save support bundle…`: logs and versions, no secrets, no model files.
+#[tauri::command]
+async fn save_support_bundle(
+    app: AppHandle,
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<Option<()>> {
+    pressed(&guard, "save_support_bundle", activation.as_ref())?;
+    let name = format!("refab-support-{}.zip", &crate::data::stamp_now()[..8]);
+    let Some(dest) = choose_file(&app, ("Zip", &["zip"]), Some(name)).await else {
+        return Ok(None);
+    };
+    desk::save_support_bundle(&host, &dest).await.map(Some)
+}
+
+/// The OpenAI-compatible key, saved for the saved address's origin. The
+/// value goes from the window's secret field to the server, nowhere else.
+#[tauri::command]
+async fn set_openai_compatible_api_key(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    value: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    let value = Secret::new(value);
+    pressed(&guard, "set_openai_compatible_api_key", activation.as_ref())?;
+    let client = host.client();
+    desk::set_openai_compatible_api_key(client.as_ref(), value).await
+}
+
+/// `Remove` a model API key.
+#[tauri::command]
+async fn remove_model_api_key(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    name: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "remove_model_api_key", activation.as_ref())?;
+    let client = host.client();
+    desk::remove_model_api_key(client.as_ref(), &name).await
+}
+
+/// `Copy` of a set-up text that holds a token: kept out of clipboard
+/// history and cloud clipboard, cleared after 60 s if unchanged.
+#[tauri::command]
+async fn copy_secret_text(
+    guard: State<'_, ActivationGuard>,
+    text: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    let text = zeroize::Zeroizing::new(text);
+    pressed(&guard, "copy_secret_text", activation.as_ref())?;
+    let sequence = crate::clipboard::copy_excluded(&text).map_err(|_| UiError {
+        code: "cannot_copy".into(),
+        message: "Refab could not copy that. Select the text and copy it.".into(),
+    })?;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(crate::clipboard::CLEAR_AFTER).await;
+        crate::clipboard::clear_if_unchanged(sequence);
+    });
+    Ok(())
 }

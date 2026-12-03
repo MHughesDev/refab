@@ -70,6 +70,11 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 # signs it), built on every platform so it is tested everywhere; the same
 # crate tauri-plugin-updater verifies with. Licence: MIT.
 minisign-verify = "=0.3.0"
+# The support bundle (W-04, Settings › Diagnostics): the same zip the server
+# uses for back-ups, deflate only (zip MIT; flate2 MIT OR Apache-2.0;
+# miniz_oxide MIT OR Zlib OR Apache-2.0).
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 # Tauri writes the updater public key and each signature as base64 of the
 # minisign text. Licence: MIT OR Apache-2.0.
 base64 = "0.22.1"
@@ -85,6 +90,10 @@ tauri-plugin-single-instance = "=2.5.5"
 # used from Rust only: the window is granted none of its commands.
 # Licence: MIT OR Apache-2.0 (and rfd: MIT).
 tauri-plugin-dialog = "=2.8.4"
+# `Copy` of an agent's set-up text (W-04): the Win32 clipboard, with the
+# formats that keep it out of clipboard history and cloud clipboard. The
+# version Tauri already uses. Licence: MIT OR Apache-2.0.
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
 # Updates (releases.md, "Updates"): reads latest.json from the latest GitHub
 # release (HTTPS out to github.com only; nothing listens), downloads and
 # checks the signed installer, runs it passively. No default features: no

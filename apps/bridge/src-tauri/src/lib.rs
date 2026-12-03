@@ -24,7 +24,9 @@
 //! The Tauri shell (`shell`) is Windows only.
 
 pub mod channel;
+pub mod clipboard;
 pub mod commands;
+pub mod data;
 pub mod host;
 pub mod http;
 pub mod ids;

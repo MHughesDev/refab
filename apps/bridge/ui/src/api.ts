@@ -166,6 +166,45 @@ export interface TrayNotification {
   body: string;
 }
 
+/** This install (`install_info`): no secret. */
+export interface InstallInfo {
+  /** The full path of `refab-api.exe`. */
+  exe: string;
+  /** The loopback listener's port. */
+  port: number;
+  data_dir: string;
+  version: string;
+}
+
+/** A job as `Print a file` and `Print again` answer it (jobs-api.md, "Job"). */
+export interface DeskJob {
+  job_id: string;
+  printer_id: string | null;
+  file_id: string;
+  name: string;
+  state: string;
+  reason?: string | null;
+}
+
+/** The Activity page's filters, as `export_activity` takes them. */
+export interface ActivityFilter {
+  actor?: string;
+  printer_id?: string;
+  since?: string;
+  until?: string;
+}
+
+/** What a restore staged (jobs-api.md, "Back-up and restore"). */
+export interface StagedRestore {
+  created_at: string;
+  app_version: string;
+  files: number;
+  bytes: number;
+}
+
+/** The model keys Settings › Assistant may remove. */
+export type ModelKeyName = "model-api-key" | "openai-compatible-api-key";
+
 export interface TrayApi {
   status(): Promise<TrayStatus>;
   printers(): Promise<PrinterRow[]>;
@@ -214,6 +253,30 @@ export interface TrayApi {
   importProject(): Promise<WindowAnswer | null>;
   /** `Show in folder`: Explorer with the file selected (the path is Rust's, from the manifest). */
   showInFolder(projectId: string, fileId: string): Promise<void>;
+  /** This install's folder, version, server path and port (a read; no secret). */
+  installInfo(): Promise<InstallInfo>;
+  /** `Print a file`: the open dialog, upload, create the job, ask for approval (never approves); `null` when cancelled. */
+  printFile(printerId: string): Promise<DeskJob | null>;
+  /** `Print again`: the same file and printer; asks for approval, never approves. */
+  printAgain(jobId: string): Promise<DeskJob>;
+  /** `Export CSV…`: how many entries were written; `null` when cancelled. */
+  exportActivity(filter: ActivityFilter): Promise<number | null>;
+  /** `Back up now`: the archive's size; `null` when cancelled. */
+  backUp(): Promise<number | null>;
+  /** `Restore…`: what was staged (the server then restarts); `null` when cancelled. */
+  restoreBackup(): Promise<StagedRestore | null>;
+  /** `Open folder`: the data folder in Explorer. */
+  openDataFolder(): Promise<void>;
+  /** `Restart server`: refused while a printer is active. */
+  restartServer(): Promise<void>;
+  /** `Save support bundle…`: `null` when cancelled. */
+  saveSupportBundle(): Promise<null | void>;
+  /** The OpenAI-compatible key, saved by Rust for the saved address's origin. */
+  setOpenAiCompatibleApiKey(value: string): Promise<void>;
+  /** `Remove` a model key. */
+  removeModelApiKey(name: ModelKeyName): Promise<void>;
+  /** `Copy` of text holding a token: out of clipboard history, cleared after 60 s. */
+  copySecretText(text: string): Promise<void>;
   /** Notifications the tray showed; returns the unsubscribe function. */
   onNotification(handler: (n: TrayNotification) => void): Promise<() => void>;
   /** The quit question (from the tray menu or the close button). */
@@ -264,6 +327,17 @@ export const PRESS_COMMANDS = [
   "install_update",
   "install_update_when_idle",
   "cancel_update_wait",
+  "print_file",
+  "print_again",
+  "export_activity",
+  "back_up",
+  "restore_backup",
+  "open_data_folder",
+  "restart_server",
+  "save_support_bundle",
+  "set_openai_compatible_api_key",
+  "remove_model_api_key",
+  "copy_secret_text",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -322,6 +396,18 @@ export const tauriApi: TrayApi = {
   exportProject: (projectId, name) => acting("export_project", { projectId, name }),
   importProject: () => acting("import_project"),
   showInFolder: (projectId, fileId) => acting("show_in_folder", { projectId, fileId }),
+  installInfo: () => invoke("install_info"),
+  printFile: (printerId) => acting("print_file", { printerId }),
+  printAgain: (jobId) => acting("print_again", { jobId }),
+  exportActivity: (filter) => acting("export_activity", { filter }),
+  backUp: () => acting("back_up"),
+  restoreBackup: () => acting("restore_backup"),
+  openDataFolder: () => acting("open_data_folder"),
+  restartServer: () => acting("restart_server"),
+  saveSupportBundle: () => acting("save_support_bundle"),
+  setOpenAiCompatibleApiKey: (value) => acting("set_openai_compatible_api_key", { value }),
+  removeModelApiKey: (name) => acting("remove_model_api_key", { name }),
+  copySecretText: (text) => acting("copy_secret_text", { text }),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

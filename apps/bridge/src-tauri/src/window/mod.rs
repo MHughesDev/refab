@@ -15,6 +15,7 @@
 
 pub mod activation;
 pub mod assistant;
+pub mod desk;
 pub mod gateway;
 pub mod lifecycle;
 pub mod projects;
@@ -53,6 +54,17 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "install_update",
     "install_update_when_idle",
     "cancel_update_wait",
+    "print_file",
+    "print_again",
+    "export_activity",
+    "back_up",
+    "restore_backup",
+    "open_data_folder",
+    "restart_server",
+    "save_support_bundle",
+    "set_openai_compatible_api_key",
+    "remove_model_api_key",
+    "copy_secret_text",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the
