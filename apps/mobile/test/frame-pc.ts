@@ -595,12 +595,8 @@ export class FramePc extends FakePc {
         const profile = this.profiles[printerId];
         if (profile && field in profile.values) (profile.values as unknown as Record<string, Sourced<unknown>>)[field] = { value: c.before, source: 'person' };
       }
+      // As the server's Undo: the change shows Undone; no new entry.
       this.settingsDocs[printerId] = { ...doc, version: next, marks };
-      this.logs[printerId].entries.unshift(
-        logEntry(printerId, `pev_01UNDO${String(this.nextEntry++).padStart(4, '0')}`, 'setup_changed', 'Undid a change', 0, {
-          changes: changes.map(c => ({ ...c, version: next, before: c.after, after: c.before, undone: false })),
-        }),
-      );
       return json(200, { settings: this.settingsDocs[printerId] });
     }
     m = /^\/v1\/settings\/printer\/([^/]+)\/confirm$/.exec(path);
