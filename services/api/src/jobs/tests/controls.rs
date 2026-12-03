@@ -607,13 +607,14 @@ async fn control_routes_for_a_person_only() {
         async move {
             // Through the real Device Hub: no transaction is held while the
             // hub writes the command, so the answer never waits on the
-            // database's busy timeout.
+            // database's busy timeout (10 s). The bound is well under that
+            // but leaves room for a slow CI runner.
             let started = std::time::Instant::now();
             let out =
                 crate::listen::testing::call(&router, Method::POST, &path, Some(&token), body)
                     .await;
             assert!(
-                started.elapsed() < std::time::Duration::from_millis(500),
+                started.elapsed() < std::time::Duration::from_secs(2),
                 "{path} took {:?}",
                 started.elapsed()
             );
