@@ -11,6 +11,8 @@
 //! - [`attempt`]: one worker process, contained (a Windows job object;
 //!   a process group on Linux for CI) with its time, memory and disk
 //!   limits, spoken to over its pipes.
+//! - [`http`]: `GET /v1/compute`, `PUT /v1/compute/pin` and
+//!   `POST /v1/compute/detect` for the tray and the app.
 //!
 //! Nothing a worker is given is a secret: its environment is built from
 //! nothing, its inputs are copied into its own run folder, and it never
@@ -23,6 +25,7 @@ pub mod detect;
 mod detect_windows;
 pub mod engine;
 pub mod host;
+pub mod http;
 pub mod limits;
 #[cfg(unix)]
 mod sys_unix;

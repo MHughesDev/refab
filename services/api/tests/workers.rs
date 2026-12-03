@@ -4,8 +4,8 @@
 //! result, error, cancel (and a worker that ignores it), `start_timeout`,
 //! `stalled`, `crashed`, the time, memory and disk limits, output checks,
 //! reuse by input hash, the retry table, `interrupted` after a restart, the
-//! lanes, `busy`, the environment built from nothing, the GPU fallback and
-//! the network block.
+//! lanes, `busy`, the environment built from nothing, the GPU fallback, the
+//! compute routes, and the network block.
 
 mod common;
 
@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::Harness;
+use axum::http::{Method, StatusCode};
+use common::{Harness, call};
 use refab_api::workers::attempt::Timing;
 use refab_api::workers::detect::{Detector, FixedAdapters};
 use refab_api::workers::tier::{Adapter, MajorMinor, VENDOR_NVIDIA};
@@ -764,6 +765,129 @@ async fn detection_failure_or_timeout_gives_cpu_and_never_stops_the_start() {
     assert_eq!(s.detected_tier, Tier::Cpu);
     assert!(s.detection_error.unwrap().contains("5 s"));
     assert!(started.elapsed() < Duration::from_secs(7));
+}
+
+// ------------------------------------------------------------ the compute routes
+
+#[tokio::test]
+async fn compute_routes_read_for_view_and_pin_for_people_only() {
+    let h = Harness::new().await;
+    let mut cfg = config(&h, &[]);
+    cfg.detector = Arc::new(FixedAdapters(Ok(vec![rtx()])));
+    let host = start(&h, cfg).await;
+    host.detection_done().await;
+    refab_api::workers::register(&h.install().install_id.to_string(), &host);
+    let router = refab_api::http::router(h.app.clone())
+        .merge(refab_api::workers::http::routes().with_state(h.app.clone()))
+        .layer(axum::extract::connect_info::MockConnectInfo(
+            common::LOOPBACK_PEER
+                .parse::<std::net::SocketAddr>()
+                .unwrap(),
+        ));
+
+    let (status, body) = call(&router, Method::GET, "/v1/compute", Some(&h.tray), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compute"]["detected_tier"], "cuda");
+    assert_eq!(body["compute"]["scan_quality"], "unavailable");
+    let (status, _) = call(
+        &router,
+        Method::GET,
+        "/v1/compute",
+        Some(&h.assistant),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "agents read the tier");
+    let (status, _) = call(&router, Method::GET, "/v1/compute", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // The pin and detection: a person's own.
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        "/v1/compute/pin",
+        Some(&h.assistant),
+        Some(json!({"tier": "cpu"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "human_only");
+    let (status, _) = call(
+        &router,
+        Method::POST,
+        "/v1/compute/detect",
+        Some(&h.assistant),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        "/v1/compute/pin",
+        Some(&h.phone),
+        Some(json!({"tier": "cpu"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compute"]["pinned_tier"], "cpu");
+    assert_eq!(body["compute"]["effective_tier"], "cpu");
+    let (status, _) = call(
+        &router,
+        Method::PUT,
+        "/v1/compute/pin",
+        Some(&h.tray),
+        Some(json!({"tier": "cuda"})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "the pin is a ceiling below cuda"
+    );
+    let (status, body) = call(
+        &router,
+        Method::PUT,
+        "/v1/compute/pin",
+        Some(&h.tray),
+        Some(json!({"tier": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["compute"]["effective_tier"], "cuda");
+    let (status, body) = call(
+        &router,
+        Method::POST,
+        "/v1/compute/detect",
+        Some(&h.tray),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let activity = h.activity().await;
+    let pins: Vec<&Value> = activity
+        .iter()
+        .filter(|e| e["action"] == "compute.pin_changed")
+        .collect();
+    assert_eq!(pins.len(), 2);
+    assert_eq!(pins[1]["detail"], json!({"old": null, "new": "cpu"}));
+    assert_eq!(pins[1]["actor_id"], "phone:pho_test");
+    assert!(activity.iter().any(|e| e["action"] == "human_only.refused"));
+
+    // The pin is kept across a restart.
+    let (status, _) = call(
+        &router,
+        Method::PUT,
+        "/v1/compute/pin",
+        Some(&h.tray),
+        Some(json!({"tier": "other_gpu"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let again = start(&h, config(&h, &[])).await;
+    assert_eq!(again.compute_status().pinned_tier, Some(Tier::OtherGpu));
 }
 
 // ------------------------------------------------------------ the real worker

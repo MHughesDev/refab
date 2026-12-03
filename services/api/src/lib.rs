@@ -111,13 +111,44 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
     state.relay = hub.clone();
     let jobs = jobs::Runtime::start(&state, hub.clone()).await?;
     let _ = state.jobs.set(jobs);
+    start_workers(&state, config).await?;
     Ok((state, hub))
+}
+
+/// Start the worker host (P1-04) for the install's workers and engine pack,
+/// next to the server's program, and register it for the compute routes.
+/// GPU detection runs in the background and never fails the start.
+pub async fn start_workers(
+    state: &AppState,
+    config: &AppConfig,
+) -> Result<Arc<workers::WorkerHost>, String> {
+    let install_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_owned))
+        .unwrap_or_else(|| config.data_dir.clone());
+    let host_config = workers::HostConfig::for_install(
+        &config.data_dir,
+        &install_dir,
+        Arc::new(workers::detect::SystemDetector),
+    );
+    let host = workers::WorkerHost::start(
+        state.db.clone(),
+        state.files.clone(),
+        state.clock.clone(),
+        host_config,
+    )
+    .await?;
+    workers::register(&state.install.install_id.to_string(), &host);
+    Ok(host)
 }
 
 /// Every route: the API's and the hub's (`/devices/…`, `/hub`), which
 /// answer loopback peers only.
 pub fn router_with_hub(state: AppState, hub: Arc<hub::Hub>) -> axum::Router {
-    http::router(state).merge(hub::routes(hub))
+    http::router(state.clone())
+        .merge(hub::routes(hub))
+        // The compute routes (P1-04): the tier, the pin, detection.
+        .merge(workers::http::routes().with_state(state))
 }
 
 /// Bind the listener, refusing any address but loopback or a private
