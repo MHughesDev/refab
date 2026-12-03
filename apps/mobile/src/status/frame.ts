@@ -78,3 +78,24 @@ export function stateText(state: string): string {
   const words = state.replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/** Whether a job state is final: nothing left to cancel. */
+export function isFinal(state: string): boolean {
+  return JOB_GROUPS.find(g => g.id === 'finished')!.states.includes(state);
+}
+
+/**
+ * A printer's sheet (app-ui.md): its running job, then its queued jobs in
+ * queue order (by queue position, then oldest first). The API lists jobs
+ * newest first, so a job without a position keeps that order reversed.
+ */
+export function printerJobs(jobs: readonly JobRecord[]): { running: JobRecord[]; queued: JobRecord[] } {
+  const states = (id: JobGroup): readonly string[] => JOB_GROUPS.find(g => g.id === id)!.states;
+  const running = jobs.filter(j => states('active').includes(j.state));
+  const queued = jobs
+    .map((j, i) => ({ j, i }))
+    .filter(({ j }) => states('queued').includes(j.state))
+    .sort((a, b) => (a.j.queue_position ?? Infinity) - (b.j.queue_position ?? Infinity) || b.i - a.i)
+    .map(({ j }) => j);
+  return { running, queued };
+}

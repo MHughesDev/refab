@@ -88,6 +88,8 @@ export interface JobRecord {
   pause_reason?: string | null;
   /** The open approval request (`apr_…`), while `awaiting_approval`. */
   approval_request_id?: string | null;
+  /** 1 = next on its printer; only while `queued`. */
+  queue_position?: number | null;
   /** RFC 3339. */
   created_at?: string;
   /** RFC 3339. */

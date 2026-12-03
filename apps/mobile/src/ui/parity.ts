@@ -1,0 +1,84 @@
+// The frame's actions and their way from the chat (app-ui.md, "Parity with
+// the chat", ADR-0029). Every control the frame draws is listed here: an
+// action names its row in the spec's parity table (or the "Not from the
+// chat" exception it is), and a control that only opens or closes a screen,
+// or only fills the composer, says so. The test `frame_actions_all_have_a_chat_path`
+// walks every frame screen and fails on a control this file does not
+// classify, or on an action whose row the spec does not have.
+//
+// A control is named by its test ID. The human-only cards the frame places
+// (local-cards.ts) are listed by component: the card is itself the chat's
+// way to the action, since the Assistant places the same card.
+
+/** One action the frame offers. */
+export interface FrameAction {
+  /** The "In the frame" cell of its row in app-ui.md's parity table. */
+  row: string;
+  /** The frame's own controls that perform it (test IDs). */
+  controls: readonly RegExp[];
+  /** The human-only cards the frame places for it. */
+  cards: readonly string[];
+}
+
+export const FRAME_ACTIONS: readonly FrameAction[] = [
+  { row: 'See printers, their status and jobs', controls: [], cards: [] },
+  { row: "See a printer's running and queued jobs", controls: [], cards: [] },
+  { row: 'Approve or deny a print', controls: [], cards: ['ApprovalCard'] },
+  { row: 'Cancel a job', controls: [], cards: ['CancelJobButton'] },
+  { row: 'Stop a printer', controls: [/^header:stop$/, /^stop:[^:]+$/], cards: [] },
+  { row: 'Kill switch', controls: [/^kill-switch$/], cards: [] },
+  {
+    row: 'Pause, resume, heat, home',
+    controls: [/^pause:[^:]+$/, /^resume:[^:]+$/, /^home:[^:]+$/, /^controls:[^:]+:(bed|nozzle):(input|set|off)$/],
+    cards: [],
+  },
+  { row: 'Find and add a USB printer', controls: [/^add-printer:(scan|port:.+|name|profile|add)$/], cards: [] },
+  { row: 'Approval mode, safety limits', controls: [], cards: ['SettingsCard'] },
+  { row: "A network printer's access code", controls: [], cards: ['SecureInput'] },
+  { row: 'The model API key', controls: [/^api-key:(control|save)$/], cards: [] },
+];
+
+/** Actions that are not from the chat, each named in the spec's "Not from the chat" line. */
+export const NOT_FROM_CHAT: readonly { named: string; controls: readonly RegExp[] }[] = [
+  { named: 'releasing the kill switch', controls: [/^kill-switch:release$/] },
+  { named: 'the licence notices', controls: [/^settings:licences$/, /^notices:show-packages$/] },
+];
+
+/** Controls that only open or close a screen or a sheet: no action of their own. */
+export const NAVIGATION: readonly RegExp[] = [
+  /^menu:open$/,
+  /^back$/,
+  /^chip:.+$/,
+  /^header:kill-switch-on$/,
+  /^menu:(printers|jobs|settings)$/,
+  /^printers:[^:]+$/,
+  /^printer:[^:]+:settings$/,
+  /^approvals-banner$/,
+  /^add-printer:back$/,
+  /^degraded:enter-key$/,
+];
+
+/** Controls that only put text in the composer; the person sends it. */
+export const COMPOSER_ONLY: readonly RegExp[] = [/^printer:[^:]+:ask$/];
+
+/** The conversation itself (the chat, its cards and the in-app events): not the frame. */
+export const CONVERSATION: readonly RegExp[] = [/^chat:/, /^event:/, /^bed-clear:/];
+
+export type Classified =
+  | { kind: 'action'; row: string }
+  | { kind: 'not_from_chat'; named: string }
+  | { kind: 'navigation' | 'composer' | 'conversation' }
+  | { kind: 'unlisted' };
+
+/** What a frame control with this test ID is. */
+export function classifyControl(testID: string): Classified {
+  const hit = (list: readonly RegExp[]): boolean => list.some(re => re.test(testID));
+  const action = FRAME_ACTIONS.find(a => hit(a.controls));
+  if (action) return { kind: 'action', row: action.row };
+  const exception = NOT_FROM_CHAT.find(e => hit(e.controls));
+  if (exception) return { kind: 'not_from_chat', named: exception.named };
+  if (hit(NAVIGATION)) return { kind: 'navigation' };
+  if (hit(COMPOSER_ONLY)) return { kind: 'composer' };
+  if (hit(CONVERSATION)) return { kind: 'conversation' };
+  return { kind: 'unlisted' };
+}

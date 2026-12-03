@@ -21,7 +21,8 @@ import { Header } from './Header.ts';
 import { h, Notice, PlatformContext, Sheet, styles, usePlatform } from './kit.ts';
 import type { Platform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
-import { JobsBody, MenuBody, PrintersBody } from './Menu.ts';
+import { JobsBody } from './Jobs.ts';
+import { MenuBody, PrintersBody } from './Menu.ts';
 import { NoticesScreen } from './Notices.ts';
 import { PairingScreen } from './PairingScreen.ts';
 import { askAbout, PrinterSheetBody } from './PrinterSheet.ts';
@@ -87,7 +88,8 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     loadFrame(client, Math.floor(platform.now() / 1000)).then(
       f => {
         if (!mounted.current) return;
-        setFrame({ ...f, loaded: true });
+        // A read that fails leaves the part it feeds as it was (app-ui.md).
+        setFrame(prev => ({ ...f, jobs: f.jobs ?? prev.jobs, killSwitch: f.killSwitch ?? prev.killSwitch, loaded: true }));
         setTick(t => t + 1);
         setConnection('ok');
       },
@@ -209,16 +211,17 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       );
     } else {
       const target = controlTargets(frame.printers, frame.jobs ?? []).find(t => t.printerId === item.printerId);
-      const job = (frame.jobs ?? []).find(j => j.printer_id === item.printerId);
       content = h(
         Sheet,
         { testID: 'sheet:printer', title: item.name, onBack: back },
         h(PrinterSheetBody, {
           gate,
           client,
+          session: link.session,
           item,
           target,
-          job,
+          tick,
+          nowS,
           onChanged: reload,
           onSettings: () => push({ kind: 'printer-settings', printerId: item.printerId }),
           onAsk: () => {

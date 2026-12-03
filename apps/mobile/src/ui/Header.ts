@@ -52,7 +52,7 @@ export function Header({
     right = h(
       P.Pressable as never,
       { testID: 'header:kill-switch-on', role: 'button', accessibilityLabel: 'Kill switch on', style: { paddingVertical: 6 }, onPress: onMenu },
-      h(P.Text as never, { style: styles.strong }, 'Kill switch on'),
+      h(P.Text as never, { style: { ...styles.strong, color: colors.danger } }, 'Kill switch on'),
     );
   } else if (plan.kind === 'one') {
     right = h(Button, {

@@ -36,7 +36,7 @@ export interface Platform {
   defaultPhoneName: string;
   /** Milliseconds since the epoch. */
   now: () => number;
-  /** How often the status strip refreshes, in milliseconds. */
+  /** How often the frame (chips, banner, Stop) reads the API again, in milliseconds; 0: never (tests). */
   refreshMs?: number;
 }
 

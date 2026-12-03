@@ -228,9 +228,18 @@ export class RefabClient {
     return (await this.call<{ jobs: JobRecord[] }>('GET', '/v1/jobs?active_only=true')).jobs;
   }
 
-  /** `GET /v1/jobs?limit=…`: every job, newest first (jobs-api.md; 1–200, the server's default 50). */
-  async listJobs(limit = 100): Promise<JobRecord[]> {
-    return (await this.call<{ jobs: JobRecord[] }>('GET', `/v1/jobs?limit=${limit}`)).jobs;
+  /**
+   * `GET /v1/jobs?printer_id=&active_only=&limit=`: jobs newest first
+   * (jobs-api.md; `limit` 1–200, the server's default 50). The Jobs screen
+   * reads every job; a printer's sheet reads its own jobs not yet final.
+   */
+  async listJobs(filter: { printerId?: PrinterId; activeOnly?: boolean; limit?: number } = {}): Promise<JobRecord[]> {
+    const query = [
+      filter.printerId ? `printer_id=${encodeURIComponent(filter.printerId)}` : undefined,
+      filter.activeOnly ? 'active_only=true' : undefined,
+      `limit=${filter.limit ?? 100}`,
+    ].filter(Boolean);
+    return (await this.call<{ jobs: JobRecord[] }>('GET', `/v1/jobs?${query.join('&')}`)).jobs;
   }
 
   /** `GET /v1/kill-switch`: whether it is engaged. */
