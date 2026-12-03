@@ -3,8 +3,6 @@
 //! the base version's document; then the whole result checked as a new
 //! document. Nothing here runs anything a document says: it is data.
 
-use std::collections::HashSet;
-
 use refab_protocol::design::{DesignError, DesignErrorCode, DesignInvalid, MAX_ERRORS};
 use serde_json::{Map, Value};
 
@@ -240,55 +238,13 @@ pub fn check(
     }
 }
 
-fn at(code: DesignErrorCode, path: String, feature_id: Option<&str>, message: &str) -> DesignError {
-    DesignError {
-        code,
-        path,
-        feature_id: feature_id.and_then(refab_protocol::design::Name::parse),
-        message: message.to_owned(),
-    }
-}
-
 /// The semantic checks the server makes before storing a document (stage
-/// 3, the ones that need no geometry): IDs unique, every parameter a
-/// value names exists, a parameter's value within its bounds, and each
-/// reference's source something this design has. The CAD worker checks
-/// the document again, with the rest (`design-document.md`).
+/// 3): the same checks as the CAD worker's, rule for rule
+/// ([`super::semantics`]: IDs, references, expressions evaluated,
+/// ranges, limits, the empty part and conflicting options), then each
+/// reference's source something this design has.
 fn semantics(doc: &Value, has: Has, file_ok: &dyn Fn(&str) -> bool) -> Vec<DesignError> {
-    use DesignErrorCode::{DuplicateId, UnknownReference, ValueOutOfRange};
-    let mut errors = Vec::new();
-    let params = doc["parameters"].as_object().cloned().unwrap_or_default();
-
-    for (name, p) in &params {
-        let v = p["value"].as_f64();
-        let below = p["min"].as_f64().zip(v).is_some_and(|(min, v)| v < min);
-        let above = p["max"].as_f64().zip(v).is_some_and(|(max, v)| v > max);
-        if below || above {
-            errors.push(at(
-                ValueOutOfRange,
-                format!("/parameters/{}/value", segment(name)),
-                None,
-                "The parameter's value is outside its min and max.",
-            ));
-        }
-    }
-
-    let mut seen = HashSet::new();
-    for list in ["references", "sketches", "features"] {
-        for (i, item) in doc[list].as_array().into_iter().flatten().enumerate() {
-            if let Some(id) = item["id"].as_str()
-                && !seen.insert(id.to_owned())
-            {
-                errors.push(at(
-                    DuplicateId,
-                    format!("/{list}/{i}/id"),
-                    (list == "features").then_some(id),
-                    "Another sketch, reference or feature has this id.",
-                ));
-            }
-        }
-    }
-
+    let mut errors = super::semantics::check(doc);
     for (i, r) in doc["references"]
         .as_array()
         .into_iter()
@@ -302,66 +258,14 @@ fn semantics(doc: &Value, has: Has, file_ok: &dyn Fn(&str) -> bool) -> Vec<Desig
             None => true,
         };
         if !ok {
-            errors.push(at(
-                UnknownReference,
-                format!("/references/{i}/source"),
-                None,
-                "This design has no such scan, model or file.",
-            ));
+            errors.push(DesignError {
+                code: DesignErrorCode::UnknownReference,
+                path: format!("/references/{i}/source"),
+                feature_id: None,
+                message: "This design has no such scan, model or file.".to_owned(),
+            });
         }
     }
-
-    // Every {"param": name} anywhere names a parameter.
-    fn walk(
-        v: &Value,
-        path: &mut String,
-        params: &Map<String, Value>,
-        feature: Option<&str>,
-        errors: &mut Vec<DesignError>,
-    ) {
-        match v {
-            Value::Object(m) => {
-                if m.len() == 1
-                    && let Some(Value::String(name)) = m.get("param")
-                    && !params.contains_key(name)
-                {
-                    errors.push(at(
-                        UnknownReference,
-                        path.clone(),
-                        feature,
-                        "This refers to a parameter that does not exist.",
-                    ));
-                }
-                for (k, child) in m {
-                    let len = path.len();
-                    path.push('/');
-                    path.push_str(&segment(k));
-                    walk(child, path, params, feature, errors);
-                    path.truncate(len);
-                }
-            }
-            Value::Array(a) => {
-                for (i, child) in a.iter().enumerate() {
-                    let len = path.len();
-                    path.push_str(&format!("/{i}"));
-                    walk(child, path, params, feature, errors);
-                    path.truncate(len);
-                }
-            }
-            _ => {}
-        }
-    }
-    for list in ["sketches", "features"] {
-        for (i, item) in doc[list].as_array().into_iter().flatten().enumerate() {
-            let mut path = format!("/{list}/{i}");
-            let feature = (list == "features").then(|| item["id"].as_str()).flatten();
-            walk(item, &mut path, &params, feature, &mut errors);
-        }
-    }
-    if let Some(split) = doc.get("split") {
-        walk(split, &mut "/split".to_owned(), &params, None, &mut errors);
-    }
-
     errors.truncate(MAX_ERRORS);
     errors
 }

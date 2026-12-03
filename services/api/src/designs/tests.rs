@@ -1099,6 +1099,72 @@ async fn out_of_schema_document_refused_by_tool() {
         "value_out_of_range"
     );
     assert!(w.versions(&id).await.is_empty());
+
+    // An expression the server evaluates: a division by zero, refused
+    // before anything is stored or built (checked twice, the same way).
+    let mut doc = l_bracket();
+    doc["features"][0]["size"][0] = json!({"op": "div", "args": [{"param": "width"}, 0]});
+    let err = w
+        .tool(
+            "update_design",
+            json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": doc}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "design_invalid");
+    let detail = err.detail.unwrap();
+    assert_eq!(
+        detail["errors"][0]["code"], "expression_invalid",
+        "{detail}"
+    );
+    assert_eq!(
+        detail["errors"][0]["path"], "/features/0/size/0",
+        "{detail}"
+    );
+    assert_eq!(detail["errors"][0]["feature_id"], "base", "{detail}");
+    assert!(w.versions(&id).await.is_empty());
+    assert_eq!(file_count(&w).await, files_before);
+    assert!(w.host.asked().is_empty(), "nothing built");
+}
+
+/// A parameter revision that makes a stored expression invalid (a hole's
+/// inset that puts its position past 1000 mm, a divisor of zero) is
+/// refused like a whole document, and the latest version stays the latest.
+#[tokio::test(flavor = "multi_thread")]
+async fn parameter_revision_checked_as_a_whole_document() {
+    let w = World::new(false).await;
+    let id = intake_design(&w).await;
+    let mut doc = l_bracket();
+    doc["parameters"]["gap"] = json!({"value": 2, "unit": "mm"});
+    doc["features"][0]["size"][2] = json!({"op": "div", "args": [{"param": "thickness"}, {"op": "sub", "args": [{"param": "gap"}, 1]}]});
+    w.tool(
+        "update_design",
+        json!({"design_id": id, "base_version": 0, "change_summary": "First", "document": doc}),
+    )
+    .await
+    .unwrap();
+    let runs = w.until_runs(1).await;
+    build_ok(&w, &runs[0].0).await;
+    w.until(&id, State::Review).await;
+    let err = w
+        .tool(
+            "update_design",
+            json!({"design_id": id, "base_version": 1, "change_summary": "x", "parameters": {"gap": 1}}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "design_invalid");
+    let detail = err.detail.unwrap();
+    assert_eq!(
+        detail["errors"][0]["code"], "expression_invalid",
+        "{detail}"
+    );
+    assert_eq!(
+        detail["errors"][0]["path"], "/features/0/size/2",
+        "{detail}"
+    );
+    assert_eq!(w.versions(&id).await.len(), 1);
+    assert_eq!(w.host.asked().len(), 1, "nothing else built");
 }
 
 /// The three revision forms against the latest version; a stale base,

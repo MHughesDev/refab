@@ -669,12 +669,9 @@ fn div_zero() -> Value {
 
 /// `design-document.md`, "Checking and refusal": a document is checked
 /// twice, the same way, and the server's `update_design` answers
-/// `design_invalid` and stores nothing for a stage-3 error such as a
-/// division by zero (`expression_invalid`). Today the server's semantic
-/// check (`designs::revise::semantics`) checks IDs, parameter names and
-/// bounds and references only; the expression is stored as version 1 and
-/// only the CAD worker refuses it.
-#[ignore = "gap: the server does not evaluate expressions before storing a version (expression_invalid is caught only by the CAD worker)"]
+/// `design_invalid` for a stage-3 error such as a division by zero
+/// (`expression_invalid`), naming where it is; nothing is stored and no
+/// build runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn e2e_p1_server_refuses_a_division_by_zero_before_storing() {
     let w = World::start(fake_ender3(2)).await;
@@ -703,10 +700,18 @@ async fn e2e_p1_server_refuses_a_division_by_zero_before_storing() {
         .await;
     assert!(error, "a division by zero was stored: {res}");
     assert_eq!(res["code"], "design_invalid", "{res}");
+    let errors = res["detail"]["errors"].as_array().expect("errors");
+    assert!(
+        errors.iter().any(|e| e["code"] == "expression_invalid"
+            && e["path"] == "/features/0/size/0"
+            && e["feature_id"] == "base"),
+        "{res}"
+    );
     assert_eq!(
         p1::design(&w, &id).await["design"]["latest_version"],
         Value::Null
     );
+    assert_eq!(runs_of(&w, "cad.build").await, 0, "nothing built");
 }
 
 /// `photos-to-cad.md`, "Modeling" and "Errors and retries": a build that
