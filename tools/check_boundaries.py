@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check the crate boundaries of ADR-0018 against `cargo metadata`.
+"""Check the crate boundaries of ADR-0018 against `cargo metadata`, and that
+packages/client imports nothing platform-specific (ADR-0035).
 
-    python3 tools/check_boundaries.py              # check the workspace (`just deps`)
+    python3 tools/check_boundaries.py              # check the workspace and packages/client (`just deps`)
     python3 tools/check_boundaries.py --self-test  # unit tests for every rule
     python3 tools/check_boundaries.py --metadata FILE  # check a saved `cargo metadata` output
 
@@ -22,6 +23,13 @@ Rules, each reported with its id:
   B5 apps-services     nothing under apps/ uses a crate under services/, and the reverse
   B6 pure-crate-io     refab-gate and refab-policy have no I/O crate in their normal or
                        build dependencies, directly or through any other crate
+  B7 client-platform-imports  packages/client (ADR-0035, desktop-app.md "How the window
+                       reaches the server") is shared by the phone (React Native) and the
+                       Windows window (React in Tauri): its src imports only its own modules
+                       and the types of @refab/protocol, uses no platform global (no DOM,
+                       no Node, no global fetch: the transport is injected), holds no UI
+                       component file, and its package.json has no runtime dependency
+                       (`client_has_no_platform_imports`; run without arguments only)
 The end-to-end test crate refab-e2e (tests/e2e, never shipped; ruling in docs/plan/README.md,
 M1-12) may use every crate of ours, driver crates included, so it can run the server and the
 bridge core against the fake Marlin device. No crate may use it (B3).
@@ -32,11 +40,12 @@ Standard library only, so it runs with plain `python3` (3.11+).
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import unittest
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 ADR = "docs/decisions/0018-crate-layout-and-module-boundaries.md"
 
@@ -220,6 +229,76 @@ def check(meta: dict) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# B7: packages/client is platform-neutral (ADR-0035).
+
+CLIENT_DIR = "packages/client"
+# What packages/client/src may import besides its own modules (relative paths).
+CLIENT_ALLOWED_IMPORTS = frozenset({"@refab/protocol"})
+# Globals that exist only on some platforms (DOM, Node, React Native). `fetch` is
+# injected (createFetchTransport takes it), never read from the global scope.
+# The scan is lexical: a bare name followed by `.`, `(` or `[` counts, so a
+# method declared as `fetch(u)` is flagged too; write `fetch: (u) => …`.
+CLIENT_PLATFORM_GLOBALS = (
+    "window", "document", "navigator", "localStorage", "sessionStorage", "indexedDB",
+    "XMLHttpRequest", "WebSocket", "EventSource", "location", "fetch", "process", "require",
+    "Buffer", "__dirname", "__filename",
+)
+CLIENT_SOURCE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_LINE_COMMENT = re.compile(r"(^|[^:\\])//.*$", re.M)
+_IMPORT_FROM = re.compile(r"""\b(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]""", re.S)
+_IMPORT_BARE = re.compile(r"""\bimport\s*['"]([^'"]+)['"]""")
+_IMPORT_CALL = re.compile(r"""\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)""")
+_GLOBAL_USE = re.compile(r"(?<![.\w$])(" + "|".join(CLIENT_PLATFORM_GLOBALS) + r")\s*(?=[.(\[])")
+
+
+def _strip_comments(text: str) -> str:
+    """Comments removed, line numbers kept (a block comment keeps its newlines)."""
+    text = _BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    return _LINE_COMMENT.sub(lambda m: m.group(1), text)
+
+
+def _line_of(text: str, index: int) -> int:
+    return text.count("\n", 0, index) + 1
+
+
+def client_has_no_platform_imports(root: Path) -> list[str]:
+    """B7 problems for packages/client under `root`; none when the package is absent."""
+    pkg_dir = root / CLIENT_DIR
+    if not pkg_dir.is_dir():
+        return []
+    problems = []
+    manifest = pkg_dir / "package.json"
+    if manifest.is_file():
+        pkg = json.loads(manifest.read_text(encoding="utf-8"))
+        for section in ("dependencies", "peerDependencies", "optionalDependencies"):
+            for name in sorted(pkg.get(section) or {}):
+                problems.append(f"B7 client-platform-imports: {CLIENT_DIR}/package.json has {name} in {section}; "
+                                f"the shared client has no runtime dependency (the types of @refab/protocol "
+                                f"come in as a dev dependency)")
+    for path in sorted((pkg_dir / "src").rglob("*")):
+        if path.suffix not in CLIENT_SOURCE_SUFFIXES or not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if path.suffix in (".tsx", ".jsx"):
+            problems.append(f"B7 client-platform-imports: {rel} is a UI component file; UI stays in each app")
+        text = _strip_comments(path.read_text(encoding="utf-8"))
+        for pattern in (_IMPORT_FROM, _IMPORT_BARE, _IMPORT_CALL):
+            for m in pattern.finditer(text):
+                spec = m.group(1)
+                if spec.startswith("./") or spec.startswith("../") or spec in CLIENT_ALLOWED_IMPORTS:
+                    continue
+                problems.append(f"B7 client-platform-imports: {rel}:{_line_of(text, m.start(1))} imports '{spec}'; "
+                                f"packages/client may import only {', '.join(sorted(CLIENT_ALLOWED_IMPORTS))} "
+                                f"and its own modules")
+        for m in _GLOBAL_USE.finditer(text):
+            problems.append(f"B7 client-platform-imports: {rel}:{_line_of(text, m.start(1))} uses the platform "
+                            f"global '{m.group(1)}'; inject it instead (the transport takes fetch)")
+    return problems
+
+
 def cargo_metadata() -> dict:
     # Not --locked: a manifest edit not yet in Cargo.lock must still be checked,
     # the way `cargo build` would see it.
@@ -245,13 +324,25 @@ def main(argv: list[str]) -> int:
         return 2
     problems = check(meta)
     crates = len(load_graph(meta).ours)
+    status = 0
     if problems:
         print(f"crate boundaries: {len(problems)} problem(s) in {crates} crates (table: {ADR})")
         for p in problems:
             print("  " + p)
-        return 1
-    print(f"crate boundaries ok: {crates} crates match the ADR-0018 table")
-    return 0
+        status = 1
+    else:
+        print(f"crate boundaries ok: {crates} crates match the ADR-0018 table")
+    if len(argv) == 1:
+        client = client_has_no_platform_imports(Path(__file__).resolve().parent.parent)
+        if client:
+            print(f"client_has_no_platform_imports: {len(client)} problem(s) in {CLIENT_DIR}")
+            for p in client:
+                print("  " + p)
+            status = 1
+        else:
+            print(f"client_has_no_platform_imports ok: {CLIENT_DIR} imports only its own modules and "
+                  f"{', '.join(sorted(CLIENT_ALLOWED_IMPORTS))}")
+    return status
 
 
 # ---------------------------------------------------------------------------
@@ -410,6 +501,87 @@ class BoundaryRules(unittest.TestCase):
             with self.subTest(io=io):
                 meta = fake_meta(TODAY, with_edge("refab-gate", io), external=(io,))
                 self.assertEqual(self.rules(meta), ["B6"])
+
+
+class ClientPlatformImports(unittest.TestCase):
+    """B7: client_has_no_platform_imports, on a package written to a temporary folder."""
+
+    def run_on(self, files: dict[str, str]) -> list[str]:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel, text in files.items():
+                path = root / CLIENT_DIR / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return client_has_no_platform_imports(root)
+
+    CLEAN = {
+        "package.json": json.dumps({"name": "@refab/client", "devDependencies": {"@refab/protocol": "workspace:*"}}),
+        "src/index.ts": "export * from './api/client.ts';\n",
+        "src/api/client.ts": (
+            "// The transport is injected; no window.fetch, no require('x').\n"
+            "/* import x from 'react-native';\n   document.title */\n"
+            "import type { PrinterId } from '@refab/protocol';\n"
+            "import { TransportError } from './transport.ts';\n"
+            "export const url = 'https://example';\n"
+            "export function f(options: { fetch: (u: string) => void }, id: PrinterId) { options.fetch(id); }\n"
+        ),
+    }
+
+    def with_file(self, rel: str, text: str) -> dict[str, str]:
+        return dict(self.CLEAN, **{rel: text})
+
+    def test_client_has_no_platform_imports_clean_package_passes(self):
+        self.assertEqual(self.run_on(self.CLEAN), [])
+
+    def test_client_has_no_platform_imports_absent_package_passes(self):
+        self.assertEqual(self.run_on({}), [])
+
+    def test_client_has_no_platform_imports_react_native_fails(self):
+        problems = self.run_on(self.with_file("src/ui.ts", "\nimport { View } from 'react-native';\n"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("src/ui.ts:2 imports 'react-native'", problems[0])
+
+    def test_client_has_no_platform_imports_every_platform_package_fails(self):
+        for spec in ("react-native", "react-native-svg", "expo-secure-store", "@tauri-apps/api/core", "react",
+                     "react-dom", "node:fs", "fs"):
+            for line in (f"import x from '{spec}';", f"import '{spec}';", f"export {{ y }} from '{spec}';",
+                         f"const z = await import('{spec}');", f"import type {{ T }} from '{spec}';",
+                         f"import {{\n  a,\n  b,\n}} from '{spec}';"):
+                with self.subTest(line=line):
+                    problems = self.run_on(self.with_file("src/x.ts", line + "\n"))
+                    self.assertEqual([p.split(" ", 2)[1] for p in problems], ["client-platform-imports:"], problems)
+
+    def test_client_has_no_platform_imports_platform_globals_fail(self):
+        for line in ("window.addEventListener('x', f);", "document.title = 'x';", "fetch('/v1/me');",
+                     "const s = new WebSocket('wss://pc');", "localStorage.setItem('a', 'b');",
+                     "process.env.X;", "const fs = require('fs');", "navigator.onLine;"):
+            with self.subTest(line=line):
+                self.assertTrue(self.run_on(self.with_file("src/x.ts", line + "\n")), line)
+
+    def test_client_has_no_platform_imports_names_in_comments_and_members_pass(self):
+        text = ("// window.fetch and document are not used here\n"
+                "export const o = { fetch: 1, location: 2 };\n"
+                "export const g = (t: { fetch: (u: string) => void }) => t.fetch('/v1');\n")
+        self.assertEqual(self.run_on(self.with_file("src/x.ts", text)), [])
+
+    def test_client_has_no_platform_imports_runtime_dependency_fails(self):
+        manifest = json.dumps({"name": "@refab/client", "dependencies": {"react-native": "0.88.1"}})
+        problems = self.run_on(self.with_file("package.json", manifest))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("react-native in dependencies", problems[0])
+
+    def test_client_has_no_platform_imports_component_file_fails(self):
+        problems = self.run_on(self.with_file("src/Chip.tsx", "export const Chip = 1;\n"))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("UI component file", problems[0])
+
+    def test_client_has_no_platform_imports_real_package_passes(self):
+        root = Path(__file__).resolve().parent.parent
+        if not (root / CLIENT_DIR).is_dir():
+            self.skipTest("no packages/client in this checkout")
+        self.assertEqual(client_has_no_platform_imports(root), [])
 
 
 if __name__ == "__main__":
