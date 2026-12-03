@@ -62,6 +62,21 @@ pub enum EventKind {
     /// A person engaged the kill switch.
     #[serde(rename = "kill_switch.engaged")]
     KillSwitchEngaged,
+    /// A design went back to `capturing` for more photos, and why (P1).
+    #[serde(rename = "design.needs_photos")]
+    DesignNeedsPhotos,
+    /// A design's scan or model is clean: it waits in `intake` (P1).
+    #[serde(rename = "design.ready_for_intake")]
+    DesignReadyForIntake,
+    /// A design version is built and ready for review, with its number (P1).
+    #[serde(rename = "design.version_built")]
+    DesignVersionBuilt,
+    /// A person approved a design version for printing (P1).
+    #[serde(rename = "design.approved")]
+    DesignApproved,
+    /// A design failed, with the reason (P1).
+    #[serde(rename = "design.failed")]
+    DesignFailed,
 }
 
 /// One event, exactly the app's `AppEvent` shape
@@ -96,6 +111,7 @@ pub struct AppEvent {
 pub struct Notifier {
     tx: broadcast::Sender<AppEvent>,
     tray: broadcast::Sender<TrayNotification>,
+    progress: broadcast::Sender<DesignProgressFrame>,
 }
 
 impl Default for Notifier {
@@ -103,8 +119,31 @@ impl Default for Notifier {
         Notifier {
             tx: broadcast::channel(CAPACITY).0,
             tray: broadcast::channel(CAPACITY).0,
+            progress: broadcast::channel(CAPACITY).0,
         }
     }
+}
+
+/// The app socket's `design.progress` frame (`app-socket.md`, "Server →
+/// app"): a design's worker run in progress, already paced by the design
+/// service (each stage change, else at most every 2 s per design). Not
+/// stored and not an [`AppEvent`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename = "design.progress")]
+pub struct DesignProgressFrame {
+    /// `dsn_…`.
+    pub design_id: String,
+    /// The run's task (`photogrammetry.reconstruct`, `cad.build`, …).
+    pub task: String,
+    /// Its stage.
+    pub stage: String,
+    /// Done so far, 0–1.
+    pub fraction: f64,
+    /// For people.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Waiting for the PC's workers.
+    pub queued: bool,
 }
 
 impl Notifier {
@@ -121,6 +160,16 @@ impl Notifier {
     /// Send a Windows notification to the tray (if it listens).
     pub fn publish_tray(&self, n: TrayNotification) {
         let _ = self.tray.send(n);
+    }
+
+    /// Send a design's paced progress to every open app socket.
+    pub fn publish_design_progress(&self, frame: DesignProgressFrame) {
+        let _ = self.progress.send(frame);
+    }
+
+    /// Every `design.progress` frame from now on, for the app socket.
+    pub fn subscribe_design_progress(&self) -> broadcast::Receiver<DesignProgressFrame> {
+        self.progress.subscribe()
     }
 
     /// The Windows notifications for the tray, from now on
@@ -180,10 +229,15 @@ impl EventKind {
             EventKind::PrinterChanged => "printer.changed",
             EventKind::SettingsChanged => "settings.changed",
             EventKind::KillSwitchEngaged => "kill_switch.engaged",
+            EventKind::DesignNeedsPhotos => "design.needs_photos",
+            EventKind::DesignReadyForIntake => "design.ready_for_intake",
+            EventKind::DesignVersionBuilt => "design.version_built",
+            EventKind::DesignApproved => "design.approved",
+            EventKind::DesignFailed => "design.failed",
         }
     }
 
-    const ALL: [EventKind; 10] = [
+    const ALL: [EventKind; 15] = [
         EventKind::JobAwaitingApproval,
         EventKind::JobAwaitingBedClear,
         EventKind::JobStarted,
@@ -194,6 +248,11 @@ impl EventKind {
         EventKind::PrinterChanged,
         EventKind::SettingsChanged,
         EventKind::KillSwitchEngaged,
+        EventKind::DesignNeedsPhotos,
+        EventKind::DesignReadyForIntake,
+        EventKind::DesignVersionBuilt,
+        EventKind::DesignApproved,
+        EventKind::DesignFailed,
     ];
 
     fn parse(s: &str) -> Option<Self> {
@@ -211,10 +270,17 @@ impl EventKind {
             EventKind::JobNeedsAttention | EventKind::KillSwitchEngaged => {
                 Some(NotifyEvent::NeedsAttention)
             }
+            // Design events show in the app; `notifications.windows` has
+            // no design kind, so the tray does not show them.
             EventKind::JobStarted
             | EventKind::JobCancelled
             | EventKind::PrinterChanged
-            | EventKind::SettingsChanged => None,
+            | EventKind::SettingsChanged
+            | EventKind::DesignNeedsPhotos
+            | EventKind::DesignReadyForIntake
+            | EventKind::DesignVersionBuilt
+            | EventKind::DesignApproved
+            | EventKind::DesignFailed => None,
         }
     }
 }
