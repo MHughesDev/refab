@@ -155,6 +155,31 @@ jobs:
         run: tools/engine-pack/build-deps.ps1 -Work C:\ep
       - name: Build AliceVision
         run: tools/engine-pack/build-alicevision.ps1 -Work C:\ep
+      # The network install of only the sub-packages above has no EULA.txt, which
+      # the pack's notices need when a CUDA DLL ships (assemble.py). NVIDIA's
+      # redistributable archive of cudart carries the CUDA EULA as LICENSE.txt:
+      # fetched for this CUDA version, its SHA-256 checked against NVIDIA's
+      # manifest, and copied in as EULA.txt.
+      - name: CUDA EULA for the pack's notices
+        run: |
+          $eula = Join-Path $env:CUDA_PATH 'EULA.txt'
+          if (Test-Path $eula) { Write-Host "EULA.txt is installed"; exit 0 }
+          $base = 'https://developer.download.nvidia.com/compute/cuda/redist/'
+          $manifest = Invoke-RestMethod "${base}redistrib_$($env:CUDA_VERSION).json"
+          $cudart = $manifest.cuda_cudart.'windows-x86_64'
+          if (-not $cudart.relative_path -or -not $cudart.sha256) { throw "no cuda_cudart for windows-x86_64 in the $($env:CUDA_VERSION) manifest" }
+          $zip = Join-Path $env:RUNNER_TEMP 'cuda_cudart.zip'
+          Invoke-WebRequest "$base$($cudart.relative_path)" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $cudart.sha256) { throw "cuda_cudart archive: SHA-256 $hash, manifest $($cudart.sha256)" }
+          $dir = Join-Path $env:RUNNER_TEMP 'cuda_cudart'
+          Expand-Archive $zip -DestinationPath $dir
+          $licence = Get-ChildItem $dir -Recurse -Filter 'LICENSE.txt' | Select-Object -First 1
+          if (-not $licence) { throw 'the cuda_cudart archive has no LICENSE.txt' }
+          $text = Get-Content $licence.FullName -Raw
+          if ($text -notmatch 'NVIDIA' -or $text -notmatch 'License Agreement') { throw "$($licence.FullName) is not NVIDIA's licence agreement" }
+          Copy-Item $licence.FullName $eula
+          Write-Host "EULA.txt from $($cudart.relative_path)"
       - name: Assemble the pack
         run: >
           python tools/engine-pack/assemble.py --pack-spec tools/engine-pack/pack.toml
