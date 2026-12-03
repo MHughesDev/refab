@@ -11,6 +11,8 @@
 
 package app.refab.pinnedhttp
 
+import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -34,6 +36,9 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
+/** A response body longer than the caller allowed. */
+class TooLargeException : IOException("the response is too large")
+
 /** The server's certificate is not the pinned one. */
 class CertificateMismatchException(message: String) : CertificateException(message)
 
@@ -44,6 +49,7 @@ object PinnedErrors {
   const val TIMEOUT = "ERR_TIMEOUT"
   const val FAILED = "ERR_FAILED"
   const val NOT_PINNED = "ERR_NOT_PINNED"
+  const val TOO_LARGE = "ERR_TOO_LARGE"
 
   /** The code for a failed call. Looks only at exception types, never at messages, URLs or headers. */
   fun codeOf(error: Throwable): String {
@@ -51,6 +57,7 @@ object PinnedErrors {
     val seen = HashSet<Throwable>()
     while (e != null && seen.add(e)) {
       if (e is CertificateMismatchException) return CERT_MISMATCH
+      if (e is TooLargeException) return TOO_LARGE
       e = e.cause
     }
     return when (error) {
@@ -140,5 +147,25 @@ object PinnedTls {
       else -> null
     }
     return Request.Builder().url(secureUrl(url)).headers(headers.toHeaders()).method(method, requestBody).build()
+  }
+
+  /**
+   * Reads a binary body (a 3D preview, a render, the scale card's PDF) of at
+   * most [maxBytes]; a longer one stops the read with [TooLargeException], so
+   * the PC cannot make the phone hold more than the caller allowed.
+   */
+  fun readLimited(input: InputStream, maxBytes: Long): ByteArray {
+    require(maxBytes in 0..Int.MAX_VALUE.toLong() - 1) { "bad limit" }
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+      val n = input.read(buffer)
+      if (n < 0) break
+      total += n
+      if (total > maxBytes) throw TooLargeException()
+      out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
   }
 }

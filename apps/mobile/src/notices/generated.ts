@@ -1400,6 +1400,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "expo-gl",
+    "versions": "58.0.4",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
     "name": "expo-keep-awake",
     "versions": "58.0.4",
     "licence": "MIT",
@@ -1436,8 +1442,20 @@ export const PACKAGES: readonly NoticePackage[] = [
     "usedUnder": "MIT"
   },
   {
+    "name": "expo-print",
+    "versions": "58.0.9",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
     "name": "expo-secure-store",
     "versions": "58.0.3",
+    "licence": "MIT",
+    "usedUnder": "MIT"
+  },
+  {
+    "name": "expo-sensors",
+    "versions": "58.0.5",
     "licence": "MIT",
     "usedUnder": "MIT"
   },
@@ -2382,6 +2400,12 @@ export const PACKAGES: readonly NoticePackage[] = [
     "versions": "5.51.4",
     "licence": "BSD-2-Clause",
     "usedUnder": "BSD-2-Clause"
+  },
+  {
+    "name": "three",
+    "versions": "0.187.0",
+    "licence": "MIT",
+    "usedUnder": "MIT"
   },
   {
     "name": "throat",

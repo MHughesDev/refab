@@ -2,11 +2,13 @@
 // place in the chat beside the A2UI basic catalog.
 //
 // Two kinds of component:
-// - Agent cards (PrinterPicker, SliceSummary, PrintProgress). The agent fills
-//   them; their actions are A2UI `event` actions that go back to the agent as
-//   ordinary answers.
+// - Agent cards (PrinterPicker, SliceSummary, PrintProgress, DesignPreview).
+//   The agent fills them; their actions are A2UI `event` actions that go back
+//   to the agent as ordinary answers. DesignPreview takes IDs only and has no
+//   action: it shows what the API says (app-socket.md, "Cards").
 // - Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton,
-//   KillSwitch, SecureInput, SettingsCard). The agent may only place them by
+//   KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton).
+//   The agent may only place them by
 //   referring to an ID. The renderer fetches everything they show from the
 //   Refab API by that ID, and their buttons run the human-only functions
 //   below, which are `rendererOnly` and need user activation. A tap calls the
@@ -172,6 +174,25 @@ const components: Record<string, Record<string, unknown>> = {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
     secret: { type: 'string', enum: ['access_code'], description: 'Which secret to enter.' },
   }),
+  DesignPreview: {
+    type: 'object',
+    description:
+      'Agent card: a design in 3D with its key dimensions, bounding box, target printer, pieces and renders, all read from the Refab API by ID. Takes only its IDs. The app pins the human-only Approve for printing button to it when the version may be approved.',
+    properties: {
+      component: { const: 'DesignPreview' },
+      designId: { ...ENTITY_ID, description: 'Refab design ID.' },
+      designVersionId: { ...ENTITY_ID, description: 'Refab design version ID; without it, the scan or uploaded model.' },
+    },
+    required: ['component', 'designId'],
+  },
+  CaptureCard: humanOnlyComponent('CaptureCard', 'Guided photos of an object on the printed scale card, sent to the PC.', {
+    designId: { ...ENTITY_ID, description: 'Refab design ID.' },
+  }),
+  ApproveDesignButton: humanOnlyComponent(
+    'ApproveDesignButton',
+    'Approve a built design version for printing (each print still needs its own approval).',
+    { designVersionId: { ...ENTITY_ID, description: 'Refab design version ID.' } },
+  ),
   SettingsCard: humanOnlyComponent('SettingsCard', "A printer's settings section: approval mode, safety limits, or its profile (machine_profile: build volume, nozzle, levelling, extruder, hottest temperatures, prefilled from the printer and the catalog).", {
     printerId: { ...ENTITY_ID, description: 'Refab printer ID.' },
     section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'], description: 'Which settings section to show.' },
@@ -195,6 +216,18 @@ const functions: Record<string, Record<string, unknown>> = {
     printerId: ENTITY_ID,
     section: { type: 'string', enum: ['approval_mode', 'safety_limits', 'machine_profile'] },
   }),
+  openScaleCard: humanOnlyFunction('openScaleCard', "Opens the scale card's PDF in the phone's print sheet.", {
+    paper: { type: 'string', enum: ['a4', 'letter'] },
+  }),
+  uploadPhoto: humanOnlyFunction('uploadPhoto', "Takes a photo with the capture card's camera and sends it to the PC. The photo is never an argument.", {
+    designId: ENTITY_ID,
+  }),
+  removePhoto: humanOnlyFunction('removePhoto', 'Removes one photo of a capture.', { designId: ENTITY_ID, fileId: ENTITY_ID }),
+  finishCapture: humanOnlyFunction('finishCapture', 'Finishes a capture with the check bar as measured.', {
+    designId: ENTITY_ID,
+    scaleBarMm: { type: 'number', minimum: 90, maximum: 110 },
+  }),
+  approveDesign: humanOnlyFunction('approveDesign', 'Approves a design version for printing.', { designVersionId: ENTITY_ID }),
 };
 
 export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
@@ -205,9 +238,9 @@ export const REFAB_CATALOG_DOCUMENT: Record<string, unknown> = {
   description: 'Refab printer cards for the Refab Assistant chat.',
   catalogId: REFAB_CATALOG_ID,
   instructions: [
-    'Use the agent cards to show results and ask the user to choose: PrinterPicker to pick a printer, SliceSummary after slicing, PrintProgress while a job prints.',
-    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard) take only the IDs their schema lists. Place them when the user must decide or type a secret; the app fills them from the Refab API and you will learn only the outcome.',
-    'Never reference the human-only functions (approveJob, denyJob, cancelJob, stopPrinter, engageKillSwitch, submitSecret, saveSettings): the renderer rejects any message that does.',
+    'Use the agent cards to show results and ask the user to choose: PrinterPicker to pick a printer, SliceSummary after slicing, PrintProgress while a job prints, DesignPreview (IDs only) to show a design.',
+    'Human-only cards (ApprovalCard, CancelJobButton, StopPrinterButton, KillSwitch, SecureInput, SettingsCard, CaptureCard, ApproveDesignButton) take only the IDs their schema lists. Place them when the user must decide, type a secret or take photos; the app fills them from the Refab API and you will learn only the outcome.',
+    `Never reference the human-only functions (${Object.keys(functions).join(', ')}): the renderer rejects any message that does.`,
   ].join('\n\n'),
   components,
   functions,
@@ -230,10 +263,18 @@ export const HUMAN_ONLY_COMPONENTS: ReadonlyMap<string, readonly string[]> = new
   ['KillSwitch', []],
   ['SecureInput', ['printerId', 'secret']],
   ['SettingsCard', ['printerId', 'section']],
+  ['CaptureCard', ['designId']],
+  ['ApproveDesignButton', ['designVersionId']],
 ]);
+
+/**
+ * Agent cards that, like the human-only ones, take only their ID properties
+ * (plain strings): the app reads everything they show from the API.
+ */
+export const ID_ONLY_AGENT_COMPONENTS: ReadonlyMap<string, readonly string[]> = new Map([['DesignPreview', ['designId', 'designVersionId']]]);
 
 /** Functions that only a person's tap on a human-only card may run. */
 export const HUMAN_ONLY_FUNCTIONS: ReadonlySet<string> = new Set(Object.keys(functions));
 
 /** The Refab agent cards. */
-export const AGENT_CARD_COMPONENTS: ReadonlySet<string> = new Set(['PrinterPicker', 'SliceSummary', 'PrintProgress']);
+export const AGENT_CARD_COMPONENTS: ReadonlySet<string> = new Set(['PrinterPicker', 'SliceSummary', 'PrintProgress', 'DesignPreview']);

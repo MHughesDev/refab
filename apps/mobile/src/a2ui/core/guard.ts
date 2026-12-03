@@ -7,14 +7,15 @@
 //    passive use of them, and their catalog implementations never run; this
 //    rejects the message outright so no agent-authored button can even
 //    pretend to be one.
-// 2. Human-only components carry only their ID properties: no
-//    accessibility label, metadata, checks or display values, so an agent
-//    cannot dress one up or relabel it for a screen reader. Their IDs are
-//    plain strings, not data bindings.
+// 2. Human-only components, and the agent cards that take IDs only
+//    (DesignPreview), carry only their ID properties: no accessibility
+//    label, metadata, checks or display values, so an agent cannot dress one
+//    up or relabel it for a screen reader. Their IDs are plain strings, not
+//    data bindings.
 //
 // A message that breaks a rule is not applied at all.
 
-import { HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS } from '../catalogs/refab-catalog.ts';
+import { HUMAN_ONLY_COMPONENTS, HUMAN_ONLY_FUNCTIONS, ID_ONLY_AGENT_COMPONENTS } from '../catalogs/refab-catalog.ts';
 
 export interface GuardViolation {
   code: 'HUMAN_ONLY_FUNCTION_REFERENCE' | 'HUMAN_ONLY_COMPONENT_PROPERTIES';
@@ -72,8 +73,9 @@ function checkComponents(components: unknown, path: (string | number)[], out: Gu
     const c = component as Record<string, unknown>;
     const type = c.component;
     if (typeof type !== 'string') return;
-    const idProps = HUMAN_ONLY_COMPONENTS.get(type);
+    const idProps = HUMAN_ONLY_COMPONENTS.get(type) ?? ID_ONLY_AGENT_COMPONENTS.get(type);
     if (!idProps) return;
+    const kind = HUMAN_ONLY_COMPONENTS.has(type) ? 'Human-only component' : 'Component';
     for (const [key, value] of Object.entries(c)) {
       const here = pointer([...path, i, key]);
       if (COMPONENT_IDENTITY_KEYS.has(key)) continue;
@@ -81,13 +83,13 @@ function checkComponents(components: unknown, path: (string | number)[], out: Gu
         out.push({
           code: 'HUMAN_ONLY_COMPONENT_PROPERTIES',
           path: here,
-          message: `Human-only component '${type}' takes only ${idProps.length ? idProps.join(', ') : 'no properties'}; '${key}' is not allowed.`,
+          message: `${kind} '${type}' takes only ${idProps.length ? idProps.join(', ') : 'no properties'}; '${key}' is not allowed.`,
         });
       } else if (typeof value !== 'string') {
         out.push({
           code: 'HUMAN_ONLY_COMPONENT_PROPERTIES',
           path: here,
-          message: `Human-only component '${type}' needs '${key}' as a plain string ID.`,
+          message: `${kind} '${type}' needs '${key}' as a plain string ID.`,
         });
       }
     }

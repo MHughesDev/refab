@@ -51,7 +51,7 @@ import type { ViewComponent, ViewProps } from './kit.ts';
  * The cards' shapes, from the app's one theme (app-ui.md, "Design"): no colour
  * is written here. Outside the app the theme is the light one.
  */
-function useCardStyles() {
+export function useCardStyles() {
   const { styles: s } = useTheme();
   return {
     card: s.card,
@@ -282,7 +282,7 @@ function useHumanOnlyRun(): {
   return { state, run };
 }
 
-function Unavailable({ node, props, what }: { node: ComponentNode; props: Record<string, unknown>; what: string }): unknown {
+export function Unavailable({ node, props, what }: { node: ComponentNode; props: Record<string, unknown>; what: string }): unknown {
   const { primitives: P } = useKit();
   const styles = useCardStyles();
   return h(P.View as never, layoutProps(node, props, styles.card), h(P.Text as never, { style: styles.detail }, `${what} is not available here.`));
@@ -300,7 +300,7 @@ function Status({ state, error }: { state: RunState; error?: string }): unknown 
   );
 }
 
-function ActionButton({
+export function ActionButton({
   testID,
   label,
   tone,
@@ -341,7 +341,7 @@ function Toggle({ testID, label, checked, onChange }: { testID: string; label: s
   );
 }
 
-function idProp(props: Record<string, unknown>, key: string): string | undefined {
+export function idProp(props: Record<string, unknown>, key: string): string | undefined {
   const v = unwrap(props[key]);
   return typeof v === 'string' && v.length > 0 ? v : undefined;
 }

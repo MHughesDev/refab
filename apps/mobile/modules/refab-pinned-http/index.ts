@@ -17,6 +17,14 @@ export interface NativeHttpResult {
   body: string;
 }
 
+/** A binary GET: base64 of the body for a 2xx answer, else the body as text. */
+export interface NativeDownloadResult {
+  status: number;
+  body: string;
+  base64: string | null;
+  contentType: string | null;
+}
+
 export interface NativeSocketEvent {
   socketId: string;
   /** `open`, `message`, `closed` or `failed`. */
@@ -40,6 +48,8 @@ declare class RefabPinnedHttpNative extends NativeModule<Events> {
     fingerprint: string,
   ): Promise<NativeHttpResult>;
   upload(url: string, headers: Record<string, string>, fileUri: string, contentType: string, fingerprint: string): Promise<NativeHttpResult>;
+  /** A body longer than `maxBytes` rejects with `ERR_TOO_LARGE`. */
+  download(url: string, headers: Record<string, string>, fingerprint: string, maxBytes: number): Promise<NativeDownloadResult>;
   openSocket(socketId: string, url: string, headers: Record<string, string>, fingerprint: string): void;
   sendSocket(socketId: string, text: string): boolean;
   closeSocket(socketId: string): void;

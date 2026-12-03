@@ -97,4 +97,25 @@ class PinnedTlsTest {
     assertEquals(PinnedErrors.TIMEOUT, PinnedErrors.codeOf(java.net.SocketTimeoutException()))
     assertEquals(PinnedErrors.FAILED, PinnedErrors.codeOf(IOException("https://pc/v1/secrets Bearer x")))
   }
+
+  @Test
+  fun binary_download_is_pinned_and_bounded() {
+    val glb = ByteArray(300_000) { (it % 251).toByte() }
+    server.enqueue(MockResponse().setBody(okio.Buffer().write(glb)))
+    val client = PinnedTls.client(base, PinnedTls.fingerprintOf(pcCertificate.certificate))
+    client.newCall(PinnedTls.request("GET", url("/v1/files/fil_1/content"), mapOf("Authorization" to "Bearer x"), null)).execute().use {
+      assertTrue(glb.contentEquals(PinnedTls.readLimited(it.body!!.byteStream(), glb.size.toLong())))
+    }
+    server.enqueue(MockResponse().setBody(okio.Buffer().write(glb)))
+    client.newCall(PinnedTls.request("GET", url("/v1/files/fil_1/content"), emptyMap(), null)).execute().use {
+      val error = assertThrows(IOException::class.java) { PinnedTls.readLimited(it.body!!.byteStream(), glb.size - 1L) }
+      assertEquals(PinnedErrors.TOO_LARGE, PinnedErrors.codeOf(error))
+    }
+    // Another certificate gets no download either.
+    val other = PinnedTls.client(base, PinnedTls.fingerprintOf(otherCertificate.certificate))
+    val error = assertThrows(IOException::class.java) {
+      other.newCall(PinnedTls.request("GET", url("/v1/files/fil_1/content"), emptyMap(), null)).execute()
+    }
+    assertEquals(PinnedErrors.CERT_MISMATCH, PinnedErrors.codeOf(error))
+  }
 }
