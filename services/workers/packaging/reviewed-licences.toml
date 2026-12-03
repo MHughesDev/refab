@@ -147,3 +147,12 @@ licence = "LicenseRef-MSVC-Redist"
 source = "Microsoft C++ runtime, renamed by delvewheel in manifold3d's wheel"
 package = "manifold3d"
 version = "3.5.5"
+
+# --- The CAD worker's Python packages (P1-08) -------------------------------------
+# build123d's dependency ocpsvg declares no licence in its metadata (UNKNOWN);
+# its wheel's dist-info/licenses/LICENSE is the Apache License 2.0 text.
+
+[python.ocpsvg]
+version = "0.7.0"
+licence = "Apache-2.0"
+file = "ocpsvg-0.7.0.dist-info/licenses/LICENSE"
