@@ -843,8 +843,12 @@ async fn e2e_p1_workers_have_no_network_and_are_stopped_by_limits() {
 
 /// A design whose version 2 is the 300 mm L-bracket (15 mm thick) split
 /// `auto` with 3 mm pins for the Ender 3, built; the design's ID, the
-/// version's ID and its pieces.
-async fn split_bracket(w: &World, agent: &McpAgent, printer: &str) -> (String, String, Vec<Value>) {
+/// version's ID, its pieces and its plate's file ID.
+async fn split_bracket(
+    w: &World,
+    agent: &McpAgent,
+    printer: &str,
+) -> (String, String, Vec<Value>, String) {
     let created = agent
         .ok(
             "create_design",
@@ -887,10 +891,15 @@ async fn split_bracket(w: &World, agent: &McpAgent, printer: &str) -> (String, S
     assert_eq!(version["state"], "built", "{v2:#}");
     assert_eq!(version["version"], 2);
     let pieces = version["pieces"].as_array().expect("pieces").clone();
+    let plate = version["files"]["plate"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a split version has a plate: {v2:#}"))
+        .to_owned();
     (
         id,
         version["version_id"].as_str().unwrap().to_owned(),
         pieces,
+        plate,
     )
 }
 
@@ -907,7 +916,7 @@ async fn e2e_p1_large_part_split_into_pieces_that_fit_and_approved_by_person() {
     workers_or_skip!(w, Workers::default());
     let (_, token) = w.agent(json!(["view", "design", "prepare"])).await;
     let agent = McpAgent::new(&w, &token);
-    let (id, version_id, pieces) = split_bracket(&w, &agent, printer.as_str()).await;
+    let (id, version_id, pieces, plate) = split_bracket(&w, &agent, printer.as_str()).await;
 
     assert!(pieces.len() >= 2, "{pieces:#?}");
     for p in &pieces {
@@ -941,6 +950,20 @@ async fn e2e_p1_large_part_split_into_pieces_that_fit_and_approved_by_person() {
         .await;
     assert!(error, "{res}");
     assert_eq!(res["code"], "design_not_approved", "{res}");
+    // Nor does any of its files straight by `file_id`: each piece's STL
+    // and the plate are design outputs (P1-24).
+    let outputs: Vec<String> = pieces
+        .iter()
+        .map(|p| p["file_id"].as_str().expect("a piece's file").to_owned())
+        .chain([plate.clone()])
+        .collect();
+    for file in &outputs {
+        let (res, error) = agent
+            .call("slice", json!({"printer_id": printer, "file_id": file}))
+            .await;
+        assert!(error, "{file}: {res}");
+        assert_eq!(res["code"], "design_not_approved", "{file}: {res}");
+    }
     let (status, res) = p1::agent_route(
         &w,
         &token,
@@ -967,6 +990,21 @@ async fn e2e_p1_large_part_split_into_pieces_that_fit_and_approved_by_person() {
         .await;
     assert_eq!(status, 200, "approve: {res}");
     assert_eq!(res["version"]["state"], "approved", "{res}");
+    // Approved with every output's hash: a piece now slices by `file_id`
+    // too, and the plate is no longer refused for want of the approval.
+    agent
+        .ok(
+            "slice",
+            json!({"printer_id": printer, "file_id": outputs[0]}),
+        )
+        .await;
+    let (res, error) = agent
+        .call("slice", json!({"printer_id": printer, "file_id": plate}))
+        .await;
+    assert!(
+        !error || res["code"] != "design_not_approved",
+        "the approved plate: {res}"
+    );
     // Version 1, whole and unapproved, is still refused.
     let (res, error) = agent
         .call(
@@ -991,7 +1029,7 @@ async fn e2e_p1_split_pieces_slice_as_their_own_jobs() {
     workers_or_skip!(w, Workers::default());
     let (_, token) = w.agent(json!(["view", "design", "prepare", "print"])).await;
     let agent = McpAgent::new(&w, &token);
-    let (id, version_id, pieces) = split_bracket(&w, &agent, printer.as_str()).await;
+    let (id, version_id, pieces, _) = split_bracket(&w, &agent, printer.as_str()).await;
     let (status, res) = w
         .phone
         .call(
