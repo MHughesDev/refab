@@ -1,6 +1,6 @@
 # M1-28 · The set-up guide library
 
-**Milestone:** M1 · **Status:** planned · **Depends on:** [M1-25](m1-25-specs-the-assistant-as-set-up.md)
+**Milestone:** M1 · **Status:** done · **Depends on:** [M1-25](m1-25-specs-the-assistant-as-set-up.md)
 
 ## Goal
 Write the set-up guides of `docs/specs/setup-guides.md` (ADR-0037) in our own words under MIT, citing sources by link: first set-up and levelling for each supported firmware and family, nozzle and hotend swaps, e-steps and flow, PID tuning, first layer, bed surfaces, material temperatures, common faults step by step; and the search the tools use (a small offline index shipped with the server).

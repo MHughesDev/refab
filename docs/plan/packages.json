@@ -550,7 +550,7 @@
    "id": "M1-28",
    "title": "The set-up guide library",
    "milestone": "M1",
-   "status": "planned",
+   "status": "done",
    "file": "m1-28-the-set-up-guide-library.md",
    "depends": [
     "M1-25"
@@ -738,6 +738,18 @@
    ]
   },
   {
+   "id": "P1-17",
+   "title": "App: the project cards and the person's project controls",
+   "milestone": "P1",
+   "status": "planned",
+   "file": "p1-17-app-the-project-cards-and-the.md",
+   "depends": [
+    "P1-14",
+    "P1-11"
+   ],
+   "parts": []
+  },
+  {
    "id": "P1-12",
    "title": "Photos → CAD end to end",
    "milestone": "P1",
@@ -770,7 +782,7 @@
    "id": "P1-14",
    "title": "App: the Projects screens",
    "milestone": "P1",
-   "status": "planned",
+   "status": "done",
    "file": "p1-14-app-the-projects-screens.md",
    "depends": [
     "M1-24",
