@@ -70,6 +70,9 @@ pub(crate) struct PrinterIn<'a> {
     pub state: &'a PrinterState,
     /// Its bridge is connected.
     pub bridge_online: bool,
+    /// Held until a person confirms its identity (a network printer,
+    /// `printers-api.md`, "Network printers (M2)").
+    pub identity_held: bool,
     /// In the asking agent's allow-list (always for a person).
     pub allowed: bool,
     /// Its jobs that are past `ready` and not final, plus those `slicing`
@@ -198,6 +201,10 @@ pub(crate) fn first_failed(ask: &Ask<'_>, p: &PrinterIn<'_>) -> Option<&'static 
         PrinterState::Error { .. } => return Some("error"),
         PrinterState::Paused { reason } if reason.is_fault() => return Some("needs_person"),
         _ => {}
+    }
+    // Constraint 4: held for a person, by a fault pause or an identity check.
+    if p.identity_held {
+        return Some("needs_person");
     }
     match s.queue.accept {
         QueueAccept::Yes => {}

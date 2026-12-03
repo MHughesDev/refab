@@ -65,6 +65,7 @@ fn no_printer(route: &Route) -> ServiceError {
 struct Row {
     ctx: PrinterCtx,
     online: bool,
+    identity_held: bool,
     jobs_ahead: u32,
     last_finished_at: Option<i64>,
     profile: Option<Sha256Hex>,
@@ -126,8 +127,10 @@ async fn fleet(
         let profile = profile_of.and_then(|(slicer, material, quality)| {
             crate::slicing::plan::profile_sha256_for(&ctx.settings, *slicer, material, quality)
         });
+        let identity_held = crate::fleet::network::identity_check(&mut tx, &printer).await?;
         rows.push(Row {
             online: online(app, &ctx),
+            identity_held,
             jobs_ahead: u32::try_from(ahead.max(0)).unwrap_or(u32::MAX),
             last_finished_at: last,
             profile,
@@ -160,6 +163,7 @@ fn run(
             settings: &r.ctx.settings,
             state: &r.ctx.state,
             bridge_online: r.online,
+            identity_held: r.identity_held,
             allowed: allows(&r.ctx.printer_id),
             jobs_ahead: r.jobs_ahead,
             last_finished_at: r.last_finished_at,
@@ -439,6 +443,7 @@ async fn cannot_run(
             .bind(row.printer_id.as_str())
             .fetch_optional(&mut *tx)
             .await?;
+    let identity_held = crate::fleet::network::identity_check(&mut tx, &row.printer_id).await?;
     tx.rollback().await?;
     let s: &ResolvedPrinter = &ctx.settings;
     if !s.identity.enabled {
@@ -455,6 +460,9 @@ async fn cannot_run(
         PrinterState::Error { .. } => return Ok(Some("printer_error")),
         PrinterState::Paused { reason } if reason.is_fault() => return Ok(Some("needs_person")),
         _ => {}
+    }
+    if identity_held {
+        return Ok(Some("needs_person"));
     }
     let accepts = match s.queue.accept {
         refab_config::QueueAccept::Yes => true,

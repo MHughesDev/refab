@@ -367,7 +367,7 @@ pub(crate) fn forget_printer(printer: &PrinterId) {
 
 /// Is `printer` held until a person confirms its identity? Read on its own.
 pub async fn identity_held(app: &AppState, printer: &PrinterId) -> Result<bool, ServiceError> {
-    let mut tx = app.db.write().await?;
+    let mut tx = app.db.read().await?;
     let held = identity_check(&mut tx, printer).await?;
     tx.rollback().await?;
     Ok(held)

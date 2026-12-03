@@ -51,6 +51,7 @@ struct P {
     settings: ResolvedPrinter,
     state: PrinterState,
     online: bool,
+    held: bool,
     allowed: bool,
     ahead: u32,
     last: Option<i64>,
@@ -64,6 +65,7 @@ fn printer(n: u8) -> P {
         settings: ender3(),
         state: PrinterState::Idle,
         online: true,
+        held: false,
         allowed: true,
         ahead: 0,
         last: None,
@@ -79,6 +81,7 @@ fn inputs(ps: &[P]) -> Vec<PrinterIn<'_>> {
             settings: &p.settings,
             state: &p.state,
             bridge_online: p.online,
+            identity_held: p.held,
             allowed: p.allowed,
             jobs_ahead: p.ahead,
             last_finished_at: p.last,
@@ -200,6 +203,7 @@ fn routing_hard_constraints_exclude_printer() {
         ("disabled", model(), |p| p.settings.identity.enabled = false),
         ("offline", model(), |p| p.online = false),
         ("offline", model(), |p| p.state = PrinterState::Offline),
+        ("needs_person", model(), |p| p.held = true),
         ("error", model(), |p| {
             p.state = PrinterState::Error {
                 code: "thermal".into(),
