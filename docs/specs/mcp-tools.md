@@ -409,6 +409,13 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
             "null"
           ],
           "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."
+        },
+        "marks": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "For a printer: for each key its layer sets, who set it ({by_kind, by_id, by_name, version, at}) and confirmed ({by, at}, or null while an agent's value is unconfirmed)."
         }
       },
       "required": [

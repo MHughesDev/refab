@@ -163,7 +163,7 @@ Refusals change nothing; the `409`, `403` and `422` ones are written to the acti
 Additions to "Settings" for the two classes of key (`configuration.md`, "Classes: set-up and safety"). Built by M1-26.
 
 **Additions to the objects.**
-- A printer's settings document also carries **`marks`**: for each key its layer sets, `{by_kind, by_id, by_name, version, at, confirmed}`, where `by_kind` is `person`, `agent`, `detection` or `system`, and `confirmed` is `{by, at}` or `null` (only an agent's value is ever unconfirmed).
+- A printer's settings document also carries **`marks`**: for each key its layer sets, `{by_kind, by_id, by_name, version, at, confirmed}`, where `by_kind` is `person`, `agent`, `detection` or `system`, and `confirmed` is `{by, at}` or `null` (only an agent's value is ever unconfirmed: a value a person, detection or the system wrote carries `confirmed` with its own writer and time, and a key no version wrote has `by_kind` `system` and `version` 0).
 - A **version** also carries `reason` (an agent's change: the person's words, else `null`), `entry_id` (its logbook entry, `pev_…`, or `null`), `proposal_id` (the proposal a person saved with it, or `null`) and `undone_by` (the version that undid it, or `null`). `actor_kind` gains `agent` for a set-up change through `update_printer_setup`.
 - A **change** body may carry `proposal_id` (`spr_…`): the person is saving that proposal. The change is checked like any other; on success the proposal becomes `saved` and the version names it. A proposal that is not `waiting` is `409 proposal_closed`.
 

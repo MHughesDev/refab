@@ -132,7 +132,8 @@
         "layer": {"type": "object", "description": "The keys this layer sets."},
         "resolved": {"type": "object", "description": "Every field with inherited values: approval mode, auto-approve limits, caps."},
         "violations": {"type": "array", "items": {"type": "string"}},
-        "local": {"type": ["object", "null"], "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."}
+        "local": {"type": ["object", "null"], "description": "For a printer: bridge-local settings, read-only (allow_auto_approve, set only in the tray)."},
+        "marks": {"type": ["object", "null"], "description": "For a printer: for each key its layer sets, who set it ({by_kind, by_id, by_name, version, at}) and confirmed ({by, at}, or null while an agent's value is unconfirmed)."}
       },
       "required": ["scope", "id", "version", "layer", "resolved", "violations"],
       "additionalProperties": false
