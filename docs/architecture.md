@@ -120,10 +120,10 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 **Network.**
 - The server listens on 127.0.0.1 for the bridge, the tray and agents on the PC.
 - For phones it also listens on the PC's private local network, over HTTPS with its own certificate, behind a Windows Firewall rule for private networks only.
-- It never listens on a public interface, never uses UPnP and never opens a router port. The hub, the MCP server and the bridge's file downloads are served on 127.0.0.1 only.
+- It never listens on a public interface for TCP. The one exception is the remote link (ADR-0055, `specs/remote-link.md`): off by default, a stealth UDP port for paired phones on any network, direct with no relay, which alone may map a router port. The hub, the MCP server and the bridge's file downloads are served on 127.0.0.1 only.
 - Two listeners: loopback (plain HTTP, `127.0.0.1` at `REFAB_LISTEN_ADDR`'s port) accepts only the tray's credential and agent grant tokens, from a loopback peer; the local-network listener (HTTPS on `REFAB_LAN_ADDR`, off until the tray first pairs a phone) accepts only phone credentials and the pairing request, and serves only `/healthz` and the `/v1/…` API. The tray starts the server and reads its `ready` message, with the tray's per-start credential, over the supervision channel (`specs/supervision-channel.md`).
-- The phone works on the same network as the PC. Anything further is the user's own VPN.
-- The only outbound traffic is to the model API (when the Assistant is used) and the update check.
+- The phone works on the same network as the PC, and from any network over the remote link when a person turns it on.
+- The only outbound traffic is to the model API (when the Assistant is used), the update check, and, while the remote link is on, STUN servers and Mainline DHT nodes (public addresses only).
 
 **People, phones and agents.**
 - A person is someone at the PC using the tray, or someone holding a paired phone.
@@ -155,5 +155,5 @@ Workers run in Windows job objects with no network, no secrets and limits on tim
 | Risk | Prompt injection makes an agent request a print | Approval policy + bridge gate: an agent alone cannot start a print unless the user pre-authorized it within limits |
 | Risk | Calling an AGPL slicer the user installed | Never bundle or download it; call it unmodified through its command line, as a separate process; legal review before launch |
 | Sensitivity | Command expiry window | Default 60 s, configurable |
-| Tradeoff | Local only (simple, private, nothing to host) vs access from away from home, push and remote agents | Local only for v1; the user's own VPN for now; revisit later (roadmap) |
+| Tradeoff | Local only (simple, private, nothing to host) vs access from away from home, push and remote agents | Local only for v1, plus the remote link for paired phones on any network, direct with no relay (ADR-0055) |
 | Tradeoff | Phone-signed approvals (stronger) vs complexity | Defer to v2 |

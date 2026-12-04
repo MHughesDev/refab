@@ -77,6 +77,12 @@ _Brought forward (3 December 2026): the MCP server itself is package M3-01, buil
 - Agents on the PC (Claude Desktop, Claude Code and others) connect through stdio or HTTP on loopback.
 - Each connection is an agent grant created in the tray, with scopes, a printer allow-list, a token shown once, the activity log and the kill switch.
 
+## R — The remote link (ADR-0055)
+Paired phones reach the PC from any network, directly and encrypted, with no relay: a stealth UDP port that answers only a paired phone's knock, QUIC with raw keys, addresses found by STUN, IPv6 and router port mapping, and exchanged through the Mainline DHT (`specs/remote-link.md`).
+- R-01: `packages/link` and the server's `remote` module.
+- R-02: the phone's native link and path choice.
+- R-03: the Windows app's **Reach from anywhere** switch and firewall rule.
+
 ## M4 — Launch readiness
 - Code signing for the Windows installer (the auto-update and the release pipeline are built in W).
 - The Play Store listing and promotion to production.
@@ -86,5 +92,4 @@ _Brought forward (3 December 2026): the MCP server itself is package M3-01, buil
 ## Later
 - **A Refab cloud server, as a later build.** The local install stays complete on its own and keeps working with no internet; a cloud server would be optional and come with its own ADR (ADR-0028 keeps v1 local only).
 - PrusaLink and Bambu drivers; Elegoo, Flashforge, Anycubic and Creality.
-- Access from away from home (guidance for the user's own VPN).
 - iOS and macOS; a browser UI served by the PC on the local network (the Windows app covers the PC itself, ADR-0035); an on-printer Klipper plugin; phone-signed approvals.

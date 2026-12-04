@@ -37,7 +37,7 @@ Plain UI, never through any agent:
 - Layered configuration, approval policy, activity log.
 
 ## Out of scope for v1
-Accounts and sign-up, access from away from home (beyond the user's own VPN), push notifications, remote MCP connectors (claude.ai, ChatGPT), iOS, macOS, a web dashboard, team sharing, on-printer plugins, ESP32 Wi-Fi kit, marketplace features.
+Accounts and sign-up, push notifications, remote MCP connectors (claude.ai, ChatGPT), iOS, macOS, a web dashboard, team sharing, on-printer plugins, ESP32 Wi-Fi kit, marketplace features.
 
 ## Accuracy target
 For fitted parts, printed fit within about **±0.1–0.2 mm** on critical features. In v1 this comes from per-printer calibration (a clearance test print, saved with `save_calibration`). Photos → CAD (P1) adds the photo scan for overall shape and caliper measurements for fits.
