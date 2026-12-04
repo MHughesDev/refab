@@ -179,7 +179,7 @@ async fn forwards_notifications_to_the_tray() {
         event_id: "evt_1".into(),
         title: "Bracket paused on Ender 3: the filament ran out".into(),
         detail: Some("Resuming needs a person".into()),
-        kind: refab_config::NotifyEvent::NeedsAttention,
+        kind: refab_config::NotifyEvent::NeedsAttention.into(),
     });
     let m: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
     assert_eq!(

@@ -278,7 +278,13 @@ async fn approvals_carried_over_only_with_every_output_unchanged() {
     )
     .await;
 
-    assert_eq!(super::run(&db).await.unwrap(), vec![12, 13]);
+    // 0012 and every migration after it.
+    let later: Vec<_> = super::MIGRATIONS
+        .iter()
+        .map(|m| m.version)
+        .filter(|v| *v >= 12)
+        .collect();
+    assert_eq!(super::run(&db).await.unwrap(), later);
 
     // A: every output linked, every hash recorded, still approved.
     assert_eq!(

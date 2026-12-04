@@ -10,21 +10,27 @@
 //! ([`phones`]). A used, expired or unknown code gets the same refusal, and
 //! attempts are rate-limited (10 a minute from one address, 30 in all).
 //! Neither the code nor the credential is ever logged.
+//!
+//! A phone that sends its link key (`remote-link.md`) also gets the PC's
+//! link key and its own link secret `S` in the claim's answer, once; it is
+//! paired with its remote access off.
 
 pub mod http;
 pub mod phones;
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use refab_protocol::{Secret, Timestamp};
 
 use crate::auth::{ct_eq, is_lower_hex, random_hex, sha256};
 use crate::clock::Clock;
 use crate::db::from_epoch;
+use crate::remote::RemoteLink;
 use crate::secrets::SecretError;
-pub use phones::{PhoneInfo, Phones};
+pub use phones::{PhoneInfo, Phones, RemotePhone};
+use refab_remote_link::LinkSecret;
 
 /// How long a pairing code is valid (seconds).
 pub const CODE_TTL_S: i64 = 10 * 60;
@@ -86,6 +92,17 @@ pub struct Pairing {
     lan: Option<SocketAddr>,
     fingerprint: String,
     state: Mutex<State>,
+    remote: OnceLock<Arc<RemoteLink>>,
+}
+
+/// What a successful claim hands the phone, this once.
+pub struct Claimed {
+    /// The paired phone.
+    pub phone: PhoneInfo,
+    /// Its device credential.
+    pub credential: Secret,
+    /// With a link key: the PC's link key and the phone's link secret.
+    pub link: Option<([u8; 32], LinkSecret)>,
 }
 
 /// Parse the QR payload (what the phone does); `None` if it is not exactly
@@ -124,7 +141,18 @@ impl Pairing {
             lan,
             fingerprint,
             state: Mutex::new(State::default()),
+            remote: OnceLock::new(),
         }
+    }
+
+    /// The remote link (set once, when the server starts).
+    pub fn set_remote(&self, link: Arc<RemoteLink>) {
+        let _ = self.remote.set(link);
+    }
+
+    /// The remote link, if the server has one.
+    pub fn remote(&self) -> Option<&Arc<RemoteLink>> {
+        self.remote.get()
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -191,6 +219,21 @@ impl Pairing {
         code: &Secret,
         name: &str,
     ) -> Result<(PhoneInfo, Secret), ClaimError> {
+        self.claim_with_link(peer, code, name, None)
+            .await
+            .map(|c| (c.phone, c.credential))
+    }
+
+    /// [`Pairing::claim`] with the phone's link key, if it sent one. The
+    /// phone gets the PC's link key and a new link secret only when the
+    /// server has a remote link (it always does once started).
+    pub async fn claim_with_link(
+        &self,
+        peer: Option<SocketAddr>,
+        code: &Secret,
+        name: &str,
+        link_key: Option<[u8; 32]>,
+    ) -> Result<Claimed, ClaimError> {
         let now = self.clock.now().unix_seconds();
         let ip = peer.map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |p| p.ip());
         {
@@ -216,10 +259,18 @@ impl Pairing {
             // Single use: gone before the phone is stored.
             state.pending = None;
         }
-        self.phones
-            .add(&name)
+        let pc_key = self.remote().map(|r| r.pc_public_key());
+        let link_key = link_key.filter(|_| pc_key.is_some());
+        let (phone, credential, secret) = self
+            .phones
+            .add_with_link(&name, link_key)
             .await
-            .map_err(ClaimError::Unavailable)
+            .map_err(ClaimError::Unavailable)?;
+        Ok(Claimed {
+            phone,
+            credential,
+            link: pc_key.zip(secret),
+        })
     }
 }
 

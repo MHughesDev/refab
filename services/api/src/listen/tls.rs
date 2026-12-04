@@ -8,6 +8,7 @@
 //! SHA-256 of the DER certificate, never a name or a chain. TLS is rustls
 //! with the `ring` provider.
 
+use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use refab_protocol::Secret;
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::sync::{Semaphore, mpsc};
@@ -156,6 +158,52 @@ impl ServerCert {
 /// is removed.
 pub type LanStream = Closable<TlsStream<TcpStream>>;
 
+/// The phone surface's TLS, shared by the local-network listener and the
+/// remote link (`remote-link.md`, "Streams"): the server's certificate and
+/// one cap of [`MAX_HANDSHAKES`] handshakes at once, each within
+/// [`HANDSHAKE_TIMEOUT`]. Both feed every byte stream (a TCP connection, a
+/// QUIC stream) through [`PhoneTls::accept`].
+#[derive(Clone)]
+pub struct PhoneTls {
+    acceptor: TlsAcceptor,
+    handshakes: Arc<Semaphore>,
+}
+
+impl PhoneTls {
+    /// TLS with `config`, at most `max_handshakes` at once.
+    pub fn new(config: Arc<ServerConfig>, max_handshakes: usize) -> Self {
+        PhoneTls {
+            acceptor: TlsAcceptor::from(config),
+            handshakes: Arc::new(Semaphore::new(max_handshakes)),
+        }
+    }
+
+    /// Take a handshake place for `io` now: `None` (and `io` is dropped at
+    /// once, before any task or buffer) when every place is taken; else the
+    /// handshake to run, which frees its place when it ends either way.
+    pub fn accept<S>(
+        &self,
+        io: S,
+    ) -> Option<impl Future<Output = io::Result<TlsStream<S>>> + Send + 'static>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        let permit = self.handshakes.clone().try_acquire_owned().ok()?;
+        let acceptor = self.acceptor.clone();
+        Some(async move {
+            let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(io)).await;
+            drop(permit);
+            match handshake {
+                Ok(result) => result,
+                Err(_) => Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "TLS handshake timed out",
+                )),
+            }
+        })
+    }
+}
+
 /// The local-network listener: TCP accept, then the TLS handshake in its own
 /// task (so a slow client never holds up others), then the connection is
 /// handed to the HTTP server. At most [`MAX_HANDSHAKES`] handshakes run at
@@ -190,10 +238,13 @@ impl LanListener {
         conns: Arc<Connections>,
         max_handshakes: usize,
     ) -> io::Result<Self> {
+        Self::with_tls(tcp, PhoneTls::new(config, max_handshakes), conns)
+    }
+
+    /// Serve `tls` (shared with the remote link) on `tcp`.
+    pub fn with_tls(tcp: TcpListener, tls: PhoneTls, conns: Arc<Connections>) -> io::Result<Self> {
         let local = tcp.local_addr()?;
-        let handshakes = Arc::new(Semaphore::new(max_handshakes));
         let (tx, rx) = mpsc::channel(16);
-        let acceptor = TlsAcceptor::from(config);
         let task = tokio::spawn(async move {
             loop {
                 let (stream, peer) = match tcp.accept().await {
@@ -205,26 +256,19 @@ impl LanListener {
                     }
                 };
                 // Over the cap: closed at once, before any task or buffer.
-                let Ok(permit) = handshakes.clone().try_acquire_owned() else {
+                let Some(handshake) = tls.accept(stream) else {
                     tracing::debug!(%peer, "too many TLS handshakes at once; connection dropped");
-                    drop(stream);
                     continue;
                 };
-                let acceptor = acceptor.clone();
                 let tx = tx.clone();
                 let conns = conns.clone();
                 tokio::spawn(async move {
-                    let handshake =
-                        tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
-                    // The handshake is over, whichever way: it no longer counts.
-                    drop(permit);
-                    match handshake {
-                        Ok(Ok(tls)) => {
+                    match handshake.await {
+                        Ok(tls) => {
                             let registration = conns.open(peer);
                             let _ = tx.send((Closable::new(tls, registration), peer)).await;
                         }
-                        Ok(Err(e)) => tracing::debug!(%peer, error = %e, "TLS handshake failed"),
-                        Err(_) => tracing::debug!(%peer, "TLS handshake timed out"),
+                        Err(e) => tracing::debug!(%peer, error = %e, "TLS handshake failed"),
                     }
                 });
             }

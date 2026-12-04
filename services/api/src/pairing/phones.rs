@@ -6,9 +6,20 @@
 //! with DPAPI in the secret store (`phones`), never in the database, and the
 //! credential itself is never kept. Removing a phone refuses its credential
 //! at once and closes its local-network connections.
+//!
+//! The remote link (ADR-0055, `remote-link.md`) adds to each record the
+//! phone's link key (its Ed25519 public key, given at the claim), its link
+//! secret `S` (made here at the claim), whether a person turned its
+//! **Remote access** on (and when), and the keyed hashes of the networks it
+//! connected from remotely (never an address). Phones paired before the
+//! link have none of these (`serde(default)`): their records read as
+//! before, with no remote access. Removing a phone, or turning its remote
+//! access off, also cuts its remote connections at once ([`Phones::on_cut`]).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
+
+use refab_remote_link::LinkSecret;
 
 use refab_protocol::{Secret, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -40,6 +51,39 @@ struct Record {
     last_seen: Option<i64>,
     /// SHA-256 of the device credential, hex.
     hash: String,
+    /// The phone's link key (Ed25519 public key), hex; none for a phone
+    /// paired without one (it has no remote access).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_key: Option<String>,
+    /// The link secret `S`, hex (held with DPAPI with the rest).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_secret: Option<String>,
+    /// A person turned its remote access on.
+    #[serde(default)]
+    remote: bool,
+    /// When they last turned it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote_on_at: Option<i64>,
+    /// Keyed hashes of the networks it connected from remotely, newest
+    /// last (at most [`MAX_NETWORKS`]); never an address.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    networks: Vec<String>,
+}
+
+impl Record {
+    /// Not seen (nor turned on, nor paired) for [`REMOTE_LAPSE_S`].
+    fn lapsed(&self, now: i64) -> bool {
+        let last = [Some(self.paired_at), self.last_seen, self.remote_on_at]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(self.paired_at);
+        now - last > REMOTE_LAPSE_S
+    }
+
+    fn remote_now(&self, now: i64) -> bool {
+        self.remote && self.link_key.is_some() && self.link_secret.is_some() && !self.lapsed(now)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -47,6 +91,36 @@ struct Stored {
     v: u32,
     phones: Vec<Record>,
 }
+
+/// A phone with remote access now: what the remote link needs of it.
+pub struct RemotePhone {
+    /// Its ID.
+    pub phone_id: String,
+    /// Its name (for the tray's notification).
+    pub name: String,
+    /// Its link key.
+    pub link_key: [u8; 32],
+    /// Its link secret `S`.
+    pub secret: LinkSecret,
+}
+
+impl std::fmt::Debug for RemotePhone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemotePhone")
+            .field("phone_id", &self.phone_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How long a phone may go unseen before its remote access lapses: 30 days.
+pub const REMOTE_LAPSE_S: i64 = 30 * 24 * 3600;
+
+/// How many network hashes a phone keeps.
+pub const MAX_NETWORKS: usize = 16;
+
+/// Called with a phone's ID when its remote access ends (removed, or
+/// turned off).
+pub type Cutter = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A paired phone, as the tray lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -61,16 +135,25 @@ pub struct PhoneInfo {
     pub paired_at: Timestamp,
     /// When it last made a request (to the minute), if ever.
     pub last_seen: Option<Timestamp>,
+    /// It was paired with a link key, so it can be given remote access.
+    pub link_key: bool,
+    /// Its remote access is on now (turned on, and not lapsed).
+    pub remote: bool,
+    /// Its remote access was turned on but lapsed: not seen for 30 days.
+    pub remote_lapsed: bool,
 }
 
-impl From<&Record> for PhoneInfo {
-    fn from(r: &Record) -> Self {
+impl PhoneInfo {
+    fn of(r: &Record, now: i64) -> Self {
         PhoneInfo {
             phone_id: r.phone_id.clone(),
             user_id: r.user_id.clone(),
             name: r.name.clone(),
             paired_at: from_epoch(r.paired_at),
             last_seen: r.last_seen.map(from_epoch),
+            link_key: r.link_key.is_some(),
+            remote: r.remote_now(now),
+            remote_lapsed: r.remote && r.link_key.is_some() && r.lapsed(now),
         }
     }
 }
@@ -89,6 +172,7 @@ pub struct Phones {
     clock: Arc<dyn Clock>,
     conns: Arc<Connections>,
     cache: Mutex<Option<Stored>>,
+    cutters: StdMutex<Vec<Cutter>>,
 }
 
 fn secret_name() -> SecretName {
@@ -107,7 +191,32 @@ impl Phones {
             clock,
             conns,
             cache: Mutex::new(None),
+            cutters: StdMutex::new(Vec::new()),
         }
+    }
+
+    /// Call `cut` whenever a phone's remote access ends (the remote link
+    /// closes its connections and forgets its keys at once).
+    pub fn on_cut(&self, cut: Cutter) {
+        self.cutters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(cut);
+    }
+
+    fn cut(&self, phone_id: &str) {
+        let cutters = self
+            .cutters
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for cut in cutters {
+            cut(phone_id);
+        }
+    }
+
+    fn now(&self) -> i64 {
+        self.clock.now().unix_seconds()
     }
 
     /// The open local-network connections.
@@ -138,6 +247,19 @@ impl Phones {
     /// Pair a new phone named `name` (already cleaned). Returns it and its
     /// device credential, which is never shown again.
     pub async fn add(&self, name: &str) -> Result<(PhoneInfo, Secret), SecretError> {
+        self.add_with_link(name, None)
+            .await
+            .map(|(info, credential, _)| (info, credential))
+    }
+
+    /// [`Phones::add`] with the phone's link key: the phone also gets a new
+    /// link secret `S`, returned this once (with the credential). Its
+    /// remote access starts off.
+    pub async fn add_with_link(
+        &self,
+        name: &str,
+        link_key: Option<[u8; 32]>,
+    ) -> Result<(PhoneInfo, Secret, Option<LinkSecret>), SecretError> {
         let mut cache = self.cache.lock().await;
         self.load(&mut cache).await?;
         let phone_id = ids::new_id("pho");
@@ -145,29 +267,133 @@ impl Phones {
             "{PHONE_PREFIX}.{phone_id}.{}",
             random_hex(SECRET_BYTES)
         ));
+        let secret = link_key.map(|_| {
+            let mut s = [0u8; 32];
+            getrandom::fill(&mut s).expect("the operating system's random source works");
+            let secret = LinkSecret::new(s);
+            zeroize::Zeroize::zeroize(&mut s);
+            secret
+        });
         let record = Record {
             phone_id,
             user_id: ids::user().to_string(),
             name: name.to_owned(),
-            paired_at: self.clock.now().unix_seconds(),
+            paired_at: self.now(),
             last_seen: None,
             hash: hex(&sha256(credential.expose().as_bytes())),
+            link_key: link_key.map(|k| hex(&k)),
+            link_secret: secret.as_ref().map(LinkSecret::to_hex),
+            remote: false,
+            remote_on_at: None,
+            networks: Vec::new(),
         };
         let mut next = cache.clone().unwrap_or_default();
         next.v = 1;
         next.phones.push(record.clone());
         self.save(&next).await?;
         *cache = Some(next);
-        Ok((PhoneInfo::from(&record), credential))
+        Ok((PhoneInfo::of(&record, self.now()), credential, secret))
     }
 
-    /// Every paired phone, oldest first.
-    pub async fn list(&self) -> Result<Vec<PhoneInfo>, SecretError> {
+    /// Turn a phone's remote access on or off (tray only, human only).
+    /// Off cuts its remote connections at once, even if writing the change
+    /// fails. `Ok(None)` if there is no such phone; turning it on for a
+    /// phone without a link key changes nothing (the caller refuses it).
+    pub async fn set_remote(
+        &self,
+        phone_id: &str,
+        on: bool,
+    ) -> Result<Option<PhoneInfo>, SecretError> {
+        let now = self.now();
+        let mut cache = self.cache.lock().await;
+        self.load(&mut cache).await?;
+        let Some(stored) = cache.as_mut() else {
+            return Ok(None);
+        };
+        let Some(record) = stored.phones.iter_mut().find(|p| p.phone_id == phone_id) else {
+            return Ok(None);
+        };
+        if on && record.link_key.is_none() {
+            return Ok(Some(PhoneInfo::of(record, now)));
+        }
+        record.remote = on;
+        if on {
+            record.remote_on_at = Some(now);
+        }
+        let info = PhoneInfo::of(record, now);
+        let snapshot = stored.clone();
+        if !on {
+            self.cut(phone_id);
+        }
+        self.save(&snapshot).await?;
+        Ok(Some(info))
+    }
+
+    /// The phones with remote access now, with their link keys and
+    /// secrets (for the remote link only; never logged).
+    pub async fn remote_phones(&self) -> Result<Vec<RemotePhone>, SecretError> {
+        let now = self.now();
         let mut cache = self.cache.lock().await;
         self.load(&mut cache).await?;
         Ok(cache
             .as_ref()
-            .map(|s| s.phones.iter().map(PhoneInfo::from).collect())
+            .map(|s| {
+                s.phones
+                    .iter()
+                    .filter(|r| r.remote_now(now))
+                    .filter_map(|r| {
+                        Some(RemotePhone {
+                            phone_id: r.phone_id.clone(),
+                            name: r.name.clone(),
+                            link_key: from_hex::<32>(r.link_key.as_deref()?)?,
+                            secret: LinkSecret::from_hex(r.link_secret.as_deref()?)?,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Note that `phone_id` connected remotely from the network `network`
+    /// (a keyed hash, never an address). Returns (its first remote
+    /// connection ever, a network it had not used before).
+    pub async fn note_network(
+        &self,
+        phone_id: &str,
+        network: &str,
+    ) -> Result<(bool, bool), SecretError> {
+        let mut cache = self.cache.lock().await;
+        self.load(&mut cache).await?;
+        let Some(stored) = cache.as_mut() else {
+            return Ok((false, false));
+        };
+        let Some(record) = stored.phones.iter_mut().find(|p| p.phone_id == phone_id) else {
+            return Ok((false, false));
+        };
+        let first = record.networks.is_empty();
+        let known = record.networks.iter().position(|n| n == network);
+        if let Some(i) = known {
+            let n = record.networks.remove(i);
+            record.networks.push(n);
+        } else {
+            record.networks.push(network.to_owned());
+            while record.networks.len() > MAX_NETWORKS {
+                record.networks.remove(0);
+            }
+        }
+        let snapshot = stored.clone();
+        self.save(&snapshot).await?;
+        Ok((first, known.is_none()))
+    }
+
+    /// Every paired phone, oldest first.
+    pub async fn list(&self) -> Result<Vec<PhoneInfo>, SecretError> {
+        let now = self.now();
+        let mut cache = self.cache.lock().await;
+        self.load(&mut cache).await?;
+        Ok(cache
+            .as_ref()
+            .map(|s| s.phones.iter().map(|r| PhoneInfo::of(r, now)).collect())
             .unwrap_or_default())
     }
 
@@ -184,7 +410,7 @@ impl Phones {
             return Ok(None);
         };
         record.name = name.to_owned();
-        let info = PhoneInfo::from(&*record);
+        let info = PhoneInfo::of(record, self.now());
         self.save(&next).await?;
         *cache = Some(next);
         Ok(Some(info))
@@ -205,6 +431,7 @@ impl Phones {
             return Ok(false);
         }
         let closed = self.conns.close_phone(phone_id);
+        self.cut(phone_id);
         tracing::info!(phone_id, closed, "phone removed");
         let snapshot = stored.clone();
         self.save(&snapshot).await?;
