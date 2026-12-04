@@ -1,0 +1,36 @@
+[package]
+name = "refab-link-mobile"
+description = "The phone's side of the remote link (ADR-0055, ADR-0056): STUN, DHT lookup, knocks, QUIC, and a loopback port the pinned HTTPS client connects to"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# `cdylib` is the Android library the Expo module refab-link loads
+# (librefab_link_mobile.so, built by cargo-ndk from the module's Gradle task);
+# `lib` is what the host tests use.
+[lib]
+crate-type = ["cdylib", "lib"]
+
+# The app is distributed: every dependency is on the permissive allow-list
+# (docs/licensing.md, `just licenses-rust`). Exact versions in Cargo.lock.
+# TLS is rustls with the `ring` provider only (never aws-lc-rs), TLS 1.3
+# only, raw public keys (RFC 7250). The DHT is pkarr with only its `dht`
+# backend: no HTTP relays (and `no_relays()` as well).
+# Licences: quinn, socket2, zeroize, jni: MIT OR Apache-2.0; rustls:
+# Apache-2.0 OR ISC OR MIT; tokio: MIT; pkarr, mainline: MIT; ring:
+# Apache-2.0 AND ISC.
+[dependencies]
+refab-remote-link.workspace = true
+jni = { version = "0.21.1", default-features = false }
+pkarr = { version = "9.0.0", default-features = false, features = ["dht"] }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+ring = "0.17.14"
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"] }
+socket2 = "0.6.5"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+zeroize = "1.9.2"

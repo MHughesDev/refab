@@ -77,6 +77,9 @@ TABLE: dict[str, Rule] = {
     # Added by ADR-0055 (amends this table): the remote link's formats, shared by the
     # server and the phone's native library; uses none of our crates.
     "refab-remote-link": Rule("packages/link"),
+    # Added by ADR-0056 (amends this table): the phone's native library for the
+    # remote link (cargo-ndk, JNI); uses only the link's formats.
+    "refab-link-mobile": Rule("apps/mobile/native/refab-link", frozenset({"refab-remote-link"})),
     "refab-policy": Rule("services/api/crates/policy", frozenset({"refab-protocol", "refab-config"})),
     "refab-api": Rule("services/api", frozenset({PACKAGES, "refab-policy"})),
     "refab-gate": Rule("apps/bridge/crates/gate", frozenset({"refab-protocol", "refab-config"})),
