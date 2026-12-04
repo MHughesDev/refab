@@ -4276,6 +4276,7 @@ dependencies = [
  "ring",
  "rustls",
  "socket2",
+ "subtle",
  "tokio",
  "zeroize",
 ]

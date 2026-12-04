@@ -4,7 +4,8 @@
 //!
 //! Keys and `S` come in as byte arrays (Kotlin zeroes its copies after the
 //! call); the copies made here are zeroized. Nothing returns a secret except
-//! `generateKey`, whose seed goes straight to secure storage. A panic never
+//! `generateKey`, whose seed goes straight to secure storage, and `start`,
+//! whose per-start link token stays in the app's memory. A panic never
 //! crosses into the JVM: each entry point catches it and answers a failure.
 
 // `#[unsafe(no_mangle)]` is what makes these functions JNI entry points; it
@@ -17,6 +18,7 @@ use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jbyteArray, jint, jstring};
 use refab_remote_link::LinkSecret;
+use zeroize::Zeroizing;
 
 use crate::keys::wipe;
 use crate::{DhtRendezvous, Link, LinkConfig, LinkKey, LinkState, Options};
@@ -42,7 +44,7 @@ fn start(
     seed: &JByteArray<'_>,
     secret: &JByteArray<'_>,
     stun: &JString<'_>,
-) -> Option<u16> {
+) -> Option<Zeroizing<Vec<u8>>> {
     let pc_link_key = bytes32(env, pc)?;
     let mut seed = bytes32(env, seed)?;
     let mut s = bytes32(env, secret)?;
@@ -74,14 +76,18 @@ fn start(
             DhtRendezvous::new().ok().map(|r| Options::new(Arc::new(r)))
         })
         .ok()?;
-        let port = link.port();
+        let mut out = Zeroizing::new(Vec::with_capacity(34));
+        out.extend_from_slice(&link.port().to_be_bytes());
+        out.extend_from_slice(link.token().bytes());
         *slot = Some(link);
-        Some(port)
+        Some(out)
     })
 }
 
-/// `start(pcLinkKey, phoneSeed, linkSecret, stunServers) -> port`, or -1 when
-/// the link could not start. `stunServers` is one `host:port` per line.
+/// `start(pcLinkKey, phoneSeed, linkSecret, stunServers) -> ByteArray`: 34
+/// bytes, the loopback port (2, big-endian) then this start's link token
+/// (32), or null when the link could not start. Every connection to the port
+/// must send the token first. `stunServers` is one `host:port` per line.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_refab_link_RefabLinkNative_start<'l>(
@@ -91,8 +97,8 @@ pub extern "system" fn Java_app_refab_link_RefabLinkNative_start<'l>(
     phone_seed: JByteArray<'l>,
     link_secret: JByteArray<'l>,
     stun_servers: JString<'l>,
-) -> jint {
-    catch_unwind(AssertUnwindSafe(|| {
+) -> jbyteArray {
+    let started = catch_unwind(AssertUnwindSafe(|| {
         start(
             &mut env,
             &pc_link_key,
@@ -102,8 +108,11 @@ pub extern "system" fn Java_app_refab_link_RefabLinkNative_start<'l>(
         )
     }))
     .ok()
-    .flatten()
-    .map_or(-1, jint::from)
+    .flatten();
+    started.map_or(std::ptr::null_mut(), |bytes| {
+        env.byte_array_from_slice(&bytes)
+            .map_or(std::ptr::null_mut(), |a| a.into_raw())
+    })
 }
 
 /// `stop()`: closes the connection and the local port.

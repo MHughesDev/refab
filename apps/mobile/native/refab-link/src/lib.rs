@@ -29,7 +29,7 @@ use refab_remote_link::{
     Derived, Direction, KnockRecord, LinkSecret, PcRecord, encode_knock, hour, is_global,
     knock_record_seed, open_pc_with, pc_record_seed, seal_knock, slot,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -136,6 +136,35 @@ impl LinkState {
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Keep-alives while the app is in the foreground.
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
+/// How long a local connection has to send the link token.
+pub const TOKEN_WAIT: Duration = Duration::from_secs(2);
+/// Local connections carried at once; more are closed on accept.
+pub const MAX_LOCAL_CONNECTIONS: usize = 16;
+
+/// The per-start secret every local connection sends first, so that other
+/// apps on the phone cannot use the loopback port. In memory only.
+pub struct LinkToken(Zeroizing<[u8; 32]>);
+
+impl LinkToken {
+    fn generate() -> LinkToken {
+        LinkToken(Zeroizing::new(random_bytes()))
+    }
+
+    /// The 32 bytes, for the app's HTTPS client.
+    pub fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    fn matches(&self, got: &[u8; 32]) -> bool {
+        bool::from(subtle::ConstantTimeEq::ct_eq(&self.0[..], &got[..]))
+    }
+}
+
+impl std::fmt::Debug for LinkToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkToken(..)")
+    }
+}
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -352,7 +381,15 @@ impl Shared {
     }
 
     /// One local TCP connection as one QUIC stream, both ways, until both close.
-    async fn carry(self: Arc<Self>, tcp: TcpStream) {
+    /// Nothing is forwarded, and no stream opened, until the connection has
+    /// sent the link token as its first 32 bytes within [`TOKEN_WAIT`].
+    async fn carry(self: Arc<Self>, mut tcp: TcpStream, token: Arc<LinkToken>) {
+        let mut got = Zeroizing::new([0u8; 32]);
+        let read = tokio::time::timeout(TOKEN_WAIT, tcp.read_exact(&mut got[..])).await;
+        if !matches!(read, Ok(Ok(_))) || !token.matches(&got) {
+            return;
+        }
+        drop(got);
         let Some(conn) = self.connection().await else {
             return;
         };
@@ -378,6 +415,7 @@ pub struct Link {
     runtime: Option<Runtime>,
     shared: Arc<Shared>,
     port: u16,
+    token: Arc<LinkToken>,
 }
 
 impl std::fmt::Debug for Link {
@@ -453,10 +491,21 @@ impl Link {
         })?;
         let port = listener.local_addr()?.port();
 
+        let token = Arc::new(LinkToken::generate());
         let accepting = shared.clone();
+        let gate = token.clone();
+        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_LOCAL_CONNECTIONS));
         runtime.spawn(async move {
             while let Ok((tcp, _)) = listener.accept().await {
-                tokio::spawn(accepting.clone().carry(tcp));
+                // Over the cap: closed at once (dropped).
+                let Ok(slot) = slots.clone().try_acquire_owned() else {
+                    continue;
+                };
+                let carried = accepting.clone().carry(tcp, gate.clone());
+                tokio::spawn(async move {
+                    carried.await;
+                    drop(slot);
+                });
             }
         });
         let first = shared.clone();
@@ -467,12 +516,18 @@ impl Link {
             runtime: Some(runtime),
             shared,
             port,
+            token,
         })
     }
 
     /// The loopback port the app's HTTPS client connects to.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The token every connection to [`Link::port`] sends first.
+    pub fn token(&self) -> &LinkToken {
+        &self.token
     }
 
     /// What the link is doing.

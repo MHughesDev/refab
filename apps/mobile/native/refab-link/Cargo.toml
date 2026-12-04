@@ -32,5 +32,6 @@ quinn = { version = "0.11.12", default-features = false, features = ["runtime-to
 ring = "0.17.14"
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"] }
 socket2 = "0.6.5"
+subtle = "2.6.1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 zeroize = "1.9.2"
