@@ -6,7 +6,8 @@
 P1-15. Every program is started once with `--help` from <pack>/bin, with PATH
 reduced to Windows' own folders, so a DLL missing from the pack fails here
 (Windows' loader exits with STATUS_DLL_NOT_FOUND and the like). Then
-aliceVision_hardwareResources runs for real and must exit 0: on a runner with no
+aliceVision_hardwareResources runs for real and must exit 0 (with an option:
+AliceVision's command line prints its help and fails when given no argument at all): on a runner with no
 GPU it reports no CUDA device and the system memory.
 """
 
@@ -59,7 +60,7 @@ def main(argv: list[str]) -> int:
         if why:
             failed.append(f"{exe}: {why}\n{r.stdout[-2000:]}{r.stderr[-2000:]}")
     probe = pack / "bin" / "aliceVision_hardwareResources.exe"
-    r = subprocess.run([str(probe)], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    r = subprocess.run([str(probe), "--verboseLevel", "info"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     print("aliceVision_hardwareResources:")
     print(r.stdout)
     print(r.stderr, file=sys.stderr)
