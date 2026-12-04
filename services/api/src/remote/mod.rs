@@ -415,6 +415,45 @@ impl RemoteLink {
         Ok(())
     }
 
+    /// Turn the link off now, but close its open connections only `grace`
+    /// later, so an answer already on its way (the kill switch's, to the
+    /// phone that engaged it over the link) is not cut off with them. Now:
+    /// the setting is off, no new knock, key or handshake is accepted, and
+    /// publishing, polling and knocking back stop. After `grace`: as
+    /// [`RemoteLink::set_enabled`] off (or on again, if a person turned it
+    /// back on meanwhile).
+    pub async fn turn_off_after(
+        self: &Arc<Self>,
+        grace: Duration,
+    ) -> Result<(), ServiceError> {
+        store_enabled(&self.app.db, false, self.app.clock.now().unix_seconds()).await?;
+        if let Some(r) = self.run.lock().await.as_ref() {
+            for t in &r.tasks {
+                t.abort();
+            }
+        }
+        for (_, b) in lock(&self.bursts).drain() {
+            b.abort();
+        }
+        {
+            let _cuts = lock(&self.cuts);
+            self.keys.set(HashMap::new());
+            self.gate.forget_phones();
+        }
+        let link = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            link.stop().await;
+            if let Ok(s) = load_settings(&link.app.db).await
+                && s.enabled
+                && let Err(e) = link.start(&s).await
+            {
+                tracing::warn!(error = %e, "the remote link could not start");
+            }
+        });
+        Ok(())
+    }
+
     async fn start(self: &Arc<Self>, settings: &Settings) -> Result<(), String> {
         let mut run = self.run.lock().await;
         if run.is_some() {

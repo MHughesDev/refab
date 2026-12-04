@@ -173,6 +173,15 @@ impl Gate {
         g.allowed.retain(|_, o| o.phone_id != phone_id);
     }
 
+    /// Forget every phone, so no knock opens anything, but keep the open
+    /// addresses (the link is closing: answers already on their way still
+    /// get through until it closes).
+    pub fn forget_phones(&self) {
+        let mut g = self.lock();
+        g.phones.clear();
+        g.tag_slot = None;
+    }
+
     /// Forget everything (the link was turned off).
     pub fn clear(&self) {
         *self.lock() = Inner::default();

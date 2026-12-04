@@ -1028,11 +1028,18 @@ async fn kill_switch(
     State(app): State<AppState>,
     person: Person,
     pairing: Option<axum::Extension<std::sync::Arc<crate::pairing::Pairing>>>,
+    remote: Option<axum::Extension<crate::remote::Remote>>,
 ) -> ApiResult<Json<Value>> {
     let engaged = kill_switch::engage(&app, &Principal::Person(person)).await?;
     // Stop everything also turns the remote link off (remote-link.md,
-    // "Security requirements"), whoever engaged it.
-    crate::remote::http::kill_switch_engaged(&app, pairing.as_ref().map(|e| &e.0)).await;
+    // "Security requirements"), whoever engaged it; over the link itself,
+    // once this answer has gone out.
+    crate::remote::http::kill_switch_engaged(
+        &app,
+        pairing.as_ref().map(|e| &e.0),
+        remote.is_some(),
+    )
+    .await;
     Ok(Json(json!(engaged)))
 }
 

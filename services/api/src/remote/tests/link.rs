@@ -555,3 +555,26 @@ async fn a_cut_during_a_refresh_stays_cut() {
     assert_eq!(s.link.keys.phone(&p.key.public()), None);
 }
 
+/// R-04: Stop everything from a phone over the link stops the printers
+/// and turns the link off, and the phone still gets the answer: the link
+/// closes once the kill switch's answer has gone out, so a Stop that
+/// worked is not shown on the phone as failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_everything_over_the_link_answers_then_closes_it() {
+    let s = Server::start().await;
+    let p = s.ready_phone("Pixel 8").await;
+    let c = s.connect(&p).await;
+    let (status, res) = tokio::time::timeout(
+        WAIT,
+        c.call(&p, Some(&p.cred), "POST", "/v1/kill-switch", None),
+    )
+    .await
+    .expect("the phone gets an answer");
+    assert_eq!(status, 200, "{res}");
+    assert!(c.closed().await, "then the link closes");
+    let (_, status) = s.tray_call("GET", "/v1/remote-link", None).await;
+    assert_eq!(
+        (status["enabled"].clone(), status["running"].clone()),
+        (json!(false), json!(false))
+    );
+}
