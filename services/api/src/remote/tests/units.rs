@@ -324,6 +324,32 @@ fn only_addresses_a_phone_accepts_are_published() {
     assert_eq!(open_pc(&s.derive(), &txt, 1_790_000_000), Ok(record));
 }
 
+/// R-04: a knock record is acted on once. It stays valid while its `at`
+/// is within 120 s of the PC's clock either way, 240 s in all; the PC
+/// remembered its nonce for only 120 s, so the same record, still in the
+/// DHT, started a second burst of knocks toward the phone's addresses.
+#[test]
+fn a_knock_record_is_acted_on_once_while_it_is_valid() {
+    use crate::remote::knock_records_seen;
+    use refab_remote_link::{KnockRecord, LinkSecret, open_knock, seal_knock};
+    let s = LinkSecret::new([4; 32]);
+    let now = 1_790_000_000;
+    let record = KnockRecord {
+        addrs: vec![addr("198.51.100.7:4000")],
+        nonce: [9; 16],
+        at: now + 120,
+    };
+    let txt = seal_knock(&s.derive(), &record, [1; 12]);
+    let mut seen = knock_records_seen();
+    let first = open_knock(&s.derive(), &txt, now).unwrap();
+    assert!(seen.check(first.nonce, now));
+    for later in [now + 121, now + 200, now + 240] {
+        let again = open_knock(&s.derive(), &txt, later).expect("still valid");
+        assert!(!seen.check(again.nonce, later), "acted on again at +{}", later - now);
+    }
+    assert!(open_knock(&s.derive(), &txt, now + 241).is_err());
+}
+
 /// Eight good addresses are kept even when bad ones come first.
 #[test]
 fn bad_addresses_do_not_crowd_out_good_ones() {

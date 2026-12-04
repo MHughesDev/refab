@@ -885,7 +885,7 @@ impl RemoteLink {
     }
 
     async fn poll_loop(self: Arc<Self>, dht: Arc<dyn Rendezvous>, socket: Arc<LinkSocket>) {
-        let mut seen = ReplayWindow::default();
+        let mut seen = knock_records_seen();
         loop {
             self.refresh().await;
             let now = self.now_s();
@@ -937,6 +937,12 @@ impl RemoteLink {
         });
         bursts.insert(phone.phone_id.clone(), task.abort_handle());
     }
+}
+
+/// The nonces of the knock records acted on, each kept as long as its
+/// record can be valid: `at` within 120 s of now either way, 240 s (R-04).
+pub(crate) fn knock_records_seen() -> ReplayWindow {
+    ReplayWindow::with_window(4096, 2 * refab_remote_link::KNOCK_RECORD_MAX_AGE_S)
 }
 
 /// The addresses the PC publishes, of those it found: only those a phone
