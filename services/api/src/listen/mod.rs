@@ -333,7 +333,40 @@ where
     I: AsyncBufRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin + Send + 'static,
 {
-    let mut bound = bind_all(config, state, opts.lan_addr, false).await?;
+    run_with_unchecked_lan_and_remote(
+        config,
+        state,
+        hub,
+        opts,
+        RemoteOptions::default(),
+        input,
+        output,
+        stop,
+    )
+    .await
+}
+
+/// [`run_with_unchecked_lan`] with the remote link's options, so the
+/// end-to-end tests can run it on loopback with an in-memory DHT and the
+/// phone's own library (`refab-link-mobile`) as the client. Only with the
+/// `test-support` feature.
+#[cfg(feature = "test-support")]
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_unchecked_lan_and_remote<I, O>(
+    config: &AppConfig,
+    state: AppState,
+    hub: Arc<crate::hub::Hub>,
+    opts: ServerOptions,
+    remote: RemoteOptions,
+    input: I,
+    output: O,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String>
+where
+    I: AsyncBufRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin + Send + 'static,
+{
+    let mut bound = bind_all_with(config, state, opts.lan_addr, false, remote).await?;
     bound.hub = Some(hub);
     serve_bound(bound, opts, input, output, stop).await
 }

@@ -30,8 +30,11 @@ const BUDGET: usize = 64;
 #[derive(Default)]
 pub struct StunTap {
     servers: Mutex<Vec<SocketAddr>>,
-    tx: Mutex<Option<mpsc::Sender<(SocketAddr, Vec<u8>)>>>,
+    tx: Mutex<Option<StunSender>>,
 }
+
+/// Where a STUN reply goes: its sender and the datagram.
+type StunSender = mpsc::Sender<(SocketAddr, Vec<u8>)>;
 
 impl StunTap {
     /// Expect replies from `servers`, delivered on `tx`.
@@ -199,11 +202,12 @@ impl AsyncUdpSocket for LinkSocket {
             match classify(data) {
                 PacketKind::Quic => {
                     if self.gate.quic_allowed(src) {
-                        let mut m = RecvMeta::default();
-                        m.addr = src;
-                        m.len = len;
-                        m.stride = len;
-                        meta[0] = m;
+                        meta[0] = RecvMeta {
+                            addr: src,
+                            len,
+                            stride: len,
+                            ..RecvMeta::default()
+                        };
                         return Poll::Ready(Ok(1));
                     }
                 }

@@ -95,8 +95,7 @@ async fn the_link_refuses_tls_1_2() {
     assert!(connect.is_err());
     let accepted = accept.await.unwrap();
     let err = accepted
-        .err()
-        .expect("the server refuses TLS 1.2")
+        .expect_err("the server refuses TLS 1.2")
         .to_string();
     assert!(
         err.contains("Tls12NotOfferedOrEnabled") || err.to_lowercase().contains("version"),

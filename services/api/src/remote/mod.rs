@@ -445,19 +445,18 @@ impl RemoteLink {
             client
         });
 
-        let mut tasks = Vec::new();
-        tasks.push(tokio::spawn(self.clone().accept_loop(endpoint.clone())));
-        tasks.push(tokio::spawn(self.clone().discover_loop(
-            socket.clone(),
-            stun_tap,
-            settings.stun_servers.clone(),
-            portmap.clone(),
-            port,
-        )));
-        tasks.push(tokio::spawn(self.clone().publish_loop(rendezvous.clone())));
-        tasks.push(tokio::spawn(
-            self.clone().poll_loop(rendezvous, socket.clone()),
-        ));
+        let tasks = vec![
+            tokio::spawn(self.clone().accept_loop(endpoint.clone())),
+            tokio::spawn(self.clone().discover_loop(
+                socket.clone(),
+                stun_tap,
+                settings.stun_servers.clone(),
+                portmap.clone(),
+                port,
+            )),
+            tokio::spawn(self.clone().publish_loop(rendezvous.clone())),
+            tokio::spawn(self.clone().poll_loop(rendezvous, socket.clone())),
+        ];
         *run = Some(Running {
             endpoint,
             port,
@@ -678,14 +677,9 @@ impl RemoteLink {
             conn.close(1u32.into(), b"");
             return;
         };
-        loop {
-            match conn.accept_bi().await {
-                Ok((send, recv)) => {
-                    let (tls, router, phone_id) = (tls.clone(), router.clone(), phone_id.clone());
-                    tokio::spawn(serve_stream(tls, router, send, recv, phone_id));
-                }
-                Err(_) => break,
-            }
+        while let Ok((send, recv)) = conn.accept_bi().await {
+            let (tls, router, phone_id) = (tls.clone(), router.clone(), phone_id.clone());
+            tokio::spawn(serve_stream(tls, router, send, recv, phone_id));
         }
         {
             let mut conns = lock(&self.conns);

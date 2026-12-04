@@ -29,6 +29,10 @@ refab-driver-marlin-usb.workspace = true
 refab-driver-moonraker.workspace = true
 refab-driver-octoprint.workspace = true
 refab-link.workspace = true
+# The phone's own remote-link library, as the Android app loads it, against
+# the real server (interop of the two halves, ADR-0055, ADR-0056).
+refab-link-mobile = { path = "../../apps/mobile/native/refab-link" }
+refab-remote-link.workspace = true
 refab-protocol.workspace = true
 async-trait = "0.1.89"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
