@@ -79,6 +79,9 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "fix_firewall",
     "choose_slicer",
     "save_diagnostics",
+    "set_remote_link",
+    "set_phone_remote",
+    "disconnect_remote_phone",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

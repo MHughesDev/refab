@@ -1,6 +1,6 @@
 # R-03 · The Windows app's "Reach from anywhere" switch
 
-**Milestone:** R · **Status:** planned · **Depends on:** ADR-0055, `docs/specs/remote-link.md` ("The Windows app"), R-01's routes
+**Milestone:** R · **Status:** done · **Depends on:** ADR-0055, `docs/specs/remote-link.md` ("The Windows app"), R-01's routes
 
 ## Goal
 Read CLAUDE.md, ADR-0055, `remote-link.md`, `docs/specs/desktop-app.md`, ADR-0042/ADR-0048 (one administrator prompt for firewall rules), `apps/bridge/src-tauri/src/firewall.rs` and the Phones & agents page in `apps/bridge/ui` first.

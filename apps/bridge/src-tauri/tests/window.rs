@@ -203,7 +203,16 @@ async fn tray_credential_never_reaches_webview() {
         }
     }
     let requests = rec.requests();
-    assert_eq!(requests.len(), ROUTES.len());
+    // One each, and `POST /v1/remote-link {enabled: false}` after the kill
+    // switch: Stop everything also turns the remote link off (R-03).
+    assert_eq!(requests.len(), ROUTES.len() + 1);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(l, _)| l.starts_with("POST /v1/remote-link "))
+            .count(),
+        1
+    );
     for (line, auth) in &requests {
         assert_eq!(
             auth.as_deref(),
@@ -508,7 +517,12 @@ async fn human_only_commands_refuse_without_activation() {
         .await
         .unwrap_err();
     assert_eq!(again.code, "not_user_activated");
-    assert_eq!(rec.requests().len(), 1);
+    // The kill switch once, and the tray's own `POST /v1/remote-link
+    // {enabled: false}` after it (Stop everything turns the link off, R-03).
+    let lines: Vec<String> = rec.requests().into_iter().map(|(l, _)| l).collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("POST /v1/kill-switch "));
+    assert!(lines[1].starts_with("POST /v1/remote-link "));
     // Reads need no press.
     let read_req = request("GET", "/v1/kill-switch", None);
     assert_eq!(

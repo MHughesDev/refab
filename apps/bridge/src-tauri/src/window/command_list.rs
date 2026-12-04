@@ -91,4 +91,10 @@ pub const COMMANDS: &[&str] = &[
     // M4-01, Settings › About. Acts: `Save diagnostics…` opens the save
     // dialog, then writes the server's redacted diagnostics there.
     "save_diagnostics",
+    // R-03, Phones & agents (ADR-0055). Acts: `Reach from anywhere` (the
+    // firewall rule with one administrator prompt, then the server), a
+    // phone's `Remote access` and `Disconnect`. Never a window route.
+    "set_remote_link",
+    "set_phone_remote",
+    "disconnect_remote_phone",
 ];

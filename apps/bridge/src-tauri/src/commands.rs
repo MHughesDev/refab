@@ -316,6 +316,35 @@ pub async fn rename_phone(host: &Host, phone_id: &str, name: &str) -> UiResult<(
     Ok(client(host)?.rename_phone(phone_id, name).await?)
 }
 
+/// **Reach from anywhere** on or off (ADR-0055): the firewall rule with one
+/// administrator prompt, and the server. Tray only; the shell checks the
+/// press of the person's click first.
+pub async fn set_remote_link(
+    host: &Host,
+    enabled: bool,
+) -> UiResult<crate::remote_link::SwitchAnswer> {
+    let client = host.client();
+    crate::remote_link::switch(host.firewall(), client.as_ref(), enabled).await
+}
+
+/// A phone's **Remote access** on or off (`remote-link.md`, "Security
+/// requirements"): off cuts it off at once.
+pub async fn set_phone_remote(host: &Host, phone_id: &str, on: bool) -> UiResult<()> {
+    client(host)?.set_phone_remote(phone_id, on).await?;
+    tracing::info!(phone_id, on, "a phone's remote access changed in the tray");
+    Ok(())
+}
+
+/// **Disconnect** a phone connected remotely now.
+pub async fn disconnect_remote_phone(host: &Host, phone_id: &str) -> UiResult<()> {
+    client(host)?.disconnect_remote(phone_id).await?;
+    tracing::info!(
+        phone_id,
+        "a phone's remote connections were closed in the tray"
+    );
+    Ok(())
+}
+
 /// The agent grants.
 pub async fn grants(host: &Host) -> UiResult<Vec<Grant>> {
     Ok(client(host)?.grants().await?)
@@ -367,8 +396,13 @@ pub async fn set_model_api_key(host: &Host, value: Secret) -> UiResult<()> {
 
 /// The kill switch. Until M1-10 the server answers `501`; say so plainly.
 pub async fn kill_switch(host: &Host) -> UiResult<()> {
-    match client(host)?.kill_switch().await {
-        Ok(()) => Ok(()),
+    let client = client(host)?;
+    match client.kill_switch().await {
+        Ok(()) => {
+            // Stop everything also turns the remote link off (ADR-0055).
+            crate::remote_link::link_off_after_stop(&client).await;
+            Ok(())
+        }
         Err(e) if e.status == Some(501) => Err(UiError::new(
             "not_implemented",
             "The kill switch is not active yet: it arrives with work package M1-10. Use Stop Printer on each printer.",

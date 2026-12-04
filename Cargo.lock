@@ -4660,6 +4660,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "refab-link-mobile"
+version = "0.1.0"
+dependencies = [
+ "jni 0.21.1",
+ "pkarr",
+ "quinn",
+ "refab-remote-link",
+ "ring",
+ "rustls",
+ "socket2",
+ "subtle",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "refab-policy"
 version = "0.1.0"
 dependencies = [

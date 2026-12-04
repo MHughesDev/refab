@@ -43,6 +43,8 @@ env:
   # Developer tools, never shipped. Versions pinned as in ci.yml.
   JUST_VERSION: "1.59.0"        # rust-just on PyPI, CC0-1.0
   UV_VERSION: "0.11.32"         # MIT OR Apache-2.0
+  CARGO_NDK_VERSION: "4.1.2"    # Apache-2.0 OR MIT; builds the phone's remote-link library
+  ANDROID_NDK_VERSION: "27.1.12297006"  # the NDK React Native 0.88 builds with
 
 defaults:
   run:
@@ -347,6 +349,20 @@ jobs:
         run: |
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
+      # The remote link's native library (apps/mobile/native/refab-link; ADR-0055,
+      # ADR-0056): the Expo module refab-link's Gradle task runs cargo-ndk for
+      # arm64-v8a, armeabi-v7a and x86_64. Pinned: the toolchain
+      # (rust-toolchain.toml), cargo-ndk and the NDK.
+      - name: Rust for Android (targets, cargo-ndk, NDK)
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          if ! cargo ndk --version 2>/dev/null | grep -q " ${CARGO_NDK_VERSION}\$"; then
+            cargo install cargo-ndk --locked --version "${CARGO_NDK_VERSION}"
+          fi
+          cargo ndk --version
+          sdkmanager --install "ndk;${ANDROID_NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
       # The same recipe as CI (the release APK, signed by the build with the
       # template's debug key), then the bundle. No key is in these steps.
       # Retry only a repository's refusal or a dropped download (see ci.yml's Android job).

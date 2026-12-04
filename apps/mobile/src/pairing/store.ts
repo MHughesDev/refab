@@ -1,10 +1,13 @@
 // Where pairing lives on the phone: the device's secure storage
-// (expo-secure-store: the Android Keystore). The credential is a secret
-// (CLAUDE.md rule 5): it is kept only here and in memory, never logged,
-// never in the chat or the A2UI data model.
+// (expo-secure-store: the Android Keystore). The credential, the phone's
+// link key and the link secret `S` (remote-link.md) are secrets (CLAUDE.md
+// rule 5): kept only here and in memory, never logged, never in the chat or
+// the A2UI data model.
 
 import { FINGERPRINT_PATTERN } from '../api/transport.ts';
 import type { PairedServer } from '../api/client.ts';
+import { HEX64 } from '../link/native.ts';
+import type { PairedLink } from '../link/path.ts';
 
 /** The subset of expo-secure-store the app uses. */
 export interface SecureStorage {
@@ -23,6 +26,13 @@ export function isCredentialFor(credential: string, phoneId: string): boolean {
   return !!m && m[1] === phoneId;
 }
 
+/** True when `link` holds the three keys, each 64 lower-case hex characters. */
+export function isPairedLink(link: unknown): link is PairedLink {
+  if (!link || typeof link !== 'object') return false;
+  const l = link as Partial<PairedLink>;
+  return [l.phoneSeed, l.pcLinkKey, l.linkSecret].every(v => typeof v === 'string' && HEX64.test(v));
+}
+
 function valid(p: Partial<PairedServer> | null | undefined): p is PairedServer {
   return (
     !!p &&
@@ -36,7 +46,8 @@ function valid(p: Partial<PairedServer> | null | undefined): p is PairedServer {
     FINGERPRINT_PATTERN.test(p.fingerprint) &&
     typeof p.phoneId === 'string' &&
     typeof p.credential === 'string' &&
-    isCredentialFor(p.credential, p.phoneId)
+    isCredentialFor(p.credential, p.phoneId) &&
+    (p.link === undefined || isPairedLink(p.link))
   );
 }
 
@@ -58,6 +69,8 @@ export class PairingStore {
     if (!text) return undefined;
     try {
       const parsed = JSON.parse(text) as Partial<PairedServer>;
+      // A damaged link record costs only remote access, never the pairing.
+      if (parsed && parsed.link !== undefined && !isPairedLink(parsed.link)) delete parsed.link;
       return valid(parsed) ? parsed : undefined;
     } catch {
       return undefined;

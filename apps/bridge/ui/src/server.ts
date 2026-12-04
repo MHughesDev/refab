@@ -143,6 +143,30 @@ export function addNetworkPrinter(
   return keyed.addPrinter(request);
 }
 
+/**
+ * Human-only: **Reach from anywhere** on or off through `set_remote_link`
+ * (never the `api` command, which has no route that changes the link):
+ * Rust asks for the firewall rule's administrator prompt, then sends
+ * `POST /v1/remote-link` with the tray credential. The shared client reads
+ * the answer; a declined prompt is a RefabApiError (`firewall_declined`)
+ * with the tray's words. `note` is a line about the firewall rule.
+ */
+export async function switchRemoteLink(
+  tray: Pick<TrayApi, "setRemoteLink">,
+  enabled: boolean,
+): Promise<{ note: string | null }> {
+  let note: string | null = null;
+  const once = new RefabApi(
+    transportOver(async () => {
+      const answer = await tray.setRemoteLink(enabled);
+      note = answer.note;
+      return answer;
+    }),
+  );
+  await once.setRemoteLink(enabled);
+  return { note };
+}
+
 /** The window's client over the app's commands. */
 export function windowApi(tray: Pick<TrayApi, "api">): WindowApi {
   return new WindowApi(createWindowTransport(tray));

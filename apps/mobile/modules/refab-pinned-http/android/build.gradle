@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    // RefabLink sets and clears LinkToken by name (reflection).
+    consumerProguardFiles 'consumer-rules.pro'
   }
 }
 

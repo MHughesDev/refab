@@ -21,7 +21,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
     if (busy.current) return;
     busy.current = true;
     setPhase({ kind: 'pairing' });
-    joinByQr(data, name, { transport: platform.transport, store: new PairingStore(platform.storage) }).then(
+    joinByQr(data, name, { transport: platform.transport, store: new PairingStore(platform.storage), link: platform.link }).then(
       server => {
         busy.current = false;
         onPaired(server);

@@ -93,6 +93,11 @@ pub enum NotificationKind {
     Failed,
     /// `needs_attention`: a fault pause, the kill switch.
     NeedsAttention,
+    /// `remote_connected`: a paired phone connected over the remote link
+    /// for the first time, or from a network it had not used
+    /// (`remote-link.md`, "Security requirements"). Always shown; a click
+    /// opens Phones & agents.
+    RemoteConnected,
     /// A kind added after this tray: still shown, by its title.
     Other(String),
 }
@@ -105,6 +110,7 @@ impl NotificationKind {
             "done" => NotificationKind::Done,
             "failed" => NotificationKind::Failed,
             "needs_attention" => NotificationKind::NeedsAttention,
+            "remote_connected" => NotificationKind::RemoteConnected,
             other => NotificationKind::Other(other.to_owned()),
         }
     }
@@ -116,6 +122,7 @@ impl NotificationKind {
             NotificationKind::Done => "done",
             NotificationKind::Failed => "failed",
             NotificationKind::NeedsAttention => "needs_attention",
+            NotificationKind::RemoteConnected => "remote_connected",
             NotificationKind::Other(s) => s,
         }
     }
@@ -437,6 +444,19 @@ mod tests {
             parse_line(br#"{"type":"news"}"#).unwrap(),
             ServerLine::Unknown(t) if t == "news"
         ));
+    }
+
+    /// R-03 (`remote-link.md`, "Security requirements"): a phone connected
+    /// from outside the local network, first time or from a new network.
+    #[test]
+    fn reads_a_remote_connected_notification() {
+        let line = br#"{"type":"notification","v":1,"event_id":"evt_9","kind":"remote_connected","title":"Pixel 8 connected from outside your network","detail":"Turn its Remote access off in Refab if this was not you."}"#;
+        let ServerLine::Notification(n) = parse_line(line).unwrap() else {
+            panic!("not a notification")
+        };
+        assert_eq!(n.kind, NotificationKind::RemoteConnected);
+        assert_eq!(n.kind.as_str(), "remote_connected");
+        assert_eq!(n.title, "Pixel 8 connected from outside your network");
     }
 
     #[test]

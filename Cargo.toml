@@ -19,6 +19,8 @@ members = [
     "apps/bridge/crates/link",
     "apps/bridge/crates/core",
     "apps/bridge/src-tauri",
+    # Phone: the remote link's native library (ADR-0055), built by cargo-ndk
+    "apps/mobile/native/refab-link",
     # End-to-end tests (test only, never shipped; M1-12)
     "tests/e2e",
 ]

@@ -10,6 +10,7 @@ import type { CardProps } from "../assistant/cards/kit";
 import { AssistantSettings } from "../components/AssistantSettings";
 import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
+import { ReachFromAnywhere } from "../components/RemoteLink";
 import { ScanEngine } from "../components/ScanEngine";
 import { Autostart, LogView } from "../components/Settings";
 import { SlicerSettings } from "../components/Slicer";
@@ -42,6 +43,7 @@ export function ConnectionsPage() {
       {up && live.status && (
         <Phones access={live.status.phone_access} firewall={live.status.firewall} onChanged={live.refresh} />
       )}
+      {up && <ReachFromAnywhere />}
       {up && <Grants />}
     </>
   );

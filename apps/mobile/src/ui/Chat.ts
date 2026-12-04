@@ -15,9 +15,9 @@
 // (approval, cancel, stop, kill switch, secure input, settings) are filled
 // from the API by ID and their taps go to the API, never to the Assistant.
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import type { ReactNode } from 'react';
-import { RefabSurfaceView, userActivationFromPress } from '#a2ui';
+import { AWAY_BED_CLEAR_TEXT, AwayFromHomeContext, RefabSurfaceView, userActivationFromPress } from '#a2ui';
 import type { RefabClient } from '../api/client.ts';
 import type { AppEvent } from '../api/pending.ts';
 import { ASSISTANT_OFF_HEADING, ASSISTANT_OFF_LINE, chatNoticeButton } from '@refab/client/assistant/settings';
@@ -39,9 +39,11 @@ function BedClearPrompt({ client, jobId }: { client: RefabClient; jobId: string 
   const { styles: s } = useTheme();
   const [clear, setClear] = useState(false);
   const [state, setState] = useState<{ phase: 'idle' | 'busy' | 'done' | 'failed'; text?: string }>({ phase: 'idle' });
+  const away = useContext(AwayFromHomeContext);
   return h(
     P.View as never,
     { testID: `bed-clear:${jobId}`, style: { gap: SPACE.s } },
+    away ? h(P.Text as never, { testID: `bed-clear:${jobId}:away`, style: s.secondaryStrong }, AWAY_BED_CLEAR_TEXT) : null,
     h(Checkbox, { testID: `bed-clear:${jobId}:check`, label: 'The bed is clear', checked: clear, onChange: setClear }),
     h(Button, {
       testID: `bed-clear:${jobId}:confirm`,

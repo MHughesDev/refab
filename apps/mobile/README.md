@@ -14,8 +14,14 @@ Every call to the PC goes through our own native module,
 `modules/refab-pinned-http`: an OkHttp client that trusts exactly one
 certificate, the one whose SHA-256 (over its DER bytes) the pairing QR code
 carries. It checks no host name, because the PC is reached by its LAN address
-and the pin is its identity. Expo Go cannot load custom native modules, so the
-app runs only as a development build or from a prebuild:
+and the pin is its identity. Away from home, `modules/refab-link` (the remote
+link, ADR-0055, ADR-0056) loads a Rust library, `native/refab-link`, which the
+module's Gradle task builds with cargo-ndk; the build needs the Rust Android
+targets (`rustup target add aarch64-linux-android armv7-linux-androideabi
+x86_64-linux-android`), `cargo install cargo-ndk --locked --version 4.1.2` and
+the NDK (`ANDROID_NDK_HOME`). Its host tests: `cargo test -p refab-link-mobile`.
+Expo Go cannot load custom native modules, so the app runs only as a
+development build or from a prebuild:
 
 ```sh
 pnpm install
