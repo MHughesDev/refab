@@ -134,6 +134,8 @@ pub fn router(state: AppState) -> Router {
         .merge(uploads)
         // Phone pairing and agent grant tokens (M1-16).
         .merge(crate::pairing::http::routes())
+        // The remote link's switch (R-01), tray only.
+        .merge(crate::remote::http::routes())
         .merge(crate::auth::tokens::routes())
         // The Refab Assistant and the app socket (M1-14), for a person only.
         .merge(crate::assistant::http::routes())
@@ -1022,8 +1024,15 @@ async fn kill_switch_status(
     Ok(Json(json!({ "kill_switch": view })))
 }
 
-async fn kill_switch(State(app): State<AppState>, person: Person) -> ApiResult<Json<Value>> {
+async fn kill_switch(
+    State(app): State<AppState>,
+    person: Person,
+    pairing: Option<axum::Extension<std::sync::Arc<crate::pairing::Pairing>>>,
+) -> ApiResult<Json<Value>> {
     let engaged = kill_switch::engage(&app, &Principal::Person(person)).await?;
+    // Stop everything also turns the remote link off (remote-link.md,
+    // "Security requirements"), whoever engaged it.
+    crate::remote::http::kill_switch_engaged(&app, pairing.as_ref().map(|e| &e.0)).await;
     Ok(Json(json!(engaged)))
 }
 

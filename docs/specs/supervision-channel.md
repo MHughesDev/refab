@@ -71,9 +71,15 @@ The tray sets the environment:
 | `event_id` | The event (`jobs-api.md`, "Notifications"); the tray may open the app's view of it. |
 | `title` | One line for people. |
 | `detail` | Optional. More words for people. |
-| `kind` | The `notifications.windows` event it belongs to: `approval` (an approval or a bed-clear confirmation is waiting), `done`, `failed` (failed or not delivered), or `needs_attention` (a fault pause, the kill switch). |
+| `kind` | The `notifications.windows` event it belongs to: `approval` (an approval or a bed-clear confirmation is waiting), `done`, `failed` (failed or not delivered), or `needs_attention` (a fault pause, the kill switch); or `remote_connected` (below). |
 
-The server sends only kinds listed in the install's `notifications.windows`, and none during the printer's quiet hours with `no_notifications` (when the install's time zone is not known, quiet hours cannot be checked and the notification is sent). It never holds a secret.
+**`remote_connected`**: a paired phone connected over the remote link for the first time, or from a network it had not used before (`remote-link.md`, "Security requirements"). It is a security notice, so it is always sent, whatever `notifications.windows` and quiet hours say:
+
+```json
+{"type": "notification", "v": 1, "event_id": "evt_9", "kind": "remote_connected", "title": "Pixel 8 connected from outside your network", "detail": "Turn its Remote access off in Refab if this was not you."}
+```
+
+Apart from `remote_connected`, the server sends only kinds listed in the install's `notifications.windows`, and none during the printer's quiet hours with `no_notifications` (when the install's time zone is not known, quiet hours cannot be checked and the notification is sent). It never holds a secret.
 
 ## Tray → server
 

@@ -17,6 +17,7 @@ use std::time::Duration;
 use refab_api::app_config::AppConfig;
 use refab_api::hub::Hub;
 use refab_api::listen::{self, ServerOptions};
+use refab_api::remote::RemoteOptions;
 use refab_api::secrets::MemorySecretStore;
 use refab_api::state::AppState;
 use refab_api::supervise::HubWithNotifications;
@@ -104,6 +105,18 @@ impl Server {
         lan_port: Option<u16>,
         secrets: Arc<MemorySecretStore>,
     ) -> Server {
+        Self::start_with_remote(data_dir, port, lan_port, secrets, RemoteOptions::default()).await
+    }
+
+    /// [`Server::start`] with the remote link's options (loopback, an
+    /// in-memory DHT).
+    pub async fn start_with_remote(
+        data_dir: &Path,
+        port: u16,
+        lan_port: Option<u16>,
+        secrets: Arc<MemorySecretStore>,
+        remote: RemoteOptions,
+    ) -> Server {
         let config = AppConfig {
             data_dir: data_dir.to_owned(),
             listen_addr: SocketAddr::from(([127, 0, 0, 1], port)),
@@ -135,11 +148,12 @@ impl Server {
             let state = state.clone();
             let hub = hub.clone();
             tokio::spawn(async move {
-                listen::run_with_unchecked_lan(
+                listen::run_with_unchecked_lan_and_remote(
                     &config,
                     state,
                     hub,
                     opts,
+                    remote,
                     BufReader::new(server_in),
                     server_out,
                     async {

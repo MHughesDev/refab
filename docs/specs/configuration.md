@@ -266,7 +266,8 @@ The install's, the location's and the bridge's set-up keys stay owned by `user` 
 | `assistant.model` | user | safety | Picks the model, and so the spend, at that address (ADR-0038) |
 | `assistant.monthly_cap_tokens`, `assistant.retention_days` | user | safety | The Assistant's own limits, the person's spend and data |
 | Agent grants: `name`, `scopes`, `printers`, `revoked`, `suspended` | user (tray only) | safety | Permissions |
-| Paired phones; the kill switch | user | safety | Human-only install state |
+| Paired phones (and each one's remote access); the kill switch | user | safety | Human-only install state |
+| The remote link: `remote_link.enabled`, `remote_link.port` (47102), `remote_link.stun_servers`, `remote_link.port_mapping` (true) | user (tray only) | safety | It decides whether anything outside the local network can reach the PC (ADR-0055, `remote-link.md`). Not layer keys: the server's own `remote_link` table (migration 0014), written only by `POST /v1/remote-link` (the switch) and the kill switch; in no resolved view, `config.sync` or settings route |
 
 ### Source marks, history and Undo
 - **Source marks.** For every key a printer layer sets, the server keeps a mark: who wrote the current value (`person`, as `tray` or `phone:<id>`; `agent`, with its grant ID and name; `detection`; `system`), the version that wrote it, the time, and for an agent's value whether a person has **confirmed** it since (`{by, at}`, or `null`). The settings document carries them as `marks` (`printers-api.md`). The app and the window show them in plain words: `Set by you`, `Told the Assistant` (an agent's value; an outside agent by its name), `From printer`, `Usual for this model`, and `Checked by you` once a person confirmed it.

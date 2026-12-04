@@ -44,6 +44,7 @@ pub mod notifications;
 pub mod pairing;
 pub mod principal;
 pub mod projects;
+pub mod remote;
 pub mod secrets;
 pub mod slicing;
 pub mod state;

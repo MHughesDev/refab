@@ -14,6 +14,12 @@
 //! Neither ever binds `0.0.0.0`, `::`, a link-local, shared (100.64/10) or
 //! public address. [`run`] is the server process: both listeners, the
 //! per-listener verifiers, pairing and the supervision channel.
+//!
+//! The remote link (`crate::remote`, ADR-0055) is a second way into the
+//! local-network listener's stack: its QUIC streams go through the same
+//! [`tls::PhoneTls`] (one acceptor, one handshake cap) and the same router
+//! with [`Side::Lan`]. It works whether or not the local-network listener
+//! is on.
 
 pub mod conns;
 pub mod tls;
@@ -36,10 +42,11 @@ use tokio::sync::watch;
 use crate::app_config::{AppConfig, bind_allowed};
 use crate::auth::{Credentials, ListenerVerifier};
 use crate::pairing::{Pairing, Phones};
+use crate::remote::{RemoteLink, RemoteOptions};
 use crate::state::AppState;
 use crate::supervise::{self, BridgePairingCodes, Channel, Ready, TokenKeySource};
 use conns::Connections;
-use tls::{LanListener, ServerCert};
+use tls::{LanListener, PhoneTls, ServerCert};
 
 /// The port the tray uses for the local-network listener.
 pub const DEFAULT_LAN_PORT: u16 = 47101;
@@ -178,19 +185,20 @@ pub async fn bind_lan(
     conns: Arc<Connections>,
 ) -> Result<LanListener, String> {
     let addr = check_lan_addr(addr)?;
-    bind_lan_unchecked(addr, cert, conns).await
+    let tls = PhoneTls::new(cert.server_config()?, tls::MAX_HANDSHAKES);
+    bind_lan_unchecked(addr, tls, conns).await
 }
 
 /// Bind TLS on `addr` without the address check (tests use loopback).
 pub(crate) async fn bind_lan_unchecked(
     addr: SocketAddr,
-    cert: &ServerCert,
+    tls: PhoneTls,
     conns: Arc<Connections>,
 ) -> Result<LanListener, String> {
     let tcp = TcpListener::bind(addr)
         .await
         .map_err(|e| format!("cannot listen for phones on {addr}: {e}"))?;
-    LanListener::new(tcp, cert.server_config()?, conns).map_err(|e| e.to_string())
+    LanListener::with_tls(tcp, tls, conns).map_err(|e| e.to_string())
 }
 
 /// How the server process runs.
@@ -214,6 +222,11 @@ pub(crate) struct Bound {
     pub pairing: Arc<Pairing>,
     /// The Device Hub, served on loopback only (none in some tests).
     pub hub: Option<Arc<crate::hub::Hub>>,
+    /// The phone surface's TLS, shared by the local-network listener and
+    /// the remote link.
+    pub tls: PhoneTls,
+    /// The remote link (off until a person turns it on).
+    pub remote: Arc<RemoteLink>,
 }
 
 pub(crate) async fn bind_all(
@@ -222,7 +235,20 @@ pub(crate) async fn bind_all(
     lan_addr: Option<SocketAddr>,
     check_lan: bool,
 ) -> Result<Bound, String> {
+    bind_all_with(config, state, lan_addr, check_lan, RemoteOptions::default()).await
+}
+
+/// [`bind_all`] with the remote link's options (tests run it on loopback
+/// with an in-memory DHT).
+pub(crate) async fn bind_all_with(
+    config: &AppConfig,
+    state: AppState,
+    lan_addr: Option<SocketAddr>,
+    check_lan: bool,
+    remote: RemoteOptions,
+) -> Result<Bound, String> {
     let cert = ServerCert::load_or_create(&*state.secrets).await?;
+    let tls = PhoneTls::new(cert.server_config()?, tls::MAX_HANDSHAKES);
     let conns = Arc::new(Connections::default());
     let phones = Arc::new(Phones::new(
         state.secrets.clone(),
@@ -231,10 +257,13 @@ pub(crate) async fn bind_all(
     ));
     let loopback = bind_loopback(config.listen_addr).await?;
     let lan = match lan_addr {
-        Some(addr) if check_lan => Some(bind_lan(addr, &cert, conns).await?),
-        Some(addr) => Some(bind_lan_unchecked(addr, &cert, conns).await?),
+        Some(addr) if check_lan => {
+            Some(bind_lan_unchecked(check_lan_addr(addr)?, tls.clone(), conns).await?)
+        }
+        Some(addr) => Some(bind_lan_unchecked(addr, tls.clone(), conns).await?),
         None => None,
     };
+    let remote = RemoteLink::new(&state, phones.clone(), remote).await?;
     let lan_local = lan
         .as_ref()
         .map(axum::serve::Listener::local_addr)
@@ -246,6 +275,7 @@ pub(crate) async fn bind_all(
         lan_local,
         cert.fingerprint().to_owned(),
     ));
+    pairing.set_remote(remote.clone());
     Ok(Bound {
         state,
         cert,
@@ -253,6 +283,8 @@ pub(crate) async fn bind_all(
         lan,
         pairing,
         hub: None,
+        tls,
+        remote,
     })
 }
 
@@ -301,7 +333,40 @@ where
     I: AsyncBufRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin + Send + 'static,
 {
-    let mut bound = bind_all(config, state, opts.lan_addr, false).await?;
+    run_with_unchecked_lan_and_remote(
+        config,
+        state,
+        hub,
+        opts,
+        RemoteOptions::default(),
+        input,
+        output,
+        stop,
+    )
+    .await
+}
+
+/// [`run_with_unchecked_lan`] with the remote link's options, so the
+/// end-to-end tests can run it on loopback with an in-memory DHT and the
+/// phone's own library (`refab-link-mobile`) as the client. Only with the
+/// `test-support` feature.
+#[cfg(feature = "test-support")]
+#[allow(clippy::too_many_arguments)]
+pub async fn run_with_unchecked_lan_and_remote<I, O>(
+    config: &AppConfig,
+    state: AppState,
+    hub: Arc<crate::hub::Hub>,
+    opts: ServerOptions,
+    remote: RemoteOptions,
+    input: I,
+    output: O,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String>
+where
+    I: AsyncBufRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin + Send + 'static,
+{
+    let mut bound = bind_all_with(config, state, opts.lan_addr, false, remote).await?;
     bound.hub = Some(hub);
     serve_bound(bound, opts, input, output, stop).await
 }
@@ -324,6 +389,8 @@ where
         lan,
         pairing,
         hub,
+        tls,
+        remote,
     } = bound;
     let phones = pairing.phones().clone();
     let (creds, tray) = if opts.supervised {
@@ -383,6 +450,19 @@ where
         .into_future(),
     ));
     tracing::info!(addr = %loopback_local, "refab-api listening on loopback");
+    // The remote link serves the local-network listener's router, and
+    // starts now if a person left it on.
+    remote.attach(
+        tls,
+        app(
+            Side::Lan,
+            &state,
+            hub.as_ref(),
+            creds.clone(),
+            pairing.clone(),
+        ),
+    );
+    remote.resume().await;
     if let Some(lan) = lan {
         let lan_app = app(Side::Lan, &state, hub.as_ref(), creds, pairing.clone());
         tracing::info!(addr = ?pairing.lan_addr(), "refab-api listening for phones");
@@ -401,6 +481,9 @@ where
         () = stopped(stop_rx.clone()) => {}
     }
     let _ = stop_tx.send(true);
+    // Quitting closes the link and removes the router mapping (its setting
+    // stays as the person left it).
+    remote.shutdown().await;
     for server in servers {
         let abort = server.abort_handle();
         if tokio::time::timeout(DRAIN, server).await.is_err() {
@@ -415,4 +498,4 @@ where
 pub(crate) mod testing;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

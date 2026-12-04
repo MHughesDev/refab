@@ -202,8 +202,35 @@ pub struct TrayNotification {
     pub title: String,
     /// More words, if any.
     pub detail: Option<String>,
-    /// The `notifications.windows` event it belongs to.
-    pub kind: NotifyEvent,
+    /// The `notifications.windows` event it belongs to, or
+    /// `remote_connected`.
+    pub kind: TrayKind,
+}
+
+/// A tray notification's `kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayKind {
+    /// A `notifications.windows` event (filtered by that setting).
+    Windows(NotifyEvent),
+    /// A paired phone connected over the remote link for the first time or
+    /// from a new network (`remote-link.md`, "Security requirements").
+    /// Always sent: it is a security notice, not a preference.
+    RemoteConnected,
+}
+
+impl From<NotifyEvent> for TrayKind {
+    fn from(e: NotifyEvent) -> Self {
+        TrayKind::Windows(e)
+    }
+}
+
+impl Serialize for TrayKind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            TrayKind::Windows(e) => e.serialize(s),
+            TrayKind::RemoteConnected => s.serialize_str("remote_connected"),
+        }
+    }
 }
 
 impl TrayNotification {
@@ -463,7 +490,7 @@ pub async fn notify(app: &AppState, new: NewEvent) -> AppEvent {
                 event_id: event.event_id.clone(),
                 title: event.title.clone(),
                 detail: event.detail.clone(),
-                kind,
+                kind: kind.into(),
             }),
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %e, "cannot check the Windows notification settings"),

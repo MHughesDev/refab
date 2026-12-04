@@ -304,9 +304,9 @@ async fn certificate_kept_across_restarts() {
 /// The phone's check: accept the server only if its certificate's SHA-256
 /// is the pinned fingerprint.
 #[derive(Debug)]
-struct Pinned {
-    fingerprint: String,
-    provider: Arc<rustls::crypto::CryptoProvider>,
+pub(crate) struct Pinned {
+    pub(crate) fingerprint: String,
+    pub(crate) provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
 impl ServerCertVerifier for Pinned {
@@ -383,7 +383,7 @@ async fn tls_connect(
 }
 
 /// One HTTP/1.1 request on an open connection (kept alive).
-async fn http<S: AsyncRead + AsyncWrite + Unpin>(
+pub(crate) async fn http<S: AsyncRead + AsyncWrite + Unpin>(
     s: &mut S,
     method: &str,
     path: &str,
