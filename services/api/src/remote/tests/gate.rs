@@ -147,18 +147,42 @@ fn nothing_is_kept_before_the_mac_checks() {
     assert_eq!(g.sizes(), EMPTY);
 }
 
+/// At most 200 knocks whose tag names a phone are MAC-checked a second:
+/// forgeries carrying a phone's tag (seen on the path) spend the budget.
 #[test]
 fn at_most_200_knocks_are_checked_a_second() {
     let (g, c) = gate();
-    let junk = [0u8; 44];
+    let good = knock(&secret(1), c.s(), 1);
     for i in 0..MAX_KNOCKS_PER_S {
-        g.on_knock(addr(&format!("203.0.113.1:{}", 1000 + i)), &junk);
+        let mut forged = good;
+        forged[43] ^= 1;
+        forged[20] = i as u8;
+        forged[21] = (i >> 8) as u8;
+        g.on_knock(addr(&format!("203.0.113.1:{}", 1000 + i)), &forged);
     }
     // The budget is spent: even a valid knock is dropped unread.
     let from = addr("198.51.100.7:4000");
-    assert!(g.on_knock(from, &knock(&secret(1), c.s(), 1)).is_none());
+    assert!(g.on_knock(from, &knock(&secret(1), c.s(), 2)).is_none());
     c.advance(1000);
-    assert!(g.on_knock(from, &knock(&secret(1), c.s(), 2)).is_some());
+    assert!(g.on_knock(from, &knock(&secret(1), c.s(), 3)).is_some());
+}
+
+/// R-04: datagrams that start like a knock but name no phone (any tag but
+/// a paired phone's) do not spend the budget, so anyone who knows the
+/// port cannot shut paired phones out with 200 junk packets a second.
+#[test]
+fn junk_knocks_do_not_spend_the_budget() {
+    let (g, c) = gate();
+    let mut junk = [0u8; 44];
+    junk[..4].copy_from_slice(b"RFK1");
+    for i in 0..(MAX_KNOCKS_PER_S * 5) {
+        junk[4] = i as u8;
+        junk[5] = (i >> 8) as u8;
+        g.on_knock(addr(&format!("203.0.113.1:{}", 1000 + i)), &junk);
+    }
+    let from = addr("198.51.100.7:4000");
+    assert!(g.on_knock(from, &knock(&secret(1), c.s(), 1)).is_some());
+    assert_eq!(g.sizes().allowed, 1);
 }
 
 #[test]
