@@ -2,6 +2,7 @@
 # "Security requirements"). Run with nightly:
 #   cargo +nightly fuzz run knock -- -max_total_time=60
 #   cargo +nightly fuzz run record -- -max_total_time=60
+#   cargo +nightly fuzz run record_body -- -max_total_time=60
 # Its own workspace: never built with the product, never shipped.
 # Licence: libfuzzer-sys (MIT OR Apache-2.0) AND NCSA (LLVM's libFuzzer),
 # test tooling only.
@@ -17,6 +18,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4.13"
+# Only for the record_body target, to seal fuzzed bodies. Licences:
+# base64, chacha20poly1305: MIT OR Apache-2.0.
+base64 = "0.22.1"
+chacha20poly1305 = "0.11.0"
 refab-remote-link = { path = ".." }
 
 [workspace]
@@ -32,6 +37,13 @@ bench = false
 [[bin]]
 name = "record"
 path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record_body"
+path = "fuzz_targets/record_body.rs"
 test = false
 doc = false
 bench = false
