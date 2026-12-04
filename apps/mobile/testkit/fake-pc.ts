@@ -36,6 +36,9 @@ export const PHONE_ID = 'pho_01TESTPHONE';
 export const CREDENTIAL = `rfp.${PHONE_ID}.${'c0'.repeat(32)}`;
 export const QR = `refab://pair?v=1&a=192.168.1.20:47101&c=${PAIRING_CODE}&f=${PC_FINGERPRINT}`;
 export const NOW_S = 1_900_000_000;
+/** The remote link (remote-link.md): the PC's link public key and the link secret `S` the claim answers. */
+export const PC_LINK_KEY = 'a1'.repeat(32);
+export const LINK_SECRET = '5e'.repeat(32);
 
 export interface RecordedRequest {
   method: string;
@@ -98,6 +101,10 @@ export class FakePc implements PinnedTransport {
   readonly uploads: PinnedUpload[] = [];
   private codeUsed = false;
   paired = false;
+  /** False: a PC from before the remote link (the claim answers no link keys). */
+  remoteLink = true;
+  /** The `link_key` the phone claimed with, if any. */
+  phoneLinkKey: string | undefined;
 
   printers: PrinterRecord[] = [
     printer('prn_ender3', 'Ender 3', {
@@ -234,10 +241,14 @@ export class FakePc implements PinnedTransport {
 
   private route(method: string, path: string, headers: Record<string, string>, body?: string): PinnedResponse {
     if (method === 'POST' && path === '/v1/pairing/claim') {
-      const req = JSON.parse(body ?? '{}') as { code?: string; name?: string };
+      const req = JSON.parse(body ?? '{}') as { code?: string; name?: string; link_key?: string };
       if (this.codeUsed || req.code !== PAIRING_CODE) return json(403, { error: { code: 'invalid_code', message: 'invalid code' } });
       this.codeUsed = true;
       this.paired = true;
+      if (this.remoteLink && typeof req.link_key === 'string' && /^[0-9a-f]{64}$/.test(req.link_key)) {
+        this.phoneLinkKey = req.link_key;
+        return json(201, { phone_id: PHONE_ID, credential: CREDENTIAL, pc_link_key: PC_LINK_KEY, link_secret: LINK_SECRET });
+      }
       return json(201, { phone_id: PHONE_ID, credential: CREDENTIAL });
     }
     if (!this.authorized(headers)) return json(401, { error: { code: 'unauthenticated', message: 'a credential is required' } });

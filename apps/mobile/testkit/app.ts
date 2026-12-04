@@ -4,6 +4,8 @@ import { App } from '../src/ui/App.ts';
 import type { PickedFile, Platform, QrScannerProps } from '../src/ui/kit.ts';
 import { h } from '../src/ui/kit.ts';
 import { PairingStore } from '../src/pairing/store.ts';
+import type { PinnedTransport } from '../src/api/transport.ts';
+import type { RemoteLinkNative } from '../src/link/native.ts';
 import { CREDENTIAL, FakePc, MemoryStorage, NOW_S, PC_FINGERPRINT, PHONE_ID } from './fake-pc.ts';
 import { createElement, flush, mount, TEST_PRIMITIVES } from './render.ts';
 import type { Mounted } from './render.ts';
@@ -27,14 +29,25 @@ export async function pairedStorage(pc: FakePc): Promise<MemoryStorage> {
   return storage;
 }
 
-export async function mountApp(options: { paired: boolean; pc?: FakePc; storage?: MemoryStorage; file?: PickedFile; openUrl?: (url: string) => void }): Promise<TestApp> {
+export async function mountApp(options: {
+  paired: boolean;
+  pc?: FakePc;
+  storage?: MemoryStorage;
+  file?: PickedFile;
+  openUrl?: (url: string) => void;
+  /** The remote link's module (remote-link.md); absent: the local network only. */
+  link?: RemoteLinkNative;
+  /** In place of the fake PC as the pinned transport (a two-path network). */
+  transport?: PinnedTransport;
+}): Promise<TestApp> {
   const pc = options.pc ?? new FakePc();
   const storage = options.storage ?? (options.paired ? await pairedStorage(pc) : new MemoryStorage());
   const picked: PickedFile[] = [];
   const platform: Platform = {
     primitives: TEST_PRIMITIVES,
-    transport: pc,
+    transport: options.transport ?? pc,
     storage,
+    link: options.link,
     QrScanner: FakeScanner,
     pickFile: async () => {
       if (options.file) picked.push(options.file);

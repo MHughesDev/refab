@@ -44,6 +44,15 @@ export interface RenderKit {
 
 export const RenderKitContext = createContext<RenderKit | null>(null);
 
+/**
+ * True while the app reaches the PC over the remote link (remote-link.md,
+ * "Security requirements", "Away from the printer"): every bed-clear
+ * confirmation then says [AWAY_BED_CLEAR_TEXT] above its tick.
+ */
+export const AwayFromHomeContext = createContext(false);
+
+export const AWAY_BED_CLEAR_TEXT = "You're not at home. Confirm only if you know the bed is clear, for example from the camera.";
+
 export function useKit(): RenderKit {
   const kit = useContext(RenderKitContext);
   if (!kit) throw new Error('A2UI views must render inside A2uiSurfaceView.');

@@ -81,6 +81,7 @@ export type {
 export { A2uiSurfaceView, buildRegistry };
 export type { A2uiSurfaceViewProps, ViewOverrides, NativePrimitives };
 export type { ViewComponent, ViewProps } from './native/kit.ts';
+export { AWAY_BED_CLEAR_TEXT, AwayFromHomeContext } from './native/kit.ts';
 export { CancelJobControl } from './native/refab-views.ts';
 
 export interface RefabSurfaceViewProps {

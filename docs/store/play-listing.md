@@ -24,7 +24,7 @@ Play's limit: 4,000 characters. Plain text: Play shows no Markdown.
 ```text
 Refab lets you and an AI assistant run your 3D printers from your phone, with you approving every print.
 
-Refab is not a cloud service. It runs on your own Windows PC, which talks to your printers over USB or your local network. This phone app is a remote for that PC: it works on the same local network, after you pair it by scanning a QR code shown in the Refab app on the PC. There is no account to create and no Refab server.
+Refab is not a cloud service. It runs on your own Windows PC, which talks to your printers over USB or your local network. This phone app is a remote for that PC: it works on the same local network, after you pair it by scanning a QR code shown in the Refab app on the PC. If you turn on Reach from anywhere on the PC, it also works from other networks, directly and encrypted, with no relay. There is no account to create and no Refab server.
 
 You need the Refab app for Windows, installed on the PC your printers are connected to. It is free and open source: download it from Refab's GitHub releases. Without it, this phone app can do nothing.
 
