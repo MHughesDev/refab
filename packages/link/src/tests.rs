@@ -424,6 +424,36 @@ fn replayed_knock_is_refused() {
     assert!(w.check([2; 16], NOW + 240));
 }
 
+/// A knock is accepted while `|now - at| <= 60`: from `at - 60` to `at + 60`
+/// inclusive, 120 s. Its nonce must still be remembered at the last second
+/// it could be accepted (R-04: it was forgotten exactly then, so a captured
+/// knock replayed at `at + 60` opened the gate again).
+#[test]
+fn a_knock_cannot_be_replayed_at_the_edge_of_its_window() {
+    let d = secret().derive();
+    let at = NOW;
+    let k = knock_at(&d, at - 60, at, [5; 16]);
+    let mut w = ReplayWindow::default();
+    let first = at - 60;
+    let nonce = verify_knock(&d, Direction::PhoneToPc, &k, first).unwrap();
+    assert!(w.check(nonce, first));
+    for now in [at, at + 59, at + 60] {
+        let nonce = verify_knock(&d, Direction::PhoneToPc, &k, now).unwrap();
+        assert!(!w.check(nonce, now), "replayed at {}", now - at);
+    }
+    assert!(verify_knock(&d, Direction::PhoneToPc, &k, at + 61).is_err());
+}
+
+/// A window can be longer, for records valid for longer (the PC's knock
+/// records: 120 s either way).
+#[test]
+fn a_longer_replay_window_remembers_longer() {
+    let mut w = ReplayWindow::with_window(16, 240);
+    assert!(w.check([1; 16], NOW));
+    assert!(!w.check([1; 16], NOW + 240));
+    assert!(w.check([1; 16], NOW + 241));
+}
+
 #[test]
 fn full_replay_window_fails_closed() {
     let mut w = ReplayWindow::new(2);
@@ -431,7 +461,8 @@ fn full_replay_window_fails_closed() {
     assert!(w.check([2; 16], NOW));
     assert!(!w.check([3; 16], NOW));
     assert_eq!(w.len(), 2);
-    assert!(w.check([3; 16], NOW + 120));
+    assert!(!w.check([3; 16], NOW + 120), "still remembered at 120 s");
+    assert!(w.check([3; 16], NOW + 121));
 }
 
 #[test]
