@@ -207,6 +207,23 @@ class LicenceList(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(any("cholmod_" in p and "CHOLMOD" in p for p in problems), problems)
 
+    def test_reviewed_marker_exception_passes(self):
+        self.pack.add("bin/geogram.dll", make_pe(["KERNEL32.dll"], extra=b"cholmod_start\0"))
+        code, problems = self.problems()
+        self.assertFalse(any("geogram.dll" in p for p in problems), problems)
+
+    def test_marker_exception_fails_when_the_library_is_imported(self):
+        self.pack.add("bin/geogram.dll", make_pe(["KERNEL32.dll", "libcholmod.dll"], extra=b"cholmod_start\0"))
+        code, problems = self.problems()
+        self.assertEqual(code, 1)
+        self.assertTrue(any("geogram.dll" in p and "imports libcholmod.dll" in p for p in problems), problems)
+
+    def test_marker_exception_covers_only_its_file(self):
+        self.pack.add("bin/other.dll", make_pe(["KERNEL32.dll"], extra=b"cholmod_start\0"))
+        code, problems = self.problems()
+        self.assertEqual(code, 1)
+        self.assertTrue(any("other.dll" in p and "cholmod_" in p for p in problems), problems)
+
     def test_missing_notice_fails(self):
         self.pack.add("bin/glog.dll")  # no licenses/glog.txt
         code, problems = self.problems()

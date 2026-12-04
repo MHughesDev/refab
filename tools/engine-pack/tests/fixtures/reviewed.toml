@@ -4,6 +4,16 @@
 "cholmod_" = "SuiteSparse CHOLMOD"
 
 [[file]]
+pattern = "bin/geogram.dll"
+licence = "BSD-3-Clause"
+source = "geogram"
+
+[[file]]
+pattern = "bin/other.dll"
+licence = "BSD-3-Clause"
+source = "another library"
+
+[[file]]
 pattern = "bin/aliceVision_*.exe"
 licence = "MPL-2.0 AND MIT"
 source = "AliceVision"
@@ -63,3 +73,9 @@ ceres = { licence = "BSD-3-Clause" }
 zstd = { licence = "BSD-3-Clause OR GPL-2.0-only", copyleft_note = "dual licence; we take BSD" }
 glog = { licence = "BSD-3-Clause" }
 lapack = { licence = "none" }
+
+[[marker_exception]]
+file = "bin/geogram.dll"
+marker = "cholmod_"
+not_imported = "cholmod"
+reason = "symbol names for an optional runtime lookup; no CHOLMOD code is linked"

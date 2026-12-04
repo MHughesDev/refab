@@ -12,6 +12,10 @@
 #
 # [markers]: byte strings no shipped binary may contain (symbols of libraries
 # we must not ship). A second line of defence behind the build switches.
+#
+# [[marker_exception]]: one file allowed to contain one marker, with the reason
+# a person found, and only while its import table names no DLL containing
+# `not_imported`.
 
 [markers]
 "cholmod_" = "SuiteSparse CHOLMOD (GPL/LGPL modules)"
@@ -24,6 +28,12 @@
 "tetgenio" = "TetGen (non-commercial / AGPL), bundled in geogram"
 "HLBFGS" = "HLBFGS (non-commercial), bundled in geogram"
 "OrtGetApiBase" = "ONNX Runtime (models without a licence; turned off)"
+
+[[marker_exception]]
+file = "bin/geogram.dll"
+marker = "cholmod_"
+not_imported = "cholmod"
+reason = "OpenNL's nl_cholmod.c keeps CHOLMOD's function names as strings for an optional runtime lookup (nlFindFunction); no CHOLMOD code is linked, and on Windows the library name it tries is the placeholder libcholmod.xxx, so it never loads one"
 
 # --- AliceVision's own files -------------------------------------------------------
 
@@ -244,7 +254,7 @@ boost-type-index = { licence = "BSL-1.0" }
 boost-type-traits = { licence = "BSL-1.0" }
 boost-typeof = { licence = "BSL-1.0" }
 boost-ublas = { licence = "BSL-1.0" }
-boost-uninstall = { licence = "MIT" }
+boost-uninstall = { licence = "none", note = "vcpkg helper port: installs only a CMake script, no code and no copyright file" }
 boost-unordered = { licence = "BSL-1.0" }
 boost-utility = { licence = "BSL-1.0" }
 boost-uuid = { licence = "BSL-1.0" }

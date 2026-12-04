@@ -20,6 +20,10 @@ P1-15 (ADR-0034, docs/licensing.md). The check, in order:
      Open CASCADE's DLLs in the OCP wheel).
   4. No binary contains a marker string of a library we must not ship
      ([markers] in the reviewed list: CHOLMOD, LibRaw, FreeImage, FFmpeg, ...).
+     A [[marker_exception]] lets one named file contain one marker, with the
+     reason a person found (for example a symbol name kept only for an optional
+     runtime lookup), and only while the file's import table names no DLL
+     containing its `not_imported` text.
   5. Every port that owns a shipped file has its notice, <notices>/<port>.txt
      (--notices, "licenses" by default; "OCP/licenses" in the OCP wheel).
 
@@ -39,6 +43,9 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pe_imports import NotPE, imports  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -235,6 +242,7 @@ class Reviewed:
     ports: dict[str, dict] = field(default_factory=dict)
     files: list[Rule] = field(default_factory=list)
     markers: dict[str, str] = field(default_factory=dict)
+    marker_exceptions: list[dict] = field(default_factory=list)
 
 
 def load_reviewed(path: Path) -> Reviewed:
@@ -250,7 +258,31 @@ def load_reviewed(path: Path) -> Reviewed:
             if key not in entry:
                 raise ValueError(f"{path.name}: [[file]] #{n} has no {key}")
         files.append(Rule(entry["pattern"], entry["licence"], entry["source"], entry.get("note", "")))
-    return Reviewed(ports, files, dict(data.get("markers", {})))
+    exceptions = []
+    for n, entry in enumerate(data.get("marker_exception", []), 1):
+        for key in ("file", "marker", "not_imported", "reason"):
+            if not entry.get(key):
+                raise ValueError(f"{path.name}: [[marker_exception]] #{n} has no {key}")
+        exceptions.append(entry)
+    return Reviewed(ports, files, dict(data.get("markers", {})), exceptions)
+
+
+def marker_problem(rel: str, data: bytes, marker: str, what: str, reviewed: Reviewed) -> str:
+    """Why `rel` may not contain `marker`, or "" when a reviewed exception covers it."""
+    for entry in reviewed.marker_exceptions:
+        if entry["marker"] != marker or not match(rel, [entry["file"]]):
+            continue
+        try:
+            dlls = imports(data)
+        except NotPE:
+            return f"contains {marker!r} ({what}); its exception needs a PE file"
+        banned = entry["not_imported"].lower()
+        linked = [d for d in dlls if banned in d.lower()]
+        if linked:
+            return f"contains {marker!r} ({what}) and imports {linked[0]}"
+        return ""
+    return f"contains {marker!r} ({what})"
+
 
 
 # --- vcpkg's installed tree ------------------------------------------------------
@@ -377,8 +409,9 @@ def check_files(
             data = (root / rel).read_bytes()
             for marker, what in reviewed.markers.items():
                 if marker.encode("latin-1") in data:
-                    row.problem = f"contains {marker!r} ({what})"
-                    break
+                    row.problem = marker_problem(rel, data, marker, what, reviewed)
+                    if row.problem:
+                        break
         if row.problem:
             problems.append(f"{rel}: {row.problem}")
         rows.append(row)
