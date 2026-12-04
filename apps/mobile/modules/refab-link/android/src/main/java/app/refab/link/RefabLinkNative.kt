@@ -15,8 +15,13 @@ object RefabLinkNative {
       false
     }
 
-  /** The loopback port, or -1. The arrays are 32 bytes each; the caller wipes them after. */
-  @JvmStatic external fun start(pcLinkKey: ByteArray, phoneSeed: ByteArray, linkSecret: ByteArray, stunServers: String): Int
+  /**
+   * 34 bytes: the loopback port (2, big-endian), then this start's link token
+   * (32), which every connection to the port must send first; null when the
+   * link could not start. The arrays are 32 bytes each; the caller wipes them
+   * after, and wipes the result once it has handed the token on.
+   */
+  @JvmStatic external fun start(pcLinkKey: ByteArray, phoneSeed: ByteArray, linkSecret: ByteArray, stunServers: String): ByteArray?
 
   @JvmStatic external fun stop()
 

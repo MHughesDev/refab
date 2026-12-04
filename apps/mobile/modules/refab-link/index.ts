@@ -5,7 +5,9 @@
 //
 // `start` hands the link its keys and `S` (hex, from secure storage) and
 // answers the loopback port the pinned HTTPS client (refab-pinned-http) then
-// connects to. While started, the module watches the phone's network and
+// connects to. The link's per-start token, which every connection to that
+// port sends first, goes from Kotlin straight to the pinned HTTPS module and
+// never reaches JS. While started, the module watches the phone's network and
 // fires `onNetworkChanged`; it stops the link when the app goes to the
 // background. Nothing here logs; errors carry a code only.
 //

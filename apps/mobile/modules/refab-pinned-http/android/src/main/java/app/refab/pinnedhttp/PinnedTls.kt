@@ -8,6 +8,11 @@
 // the one with exactly that fingerprint. No system trust store, no chain
 // building, and no host-name check: the pin is the server's identity, and the
 // PC is reached by its private-network address, which no certificate names.
+//
+// Over the remote link the app connects to the link's loopback port, which
+// carries only connections that first send the link's per-start token
+// (remote-link.md, "The phone"); LinkToken holds it and LinkTokenSocketFactory
+// writes it, before TLS, on every connection to that port.
 
 package app.refab.pinnedhttp
 
@@ -15,6 +20,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -23,6 +33,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
@@ -93,6 +104,82 @@ class PinnedTrustManager(fingerprint: String) : X509TrustManager {
   override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
 }
 
+/**
+ * The running remote link's loopback port and per-start token, set by the
+ * RefabLink module (apps/mobile/modules/refab-link) when the link starts and
+ * cleared when it stops. Memory only; never logged, never given to JS.
+ */
+object LinkToken {
+  private class Current(val port: Int, val token: ByteArray)
+
+  @Volatile private var current: Current? = null
+
+  /** Keeps a copy of [token] (32 bytes) for connections to 127.0.0.1:[port]. */
+  @JvmStatic
+  @Synchronized
+  fun set(port: Int, token: ByteArray) {
+    require(port in 1..65535 && token.size == 32) { "bad link token" }
+    clear()
+    current = Current(port, token.copyOf())
+  }
+
+  /** Forgets (and wipes) the token. */
+  @JvmStatic
+  @Synchronized
+  fun clear() {
+    current?.token?.fill(0)
+    current = null
+  }
+
+  /** The token to send first on a connection to [endpoint], or null. */
+  internal fun forEndpoint(endpoint: SocketAddress?): ByteArray? {
+    val now = current ?: return null
+    if (endpoint !is InetSocketAddress || endpoint.port != now.port) return null
+    val address = endpoint.address
+    if (address !is Inet4Address || !address.isLoopbackAddress || address.hostAddress != "127.0.0.1") return null
+    return now.token.copyOf()
+  }
+}
+
+/** Plain sockets that send the link token right after connecting to the link's port, before TLS. */
+object LinkTokenSocketFactory : SocketFactory() {
+  private class TokenSocket : Socket() {
+    override fun connect(endpoint: SocketAddress?, timeout: Int) {
+      super.connect(endpoint, timeout)
+      val token = LinkToken.forEndpoint(endpoint) ?: return
+      try {
+        getOutputStream().write(token)
+        getOutputStream().flush()
+      } catch (e: IOException) {
+        close()
+        throw e
+      } finally {
+        token.fill(0)
+      }
+    }
+  }
+
+  override fun createSocket(): Socket = TokenSocket()
+
+  override fun createSocket(host: String?, port: Int): Socket =
+    TokenSocket().apply { connect(InetSocketAddress(host, port)) }
+
+  override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+    TokenSocket().apply {
+      bind(InetSocketAddress(localHost, localPort))
+      connect(InetSocketAddress(host, port))
+    }
+
+  override fun createSocket(host: InetAddress?, port: Int): Socket =
+    TokenSocket().apply { connect(InetSocketAddress(host, port)) }
+
+  override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+    TokenSocket().apply {
+      bind(InetSocketAddress(localAddress, localPort))
+      connect(InetSocketAddress(address, port))
+    }
+}
+
 object PinnedTls {
   val FINGERPRINT = Regex("^[0-9a-f]{64}$")
 
@@ -100,9 +187,13 @@ object PinnedTls {
   fun fingerprintOf(certificate: X509Certificate): String =
     MessageDigest.getInstance("SHA-256").digest(certificate.encoded).joinToString("") { "%02x".format(it) }
 
-  /** No redirects, no cookies, no cache, TLS only. Shares [base]'s connection pool and threads. */
+  /**
+   * No redirects, no cookies, no cache, TLS only. Shares [base]'s connection
+   * pool and threads. Connections to the remote link's port send its token first.
+   */
   fun baseClient(): OkHttpClient =
     OkHttpClient.Builder()
+      .socketFactory(LinkTokenSocketFactory)
       .connectTimeout(10, TimeUnit.SECONDS)
       .readTimeout(30, TimeUnit.SECONDS)
       .writeTimeout(60, TimeUnit.SECONDS)
