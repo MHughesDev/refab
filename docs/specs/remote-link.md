@@ -6,7 +6,7 @@ A paired phone reaches the PC from any network (mobile data, another Wi-Fi) over
 - It is a second way to reach the **same** phone surface the local-network listener serves (`safety-policy.md`, "Two listeners"): `/healthz` and `/v1/…`, over the server's own HTTPS with the pinned certificate, with the phone's device credential on every request. Nothing else is served over it: never the hub, MCP, bridge files, agent uploads, and never pairing (`/v1/pairing/…` → `404`).
 - It is never a way to pair, and never a way around credentials, approvals, the bridge's gate or the human-only rules.
 - It is **off by default**. Only a person in the Windows app turns it on or off (`POST /v1/remote-link` `{enabled}`, tray only: a phone gets `403 tray_only`, an agent `403 human_only`). No tool, agent or the Assistant can change it.
-- Only phones paired with a link key can use it (all phones paired from 0.1.0 on). Removing a phone (`DELETE /v1/phones/{id}`) ends its remote access at once: its QUIC connections close and the PC stops looking for its knocks.
+- Only phones paired with a link key, whose **Remote access** a person turned on, can use it ("Security requirements"). Removing a phone (`DELETE /v1/phones/{id}`) ends its remote access at once: its QUIC connections close and the PC stops looking for its knocks.
 
 ## Keys and secrets
 | Name | What | Made | Kept |
@@ -76,6 +76,20 @@ Nothing answers on the UDP port unless a knock came first.
 - Settings → Phones & agents → **Reach from anywhere** (switch, off). Turning it on shows what it does ("Your paired phones can reach this PC from any network. Nothing else can.") and the administrator prompt for the firewall rule.
 - Status line under the switch, from `GET /v1/remote-link` (tray only): `{enabled, port, addresses: [{kind: "ipv4"|"ipv6"|"mapped", addr}], nat: "open"|"cone"|"symmetric"|"unknown", phones_connected}`. Plain words: "Reachable directly (IPv6)", "Reachable through your router", "Phones connect by hole punching", "Your network may block phones on mobile data (strict NAT and no IPv6)".
 - Each paired phone row says whether it has remote access (paired with a link key) and whether it is connected remotely now.
+
+## Security requirements
+The link is the only part of Refab that faces the internet, so it carries these on top of everything above. Each is tested.
+- **Per-phone opt-in.** Turning the link on gives no phone remote access by itself. A person turns on **Remote access** for each phone in the Windows app (`PATCH /v1/phones/{id}` `{remote: true}`, tray only, human only); new phones start with it off. A phone not seen for 30 days loses it (the person can turn it on again).
+- **Lost phone.** Removing a phone in the Windows app or turning its remote access off cuts it off at once (connections closed, records no longer published, knocks ignored). The Windows app's **Stop everything** also turns the link off.
+- **Nothing before authentication.** Before a knock's MAC checks, the PC allocates nothing per sender, keeps no state, sends nothing and logs nothing. The knock parser does fixed-size reads only; it and the record parser are fuzzed (`cargo fuzz` targets, run in CI for a short time).
+- **No amplification.** The PC sends `RFP1` knocks only to addresses from a record that decrypted with that phone's `S`, at most 8 addresses, 4 per second each, for 15 s per knock, and at most one burst per phone at a time.
+- **Limits.** At most 200 knocks checked per second in all; at most 10 QUIC handshakes per second; a source address that fails a QUIC handshake 5 times in a minute is ignored for 10 minutes.
+- **Forward secrecy and pinning.** QUIC uses TLS 1.3 only (ephemeral key exchange), the PC accepts only the stored phone keys and the phone only `pc_link_key`; the inner HTTPS keeps its own pin. No fallback to any other path that skips either check.
+- **Short router mapping.** Router mappings are requested for 2 hours and renewed, so a crash leaves a mapping that still answers nothing and lapses on its own.
+- **Telling the person.** The first time a phone connects from outside the local network, and each time it connects from a new network, the Windows app shows a notification ("Pixel 8 connected from outside your network") and the activity log records it. The Windows app shows every phone connected remotely now, with a **Disconnect** button.
+- **Away from the printer.** Over the link, the phone's bed-clear confirmation says "You're not at home. Confirm only if you know the bed is clear, for example from the camera." Approvals and the bridge's gate are otherwise unchanged; Auto-approve still needs the tray's per-printer opt-in on the PC.
+- **Secrets.** `S`, link private keys and credentials are never logged, never in error messages, zeroized after use in memory where the library allows, held with DPAPI on the PC and in the Android Keystore-backed secure storage on the phone.
+- **Review.** Before release, the link gets an independent security review (work package R-04): the code, the threat model in this section, and a scan of the port from the internet with the link on, which must show no response.
 
 ## Tests (each rule gets one)
 - `refab-link`: derivations against fixed vectors; record seal/open; reject wrong key, old `at`, too many or non-global addresses, unknown `v`; knock MAC, clock window, replay, wrong tag.
