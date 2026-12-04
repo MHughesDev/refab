@@ -44,6 +44,7 @@ All with HKDF-SHA256, salt empty, IKM `S`, and the `info` string given (UTF-8, t
 - Public IPv4: STUN Binding requests (RFC 8489) to the servers in `remote_link.stun_servers` (default `stun.cloudflare.com:3478`, `stun.l.google.com:19302`), every 60 s (that rediscovery is also how a network change is noticed: the server does not watch the network). Two servers answering different ports means symmetric NAT; the status says so.
 - IPv6: the PC's global unicast addresses (2000::/3, not temporary-deprecated), with the socket's port.
 - Router mapping (setting `remote_link.port_mapping`, default on): UPnP-IGD, PCP and NAT-PMP through `portmapper`, for the UDP port only, leased for at most 2 hours (`portmapper` asks UPnP-IGD and NAT-PMP for 2 hours and PCP for 1 hour), renewed before it expires, removed when the link is turned off or Refab quits.
+- The PC publishes only the addresses a phone accepts (global unicast with a non-zero port, as a reader checks them, "DHT records"), each once, at most 8. Any other address it learns, such as a router's 100.64/10 "external" address behind carrier NAT, a private one behind a second router, or a non-global address in a STUN answer, is left out: one such address would make the phone refuse the whole record.
 - The Windows Firewall needs an inbound rule for `refab-api.exe`, UDP 47102, all profiles. The Windows app adds it with one administrator prompt when a person turns the link on (as ADR-0048's rule), and removes it when they turn it off.
 
 ## Stealth: the knock

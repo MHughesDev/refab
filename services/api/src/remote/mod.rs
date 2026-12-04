@@ -821,9 +821,7 @@ impl RemoteLink {
             for a in &self.opts.extra_addrs {
                 addrs.push((AddrKind::Ipv4, *a));
             }
-            let mut seen = HashSet::new();
-            addrs.retain(|(_, a)| seen.insert(*a));
-            addrs.truncate(MAX_ADDRS);
+            let addrs = publishable(addrs, self.opts.accept_addr);
             let direct = addrs
                 .iter()
                 .any(|(k, _)| matches!(k, AddrKind::Ipv6 | AddrKind::Mapped));
@@ -939,6 +937,24 @@ impl RemoteLink {
         });
         bursts.insert(phone.phone_id.clone(), task.abort_handle());
     }
+}
+
+/// The addresses the PC publishes, of those it found: only those a phone
+/// accepts (`accept`: global unicast, [`refab_remote_link::is_global`]) with
+/// a port, each once, at most [`MAX_ADDRS`]. A phone refuses a whole record
+/// with one other address in it, and a router behind carrier NAT reports a
+/// 100.64/10 "external" address, a STUN server may answer anything (R-04).
+pub(crate) fn publishable(
+    addrs: Vec<(AddrKind, SocketAddr)>,
+    accept: fn(IpAddr) -> bool,
+) -> Vec<(AddrKind, SocketAddr)> {
+    let mut seen = HashSet::new();
+    addrs
+        .into_iter()
+        .map(|(kind, a)| (kind, canonical(a)))
+        .filter(|(_, a)| a.port() != 0 && accept(a.ip()) && seen.insert(*a))
+        .take(MAX_ADDRS)
+        .collect()
 }
 
 fn system() -> ActorRef {
