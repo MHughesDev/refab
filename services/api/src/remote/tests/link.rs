@@ -524,6 +524,25 @@ async fn a_connection_moves_to_a_new_address_after_a_knock() {
     assert!(s.link.connected(&p.id));
 }
 
+/// R-04: over the link every request carries this phone's valid device
+/// credential (spec, "What it is and is not"), checked before the router:
+/// a route that asks for no credential (`/healthz`, or one added later by
+/// mistake) is not reachable with none, or with a forged one that only
+/// names this phone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_request_over_the_link_needs_this_phones_credential() {
+    let s = Server::start().await;
+    let a = s.ready_phone("Pixel 8").await;
+    let c = s.connect(&a).await;
+    let forged = format!("rfp.{}.{}", a.id, "0".repeat(64));
+    for token in [None, Some(forged.as_str())] {
+        let (status, res) = c.call(&a, token, "GET", "/healthz", None).await;
+        assert_eq!(status, 401, "{token:?}: {res}");
+    }
+    let (status, _) = c.call(&a, Some(&a.cred), "GET", "/healthz", None).await;
+    assert_eq!(status, 200);
+}
+
 /// R-04: a phone's remote access ending while the link reads which phones
 /// have it must not bring it back. Without the guard, a refresh that read
 /// the phones just before the change put the phone's key back into the
