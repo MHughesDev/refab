@@ -100,7 +100,7 @@ export function StopEverything() {
           >
             <Icon name="stop" /> Stop everything
           </button>
-          <p className="muted small">Stops all printers and pauses agents</p>
+          <p className="muted small">Stops all printers, pauses agents and turns Reach from anywhere off</p>
         </>
       )}
       <Result result={result} />

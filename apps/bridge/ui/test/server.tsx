@@ -58,6 +58,8 @@ export interface World {
   settingsError?: { status: number; code: string; message: string };
   /** The approval request's `routed` (M2-05): the router chose the printer. */
   approvalRouted?: boolean;
+  /** `GET /v1/remote-link` (R-03); off with no address when absent. */
+  remoteLink?: unknown;
 }
 
 export function world(overrides: Partial<World> = {}): World {
@@ -139,6 +141,8 @@ export function answer(w: World, r: WindowRequest): WindowAnswer {
     });
   if (path.startsWith("/v1/jobs?")) return ok({ jobs: w.jobs });
   if (path === "/v1/kill-switch") return ok({ kill_switch: { engaged: false } });
+  if (path === "/v1/remote-link")
+    return ok(w.remoteLink ?? { enabled: false, port: 47102, addresses: [], nat: "unknown", phones_connected: 0 });
   if (path === `/v1/printers/${PRINTER_ID}/profile`) return ok({ profile: w.profile ?? profile() });
   if (path === `/v1/approvals/${APPROVAL_ID}`)
     return ok({

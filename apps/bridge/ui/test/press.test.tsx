@@ -62,6 +62,9 @@ const acting: [string, () => Promise<unknown>][] = [
   ["fix_firewall", () => tauriApi.fixFirewall()],
   ["choose_slicer", () => tauriApi.chooseSlicer()],
   ["save_diagnostics", () => tauriApi.saveDiagnostics()],
+  ["set_remote_link", () => tauriApi.setRemoteLink(true)],
+  ["set_phone_remote", () => tauriApi.setPhoneRemote("phn_1", true)],
+  ["disconnect_remote_phone", () => tauriApi.disconnectRemotePhone("phn_1")],
 ];
 
 describe("press", () => {

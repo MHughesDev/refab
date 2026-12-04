@@ -13,6 +13,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { PhoneLinkFields } from "@refab/client";
 import { NOT_ACTIVATED, takePress } from "./press";
 
 export type ServerState =
@@ -97,11 +98,21 @@ export interface PhoneAccessChange {
   message: string;
 }
 
-export interface Phone {
+/** A paired phone, with the remote link's fields (remote-link.md; absent from an older server). */
+export interface Phone extends PhoneLinkFields {
   phone_id: string;
   name: string;
   paired_at: string;
   last_seen: string | null;
+}
+
+/**
+ * What `set_remote_link` answers: the server's answer to
+ * `POST /v1/remote-link` (read by the shared client like any route's) and,
+ * when there is one, a line about the firewall rule.
+ */
+export interface RemoteSwitchAnswer extends WindowAnswer {
+  note: string | null;
 }
 
 export interface Grant {
@@ -352,6 +363,17 @@ export interface TrayApi {
   /** `Fix` (Home › This PC): Refab's firewall rules through Windows' administrator prompt. */
   fixFirewall(): Promise<FirewallView>;
   /**
+   * Phones & agents' **Reach from anywhere** (ADR-0055): on, the firewall
+   * rule through one administrator prompt, then `POST /v1/remote-link`; off,
+   * the POST, then the rule removed. A declined prompt is refused
+   * (`firewall_declined`) and nothing is sent. Tray only, a person's click.
+   */
+  setRemoteLink(enabled: boolean): Promise<RemoteSwitchAnswer>;
+  /** A phone's **Remote access** (`PATCH /v1/phones/{id}` `{remote}` from Rust). */
+  setPhoneRemote(phoneId: string, on: boolean): Promise<void>;
+  /** **Disconnect** a phone connected remotely now (from Rust). */
+  disconnectRemotePhone(phoneId: string): Promise<void>;
+  /**
    * Settings › Slicer's `Choose…` (G-01): Rust's open dialog for a program,
    * then `PUT /v1/slicer` with its path; the server's answer, or `null` when
    * the person cancels. The window never names a path.
@@ -426,6 +448,9 @@ export const PRESS_COMMANDS = [
   "fix_firewall",
   "choose_slicer",
   "save_diagnostics",
+  "set_remote_link",
+  "set_phone_remote",
+  "disconnect_remote_phone",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -506,6 +531,9 @@ export const tauriApi: TrayApi = {
   fixFirewall: () => acting("fix_firewall"),
   chooseSlicer: () => acting("choose_slicer"),
   saveDiagnostics: () => acting("save_diagnostics"),
+  setRemoteLink: (enabled) => acting("set_remote_link", { enabled }),
+  setPhoneRemote: (phoneId, on) => acting("set_phone_remote", { phoneId, on }),
+  disconnectRemotePhone: (phoneId) => acting("disconnect_remote_phone", { phoneId }),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;
