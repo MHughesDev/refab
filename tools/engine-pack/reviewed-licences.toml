@@ -26,7 +26,11 @@
 "libgfortran" = "GCC Fortran runtime (MinGW LAPACK)"
 "libquadmath" = "libquadmath (LGPL)"
 "tetgenio" = "TetGen (non-commercial / AGPL), bundled in geogram"
-"HLBFGS" = "HLBFGS (non-commercial), bundled in geogram"
+# HLBFGS: names geogram exports only when built with it. The bare word stays in
+# geogram.dll without it (CVT.cpp asks for the "HLBFGS" optimizer and warns when
+# it is missing; the bibliography cites it).
+"INIT_HLBFGS" = "HLBFGS (non-commercial), bundled in geogram"
+"HLBFGSOptimizer" = "HLBFGS (non-commercial), bundled in geogram"
 "OrtGetApiBase" = "ONNX Runtime (models without a licence; turned off)"
 
 [[marker_exception]]
