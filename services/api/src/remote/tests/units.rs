@@ -345,7 +345,11 @@ fn a_knock_record_is_acted_on_once_while_it_is_valid() {
     assert!(seen.check(first.nonce, now));
     for later in [now + 121, now + 200, now + 240] {
         let again = open_knock(&s.derive(), &txt, later).expect("still valid");
-        assert!(!seen.check(again.nonce, later), "acted on again at +{}", later - now);
+        assert!(
+            !seen.check(again.nonce, later),
+            "acted on again at +{}",
+            later - now
+        );
     }
     assert!(open_knock(&s.derive(), &txt, now + 241).is_err());
 }

@@ -422,10 +422,7 @@ impl RemoteLink {
     /// publishing, polling and knocking back stop. After `grace`: as
     /// [`RemoteLink::set_enabled`] off (or on again, if a person turned it
     /// back on meanwhile).
-    pub async fn turn_off_after(
-        self: &Arc<Self>,
-        grace: Duration,
-    ) -> Result<(), ServiceError> {
+    pub async fn turn_off_after(self: &Arc<Self>, grace: Duration) -> Result<(), ServiceError> {
         store_enabled(&self.app.db, false, self.app.clock.now().unix_seconds()).await?;
         if let Some(r) = self.run.lock().await.as_ref() {
             for t in &r.tasks {
