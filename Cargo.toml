@@ -6,6 +6,7 @@ members = [
     # Shared packages
     "packages/protocol",
     "packages/config-schema",
+    "packages/link",
     # Cloud
     "services/api",
     "services/api/crates/policy",
@@ -33,6 +34,9 @@ publish = false
 # Our crates. Each crate's manifest names only the edges ADR-0018 allows.
 refab-protocol = { path = "packages/protocol" }
 refab-config = { path = "packages/config-schema" }
+# The remote link's formats (ADR-0055). Not `refab-link`: that is the
+# bridge's cloud link below.
+refab-remote-link = { path = "packages/link" }
 refab-policy = { path = "services/api/crates/policy" }
 refab-gate = { path = "apps/bridge/crates/gate" }
 refab-driver = { path = "apps/bridge/crates/driver" }

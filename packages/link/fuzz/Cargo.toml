@@ -1,0 +1,37 @@
+# cargo-fuzz targets for the remote link's parsers (remote-link.md,
+# "Security requirements"). Run with nightly:
+#   cargo +nightly fuzz run knock -- -max_total_time=60
+#   cargo +nightly fuzz run record -- -max_total_time=60
+# Its own workspace: never built with the product, never shipped.
+# Licence: libfuzzer-sys (MIT OR Apache-2.0) AND NCSA (LLVM's libFuzzer),
+# test tooling only.
+[package]
+name = "refab-remote-link-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+refab-remote-link = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "knock"
+path = "fuzz_targets/knock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "record"
+path = "fuzz_targets/record.rs"
+test = false
+doc = false
+bench = false

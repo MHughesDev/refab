@@ -1,0 +1,35 @@
+[package]
+name = "refab-remote-link"
+description = "The remote link's formats (ADR-0055): key derivation, DHT records, datagram knocks; pure, shared by the server and the phone"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Pure: no I/O, no clock reads (time is passed in), no randomness (nonces
+# are passed in). The package is named `refab-remote-link`, not
+# `refab-link`, because the bridge's cloud-link crate already has that name
+# (ADR-0018) and a workspace cannot hold two packages of one name
+# (docs/specs/remote-link.md says so).
+#
+# Exact versions are pinned in Cargo.lock. Licences (docs/licensing.md):
+# hkdf, hmac, sha2, chacha20poly1305, base64, serde, serde_json, zeroize:
+# MIT OR Apache-2.0; subtle: BSD-3-Clause.
+[dependencies]
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+hkdf = "0.13.0"
+hmac = "0.13.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = { version = "0.11.3", default-features = false }
+subtle = "2.6.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+
+# Test only. Licences: proptest: MIT OR Apache-2.0.
+[dev-dependencies]
+proptest = "1.12.0"
