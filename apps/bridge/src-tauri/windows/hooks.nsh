@@ -34,6 +34,14 @@
 ; version keeps the same rules. `remove` removes the workers' rules and the
 ; server's rule for phones. A declined prompt leaves rules for programs that
 ; no longer exist, which is harmless.
+;
+; The remote link's rule (ADR-0055; R-03) is the tray's own, added when a
+; person turns Reach from anywhere on and removed when they turn it off
+; (apps/bridge/src-tauri/src/firewall.rs). If it is still there (the link
+; was left on), it is removed by its name with its own administrator prompt.
+; Reading it needs no administrator.
+!define REFAB_REMOTE_RULE "Refab remote link: refab-api.exe"
+!define REFAB_POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     Push $0
@@ -41,6 +49,11 @@
     Pop $0
     ${If} $0 == 0
       ExecShellWait "runas" "$INSTDIR\refab-api.exe" "firewall remove" SW_HIDE
+    ${EndIf}
+    nsExec::Exec `"${REFAB_POWERSHELL}" -NoProfile -NonInteractive -Command "if (Get-NetFirewallRule -DisplayName '${REFAB_REMOTE_RULE}' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"`
+    Pop $0
+    ${If} $0 == 0
+      ExecShellWait "runas" "${REFAB_POWERSHELL}" `-NoProfile -NonInteractive -WindowStyle Hidden -Command "Remove-NetFirewallRule -DisplayName '${REFAB_REMOTE_RULE}'"` SW_HIDE
     ${EndIf}
     Pop $0
   ${EndIf}

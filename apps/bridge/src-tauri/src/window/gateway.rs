@@ -189,7 +189,14 @@ pub async fn forward(
         );
         return Err(refuse("bad_answer", "The server's answer was withheld."));
     }
+    if route.method == "POST" && route.pattern == KILL_SWITCH && (200..300).contains(&status) {
+        // Stop everything also turns the remote link off (ADR-0055).
+        crate::remote_link::link_off_after_stop(client).await;
+    }
     let body = String::from_utf8(bytes)
         .map_err(|_| refuse("bad_answer", "The server's answer did not parse."))?;
     Ok(WindowAnswer { status, body })
 }
+
+/// The kill switch's route: the window's **Stop everything** and its card.
+pub const KILL_SWITCH: &str = "/v1/kill-switch";

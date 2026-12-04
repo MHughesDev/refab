@@ -10,6 +10,7 @@ export * from './api/types.ts';
 export * from './api/pending.ts';
 export * from './api/projects.ts';
 export * from './api/compute.ts';
+export * from './api/remote-link.ts';
 export * from './api/logbook.ts';
 export * from './api/client.ts';
 export * from './api/auto-approve.ts';

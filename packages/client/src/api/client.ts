@@ -24,6 +24,8 @@ import type {
   MePendingFields,
 } from './pending.ts';
 import type { ComputeResponse, ComputeStatus, PinnedTier } from './compute.ts';
+import { remoteLinkOf } from './remote-link.ts';
+import type { RemoteLinkChange, RemoteLinkStatus } from './remote-link.ts';
 import type {
   ConfirmRequest,
   ConfirmResponse,
@@ -381,6 +383,21 @@ export class RefabApi {
   /** `POST /v1/compute/detect`: look at the PC's graphics again (a person's route); a detection running is joined. */
   async detectCompute(): Promise<ComputeStatus> {
     return (await this.call<ComputeResponse>('POST', '/v1/compute/detect', {})).compute;
+  }
+
+  // --- The remote link (remote-link.md "The Windows app"; ADR-0055) -------------
+  // Tray only on the server. Only the Windows app's own Reach from anywhere
+  // switch changes it, from a person's click; the phone never calls these.
+
+  /** `GET /v1/remote-link`: on or off, the port, the public addresses, the NAT and the phones connected now. */
+  async getRemoteLink(): Promise<RemoteLinkStatus> {
+    return remoteLinkOf(await this.call<unknown>('GET', '/v1/remote-link'));
+  }
+
+  /** `POST /v1/remote-link {enabled}`: the link on or off (tray only, human only). */
+  async setRemoteLink(enabled: boolean): Promise<RemoteLinkStatus> {
+    const change: RemoteLinkChange = { enabled };
+    return remoteLinkOf(await this.call<unknown>('POST', '/v1/remote-link', change));
   }
 
   // --- The person's manual controls (jobs-api.md "Pause", "Printer controls") ----

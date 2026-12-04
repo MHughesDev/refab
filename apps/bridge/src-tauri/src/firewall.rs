@@ -14,6 +14,14 @@
 //! then reads the state again. One at a time. No agent reaches it: there is
 //! no server route and no tool for it.
 //!
+//! The remote link's rule (ADR-0055; `remote-link.md`, "The PC's
+//! addresses") is the tray's own: inbound UDP on the link's port for
+//! `refab-api.exe`, every profile. It is added only when a person turns
+//! **Reach from anywhere** on, and removed when they turn it off, each time
+//! with one administrator prompt ([`Firewall::remote_rule`]). The command
+//! line is built here ([`remote_rule_params`]) and run by `cmd.exe` as
+//! administrator; nothing else builds or runs it.
+//!
 //! [`FirewallTool`] is the boundary: [`SystemFirewall`] on Windows (the
 //! sidecar and `ShellExecuteExW` with `runas`), a fake in tests. Off
 //! Windows nothing is run and every rule is not checkable.
@@ -138,6 +146,75 @@ pub enum Elevated {
     Failed(String),
 }
 
+/// The remote link's rule's name (ADR-0055).
+pub const REMOTE_RULE_NAME: &str = "Refab remote link: refab-api.exe";
+
+/// What to do with the remote link's rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteRule {
+    /// Add it (any rule of the same name is deleted first), for UDP `port`.
+    Add {
+        /// `remote_link.port` (47102 by default).
+        port: u16,
+    },
+    /// Delete it.
+    Remove,
+}
+
+/// The parameters for `cmd.exe`, run as administrator, that add or remove
+/// the remote link's rule: `netsh` (the full path of `netsh.exe`) on
+/// `program` (`<install>\refab-api.exe`), inbound, allow, UDP on the link's
+/// port only, every profile (the link must work on whatever network the PC
+/// is on; nothing answers on the port without a paired phone's knock).
+/// `Add` deletes any rule of the same name first, so the rule is never
+/// doubled and a changed port replaces the old one. A path holding a
+/// character `cmd.exe` would read (`"`, `%`, `^`, `!`, a control
+/// character), a relative path, or a port below 1024 is refused: nothing is
+/// run.
+pub fn remote_rule_params(
+    netsh: &std::path::Path,
+    program: &std::path::Path,
+    change: RemoteRule,
+) -> Result<String, String> {
+    let plain = |p: &std::path::Path| -> Result<String, String> {
+        let text = p
+            .to_str()
+            .ok_or_else(|| format!("{} is not a plain path", p.display()))?;
+        let absolute = text.starts_with('/') || text.as_bytes().get(1) == Some(&b':');
+        if !absolute
+            || text
+                .chars()
+                .any(|c| matches!(c, '"' | '%' | '^' | '!') || c.is_control())
+        {
+            return Err(format!("{text} cannot be used in a firewall rule"));
+        }
+        Ok(text.to_owned())
+    };
+    let netsh = plain(netsh)?;
+    let delete = format!(r#""{netsh}" advfirewall firewall delete rule name="{REMOTE_RULE_NAME}""#);
+    match change {
+        RemoteRule::Remove => Ok(format!(r#"/d /s /c "{delete}""#)),
+        RemoteRule::Add { port } => {
+            if port < 1024 {
+                return Err(format!("port {port} cannot be the link's port"));
+            }
+            let program = plain(program)?;
+            Ok(format!(
+                r#"/d /s /c "{delete} >nul 2>&1 & "{netsh}" advfirewall firewall add rule name="{REMOTE_RULE_NAME}" dir=in action=allow program="{program}" protocol=UDP localport={port} profile=any enable=yes""#
+            ))
+        }
+    }
+}
+
+/// The words when the person declines the prompt for the remote link's
+/// rule: the switch stays off.
+pub const REMOTE_DECLINED: &str = "The administrator prompt was declined, so Reach from anywhere stays off. Windows Firewall needs a rule that lets your paired phones in from other networks: turn the switch on again and allow the prompt.";
+/// The words when the rule could not be added: the switch stays off.
+pub const REMOTE_NOT_ADDED: &str =
+    "Windows did not add the firewall rule, so Reach from anywhere stays off. Try again.";
+/// The words when the link is off but its rule was not removed.
+pub const REMOTE_RULE_LEFT: &str = "Reach from anywhere is off. Its Windows Firewall rule was not removed because the administrator prompt was not allowed; nothing answers on that port while the link is off.";
+
 /// Reads the rules and adds them, through the server program.
 pub trait FirewallTool: Send + Sync + 'static {
     /// `refab-api firewall status`. Blocking.
@@ -147,6 +224,13 @@ pub trait FirewallTool: Send + Sync + 'static {
     fn add_elevated(&self) -> Elevated;
     /// Whether [`add_elevated`](Self::add_elevated) can run here.
     fn can_fix(&self) -> bool;
+    /// The remote link's rule ([`remote_rule_params`]) through Windows'
+    /// administrator prompt, until it ends. Blocking. A tool without it
+    /// answers that it could not be started.
+    fn remote_rule_elevated(&self, change: RemoteRule) -> Elevated {
+        let _ = change;
+        Elevated::Failed("not available here".into())
+    }
 }
 
 /// The words for an elevated `add` that did not leave every rule in place.
@@ -324,6 +408,45 @@ impl Firewall {
     }
 }
 
+impl Firewall {
+    /// Whether the firewall's rules can be changed here (Windows).
+    pub fn can_change(&self) -> bool {
+        self.tool.can_fix()
+    }
+
+    /// The remote link's rule, added or removed through Windows'
+    /// administrator prompt (one prompt). Called only by the tray's own
+    /// switch (`crate::remote_link::switch`), behind the press of the
+    /// person's click. One prompt at a time, shared with `Fix`
+    /// (`fix_running`). The answer is how the prompt ended.
+    pub async fn remote_rule(&self, change: RemoteRule) -> Result<Elevated, UiError> {
+        if !self.tool.can_fix() {
+            return Err(UiError {
+                code: "not_available".into(),
+                message: "Windows Firewall is only on Windows.".into(),
+            });
+        }
+        {
+            let mut s = self.lock();
+            if s.fixing {
+                return Err(UiError {
+                    code: "fix_running".into(),
+                    message: "The administrator prompt is already open.".into(),
+                });
+            }
+            s.fixing = true;
+        }
+        tracing::info!(change = ?change, "asking for the administrator prompt for the remote link's firewall rule");
+        let tool = self.tool.clone();
+        let outcome = tokio::task::spawn_blocking(move || tool.remote_rule_elevated(change))
+            .await
+            .unwrap_or_else(|e| Elevated::Failed(format!("it stopped: {e}")));
+        tracing::info!(outcome = ?outcome, "the remote link's firewall rule was asked for");
+        self.lock().fixing = false;
+        Ok(outcome)
+    }
+}
+
 /// The server program in the install folder (`refab-api.exe`).
 #[derive(Clone, Debug)]
 pub struct SystemFirewall {
@@ -346,11 +469,22 @@ impl FirewallTool for SystemFirewall {
     }
 
     fn add_elevated(&self) -> Elevated {
-        win::add_elevated(&self.program)
+        win::run_elevated(&self.program, "firewall add")
     }
 
     fn can_fix(&self) -> bool {
         true
+    }
+
+    fn remote_rule_elevated(&self, change: RemoteRule) -> Elevated {
+        let system = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+            .join("System32");
+        match remote_rule_params(&system.join("netsh.exe"), &self.program, change) {
+            Ok(params) => win::run_elevated(&system.join("cmd.exe"), &params),
+            Err(e) => Elevated::Failed(e),
+        }
     }
 }
 
@@ -419,10 +553,11 @@ mod win {
         parse_status(&String::from_utf8_lossy(&out.stdout))
     }
 
-    /// `<program> firewall add` as administrator: Windows shows its prompt;
+    /// `<program> <params>` as administrator (`refab-api firewall add`, or
+    /// `cmd.exe` with the remote link's rule): Windows shows its prompt;
     /// waits for the program to end.
     #[allow(unsafe_code)]
-    pub fn add_elevated(program: &Path) -> Elevated {
+    pub fn run_elevated(program: &Path, params: &str) -> Elevated {
         use std::os::windows::ffi::OsStrExt as _;
         use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
         use windows_sys::Win32::System::Threading::{
@@ -436,7 +571,7 @@ mod win {
         let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
         let verb = wide("runas".as_ref());
         let file = wide(program.as_os_str());
-        let params = wide("firewall add".as_ref());
+        let params = wide(params.as_ref());
         // SAFETY: a plain C struct; zeroed is its documented initial state.
         let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -524,6 +659,86 @@ mod tests {
             group_state(&of(&[InPlace]), RuleGroup::Phones),
             Unchecked,
             "no rule of the group"
+        );
+    }
+
+    const NETSH: &str = r"C:\Windows\System32\netsh.exe";
+    const PROGRAM: &str = r"C:\Users\Ana Lopez\AppData\Local\Refab\refab-api.exe";
+
+    /// ADR-0055: inbound, allow, `refab-api.exe` only, UDP on the link's
+    /// port only, every profile; any old rule of the name deleted first.
+    #[test]
+    fn remote_rule_add_command_line() {
+        let params = remote_rule_params(
+            NETSH.as_ref(),
+            PROGRAM.as_ref(),
+            RemoteRule::Add { port: 47102 },
+        )
+        .unwrap();
+        assert_eq!(
+            params,
+            concat!(
+                r#"/d /s /c ""C:\Windows\System32\netsh.exe" advfirewall firewall delete rule name="Refab remote link: refab-api.exe" >nul 2>&1 & "#,
+                r#""C:\Windows\System32\netsh.exe" advfirewall firewall add rule name="Refab remote link: refab-api.exe" dir=in action=allow "#,
+                r#"program="C:\Users\Ana Lopez\AppData\Local\Refab\refab-api.exe" protocol=UDP localport=47102 profile=any enable=yes""#
+            )
+        );
+        // Another port from the setting.
+        let other = remote_rule_params(
+            NETSH.as_ref(),
+            PROGRAM.as_ref(),
+            RemoteRule::Add { port: 50000 },
+        )
+        .unwrap();
+        assert!(other.contains(" protocol=UDP localport=50000 profile=any "));
+        assert!(!other.contains("TCP") && !other.contains("remoteip"));
+    }
+
+    #[test]
+    fn remote_rule_remove_command_line() {
+        assert_eq!(
+            remote_rule_params(NETSH.as_ref(), PROGRAM.as_ref(), RemoteRule::Remove).unwrap(),
+            r#"/d /s /c ""C:\Windows\System32\netsh.exe" advfirewall firewall delete rule name="Refab remote link: refab-api.exe"""#
+        );
+    }
+
+    /// Nothing `cmd.exe` would read as its own, no relative path, no low
+    /// port: refused before anything runs.
+    #[test]
+    fn remote_rule_refuses_what_cmd_would_read() {
+        for bad in [
+            r#"C:\Refab"\x.exe"#,
+            r"C:\Refab%PATH%\refab-api.exe",
+            r"C:\Refab^\refab-api.exe",
+            r"C:\Refab!x!\refab-api.exe",
+            "C:\\Refab\n\\refab-api.exe",
+            r"refab-api.exe",
+        ] {
+            assert!(
+                remote_rule_params(
+                    NETSH.as_ref(),
+                    bad.as_ref(),
+                    RemoteRule::Add { port: 47102 }
+                )
+                .is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            remote_rule_params(
+                r"C:\%x%\netsh.exe".as_ref(),
+                PROGRAM.as_ref(),
+                RemoteRule::Remove
+            )
+            .is_err()
+        );
+        assert!(
+            remote_rule_params(
+                NETSH.as_ref(),
+                PROGRAM.as_ref(),
+                RemoteRule::Add { port: 53 }
+            )
+            .is_err()
         );
     }
 

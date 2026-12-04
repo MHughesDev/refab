@@ -3,6 +3,7 @@ import { errorMessage, type FirewallView, type Phone, type PhoneAccess, type QrV
 import { useApi } from "../context";
 import { onPress } from "../press";
 import { PhonesFirewallNote } from "./Firewall";
+import { PhoneRemote } from "./RemoteLink";
 
 /** `m:ss` until `expiresAt`, never negative. */
 export function remaining(expiresAt: number, now: number): string {
@@ -119,6 +120,7 @@ export function PhoneList() {
               paired {new Date(p.paired_at).toLocaleDateString()}
               {p.last_seen && `, last seen ${new Date(p.last_seen).toLocaleString()}`}
             </span>
+            <PhoneRemote phone={p} onChanged={() => void load()} />
             {confirming === p.phone_id ? (
               <>
                 <button type="button" className="danger" onClick={onPress(() => void remove(p.phone_id))}>

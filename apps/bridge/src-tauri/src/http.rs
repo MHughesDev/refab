@@ -86,6 +86,21 @@ pub struct Phone {
     pub paired_at: Timestamp,
     /// When it last made a request.
     pub last_seen: Option<Timestamp>,
+    /// Paired with a link key, so it can be given remote access at all
+    /// (`remote-link.md`, "The Windows app"). Absent from a server before
+    /// the remote link: `false`.
+    #[serde(default)]
+    pub link_key: bool,
+    /// A person turned its **Remote access** on (`PATCH /v1/phones/{id}`
+    /// `{remote}`; "Security requirements": off for every new phone).
+    #[serde(default)]
+    pub remote: bool,
+    /// Its remote access was turned off because it was not seen for 30 days.
+    #[serde(default)]
+    pub remote_lapsed: bool,
+    /// Connected over the remote link now.
+    #[serde(default)]
+    pub connected_remotely: bool,
 }
 
 /// An agent grant, as the server returns it.
@@ -360,6 +375,23 @@ impl TrayClient {
         self.send(Method::PATCH, &path, Some(json!({ "name": name })))
             .await
             .map(drop)
+    }
+
+    /// `PATCH /v1/phones/{phone_id}` `{remote}`: a person turns the phone's
+    /// remote access on or off (`remote-link.md`, "Security requirements").
+    /// Off cuts it off at once.
+    pub async fn set_phone_remote(&self, phone_id: &str, on: bool) -> Result<(), ApiError> {
+        let path = format!("/v1/phones/{}", path_segment(phone_id)?);
+        self.send(Method::PATCH, &path, Some(json!({ "remote": on })))
+            .await
+            .map(drop)
+    }
+
+    /// `POST /v1/phones/{phone_id}/disconnect-remote`: the phone's remote
+    /// connections close now (its remote access stays as it is).
+    pub async fn disconnect_remote(&self, phone_id: &str) -> Result<(), ApiError> {
+        let path = format!("/v1/phones/{}/disconnect-remote", path_segment(phone_id)?);
+        self.send(Method::POST, &path, None).await.map(drop)
     }
 
     /// `GET /v1/grants`.

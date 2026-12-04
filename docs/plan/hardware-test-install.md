@@ -85,6 +85,14 @@ Go to the [hardware checklist](hardware-checklist-ender3.md) and start at step 1
 
 If something in this guide does not match what you see, stop there and send back what you saw, with a screenshot if it helps. Never include the API key.
 
+## Optional: reach the PC from mobile data
+Only if you want to test the remote link (ADR-0055). Skip it otherwise; it is off by default.
+1. In the Refab window, **Phones & agents → Reach from anywhere**: turn the switch on, read what it does, choose **Turn on** and allow Windows' administrator prompt (it adds one firewall rule). If you decline, the switch stays off and says why.
+2. Under the switch, note the status line (for example **Phones connect by hole punching** or **Reachable directly (IPv6)**).
+3. In the phone's row under **Paired phones**, turn **Remote access** on. Without it the phone cannot use the link.
+4. On the phone, turn Wi-Fi off so it uses mobile data, open Refab and check that the printers load (it can take up to 15 s). The window shows the phone under **Connected remotely now** and a Windows notification says it connected from outside your network. If the phone says it can't reach your PC from this network, send back the status line from step 2.
+5. Choose **Disconnect** next to the phone, then turn **Reach from anywhere** off again (allow the prompt that removes the rule).
+
 ## Removing it afterwards
 - **On the PC:** *Settings → Apps → Installed apps → Refab → Uninstall*. Your data stays in `%LOCALAPPDATA%\Refab Data` until you delete that folder (an install from before ADR-0044 moves it there from `%LOCALAPPDATA%\Refab` at its first start).
 - **On the phone:** uninstall Refab as any app.

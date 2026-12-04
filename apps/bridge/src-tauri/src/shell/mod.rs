@@ -103,6 +103,9 @@ fn on_notification_click(app: &AppHandle, action: &ActionPerformed) {
     if kind == Some(NotificationKind::Approval) {
         let _ = app.emit("refab://open", "home");
     }
+    if kind == Some(NotificationKind::RemoteConnected) {
+        let _ = app.emit("refab://open", "connections");
+    }
 }
 
 fn show_window(app: &AppHandle) {
@@ -424,6 +427,9 @@ pub fn run() {
             fix_firewall,
             choose_slicer,
             save_diagnostics,
+            set_remote_link,
+            set_phone_remote,
+            disconnect_remote_phone,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1250,6 +1256,46 @@ async fn fix_firewall(
 ) -> UiResult<crate::firewall::FirewallView> {
     pressed(&guard, "fix_firewall", activation.as_ref())?;
     commands::fix_firewall(&host).await
+}
+
+// --- Reach from anywhere (R-03, ADR-0055) -------------------------------------
+
+/// **Reach from anywhere** on or off: the firewall rule with one
+/// administrator prompt, then the server. Its own press first.
+#[tauri::command]
+async fn set_remote_link(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    enabled: bool,
+    activation: Option<Activation>,
+) -> UiResult<crate::remote_link::SwitchAnswer> {
+    pressed(&guard, "set_remote_link", activation.as_ref())?;
+    commands::set_remote_link(&host, enabled).await
+}
+
+/// A phone's **Remote access** on or off. Its own press first.
+#[tauri::command]
+async fn set_phone_remote(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    phone_id: String,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "set_phone_remote", activation.as_ref())?;
+    commands::set_phone_remote(&host, &phone_id, on).await
+}
+
+/// **Disconnect** a phone connected remotely now. Its own press first.
+#[tauri::command]
+async fn disconnect_remote_phone(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    phone_id: String,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "disconnect_remote_phone", activation.as_ref())?;
+    commands::disconnect_remote_phone(&host, &phone_id).await
 }
 
 // --- Settings › Slicer (G-01) -------------------------------------------------
