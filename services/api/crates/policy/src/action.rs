@@ -55,6 +55,9 @@ pub enum HumanOnlyAction {
     RemovePhone,
     /// Create, edit or revoke an agent grant (tray only).
     ManageGrants,
+    /// Turn the remote link on or off, a phone's remote access on or off,
+    /// or disconnect a phone's remote connections (tray only; ADR-0055).
+    RemoteLink,
 }
 
 impl HumanOnlyAction {
@@ -70,6 +73,7 @@ impl HumanOnlyAction {
             HumanOnlyAction::PairPhone => "pairing a phone",
             HumanOnlyAction::RemovePhone => "removing a paired phone",
             HumanOnlyAction::ManageGrants => "creating, editing or revoking an agent grant",
+            HumanOnlyAction::RemoteLink => "turning remote access on or off",
         }
     }
 
@@ -80,6 +84,7 @@ impl HumanOnlyAction {
         matches!(
             self,
             HumanOnlyAction::AllowAutoApprove
+                | HumanOnlyAction::RemoteLink
                 | HumanOnlyAction::PairPhone
                 | HumanOnlyAction::RemovePhone
                 | HumanOnlyAction::ManageGrants
@@ -282,6 +287,7 @@ impl Action {
                 HumanOnlyAction::PairPhone => "pair_phone",
                 HumanOnlyAction::RemovePhone => "remove_phone",
                 HumanOnlyAction::ManageGrants => "manage_grants",
+                HumanOnlyAction::RemoteLink => "remote_link",
             },
         }
     }
