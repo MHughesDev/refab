@@ -1,5 +1,6 @@
 // The device's side of the app: React Native's host components, our pinned
 // HTTPS module (requests, uploads, the socket and its bounded downloads), the
+// remote link (modules/refab-link, ADR-0055), the
 // Android Keystore (expo-secure-store), the camera (expo-camera, with our
 // ZXing module reading the pairing code: no Google Play services or ML Kit,
 // ADR-0051), the document picker (expo-document-picker), the design cards' device parts
@@ -16,11 +17,14 @@ import * as Sharing from 'expo-sharing';
 import { reactNativePrimitives } from '#a2ui/react-native';
 import RefabPinnedHttp from '../../modules/refab-pinned-http/index.ts';
 import RefabQrScan from '../../modules/refab-qr-scan/index.ts';
+import RefabLink from '../../modules/refab-link/index.ts';
 import { createPinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedFileDownloadNative } from '../api/file-download.ts';
 import { createPinnedTransport } from '../api/native-transport.ts';
 import type { PinnedHttpNative } from '../api/native-transport.ts';
 import { expoCaptureDevice } from '../capture/device.ts';
+import { linkStatusOf } from '../link/native.ts';
+import type { LinkStatus, RemoteLinkNative } from '../link/native.ts';
 import type { ExportedFile } from '#a2ui';
 import { chooseScanPictureSize, startStillScan } from '../pairing/scan.ts';
 import type { SecureStorage } from '../pairing/store.ts';
@@ -103,6 +107,24 @@ async function shareFile(file: ExportedFile): Promise<void> {
   await Sharing.shareAsync(file.uri, { mimeType: 'application/zip', dialogTitle: `Share ${file.name}` });
 }
 
+function parseStatus(json: string): LinkStatus {
+  try {
+    return linkStatusOf(JSON.parse(json));
+  } catch {
+    return { state: 'stopped' };
+  }
+}
+
+// The remote link (modules/refab-link; remote-link.md, "The phone").
+const link: RemoteLinkNative = {
+  generateKey: () => RefabLink.generateKey(),
+  start: c => RefabLink.start(c.pcLinkKey, c.phoneSeed, c.linkSecret, c.stunServers),
+  awaitSettled: async ms => parseStatus(await RefabLink.awaitSettled(ms)),
+  status: () => parseStatus(RefabLink.status()),
+  stop: () => RefabLink.stop(),
+  addListener: (event, listener) => RefabLink.addListener(event, listener),
+};
+
 const platform: Platform = {
   primitives: reactNativePrimitives,
   transport: createPinnedTransport(RefabPinnedHttp as unknown as PinnedHttpNative),
@@ -113,6 +135,7 @@ const platform: Platform = {
   downloader: createPinnedFileDownloader(RefabPinnedHttp as unknown as PinnedFileDownloadNative),
   share: shareFile,
   captureDevice: expoCaptureDevice,
+  link,
   defaultPhoneName: 'Android phone',
   now: () => Date.now(),
 };

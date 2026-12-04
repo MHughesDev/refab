@@ -25,6 +25,8 @@ env:
   UV_VERSION: "0.11.32"         # MIT OR Apache-2.0
   CARGO_DENY_VERSION: "0.22.2"  # MIT OR Apache-2.0
   CARGO_FUZZ_VERSION: "0.13.2"  # MIT OR Apache-2.0
+  CARGO_NDK_VERSION: "4.1.2"    # Apache-2.0 OR MIT; builds the phone's remote-link library
+  ANDROID_NDK_VERSION: "27.1.12297006"  # the NDK React Native 0.88 builds with
 
 defaults:
   run:
@@ -328,6 +330,7 @@ jobs:
           cache-dependency-path: |
             apps/mobile/modules/refab-pinned-http/**/*.gradle*
             apps/mobile/modules/refab-qr-scan/**/*.gradle*
+            apps/mobile/modules/refab-link/**/*.gradle*
             apps/mobile/package.json
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
@@ -337,6 +340,20 @@ jobs:
         run: |
           uv tool install "rust-just==${JUST_VERSION}"
           uv tool dir --bin >> "$GITHUB_PATH"
+      # The remote link's native library (apps/mobile/native/refab-link; ADR-0055,
+      # ADR-0056): the Expo module refab-link's Gradle task runs cargo-ndk for
+      # arm64-v8a, armeabi-v7a and x86_64. Pinned: the toolchain
+      # (rust-toolchain.toml), cargo-ndk and the NDK.
+      - name: Rust for Android (targets, cargo-ndk, NDK)
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          if ! cargo ndk --version 2>/dev/null | grep -q " ${CARGO_NDK_VERSION}\$"; then
+            cargo install cargo-ndk --locked --version "${CARGO_NDK_VERSION}"
+          fi
+          cargo ndk --version
+          sdkmanager --install "ndk;${ANDROID_NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
       # Maven Central and the Gradle plugin portal answer busy CI runners with
       # 429 or 5xx, or drop the download, while Gradle resolves plugins. Retry
       # only those failures, after a pause; any other failure stops the job.
