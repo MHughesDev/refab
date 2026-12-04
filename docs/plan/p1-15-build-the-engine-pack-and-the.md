@@ -1,6 +1,6 @@
 # P1-15 · Build the engine pack and the OCP wheel in CI
 
-**Milestone:** P1 · **Status:** planned · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md)
+**Milestone:** P1 · **Status:** done · **Depends on:** [P1-02](p1-02-photos-cad-licence-audit-and-gpu.md)
 
 ## Goal
 Windows CI jobs (cached) that build, per ADR-0034 and the P1 audit: (1) the photogrammetry engine pack from an AliceVision 3.3.x tag with vcpkg, Ceres without SuiteSparse, OpenCV, ONNX and USD off, OpenImageIO without FFmpeg, LibRaw and FreeType, holding only the command-line programs the pipelines run, the camera sensor database, the CUDA Attachment A DLLs it imports and the notices; (2) an OCP wheel with Open CASCADE built without FreeImage, its DLLs under their real names in their own folder, with licence files. Each build lists every DLL with its licence and fails on GPL, LGPL (other than Open CASCADE), AGPL or unknown.
@@ -30,14 +30,15 @@ Windows CI jobs (cached) that build, per ADR-0034 and the P1 audit: (1) the phot
 - [ADR-0034](../decisions/0034-engine-pack-and-native-library-licences.md)
 
 ## Done when (proof)
+Proved by engine-pack run 47262370037 on a8162ac (all four jobs green; artifacts: the pack, the OCP wheel, the OCCT source) and CI on the same commit.
 Every item is a test or command that must pass, run by the orchestrator on review.
-- [ ] the engine-pack job builds on windows-latest and uploads the pack as a CI artifact
-- [ ] the pack's DLL licence list has no GPL, AGPL, unknown, and no LGPL
-- [ ] `aliceVision_hardwareResources` runs from the pack in CI
-- [ ] the OCP job builds a wheel whose Open CASCADE DLLs keep their real names; `import OCP` loads no FreeImage or LibRaw
-- [ ] build123d imports and makes a box with that wheel on Windows
-- [ ] `just check` passes; no new warnings
-- [ ] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint
+- [x] the engine-pack job builds on windows-latest and uploads the pack as a CI artifact
+- [x] the pack's DLL licence list has no GPL, AGPL, unknown, and no LGPL
+- [x] `aliceVision_hardwareResources` runs from the pack in CI
+- [x] the OCP job builds a wheel whose Open CASCADE DLLs keep their real names; `import OCP` loads no FreeImage or LibRaw
+- [x] build123d imports and makes a box with that wheel on Windows
+- [x] `just check` passes; no new warnings
+- [x] Licences: every new dependency is in the allow-list for where it runs (docs/licensing.md); nothing GPL/AGPL in `apps/`; no code copied from Kiln, Obico or OctoPrint
 
 ## Docs to update in the same change
 - docs/licensing.md
