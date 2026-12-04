@@ -13,9 +13,10 @@ import type { ApiTransport } from '@refab/client/api/transport';
 import { baseUrlOf } from '../pairing/qr.ts';
 import { APP_SOCKET_PATH } from './pending.ts';
 import type { PinnedSocket, PinnedTransport, SocketHandlers } from './transport.ts';
-import type { ClaimRequest, ClaimResponse, FileKind, FileRecord, FileResponse } from './types.ts';
+import type { FileKind, FileRecord, FileResponse, LinkClaimRequest, LinkClaimResponse } from './types.ts';
 import type { PinnedDownloader } from '../capture/downloader.ts';
 import type { PinnedFileDownloader } from './file-download.ts';
+import type { PairedLink } from '../link/path.ts';
 
 export {
   CERTIFICATE_MISMATCH_MESSAGE,
@@ -34,6 +35,8 @@ export interface PairedServer {
   phoneId: string;
   /** `rfp.<phone_id>.<64 hex>`: a secret. */
   credential: string;
+  /** The remote link's keys and secret (remote-link.md), when the PC gave them at the claim: secrets. */
+  link?: PairedLink;
 }
 
 /** The shared client's transport over the pinned one: the paired PC's address, its fingerprint and, once paired, the credential. */
@@ -59,18 +62,19 @@ function pinnedApiTransport(
 export async function claimPairing(
   transport: PinnedTransport,
   server: { host: string; port: number; fingerprint: string },
-  request: ClaimRequest,
-): Promise<ClaimResponse> {
-  return requestJson<ClaimResponse>(pinnedApiTransport(transport, server, undefined), 'POST', '/v1/pairing/claim', request);
+  request: LinkClaimRequest,
+): Promise<LinkClaimResponse> {
+  return requestJson<LinkClaimResponse>(pinnedApiTransport(transport, server, undefined), 'POST', '/v1/pairing/claim', request);
 }
 
 export class RefabClient extends RefabApi {
-  readonly server: Omit<PairedServer, 'credential'>;
+  readonly server: Omit<PairedServer, 'credential' | 'link'>;
   private readonly pinned: PinnedTransport;
   private readonly credential: string;
 
   constructor(transport: PinnedTransport, paired: PairedServer) {
-    const { credential, ...server } = paired;
+    // The link's keys stay out of the client: they are only for starting the link.
+    const { credential, link: _link, ...server } = paired;
     super(pinnedApiTransport(transport, server, credential));
     this.pinned = transport;
     this.server = Object.freeze(server);

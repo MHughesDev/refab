@@ -1,6 +1,6 @@
 # Remote link
 
-A paired phone reaches the PC from any network (mobile data, another Wi-Fi) over a direct, encrypted tunnel, with no relay (ADR-0055). This spec is the contract for the server's `remote` module, the shared crate `packages/link` (`refab-link`), the phone's Expo module `refab-link` and the Windows app's switch.
+A paired phone reaches the PC from any network (mobile data, another Wi-Fi) over a direct, encrypted tunnel, with no relay (ADR-0055). This spec is the contract for the server's `remote` module, the shared crate `packages/link` (package `refab-remote-link`: not `refab-link`, which is the bridge's cloud-link crate, ADR-0018), the phone's Expo module `refab-link` and the Windows app's switch.
 
 ## What it is and is not
 - It is a second way to reach the **same** phone surface the local-network listener serves (`safety-policy.md`, "Two listeners"): `/healthz` and `/v1/…`, over the server's own HTTPS with the pinned certificate, with the phone's device credential on every request. Nothing else is served over it: never the hub, MCP, bridge files, agent uploads, and never pairing (`/v1/pairing/…` → `404`).
@@ -31,10 +31,10 @@ All with HKDF-SHA256, salt empty, IKM `S`, and the `info` string given (UTF-8, t
 
 ## DHT records (Mainline DHT through pkarr, DHT only)
 - pkarr with only its DHT backend: no HTTP pkarr relays, no other servers (`Client::builder().no_relays()`). Bootstrap with mainline's default bootstrap nodes; they only introduce DHT nodes.
-- A record is a signed pkarr packet holding one TXT record `_refab` whose value is `base64url(nonce12 ‖ ChaCha20-Poly1305(K_rec, nonce12, body, aad = "refab-link" ‖ kind))`, `kind` the byte `P` (PC addresses) or `K` (a knock). The body is JSON, at most 600 bytes:
+- A record is a signed pkarr packet holding one TXT record `_refab` whose value is `base64url(nonce12 ‖ ChaCha20-Poly1305(K_rec, nonce12, body, aad = "refab-link" ‖ kind))`, `kind` the byte `P` (PC addresses) or `K` (a knock). base64url is unpadded (RFC 4648 §5); a TXT character-string holds at most 255 bytes, so the writer splits the value into strings of 255 characters and a reader joins them in order. The body is JSON, at most 600 bytes; a writer seals at most the first 8 addresses, so a body never exceeds it:
   - PC record (`P`): `{"v":1,"addrs":["203.0.113.5:47102","[2001:db8::5]:47102",…],"at":<unix seconds>}`; at most 8 addresses.
   - Knock (`K`): `{"v":1,"addrs":[…phone's public addresses…],"nonce":"<32 hex>","at":<unix seconds>}`.
-- A reader rejects a record that does not decrypt, has an unknown `v`, an `at` more than 2 hours old (PC record) or 120 s old (knock), or more than 8 addresses, or any address that is not a global unicast address (no private, loopback, link-local, shared 100.64/10, multicast or unspecified address).
+- A reader rejects, before decoding, a value longer than 840 characters (the base64url of 12 + 600 + 16 bytes); then a record that does not decrypt, a body over 600 bytes, an unknown `v`, an `at` more than 2 hours (PC record) or 120 s (knock) away from its clock in either direction, more than 8 addresses, or any address that is not a global unicast address with a non-zero port (no private, loopback, link-local, shared 100.64/10, multicast, unspecified or reserved address; for IPv6 only 2000::/3, so no IPv4-mapped address).
 - The PC publishes its record for each remote-enabled phone under `seed_pc(h)`: when the link is turned on, when its addresses change, every 30 minutes, and for hour `h+1` in the last 5 minutes of hour `h`. The phone looks up `h` and, if missing, `h-1`.
 - The phone publishes a knock under `seed_knock(m)` when it wants to connect. While the link is on, the PC looks up each remote-enabled phone's knock under `m` and `m-1` every 5 s, at most 4 lookups in flight. A knock with a `nonce` already seen is ignored.
 
@@ -65,11 +65,13 @@ Nothing answers on the UDP port unless a knock came first.
 - The activity log records `remote_link.enabled` and `remote_link.disabled` (by the tray) and `phone.remote_connected` / `phone.remote_disconnected` (phone ID, path kind: `ipv6`, `mapped`, `punched`), never addresses.
 
 ## The phone
-- The Expo module `refab-link` wraps a Rust library (`apps/mobile/native/refab-link`, uniffi, built with cargo-ndk for `arm64-v8a`, `armeabi-v7a`, `x86_64`). It exposes `start(config) → port`, `stop()`, `status()` and `networkChanged()`.
-- `start` listens on `127.0.0.1:<random port>`; each TCP connection the app opens to it becomes one QUIC stream. The app's pinned HTTPS client (`refab-pinned-http`) connects there exactly as it would to the PC's local address: same pin, same credential.
+- The Expo module `refab-link` wraps a Rust library (`apps/mobile/native/refab-link`, crate `refab-link-mobile`, reached over plain JNI (ADR-0056), built with cargo-ndk for `arm64-v8a`, `armeabi-v7a`, `x86_64`). It exposes `start(config) → port` (Kotlin also gets the link token, below), `stop()`, `status()` and `networkChanged()`.
+- `start` listens on `127.0.0.1:<random port>` (IPv4 loopback only, not `::1` or any other address); each TCP connection the app opens to it becomes one QUIC stream. The app's pinned HTTPS client (`refab-pinned-http`) connects there exactly as it would to the PC's local address: same pin, same credential.
+- **Only Refab uses the port.** Other apps on the phone can connect to loopback too, so each `start` also makes a random 32-byte link token, kept only in memory and handed only to Kotlin (the JNI `start` returns the port and the token; it never reaches JS and is never logged). Every connection must send exactly that token as its first 32 bytes within 2 s; the library compares it in constant time, and a connection without it, with a wrong one, or too slow is closed with nothing forwarded and no QUIC stream opened. The pinned HTTPS client writes the token first, before TLS, on every connection it opens to the link's port (`LinkToken`, set when the link starts, cleared when it stops). At most 16 local connections are carried at once; more are closed on accept.
 - **Which path:** the app tries the PC's local address first (as today, 1.5 s). If that fails and the phone has a link key, it uses the link.
 - **Connecting:** STUN for the phone's own public addresses; look up the PC record; publish a knock; then, every 250 ms for up to 15 s, send datagram knocks to every PC address and try QUIC to each (IPv6 first). The first handshake that completes wins; the others are dropped.
-- Kotlin tells the library about network changes (`ConnectivityManager.NetworkCallback` → `networkChanged()`), which re-runs STUN and migrates the connection. The library runs only while the app is in the foreground.
+- Kotlin tells the library about network changes (`ConnectivityManager.NetworkCallback` → `networkChanged()`), which binds a new UDP socket, sends datagram knocks from it to the PC's addresses, lets QUIC migrate the connection to it, and re-runs STUN.
+- The phone ignores every datagram from an address it did not try: QUIC only from the PC addresses of the current attempt, STUN answers only from the servers it asked and only for a transaction it started; `RFP1` knocks are dropped after they did their work (opening the phone's NAT). The library runs only while the app is in the foreground.
 - When no path works within 15 s: "Can't reach your PC from this network. Try Wi-Fi, or check that **Reach from anywhere** is on in Refab on your PC."
 
 ## The Windows app
@@ -92,6 +94,6 @@ The link is the only part of Refab that faces the internet, so it carries these 
 - **Review.** Before release, the link gets an independent security review (work package R-04): the code, the threat model in this section, and a scan of the port from the internet with the link on, which must show no response.
 
 ## Tests (each rule gets one)
-- `refab-link`: derivations against fixed vectors; record seal/open; reject wrong key, old `at`, too many or non-global addresses, unknown `v`; knock MAC, clock window, replay, wrong tag.
+- `refab-remote-link`: derivations against fixed vectors; record seal/open; reject wrong key, old `at`, too many or non-global addresses, unknown `v`; knock MAC, clock window, replay, wrong tag.
 - Server: the knock gate (QUIC dropped before a knock, allowed for 60 s after, only from that address; replay dropped; rate limit); a key not paired is refused; a removed phone is cut off at once; credential/phone mismatch → `401`; pairing `404` over the link; hub and MCP `404`; the switch is tray only and human only; off closes connections.
 - End to end in CI: two endpoints on loopback through a simulated NAT (address- and port-dependent filtering) with an in-process DHT stand-in, connect by knock and hole punch, then `GET /v1/printers` with a phone credential.

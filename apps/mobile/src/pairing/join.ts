@@ -3,12 +3,20 @@
 // certificate whose fingerprint it names, claim the one-time code, and keep
 // the device credential with the pinned fingerprint in secure storage. From
 // then on the phone trusts no other certificate for this server.
+//
+// The remote link (remote-link.md, "Keys and secrets"): before claiming, the
+// phone makes its Ed25519 link key and sends the public half as `link_key`;
+// a PC with the link answers its own link key and the link secret `S`, kept
+// with the credential in secure storage. A PC without it answers neither,
+// and the phone is paired without remote access.
 
 import { claimPairing, PcUnreachableError, RefabApiError } from '../api/client.ts';
 import type { PairedServer } from '../api/client.ts';
 import type { PinnedTransport } from '../api/transport.ts';
+import { HEX64 } from '../link/native.ts';
+import type { RemoteLinkNative } from '../link/native.ts';
 import { parsePairingQr } from './qr.ts';
-import { isCredentialFor } from './store.ts';
+import { isCredentialFor, isPairedLink } from './store.ts';
 import type { PairingStore } from './store.ts';
 
 export class PairingRefused extends Error {
@@ -54,15 +62,23 @@ export function cleanPhoneName(name: string): string {
 export async function joinByQr(
   scanned: string,
   phoneName: string,
-  deps: { transport: PinnedTransport; store: PairingStore },
+  deps: { transport: PinnedTransport; store: PairingStore; link?: Pick<RemoteLinkNative, 'generateKey'> },
 ): Promise<PairedServer> {
   const invite = parsePairingQr(scanned);
+  // No link key (no module, or it failed): pair without remote access.
+  let linkKey: { seed: string; publicKey: string } | undefined;
+  try {
+    const made = deps.link ? await deps.link.generateKey() : undefined;
+    if (made && HEX64.test(made.seed) && HEX64.test(made.publicKey)) linkKey = made;
+  } catch {
+    linkKey = undefined;
+  }
   let claimed;
   try {
     claimed = await claimPairing(
       deps.transport,
       { host: invite.host, port: invite.port, fingerprint: invite.fingerprint },
-      { code: invite.code, name: cleanPhoneName(phoneName) },
+      linkKey ? { code: invite.code, name: cleanPhoneName(phoneName), link_key: linkKey.publicKey } : { code: invite.code, name: cleanPhoneName(phoneName) },
     );
   } catch (e) {
     if (e instanceof RefabApiError) {
@@ -87,6 +103,8 @@ export async function joinByQr(
     phoneId: claimed.phone_id,
     credential: claimed.credential,
   };
+  const link = linkKey ? { phoneSeed: linkKey.seed, pcLinkKey: claimed.pc_link_key, linkSecret: claimed.link_secret } : undefined;
+  if (isPairedLink(link)) paired.link = link;
   await deps.store.save(paired);
   return paired;
 }

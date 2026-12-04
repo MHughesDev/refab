@@ -8,6 +8,7 @@ import type { ComponentType, ReactNode } from 'react';
 import type { CaptureDevice, ExportedFile, NativePrimitives } from '#a2ui';
 import type { PinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedTransport } from '../api/transport.ts';
+import type { RemoteLinkNative } from '../link/native.ts';
 import type { SecureStorage } from '../pairing/store.ts';
 import type { StatusMark } from '../status/strip.ts';
 import { pressable, SPACE, themeFor, TOUCH, useTheme } from '../theme/index.ts';
@@ -51,6 +52,8 @@ export interface Platform {
   share?: (file: ExportedFile) => Promise<void>;
   /** The camera, the 3D view and the print sheet for the design cards (P1-11). */
   captureDevice?: CaptureDevice;
+  /** The remote link's native module (remote-link.md, "The phone"). Absent: the local network only. */
+  link?: RemoteLinkNative;
 }
 
 export const PlatformContext = createContext<Platform | null>(null);

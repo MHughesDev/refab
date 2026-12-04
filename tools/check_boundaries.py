@@ -12,7 +12,8 @@ The table below is docs/decisions/0018-crate-layout-and-module-boundaries.md
   - refab-bridge-core "may depend on all bridge crates", which includes
     refab-protocol and refab-config; it is the only crate that names driver crates;
   - a driver crate depends on refab-driver and nothing else of ours;
-  - refab-gate and refab-policy are pure: no I/O crate anywhere under them.
+  - refab-gate, refab-policy and refab-remote-link (ADR-0055) are pure: no I/O crate
+    anywhere under them.
 The ADR is the contract: change it (by a superseding ADR) before changing this table.
 
 Rules, each reported with its id:
@@ -73,6 +74,12 @@ class Rule:
 TABLE: dict[str, Rule] = {
     "refab-protocol": Rule("packages/protocol"),
     "refab-config": Rule("packages/config-schema", frozenset({"refab-protocol"})),
+    # Added by ADR-0055 (amends this table): the remote link's formats, shared by the
+    # server and the phone's native library; uses none of our crates.
+    "refab-remote-link": Rule("packages/link"),
+    # Added by ADR-0056 (amends this table): the phone's native library for the
+    # remote link (cargo-ndk, JNI); uses only the link's formats.
+    "refab-link-mobile": Rule("apps/mobile/native/refab-link", frozenset({"refab-remote-link"})),
     "refab-policy": Rule("services/api/crates/policy", frozenset({"refab-protocol", "refab-config"})),
     "refab-api": Rule("services/api", frozenset({PACKAGES, "refab-policy"})),
     "refab-gate": Rule("apps/bridge/crates/gate", frozenset({"refab-protocol", "refab-config"})),
@@ -84,7 +91,8 @@ TABLE: dict[str, Rule] = {
     E2E: Rule("tests/e2e", frozenset({EVERYTHING})),
 }
 
-PURE_CRATES = ("refab-gate", "refab-policy")
+# refab-remote-link (packages/link) is pure by ADR-0055: no I/O, time passed in.
+PURE_CRATES = ("refab-gate", "refab-policy", "refab-remote-link")
 
 # Crates that do I/O (async runtimes, network, serial, databases, file helpers).
 # A pure crate may not have any of them below it.

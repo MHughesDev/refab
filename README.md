@@ -83,6 +83,7 @@ packages/
   protocol/                refab-protocol: shared message types (Rust → JSON Schema → TypeScript)
     ts/                    @refab/protocol: generated TypeScript types
   config-schema/           refab-config: settings schema and resolver
+  link/                    refab-remote-link: the remote link's formats, keys and knocks (pure; ADR-0055)
   client/                  @refab/client: what the phone and the Windows window share (ADR-0035): the typed API
                            client over an injected transport, status words, design tokens; no platform imports
 docs/                      This documentation

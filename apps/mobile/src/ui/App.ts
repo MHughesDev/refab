@@ -15,6 +15,10 @@ import { RefabHumanOnlyApi } from '../api/human-only.ts';
 import { createProjectKit, RefabComputeApi } from '../api/project-kit.ts';
 import { createDesignKit } from '../capture/index.ts';
 import { AppLink } from '../assistant/link.ts';
+import { AwayFromHomeContext } from '#a2ui';
+import { LINK_UNREACHABLE_MESSAGE, REMOTE_LABEL } from '../link/native.ts';
+import { PathChooser, routedDownloader, routedTransport } from '../link/path.ts';
+import type { PathState } from '../link/path.ts';
 import { PairingStore } from '../pairing/store.ts';
 import { approvalsWaiting, chipOf, loadFrame, printersNeedingYou, suggestions } from '../status/frame.ts';
 import type { FrameData } from '../status/frame.ts';
@@ -67,7 +71,26 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   const platform = usePlatform();
   const P = platform.primitives;
   const { styles } = useTheme();
-  const client = useMemo(() => new RefabClient(platform.transport, server), [platform.transport, server]);
+  // The path to the PC (remote-link.md, "Which path"): with link keys and the
+  // module, the local address first, else the remote link; without them, the
+  // local network only, exactly as before.
+  const routing = useMemo(() => {
+    if (!server.link || !platform.link) return undefined;
+    const chooser = new PathChooser({ transport: platform.transport, server, link: { native: platform.link, keys: server.link } });
+    return {
+      chooser,
+      transport: routedTransport(platform.transport, chooser),
+      downloader: platform.downloader ? routedDownloader(platform.downloader, chooser) : undefined,
+    };
+  }, [platform, server]);
+  const transport = routing?.transport ?? platform.transport;
+  const downloader = routing?.downloader ?? platform.downloader;
+  const pathState = useSyncExternalStore<PathState>(
+    l => (routing ? routing.chooser.subscribe(l) : () => undefined),
+    () => routing?.chooser.state() ?? 'local',
+    () => routing?.chooser.state() ?? 'local',
+  );
+  const client = useMemo(() => new RefabClient(transport, server), [transport, server]);
   // Settings → Assistant from the Assistant's settings card (M1-32): the
   // stack's push is set below, so the card goes through a ref.
   const openAssistantSettings = useRef<() => void>(() => undefined);
@@ -77,12 +100,12 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
   // frame read again (the page's title, the list).
   const projectsChanged = useRef<() => void>(() => undefined);
   const design = useMemo(
-    () => (platform.downloader ? createDesignKit({ transport: platform.transport, downloader: platform.downloader, paired: server, device: platform.captureDevice }) : undefined),
-    [platform, server],
+    () => (downloader ? createDesignKit({ transport, downloader, paired: server, device: platform.captureDevice }) : undefined),
+    [platform, server, transport, downloader],
   );
   const projects = useMemo(
-    () => createProjectKit({ client, downloader: platform.downloader, share: platform.share, now: platform.now, onChanged: () => projectsChanged.current() }),
-    [client, platform],
+    () => createProjectKit({ client, downloader, share: platform.share, now: platform.now, onChanged: () => projectsChanged.current() }),
+    [client, platform, downloader],
   );
   const compute = useMemo(() => ({ api: new RefabComputeApi(client) }), [client]);
   const link = useMemo(
@@ -138,6 +161,22 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       },
     );
   }, [client, platform]);
+
+  // The phone's network changed while the link runs: choose the path again
+  // (home Wi-Fi first) and read the frame. Leaving Home stops the link.
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useEffect(() => {
+    if (!routing || !platform.link) return undefined;
+    const sub = platform.link.addListener('onNetworkChanged', () => {
+      routing.chooser.networkChanged();
+      void reloadRef.current();
+    });
+    return () => {
+      sub.remove();
+      routing.chooser.dispose();
+    };
+  }, [routing, platform.link]);
 
   projectsChanged.current = () => void reload();
 
@@ -333,7 +372,11 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     }
   }
 
+  // Over the link, every bed-clear confirmation says the person is away (remote-link.md, "Away from the printer").
   return h(
+    AwayFromHomeContext.Provider,
+    { value: pathState === 'remote' },
+    h(
     P.View as never,
     { testID: 'home', style: styles.page },
     h(Header, {
@@ -351,13 +394,16 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
     mismatch
       ? h(Notice, { testID: 'connection', text: CERT_TEXT, tone: 'error' })
       : unreachable
-        ? h(Notice, { testID: 'connection', text: PC_UNREACHABLE_MESSAGE, tone: 'error' })
-        : null,
+        ? h(Notice, { testID: 'connection', text: pathState === 'link_unreachable' ? LINK_UNREACHABLE_MESSAGE : PC_UNREACHABLE_MESSAGE, tone: 'error' })
+        : pathState === 'remote'
+          ? h(P.Text as never, { testID: 'connection:remote', style: styles.label, accessibilityLiveRegion: 'polite' }, REMOTE_LABEL)
+          : null,
     content,
     // The Stop sheet slides up over the chat.
     top?.kind === 'stop'
       ? h(BottomSheet, { testID: 'stop', title: 'Stop', onClose: back }, h(StopSheetBody, { gate, client, printers: frame.items, onDone: reload }))
       : null,
+    ),
   );
 }
 

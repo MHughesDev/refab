@@ -12,7 +12,7 @@
 // can register its own designs for the same types through `views`, and must
 // keep the same rules.
 
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ComponentNode } from '@a2ui/web_core';
 import {
   catalogHints,
@@ -63,7 +63,7 @@ import type {
   SecretKind,
   SettingsSection,
 } from '../core/human-only.ts';
-import { asNumber, asString, controlProps, h, hostProps, layoutProps, testIdOf, unwrap, useKit, writable } from './kit.ts';
+import { asNumber, asString, AWAY_BED_CLEAR_TEXT, AwayFromHomeContext, controlProps, h, hostProps, layoutProps, testIdOf, unwrap, useKit, writable } from './kit.ts';
 import { pressable, RADIUS, useTheme } from '../../theme/index.ts';
 import type { ViewComponent, ViewProps } from './kit.ts';
 import { AssistantSettingsView, CheckLine, errorCodeOf } from './assistant-views.ts';
@@ -375,6 +375,7 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const request = useApiData<ApprovalRequestView>(id ? api => api.getApprovalRequest(id) : undefined, id ?? '');
   const { state, run } = useHumanOnlyRun();
   const [bedClear, setBedClear] = useState(false);
+  const away = useContext(AwayFromHomeContext);
   if (!humanOnly || !id) return h(Unavailable, { node, props, what: 'Approval' });
   const r = request.data;
   const base = testIdOf(node);
@@ -394,6 +395,7 @@ const ApprovalCardView: ViewComponent = ({ node, props }: ViewProps) => {
     r?.routed ? h(P.Text as never, { testID: `${base}:picked`, style: styles.label }, 'Picked for you') : null,
     r ? h(P.Text as never, { style: styles.detail }, `Asked by ${r.requestedBy}`) : null,
     r && r.status !== 'pending' ? h(P.Text as never, { style: styles.detail }, `This request is ${r.status}.`) : null,
+    r && pending && r.bedClearRequired && away ? h(P.Text as never, { testID: `${base}:away`, style: styles.detail }, AWAY_BED_CLEAR_TEXT) : null,
     r && pending && r.bedClearRequired
       ? h(Toggle, { testID: `${base}:bed-clear`, label: 'The bed is clear', checked: bedClear, onChange: setBedClear })
       : null,
@@ -437,6 +439,7 @@ const BedClearCardView: ViewComponent = ({ node, props }: ViewProps) => {
   const job = useApiData<JobView>(id ? api => api.getJob(id) : undefined, id ?? '');
   const { state, run } = useHumanOnlyRun();
   const [clear, setClear] = useState(false);
+  const away = useContext(AwayFromHomeContext);
   const failed = state.phase === 'failed';
   useEffect(() => {
     // A refusal (e.g. no longer waiting): read the job again.
@@ -453,6 +456,7 @@ const BedClearCardView: ViewComponent = ({ node, props }: ViewProps) => {
     h(P.Text as never, { style: { ...styles.title, fontSize: 18, lineHeight: 24 }, role: 'header' }, j ? (j.printerName ? `${j.name} on ${j.printerName}` : j.name) : 'Bed check'),
     waiting ? h(P.Text as never, { style: styles.detail }, 'Check the bed before it starts') : null,
     j && !waiting && state.phase !== 'done' ? h(P.Text as never, { testID: `${base}:state`, style: styles.detail }, stateText(j.state)) : null,
+    waiting && away ? h(P.Text as never, { testID: `${base}:away`, style: styles.detail }, AWAY_BED_CLEAR_TEXT) : null,
     waiting ? h(Toggle, { testID: `${base}:bed-clear`, label: 'The bed is clear', checked: clear, onChange: setClear }) : null,
     waiting
       ? h(

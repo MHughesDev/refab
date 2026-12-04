@@ -95,6 +95,12 @@ tray-installer: workers-package
 tray-installer:
     @echo "The tray installer is built on Windows only: see apps/bridge/README.md." >&2; exit 1
 
+# Fuzz the remote link's knock and record parsers for `seconds` each
+# (cargo-fuzz, nightly; remote-link.md "Security requirements")
+fuzz-link seconds="60":
+    cd packages/link/fuzz && cargo +nightly fuzz run knock -- -max_total_time={{seconds}}
+    cd packages/link/fuzz && cargo +nightly fuzz run record -- -max_total_time={{seconds}}
+
 # Check the crate boundaries of ADR-0018 against `cargo metadata`
 deps:
     python3 tools/check_boundaries.py --self-test
