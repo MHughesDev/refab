@@ -1,11 +1,11 @@
 # R-02 · The remote link on the phone
 
-**Milestone:** R · **Status:** planned · **Depends on:** ADR-0055, `docs/specs/remote-link.md`, R-01's `packages/link` (`refab-link`) API
+**Milestone:** R · **Status:** planned · **Depends on:** ADR-0055, `docs/specs/remote-link.md`, R-01's `packages/link` (`refab-remote-link`) API
 
 ## Goal
 The phone side of the remote link, exactly as `docs/specs/remote-link.md` ("The phone", "QUIC", "Stealth", "DHT records") says. Read CLAUDE.md, ADR-0055, ADR-0051 (no Google services), `remote-link.md`, `apps/mobile/modules/refab-pinned-http`, `apps/mobile/src/pairing/`, `apps/mobile/src/api/` first.
 
-`refab-link` is being written in parallel by R-01 with this API (do not write your own copy; depend on it by path `packages/link`; if it is not on your branch yet, merge the orchestrator's branch `claude/nice-newton-38iv0y` when it lands, and until then code against this API):
+`refab-remote-link` (lib `refab_remote_link`, workspace dep `refab-remote-link = { path = "packages/link" }`; the name `refab-link` is taken by the bridge) is written by R-01 with this API (do not write your own copy; merge commit 947006f from branch `r-01-remote-link` to get it; if it is not on your branch yet, merge the orchestrator's branch `claude/nice-newton-38iv0y` when it lands, and until then code against this API):
 `LinkSecret([u8;32])`, `LinkSecret::derive() -> Derived`, `pc_record_seed(&LinkSecret, hour)`, `knock_record_seed(&LinkSecret, slot)`, `tag(&Derived, slot) -> [u8;8]`, `hour(unix)`, `slot(unix)`, `PcRecord { addrs: Vec<SocketAddr>, at }`, `KnockRecord { addrs, nonce: [u8;16], at }`, `seal_pc/open_pc(&Derived, …, now)`, `seal_knock/open_knock`, `is_global(IpAddr)`, `Direction { PhoneToPc, PcToPhone }`, `encode_knock(&Derived, Direction, slot, at, nonce16) -> [u8;44]`, `knock_tag(&[u8])`, `verify_knock(&Derived, Direction, &[u8], now)`, `classify(&[u8]) -> PacketKind { Stun, Knock, Quic }`.
 
 1. **Rust library `apps/mobile/native/refab-link`** (a workspace member; crate `refab-link-mobile`, `cdylib` + `lib`), uniffi bindings for Kotlin:
