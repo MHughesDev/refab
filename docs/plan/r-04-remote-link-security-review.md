@@ -1,6 +1,6 @@
 # R-04 · Security review of the remote link
 
-**Milestone:** R · **Status:** planned · **Depends on:** R-01, R-02, R-03
+**Milestone:** R · **Status:** done · **Depends on:** R-01, R-02, R-03
 
 ## Goal
 An independent review of the remote link before release, by a reviewer who did not write it. Read CLAUDE.md, ADR-0055 and `docs/specs/remote-link.md` (especially "Security requirements"), then the code in `packages/link`, `services/api/src/remote`, the listener refactor in `services/api/src/listen`, `apps/mobile/native/refab-link`, `apps/mobile/modules/refab-link` and the Windows app's switch.
