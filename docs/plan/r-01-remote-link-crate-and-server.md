@@ -1,6 +1,6 @@
 # R-01 · The remote link: `packages/link` and the server's `remote` module
 
-**Milestone:** R · **Status:** planned · **Depends on:** ADR-0055, `docs/specs/remote-link.md`
+**Milestone:** R · **Status:** done · **Depends on:** ADR-0055, `docs/specs/remote-link.md`
 
 ## Goal
 Build the PC side of the remote link exactly as `docs/specs/remote-link.md` says. Read CLAUDE.md, ADR-0055, `remote-link.md`, `safety-policy.md` ("Two listeners", "Pairing a phone"), and `services/api/src/listen/` and `services/api/src/pairing/` first.
