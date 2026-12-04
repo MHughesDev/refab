@@ -179,6 +179,13 @@ pub enum AddrKind {
     Mapped,
 }
 
+/// Which phones had remote access when [`RemoteLink::snapshot`] read them.
+pub(crate) struct Snapshot {
+    phones: Vec<Arc<RemotePhone>>,
+    /// The cuts counted when it was read.
+    cuts: u64,
+}
+
 #[derive(Clone, Default)]
 struct Found {
     addrs: Vec<(AddrKind, SocketAddr)>,
@@ -216,6 +223,9 @@ pub struct RemoteLink {
     current: StdMutex<Vec<Arc<RemotePhone>>>,
     conns: StdMutex<HashMap<String, Vec<quinn::Connection>>>,
     bursts: StdMutex<HashMap<String, AbortHandle>>,
+    /// Counts the cuts, under its lock: a refresh that read the phones
+    /// before a cut is not applied (it would bring the phone back).
+    cuts: StdMutex<u64>,
     found: StdMutex<Found>,
 }
 
@@ -314,6 +324,7 @@ impl RemoteLink {
             conns: StdMutex::new(HashMap::new()),
             bursts: StdMutex::new(HashMap::new()),
             found: StdMutex::new(Found::default()),
+            cuts: StdMutex::new(0),
         });
         let weak: Weak<RemoteLink> = Arc::downgrade(&link);
         phones.on_cut(Arc::new(move |phone_id: &str| {
@@ -401,6 +412,42 @@ impl RemoteLink {
         } else {
             self.stop().await;
         }
+        Ok(())
+    }
+
+    /// Turn the link off now, but close its open connections only `grace`
+    /// later, so an answer already on its way (the kill switch's, to the
+    /// phone that engaged it over the link) is not cut off with them. Now:
+    /// the setting is off, no new knock, key or handshake is accepted, and
+    /// publishing, polling and knocking back stop. After `grace`: as
+    /// [`RemoteLink::set_enabled`] off (or on again, if a person turned it
+    /// back on meanwhile).
+    pub async fn turn_off_after(self: &Arc<Self>, grace: Duration) -> Result<(), ServiceError> {
+        store_enabled(&self.app.db, false, self.app.clock.now().unix_seconds()).await?;
+        if let Some(r) = self.run.lock().await.as_ref() {
+            for t in &r.tasks {
+                t.abort();
+            }
+        }
+        for (_, b) in lock(&self.bursts).drain() {
+            b.abort();
+        }
+        {
+            let _cuts = lock(&self.cuts);
+            self.keys.set(HashMap::new());
+            self.gate.forget_phones();
+        }
+        let link = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            link.stop().await;
+            if let Ok(s) = load_settings(&link.app.db).await
+                && s.enabled
+                && let Err(e) = link.start(&s).await
+            {
+                tracing::warn!(error = %e, "the remote link could not start");
+            }
+        });
         Ok(())
     }
 
@@ -509,24 +556,57 @@ impl RemoteLink {
 
     /// Read again which phones have remote access now (after a change, and
     /// on every poll so a lapse takes effect): the gate, the accepted keys
-    /// and the open connections follow.
+    /// and the open connections follow. A read that a cut overtook is read
+    /// again.
     pub async fn refresh(&self) {
-        let phones = match self.phones.remote_phones().await {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(error = %e, "cannot read the phones with remote access");
+        for _ in 0..3 {
+            let Some(snapshot) = self.snapshot().await else {
+                return;
+            };
+            if self.apply(&snapshot) {
                 return;
             }
-        };
+        }
+    }
+
+    /// Read which phones have remote access now.
+    pub(crate) async fn snapshot(&self) -> Option<Snapshot> {
+        let cuts = *lock(&self.cuts);
+        match self.phones.remote_phones().await {
+            Ok(phones) => Some(Snapshot {
+                phones: phones.into_iter().map(Arc::new).collect(),
+                cuts,
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the phones with remote access");
+                None
+            }
+        }
+    }
+
+    /// Make the gate, the accepted keys and the open connections follow
+    /// `snapshot`. False, and nothing changed, if a phone was cut since it
+    /// was read (R-04: applying it would bring that phone back until the
+    /// next poll).
+    pub(crate) fn apply(&self, snapshot: &Snapshot) -> bool {
+        let phones = &snapshot.phones;
         let ids: HashSet<String> = phones.iter().map(|p| p.phone_id.clone()).collect();
-        self.keys.set(
-            phones
-                .iter()
-                .map(|p| (p.link_key, p.phone_id.clone()))
-                .collect(),
-        );
-        *lock(&self.current) = phones.into_iter().map(Arc::new).collect();
-        self.refresh_gate_only();
+        {
+            // Held while the keys, phones and gate change, so a cut cannot
+            // come between the check and the change.
+            let cuts = lock(&self.cuts);
+            if *cuts != snapshot.cuts {
+                return false;
+            }
+            self.keys.set(
+                phones
+                    .iter()
+                    .map(|p| (p.link_key, p.phone_id.clone()))
+                    .collect(),
+            );
+            *lock(&self.current) = phones.clone();
+            self.refresh_gate_only();
+        }
         let gone: Vec<String> = lock(&self.conns)
             .keys()
             .filter(|id| !ids.contains(*id))
@@ -535,11 +615,14 @@ impl RemoteLink {
         for id in gone {
             self.disconnect(&id);
         }
+        true
     }
 
     /// A phone's remote access ended (removed, or turned off): forget it
     /// and close its connections, now.
     fn cut(&self, phone_id: &str) {
+        let mut cuts = lock(&self.cuts);
+        *cuts += 1;
         self.keys.remove_phone(phone_id);
         self.gate.cut_phone(phone_id);
         lock(&self.current).retain(|p| p.phone_id != phone_id);
@@ -735,9 +818,7 @@ impl RemoteLink {
             for a in &self.opts.extra_addrs {
                 addrs.push((AddrKind::Ipv4, *a));
             }
-            let mut seen = HashSet::new();
-            addrs.retain(|(_, a)| seen.insert(*a));
-            addrs.truncate(MAX_ADDRS);
+            let addrs = publishable(addrs, self.opts.accept_addr);
             let direct = addrs
                 .iter()
                 .any(|(k, _)| matches!(k, AddrKind::Ipv6 | AddrKind::Mapped));
@@ -801,7 +882,7 @@ impl RemoteLink {
     }
 
     async fn poll_loop(self: Arc<Self>, dht: Arc<dyn Rendezvous>, socket: Arc<LinkSocket>) {
-        let mut seen = ReplayWindow::default();
+        let mut seen = knock_records_seen();
         loop {
             self.refresh().await;
             let now = self.now_s();
@@ -853,6 +934,30 @@ impl RemoteLink {
         });
         bursts.insert(phone.phone_id.clone(), task.abort_handle());
     }
+}
+
+/// The nonces of the knock records acted on, each kept as long as its
+/// record can be valid: `at` within 120 s of now either way, 240 s (R-04).
+pub(crate) fn knock_records_seen() -> ReplayWindow {
+    ReplayWindow::with_window(4096, 2 * refab_remote_link::KNOCK_RECORD_MAX_AGE_S)
+}
+
+/// The addresses the PC publishes, of those it found: only those a phone
+/// accepts (`accept`: global unicast, [`refab_remote_link::is_global`]) with
+/// a port, each once, at most [`MAX_ADDRS`]. A phone refuses a whole record
+/// with one other address in it, and a router behind carrier NAT reports a
+/// 100.64/10 "external" address, a STUN server may answer anything (R-04).
+pub(crate) fn publishable(
+    addrs: Vec<(AddrKind, SocketAddr)>,
+    accept: fn(IpAddr) -> bool,
+) -> Vec<(AddrKind, SocketAddr)> {
+    let mut seen = HashSet::new();
+    addrs
+        .into_iter()
+        .map(|(kind, a)| (kind, canonical(a)))
+        .filter(|(_, a)| a.port() != 0 && accept(a.ip()) && seen.insert(*a))
+        .take(MAX_ADDRS)
+        .collect()
 }
 
 fn system() -> ActorRef {

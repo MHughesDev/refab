@@ -523,3 +523,77 @@ async fn a_connection_moves_to_a_new_address_after_a_knock() {
     assert_ne!(old, c.nat.outside);
     assert!(s.link.connected(&p.id));
 }
+
+/// R-04: over the link every request carries this phone's valid device
+/// credential (spec, "What it is and is not"), checked before the router:
+/// a route that asks for no credential (`/healthz`, or one added later by
+/// mistake) is not reachable with none, or with a forged one that only
+/// names this phone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_request_over_the_link_needs_this_phones_credential() {
+    let s = Server::start().await;
+    let a = s.ready_phone("Pixel 8").await;
+    let c = s.connect(&a).await;
+    let forged = format!("rfp.{}.{}", a.id, "0".repeat(64));
+    for token in [None, Some(forged.as_str())] {
+        let (status, res) = c.call(&a, token, "GET", "/healthz", None).await;
+        assert_eq!(status, 401, "{token:?}: {res}");
+    }
+    let (status, _) = c.call(&a, Some(&a.cred), "GET", "/healthz", None).await;
+    assert_eq!(status, 200);
+}
+
+/// R-04: a phone's remote access ending while the link reads which phones
+/// have it must not bring it back. Without the guard, a refresh that read
+/// the phones just before the change put the phone's key back into the
+/// gate and the QUIC verifier until the next poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_during_a_refresh_stays_cut() {
+    let s = Server::start().await;
+    let p = s.ready_phone("Pixel 8").await;
+    // A refresh reads the phones: p still has remote access.
+    let stale = s.link.snapshot().await.unwrap();
+    // The person turns its remote access off now.
+    s.remote(&p, false).await;
+    // The refresh goes on with what it read: it must not be applied.
+    assert!(!s.link.apply(&stale), "a stale read is not applied");
+    assert_eq!(s.link.keys.phone(&p.key.public()), None);
+    let t = now();
+    let k = encode_knock(
+        &p.secret.derive(),
+        Direction::PhoneToPc,
+        slot(t),
+        t,
+        random(),
+    );
+    let from: SocketAddr = "198.51.100.7:4000".parse().unwrap();
+    assert_eq!(s.link.gate().on_knock(from, &k), None);
+    // A fresh read applies, and p stays out.
+    let fresh = s.link.snapshot().await.unwrap();
+    assert!(s.link.apply(&fresh));
+    assert_eq!(s.link.keys.phone(&p.key.public()), None);
+}
+
+/// R-04: Stop everything from a phone over the link stops the printers
+/// and turns the link off, and the phone still gets the answer: the link
+/// closes once the kill switch's answer has gone out, so a Stop that
+/// worked is not shown on the phone as failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_everything_over_the_link_answers_then_closes_it() {
+    let s = Server::start().await;
+    let p = s.ready_phone("Pixel 8").await;
+    let c = s.connect(&p).await;
+    let (status, res) = tokio::time::timeout(
+        WAIT,
+        c.call(&p, Some(&p.cred), "POST", "/v1/kill-switch", None),
+    )
+    .await
+    .expect("the phone gets an answer");
+    assert_eq!(status, 200, "{res}");
+    assert!(c.closed().await, "then the link closes");
+    let (_, status) = s.tray_call("GET", "/v1/remote-link", None).await;
+    assert_eq!(
+        (status["enabled"].clone(), status["running"].clone()),
+        (json!(false), json!(false))
+    );
+}

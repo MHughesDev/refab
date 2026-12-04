@@ -97,10 +97,21 @@ async fn switch(
     Ok(Json(link.status().await?))
 }
 
+/// How long the link stays up after a phone engaged the kill switch over
+/// it, so the phone gets the answer (R-04). The kill switch itself is
+/// already engaged, the setting is already off, and no new phone or
+/// address gets in meanwhile.
+pub const KILL_SWITCH_ANSWER_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The kill switch turns the link off too (defence in depth: the Windows
 /// app also sends `POST /v1/remote-link {enabled: false}`). Logs
 /// `remote_link.disabled` with the reason when it was on.
-pub async fn kill_switch_engaged(app: &AppState, pairing: Option<&Arc<Pairing>>) {
+///
+/// When the kill switch came over the link itself (`over_link`), the
+/// setting is turned off and the gate closed now, and the connections
+/// [`KILL_SWITCH_ANSWER_GRACE`] later, so the phone's answer is not cut
+/// off with them.
+pub async fn kill_switch_engaged(app: &AppState, pairing: Option<&Arc<Pairing>>, over_link: bool) {
     let Some(link) = pairing.and_then(|p| p.remote()) else {
         return;
     };
@@ -108,7 +119,12 @@ pub async fn kill_switch_engaged(app: &AppState, pairing: Option<&Arc<Pairing>>)
         .await
         .map(|s| s.enabled)
         .unwrap_or(true);
-    if let Err(e) = link.set_enabled(false).await {
+    let off = if over_link {
+        link.turn_off_after(KILL_SWITCH_ANSWER_GRACE).await
+    } else {
+        link.set_enabled(false).await
+    };
+    if let Err(e) = off {
         tracing::error!(error = %e, "the kill switch could not turn the remote link off");
         return;
     }

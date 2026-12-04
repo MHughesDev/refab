@@ -286,3 +286,84 @@ async fn phones_paired_before_the_link_have_no_remote_access() {
     assert!(!row.link_key && !row.remote && !row.remote_lapsed);
     assert!(fresh.remote_phones().await.unwrap().is_empty());
 }
+
+/// R-04: the PC publishes only addresses a phone accepts. A phone refuses
+/// a whole PC record with one address that is not global unicast, so a
+/// router behind carrier NAT (its "external" address in 100.64/10, from
+/// UPnP or NAT-PMP), a router behind another router (a private one), or a
+/// STUN server answering a private address took the link down for every
+/// phone, IPv6 and the other addresses included.
+#[test]
+fn only_addresses_a_phone_accepts_are_published() {
+    use crate::remote::{AddrKind, publishable};
+    use refab_remote_link::{LinkSecret, PcRecord, is_global, open_pc, seal_pc};
+    let found = vec![
+        (AddrKind::Ipv6, addr("[2001:db8::5]:47102")),
+        (AddrKind::Mapped, addr("100.64.12.7:47102")),
+        (AddrKind::Mapped, addr("192.168.1.20:47102")),
+        (AddrKind::Ipv4, addr("127.0.0.1:47102")),
+        (AddrKind::Ipv4, addr("203.0.113.5:0")),
+        (AddrKind::Ipv4, addr("203.0.113.5:47102")),
+        (AddrKind::Ipv4, addr("203.0.113.5:47102")),
+    ];
+    let published = publishable(found, is_global);
+    assert_eq!(
+        published,
+        vec![
+            (AddrKind::Ipv6, addr("[2001:db8::5]:47102")),
+            (AddrKind::Ipv4, addr("203.0.113.5:47102")),
+        ]
+    );
+    // And the phone opens the record made of them.
+    let s = LinkSecret::new([3; 32]);
+    let record = PcRecord {
+        addrs: published.iter().map(|(_, a)| *a).collect(),
+        at: 1_790_000_000,
+    };
+    let txt = seal_pc(&s.derive(), &record, [0; 12]);
+    assert_eq!(open_pc(&s.derive(), &txt, 1_790_000_000), Ok(record));
+}
+
+/// R-04: a knock record is acted on once. It stays valid while its `at`
+/// is within 120 s of the PC's clock either way, 240 s in all; the PC
+/// remembered its nonce for only 120 s, so the same record, still in the
+/// DHT, started a second burst of knocks toward the phone's addresses.
+#[test]
+fn a_knock_record_is_acted_on_once_while_it_is_valid() {
+    use crate::remote::knock_records_seen;
+    use refab_remote_link::{KnockRecord, LinkSecret, open_knock, seal_knock};
+    let s = LinkSecret::new([4; 32]);
+    let now = 1_790_000_000;
+    let record = KnockRecord {
+        addrs: vec![addr("198.51.100.7:4000")],
+        nonce: [9; 16],
+        at: now + 120,
+    };
+    let txt = seal_knock(&s.derive(), &record, [1; 12]);
+    let mut seen = knock_records_seen();
+    let first = open_knock(&s.derive(), &txt, now).unwrap();
+    assert!(seen.check(first.nonce, now));
+    for later in [now + 121, now + 200, now + 240] {
+        let again = open_knock(&s.derive(), &txt, later).expect("still valid");
+        assert!(
+            !seen.check(again.nonce, later),
+            "acted on again at +{}",
+            later - now
+        );
+    }
+    assert!(open_knock(&s.derive(), &txt, now + 241).is_err());
+}
+
+/// Eight good addresses are kept even when bad ones come first.
+#[test]
+fn bad_addresses_do_not_crowd_out_good_ones() {
+    use crate::remote::{AddrKind, publishable};
+    use refab_remote_link::is_global;
+    let mut found: Vec<(AddrKind, SocketAddr)> = (0..8)
+        .map(|i| (AddrKind::Mapped, addr(&format!("10.0.0.{i}:47102"))))
+        .collect();
+    found.extend((0..8).map(|i| (AddrKind::Ipv4, addr(&format!("203.0.113.{i}:47102")))));
+    let published = publishable(found, is_global);
+    assert_eq!(published.len(), 8);
+    assert!(published.iter().all(|(_, a)| is_global(a.ip())));
+}

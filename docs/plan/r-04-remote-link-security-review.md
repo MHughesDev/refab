@@ -12,5 +12,5 @@ An independent review of the remote link before release, by a reviewer who did n
 5. Write the findings to `docs/research/remote-link-security-review.md`: each finding, its severity, and fixed / accepted (with the owner's reason) / open.
 
 ## Done when
-- [ ] No open finding of high or critical severity
-- [ ] The review document is committed and the spec matches the code
+- [x] No open finding of high or critical severity (`docs/research/remote-link-security-review.md`)
+- [x] The review document is committed and the spec matches the code

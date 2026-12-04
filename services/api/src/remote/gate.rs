@@ -4,8 +4,10 @@
 //! A datagram knock is checked in the spec's order, and **nothing is kept,
 //! allocated, sent or logged per sender before its MAC checks**: the only
 //! state touched before that is the global count of knocks this second
-//! (at most 200 are checked) and lookups in maps that hold only senders
-//! that already passed a knock. Each phone's tags for the current and the
+//! whose tag names a phone (at most 200 are MAC-checked; a datagram whose
+//! tag names no phone is dropped without counting, so junk cannot spend
+//! the budget, R-04) and lookups in maps that hold only senders that
+//! already passed a knock. Each phone's tags for the current and the
 //! previous slot are computed once per slot, not per packet.
 //!
 //! On success the knock's source address and port may send QUIC for 60 s.
@@ -22,6 +24,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use refab_remote_link::{Derived, Direction, ReplayWindow, knock_tag, slot, tag, verify_knock};
 
+/// Whether two tags are equal, in time that does not depend on where they
+/// differ.
+fn same_tag(a: &[u8; 8], b: &[u8; 8]) -> bool {
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
 /// Unix milliseconds now.
 pub type GateClock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
@@ -37,7 +46,7 @@ pub fn system_clock() -> GateClock {
 /// How long a knock opens its source address, and how long a packet from
 /// it keeps it open (ms).
 pub const ALLOW_MS: u64 = 60_000;
-/// Knocks checked per second, in all.
+/// Knocks whose tag names a phone, MAC-checked per second, in all.
 pub const MAX_KNOCKS_PER_S: u32 = 200;
 /// New QUIC handshakes per second, in all.
 pub const MAX_HANDSHAKES_PER_S: u32 = 10;
@@ -164,6 +173,15 @@ impl Gate {
         g.allowed.retain(|_, o| o.phone_id != phone_id);
     }
 
+    /// Forget every phone, so no knock opens anything, but keep the open
+    /// addresses (the link is closing: answers already on their way still
+    /// get through until it closes).
+    pub fn forget_phones(&self) {
+        let mut g = self.lock();
+        g.phones.clear();
+        g.tag_slot = None;
+    }
+
     /// Forget everything (the link was turned off).
     pub fn clear(&self) {
         *self.lock() = Inner::default();
@@ -175,15 +193,12 @@ impl Gate {
         let src = canonical(src);
         let now_ms = self.now_ms();
         let now = now_ms / 1000;
-        let mut g = self.lock();
-        if !budget(&mut g.knocks, now_ms, MAX_KNOCKS_PER_S) {
-            return None;
-        }
-        if g.banned.get(&src.ip()).is_some_and(|&until| until > now_ms) {
-            return None;
-        }
         let (dir, presented) = knock_tag(datagram)?;
         if dir != Direction::PhoneToPc {
+            return None;
+        }
+        let mut g = self.lock();
+        if g.banned.get(&src.ip()).is_some_and(|&until| until > now_ms) {
             return None;
         }
         let m = slot(now);
@@ -193,10 +208,21 @@ impl Gate {
             }
             g.tag_slot = Some(m);
         }
-        let i = g
-            .phones
-            .iter()
-            .position(|p| p.tags[0] == presented || p.tags[1] == presented)?;
+        // Constant time per phone, and every phone compared, so how long
+        // this takes says nothing about which tag bytes matched.
+        let mut found = None;
+        for (i, p) in g.phones.iter().enumerate() {
+            let hit = same_tag(&p.tags[0], &presented) | same_tag(&p.tags[1], &presented);
+            if hit && found.is_none() {
+                found = Some(i);
+            }
+        }
+        let i = found?;
+        // Only a knock whose tag names a phone spends the budget (R-04):
+        // junk cannot shut the phones out.
+        if !budget(&mut g.knocks, now_ms, MAX_KNOCKS_PER_S) {
+            return None;
+        }
         let nonce = verify_knock(&g.phones[i].derived, Direction::PhoneToPc, datagram, now).ok()?;
         // The MAC checked: only now is anything kept.
         if !g.replay.check(nonce, now) {
