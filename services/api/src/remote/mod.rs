@@ -179,6 +179,13 @@ pub enum AddrKind {
     Mapped,
 }
 
+/// Which phones had remote access when [`RemoteLink::snapshot`] read them.
+pub(crate) struct Snapshot {
+    phones: Vec<Arc<RemotePhone>>,
+    /// The cuts counted when it was read.
+    cuts: u64,
+}
+
 #[derive(Clone, Default)]
 struct Found {
     addrs: Vec<(AddrKind, SocketAddr)>,
@@ -216,6 +223,9 @@ pub struct RemoteLink {
     current: StdMutex<Vec<Arc<RemotePhone>>>,
     conns: StdMutex<HashMap<String, Vec<quinn::Connection>>>,
     bursts: StdMutex<HashMap<String, AbortHandle>>,
+    /// Counts the cuts, under its lock: a refresh that read the phones
+    /// before a cut is not applied (it would bring the phone back).
+    cuts: StdMutex<u64>,
     found: StdMutex<Found>,
 }
 
@@ -314,6 +324,7 @@ impl RemoteLink {
             conns: StdMutex::new(HashMap::new()),
             bursts: StdMutex::new(HashMap::new()),
             found: StdMutex::new(Found::default()),
+            cuts: StdMutex::new(0),
         });
         let weak: Weak<RemoteLink> = Arc::downgrade(&link);
         phones.on_cut(Arc::new(move |phone_id: &str| {
@@ -509,24 +520,57 @@ impl RemoteLink {
 
     /// Read again which phones have remote access now (after a change, and
     /// on every poll so a lapse takes effect): the gate, the accepted keys
-    /// and the open connections follow.
+    /// and the open connections follow. A read that a cut overtook is read
+    /// again.
     pub async fn refresh(&self) {
-        let phones = match self.phones.remote_phones().await {
-            Ok(p) => p,
-            Err(e) => {
-                tracing::warn!(error = %e, "cannot read the phones with remote access");
+        for _ in 0..3 {
+            let Some(snapshot) = self.snapshot().await else {
+                return;
+            };
+            if self.apply(&snapshot) {
                 return;
             }
-        };
+        }
+    }
+
+    /// Read which phones have remote access now.
+    pub(crate) async fn snapshot(&self) -> Option<Snapshot> {
+        let cuts = *lock(&self.cuts);
+        match self.phones.remote_phones().await {
+            Ok(phones) => Some(Snapshot {
+                phones: phones.into_iter().map(Arc::new).collect(),
+                cuts,
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, "cannot read the phones with remote access");
+                None
+            }
+        }
+    }
+
+    /// Make the gate, the accepted keys and the open connections follow
+    /// `snapshot`. False, and nothing changed, if a phone was cut since it
+    /// was read (R-04: applying it would bring that phone back until the
+    /// next poll).
+    pub(crate) fn apply(&self, snapshot: &Snapshot) -> bool {
+        let phones = &snapshot.phones;
         let ids: HashSet<String> = phones.iter().map(|p| p.phone_id.clone()).collect();
-        self.keys.set(
-            phones
-                .iter()
-                .map(|p| (p.link_key, p.phone_id.clone()))
-                .collect(),
-        );
-        *lock(&self.current) = phones.into_iter().map(Arc::new).collect();
-        self.refresh_gate_only();
+        {
+            // Held while the keys, phones and gate change, so a cut cannot
+            // come between the check and the change.
+            let cuts = lock(&self.cuts);
+            if *cuts != snapshot.cuts {
+                return false;
+            }
+            self.keys.set(
+                phones
+                    .iter()
+                    .map(|p| (p.link_key, p.phone_id.clone()))
+                    .collect(),
+            );
+            *lock(&self.current) = phones.clone();
+            self.refresh_gate_only();
+        }
         let gone: Vec<String> = lock(&self.conns)
             .keys()
             .filter(|id| !ids.contains(*id))
@@ -535,11 +579,14 @@ impl RemoteLink {
         for id in gone {
             self.disconnect(&id);
         }
+        true
     }
 
     /// A phone's remote access ended (removed, or turned off): forget it
     /// and close its connections, now.
     fn cut(&self, phone_id: &str) {
+        let mut cuts = lock(&self.cuts);
+        *cuts += 1;
         self.keys.remove_phone(phone_id);
         self.gate.cut_phone(phone_id);
         lock(&self.current).retain(|p| p.phone_id != phone_id);

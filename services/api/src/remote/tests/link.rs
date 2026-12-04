@@ -523,3 +523,35 @@ async fn a_connection_moves_to_a_new_address_after_a_knock() {
     assert_ne!(old, c.nat.outside);
     assert!(s.link.connected(&p.id));
 }
+
+/// R-04: a phone's remote access ending while the link reads which phones
+/// have it must not bring it back. Without the guard, a refresh that read
+/// the phones just before the change put the phone's key back into the
+/// gate and the QUIC verifier until the next poll.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_during_a_refresh_stays_cut() {
+    let s = Server::start().await;
+    let p = s.ready_phone("Pixel 8").await;
+    // A refresh reads the phones: p still has remote access.
+    let stale = s.link.snapshot().await.unwrap();
+    // The person turns its remote access off now.
+    s.remote(&p, false).await;
+    // The refresh goes on with what it read: it must not be applied.
+    assert!(!s.link.apply(&stale), "a stale read is not applied");
+    assert_eq!(s.link.keys.phone(&p.key.public()), None);
+    let t = now();
+    let k = encode_knock(
+        &p.secret.derive(),
+        Direction::PhoneToPc,
+        slot(t),
+        t,
+        random(),
+    );
+    let from: SocketAddr = "198.51.100.7:4000".parse().unwrap();
+    assert_eq!(s.link.gate().on_knock(from, &k), None);
+    // A fresh read applies, and p stays out.
+    let fresh = s.link.snapshot().await.unwrap();
+    assert!(s.link.apply(&fresh));
+    assert_eq!(s.link.keys.phone(&p.key.public()), None);
+}
+
