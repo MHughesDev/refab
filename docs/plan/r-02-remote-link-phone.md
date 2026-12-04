@@ -1,6 +1,6 @@
 # R-02 · The remote link on the phone
 
-**Milestone:** R · **Status:** planned · **Depends on:** ADR-0055, `docs/specs/remote-link.md`, R-01's `packages/link` (`refab-remote-link`) API
+**Milestone:** R · **Status:** done · **Depends on:** ADR-0055, `docs/specs/remote-link.md`, R-01's `packages/link` (`refab-remote-link`) API
 
 ## Goal
 The phone side of the remote link, exactly as `docs/specs/remote-link.md` ("The phone", "QUIC", "Stealth", "DHT records") says. Read CLAUDE.md, ADR-0055, ADR-0051 (no Google services), `remote-link.md`, `apps/mobile/modules/refab-pinned-http`, `apps/mobile/src/pairing/`, `apps/mobile/src/api/` first.
