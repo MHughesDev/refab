@@ -65,11 +65,12 @@ Nothing answers on the UDP port unless a knock came first.
 - The activity log records `remote_link.enabled` and `remote_link.disabled` (by the tray) and `phone.remote_connected` / `phone.remote_disconnected` (phone ID, path kind: `ipv6`, `mapped`, `punched`), never addresses.
 
 ## The phone
-- The Expo module `refab-link` wraps a Rust library (`apps/mobile/native/refab-link`, uniffi, built with cargo-ndk for `arm64-v8a`, `armeabi-v7a`, `x86_64`). It exposes `start(config) → port`, `stop()`, `status()` and `networkChanged()`.
+- The Expo module `refab-link` wraps a Rust library (`apps/mobile/native/refab-link`, crate `refab-link-mobile`, reached over plain JNI (ADR-0056), built with cargo-ndk for `arm64-v8a`, `armeabi-v7a`, `x86_64`). It exposes `start(config) → port`, `stop()`, `status()` and `networkChanged()`.
 - `start` listens on `127.0.0.1:<random port>`; each TCP connection the app opens to it becomes one QUIC stream. The app's pinned HTTPS client (`refab-pinned-http`) connects there exactly as it would to the PC's local address: same pin, same credential.
 - **Which path:** the app tries the PC's local address first (as today, 1.5 s). If that fails and the phone has a link key, it uses the link.
 - **Connecting:** STUN for the phone's own public addresses; look up the PC record; publish a knock; then, every 250 ms for up to 15 s, send datagram knocks to every PC address and try QUIC to each (IPv6 first). The first handshake that completes wins; the others are dropped.
-- Kotlin tells the library about network changes (`ConnectivityManager.NetworkCallback` → `networkChanged()`), which re-runs STUN and migrates the connection. The library runs only while the app is in the foreground.
+- Kotlin tells the library about network changes (`ConnectivityManager.NetworkCallback` → `networkChanged()`), which binds a new UDP socket, sends datagram knocks from it to the PC's addresses, lets QUIC migrate the connection to it, and re-runs STUN.
+- The phone ignores every datagram from an address it did not try: QUIC only from the PC addresses of the current attempt, STUN answers only from the servers it asked and only for a transaction it started; `RFP1` knocks are dropped after they did their work (opening the phone's NAT). The library runs only while the app is in the foreground.
 - When no path works within 15 s: "Can't reach your PC from this network. Try Wi-Fi, or check that **Reach from anywhere** is on in Refab on your PC."
 
 ## The Windows app

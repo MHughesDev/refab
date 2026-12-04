@@ -59,3 +59,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0053 | [An allowed macro's `TARGET` parameters are held to a heater's cap](0053-allowed-macro-target-parameters-checked.md) | Accepted |
 | 0054 | [The engine pack's OpenCV includes contrib (for `optflow`), from the vcpkg registry](0054-opencv-contrib-for-alicevision-optflow.md) | Accepted |
 | 0055 | [The remote link: paired phones reach the PC from any network, directly, with no relay](0055-remote-link-direct-to-paired-phones.md) | Accepted |
+| 0056 | [The phone's remote-link library is reached over plain JNI, not uniffi](0056-phone-link-library-over-plain-jni.md) | Accepted |
