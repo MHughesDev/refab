@@ -65,6 +65,7 @@ const JOBS: &str = "jobs-api.md";
 const DESKTOP: &str = "desktop-app.md";
 const SOCKET: &str = "app-socket.md";
 const PROJECTS: &str = "projects.md";
+const REMOTE: &str = "remote-link.md";
 
 /// Every route the window reaches.
 pub const ROUTES: &[Route] = &[
@@ -94,6 +95,12 @@ pub const ROUTES: &[Route] = &[
         (JOBS, "`GET /v1/approvals/{approval_request_id}`"),
     ),
     read("/v1/kill-switch", (JOBS, "`GET /v1/kill-switch`")),
+    // Reach from anywhere's status line (R-03; tray only on the server). The
+    // switch itself is the tray's own `set_remote_link`, never a route here.
+    read(
+        "/v1/remote-link",
+        (REMOTE, "`GET /v1/remote-link` (tray only)"),
+    ),
     read("/v1/notifications", (JOBS, "`GET /v1/notifications?")),
     read("/v1/activity", (DESKTOP, "`GET /v1/activity?limit=`")),
     // The Assistant page (W-06): its status and the conversation so far.

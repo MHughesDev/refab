@@ -24,6 +24,8 @@
 //! - [`firewall`]: Refab's Windows Firewall rules as Home › This PC shows
 //!   them, and `Fix` (ADR-0048);
 //! - [`diagnostics`]: Settings › About's `Save diagnostics…` (M4-01);
+//! - [`remote_link`]: Phones & agents' **Reach from anywhere** switch
+//!   and its firewall rule (ADR-0055);
 //! - [`window`]: the window's commands, the press behind the ones that
 //!   act, its one way to the server, and closing and quitting.
 //!
@@ -44,6 +46,7 @@ pub mod lan;
 pub mod logging;
 pub mod pairing;
 pub mod qr;
+pub mod remote_link;
 pub mod settings;
 pub mod stop;
 pub mod supervisor;
