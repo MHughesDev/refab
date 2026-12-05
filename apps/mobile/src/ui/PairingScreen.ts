@@ -40,7 +40,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
     h(
       P.Text as never,
       { style: styles.body },
-      'On the PC next to your printers, open the Refab tray. Under Phones, choose "Turn on phone access" if it is off, then scan the code it shows. Your phone must be on the same network as the PC.',
+      'Scan the code Refab shows on your PC, on its Welcome to Refab screen (later, under Phones & agents). Your phone must be on the same Wi-Fi as the PC.',
     ),
     notice ? h(Notice, { testID: 'pairing:notice', text: notice }) : null,
     h(P.Text as never, { style: styles.secondary }, 'Name this phone (the tray lists it by this name)'),

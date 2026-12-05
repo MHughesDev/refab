@@ -93,6 +93,14 @@ test('unpaired_app_shows_only_pairing: no chat, strip, controls or network until
   await view.unmount();
 });
 
+test('pairing_screen_points_to_the_welcome_screen: no switch to find since ADR-0058', async () => {
+  const { view } = await mountApp({ paired: false });
+  const text = textOf(view.find('pairing'));
+  assert.match(text, /Welcome to Refab screen/);
+  assert.doesNotMatch(text, /Turn on phone access/);
+  await view.unmount();
+});
+
 test('unpaired_app_shows_only_pairing: a phone removed in the tray goes back to pairing and forgets the PC', async () => {
   const pc = new FakePc();
   const storage = await pairedStorage(pc);
