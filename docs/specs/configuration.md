@@ -158,7 +158,7 @@ Install state, not layer keys: in no resolved view, `config.sync` or settings ro
 |---|---|---|---|
 | `first_run.done` | user (tray only) | `false` for a new install; `true` for a `tray.json` written before W-09 | the tray's `tray.json` (`first_run_done`), set `true` only by the welcome screen's `Done` (`finish_first_run`, a press) |
 | `printers.auto_add_usb` | user (tray only) | `true` | the server's own `usb_auto_add` table (migration 0016), written only by `PUT /v1/printers/auto-add-usb` (tray only, human only, logged); the ports it added are kept in `usb_auto_added`, so a port is added by itself at most once |
-| Phone access at first start | system, then user | on, at the default route's private address | the tray's `tray.json` (`lan_addr`, and `phone_access_initialized` once it chose one); a person changes the address in Phones & agents or `Wrong network?` |
+| Phone access at first start | system, then user | on, at the default route's private address, for a new install (a `tray.json` from before W-09 keeps phone access as it was) | the tray's `tray.json` (`lan_addr`, and `phone_access_initialized` once it chose one); a person changes the address in Phones & agents or `Wrong network?` |
 
 `printers.auto_add_usb` adds a USB printer the bridge reports with the same read-only add as `Add printer` (`desktop-app.md`, "First run"): it grants nothing physical, and every print still needs approval and the bridge's gate. Network printers are never added by themselves.
 
