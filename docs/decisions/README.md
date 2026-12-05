@@ -60,3 +60,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0054 | [The engine pack's OpenCV includes contrib (for `optflow`), from the vcpkg registry](0054-opencv-contrib-for-alicevision-optflow.md) | Accepted |
 | 0055 | [The remote link: paired phones reach the PC from any network, directly, with no relay](0055-remote-link-direct-to-paired-phones.md) | Accepted |
 | 0056 | [The phone's remote-link library is reached over plain JNI, not uniffi](0056-phone-link-library-over-plain-jni.md) | Accepted |
+| 0057 | [Claude on this PC is connected at install, with no token to copy](0057-claude-on-this-pc-connected-at-install.md) | Accepted |
