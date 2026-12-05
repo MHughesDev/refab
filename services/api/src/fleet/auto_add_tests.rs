@@ -377,7 +377,10 @@ async fn usb_auto_add_adds_only_printer_boards() {
     assert!(!seen.contains(&"printer.add".to_owned()), "{seen:?}");
 
     bridge
-        .send(BridgeBody::PrinterDiscovered(usb("COM3", Some("USB Serial"))))
+        .send(BridgeBody::PrinterDiscovered(usb(
+            "COM3",
+            Some("USB Serial"),
+        )))
         .await;
     auto.pump().await;
     let added = printers(&s).await;

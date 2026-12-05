@@ -457,12 +457,18 @@ mod tests {
         let ch340 = usb_report(port("COM3", Some((0x1a86, 0x7523))));
         let ch340 = ch340.expect("a CH340 is reported");
         assert_eq!(ch340.printer_board, Some(true));
-        assert_eq!(ch340.driver.as_ref().map(DriverName::as_str), Some("marlin_usb"));
+        assert_eq!(
+            ch340.driver.as_ref().map(DriverName::as_str),
+            Some("marlin_usb")
+        );
         assert_eq!(ch340.address.as_deref(), Some("COM3"));
         let phone = usb_report(port("COM4", Some((0x04e8, 0x6860))));
         let phone = phone.expect("a phone's port is still reported");
         assert_eq!(phone.printer_board, Some(false));
-        assert_eq!(phone.driver.as_ref().map(DriverName::as_str), Some("marlin_usb"));
+        assert_eq!(
+            phone.driver.as_ref().map(DriverName::as_str),
+            Some("marlin_usb")
+        );
         assert_eq!(phone.discovery_key, "usb:COM4");
         assert!(usb_report(port("COM1", None)).is_none());
     }

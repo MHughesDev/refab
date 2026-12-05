@@ -99,7 +99,9 @@ pub fn is_printer_board(vid: u16, pid: u16) -> bool {
         (0x2341, None),
         (0x2a03, None),
     ];
-    BOARDS.iter().any(|&(v, p)| v == vid && p.is_none_or(|p| p == pid))
+    BOARDS
+        .iter()
+        .any(|&(v, p)| v == vid && p.is_none_or(|p| p == pid))
 }
 
 /// The serial ports on this machine.
@@ -368,8 +370,14 @@ mod tests {
         assert!(is_printer_board(0x2341, 0x0042), "Arduino Mega 2560");
         assert!(!is_printer_board(0x04e8, 0x6860), "Samsung phone modem");
         assert!(!is_printer_board(0x18d1, 0x4ee7), "Google phone");
-        assert!(!is_printer_board(0x1a86, 0xe008), "a WCH product that is not a serial chip");
-        assert!(!is_printer_board(0x0403, 0x6010), "an FTDI part not used on printer boards");
+        assert!(
+            !is_printer_board(0x1a86, 0xe008),
+            "a WCH product that is not a serial chip"
+        );
+        assert!(
+            !is_printer_board(0x0403, 0x6010),
+            "an FTDI part not used on printer boards"
+        );
     }
 
     #[tokio::test]
