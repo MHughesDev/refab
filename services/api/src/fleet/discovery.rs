@@ -129,9 +129,32 @@ pub(crate) async fn scan_within(
     who: &Principal,
     wait: Duration,
 ) -> Result<ScanResult, ServiceError> {
-    let mut scan = scan_bridges(app, who, None, wait).await?;
+    let mut scan = scan_bridges(app, who, ActorRef::from(who), None, wait).await?;
     hide_unreachable(who, &mut scan.found);
     Ok(scan)
+}
+
+/// The server's own look on the network for printers that need no key
+/// (W-11, `printers.auto_add`): `discovery.scan` of `device` (read-only),
+/// logged `printer.scan` with the actor `system`. Its reports reach the
+/// auto-add through the hub like any scan's.
+pub(crate) async fn scan_by_itself(
+    app: &AppState,
+    device: &DeviceId,
+) -> Result<ScanResult, ServiceError> {
+    // The install's person, for the scope check only: no agent is involved.
+    let who = Principal::Person(crate::principal::Person::new(
+        crate::principal::PersonVia::Tray,
+        app.install.person_id.clone(),
+    ));
+    scan_bridges(
+        app,
+        &who,
+        ActorRef::system(),
+        Some(device),
+        NETWORK_SCAN_WAIT,
+    )
+    .await
 }
 
 /// An agent sees nothing of a printer outside its grant's allow-list, not
@@ -147,6 +170,7 @@ fn hide_unreachable(who: &Principal, found: &mut Vec<FoundPrinter>) {
 async fn scan_bridges(
     app: &AppState,
     who: &Principal,
+    actor: ActorRef,
     only: Option<&DeviceId>,
     wait: Duration,
 ) -> Result<ScanResult, ServiceError> {
@@ -246,7 +270,7 @@ async fn scan_bridges(
     };
     activity::record_alone(
         &app.db,
-        Entry::new(ActorRef::from(who), "printer.scan", Outcome::Ok).detail(json!({
+        Entry::new(actor, "printer.scan", Outcome::Ok).detail(json!({
             "bridges": devices.len(),
             "found": found.len(),
             "unfinished": unfinished,
@@ -453,7 +477,7 @@ pub(crate) async fn add_found_within(
         return Err(err);
     }
     let name = super::printer_name(&req.name)?;
-    let scan = scan_bridges(app, who, Some(&req.device_id), wait).await?;
+    let scan = scan_bridges(app, who, ActorRef::from(who), Some(&req.device_id), wait).await?;
     let entry = scan
         .found
         .into_iter()

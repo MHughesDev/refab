@@ -730,6 +730,7 @@ pub(crate) async fn add(
     actor: ActorRef,
     name: String,
     req: super::AddPrinter,
+    auto: bool,
 ) -> Result<super::Added, NetError> {
     let Connection::Network { host, port, tls } = &req.connection else {
         return Err(ServiceError::internal("not a network connection").into());
@@ -835,16 +836,22 @@ pub(crate) async fn add(
         .await?;
         return Err(failure);
     }
+    let mut detail = json!({
+        "device_id": req.device_id,
+        "driver": driver,
+        "access_code_relayed": has_code,
+    });
+    if auto {
+        // Added by the server itself (W-11: a network printer that needs
+        // no key, `auto_add`).
+        detail["auto"] = json!(true);
+    }
     let mut tx = app.db.write().await?;
     activity::record(
         &mut tx,
         Entry::new(actor, "printer.added", Logged::Ok)
             .printer(&printer)
-            .detail(json!({
-                "device_id": req.device_id,
-                "driver": driver,
-                "access_code_relayed": has_code,
-            })),
+            .detail(detail),
     )
     .await?;
     let syncs = config::bump_and_build_syncs(&mut tx, &Target::Printer(printer.clone())).await?;

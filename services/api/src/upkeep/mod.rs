@@ -325,7 +325,7 @@ async fn read(State(app): State<AppState>, person: Person) -> Result<Json<Value>
         .await
         .unwrap_or(0);
     let last_at = last
-        .and_then(|s| refab_protocol::Timestamp::from_unix_seconds(s))
+        .and_then(refab_protocol::Timestamp::from_unix_seconds)
         .map(|t| t.to_string());
     Ok(Json(json!({
         "auto_update": auto_update,

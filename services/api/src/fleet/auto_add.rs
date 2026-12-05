@@ -1,5 +1,6 @@
-//! USB printers added as they are found (W-09, ADR-0058; `desktop-app.md`,
-//! "First run"; `configuration.md`, "First run": `printers.auto_add_usb`).
+//! Printers added as they are found (W-09, ADR-0058, and W-11, ADR-0060;
+//! `desktop-app.md`, "First run"; `configuration.md`, "First run":
+//! `printers.auto_add`, called `printers.auto_add_usb` before W-11).
 //!
 //! The bridge reports its USB serial ports (`printer.discovered`, no
 //! `command_id`) when the list changes and after each connection; listing
@@ -21,13 +22,25 @@
 //! named first by what its port reports, then once by the model its
 //! firmware reports (`machine_type`) unless someone named it meanwhile. The
 //! notice `Added <name>` goes out once: with the model's name, or after
-//! [`NOTICE_AFTER_S`] with the first name. Network printers are never added
-//! by themselves.
+//! [`NOTICE_AFTER_S`] with the first name.
 //!
-//! The switch: `GET /v1/printers/auto-add-usb` → `{enabled}` and
-//! `PUT /v1/printers/auto-add-usb` `{enabled}` → `{enabled}`, tray only and
-//! human only (a phone gets `403 tray_only`, an agent `403 human_only`,
-//! each logged). No tool reaches them.
+//! **Network printers that need no key** (W-11): with the same switch on, a
+//! report found by mDNS, checked by the bridge's read-only request, that
+//! needs no key, with a network driver and an address ([`is_keyless_network`])
+//! is added the same way, by the same rules (never twice, never while the
+//! bridge is busy), through `Add printer`'s network path: `printer.add` with
+//! that address and no key, and the bridge's check. Its temperature limits
+//! stay unknown until a person's `Looks right`. A printer that needs a key,
+//! a typed address or a probe's answer is never added by itself. So that
+//! the PC finds them, the server asks each connected bridge that looks on
+//! the network for a read-only `discovery.scan` [`FIRST_SCAN_AFTER`] after
+//! it connects and every [`SCAN_EVERY`] while the switch is on.
+//!
+//! The switch: `GET /v1/printers/auto-add` → `{enabled}` and
+//! `PUT /v1/printers/auto-add` `{enabled}` → `{enabled}` (logged
+//! `printers.auto_add_changed`), tray only and human only (a phone gets
+//! `403 tray_only`, an agent `403 human_only`, each logged). No tool
+//! reaches them.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -62,10 +75,18 @@ pub const RETRY_EVERY: Duration = Duration::from_secs(10);
 /// How long the notice waits for the model's name (seconds).
 pub const NOTICE_AFTER_S: i64 = 15;
 
+/// How long after a bridge connects the server first looks on the network
+/// (W-11).
+pub const FIRST_SCAN_AFTER: Duration = Duration::from_secs(30);
+
+/// How often the server looks on the network again (W-11).
+pub const SCAN_EVERY: Duration = Duration::from_secs(10 * 60);
+
 /// The printer states during which nothing new is added on that bridge.
 const BUSY_STATES: &[&str] = &["preparing", "printing", "paused", "finishing", "busy"];
 
-/// The switch `printers.auto_add_usb` (on by default).
+/// The switch `printers.auto_add` (on by default; the same stored row as
+/// `printers.auto_add_usb` before W-11).
 pub async fn enabled(app: &AppState) -> Result<bool, ServiceError> {
     let mut tx = app.db.read().await?;
     let row: Option<(i64,)> = sqlx::query_as("SELECT enabled FROM usb_auto_add WHERE id = 1")
@@ -89,7 +110,7 @@ pub async fn set_enabled(app: &AppState, person: &Person, on: bool) -> Result<()
         &mut tx,
         Entry::new(
             ActorRef::from(person),
-            "printers.auto_add_usb_changed",
+            "printers.auto_add_changed",
             Outcome::Ok,
         )
         .detail(json!({"enabled": on})),
@@ -115,19 +136,44 @@ pub fn is_usb_port(d: &PrinterDiscovered) -> bool {
         && d.address.as_deref().is_some_and(|a| !a.trim().is_empty())
 }
 
-/// The name a printer is added with: the model or the USB product name the
-/// port reports, else `USB printer on COM3`; 1–64 characters.
+/// Whether a report is a network printer this module may add (W-11):
+/// found by mDNS (never a typed address or a probe's answer), checked by
+/// the bridge's read-only request, needing no key, with a network driver
+/// and an address.
+pub fn is_keyless_network(d: &PrinterDiscovered) -> bool {
+    d.transport == TransportKind::Network
+        && d.command_id.is_none()
+        && d.source == Some(DiscoverySource::Mdns)
+        && d.checked == Some(true)
+        && d.needs_key == Some(false)
+        && d.driver
+            .as_ref()
+            .is_some_and(|v| super::network::NETWORK_DRIVERS.contains(&v.as_str()))
+        && d.address
+            .as_deref()
+            .and_then(super::network::split_address)
+            .is_some()
+}
+
+/// The name a printer is added with: the model or the name the printer (or
+/// its USB port) reports, else `USB printer on COM3` or `Network printer at
+/// 192.168.1.40`; 1–64 characters.
 pub fn first_name(d: &PrinterDiscovered) -> String {
     let reported = [d.model.as_deref(), d.name.as_deref()]
         .into_iter()
         .flatten()
         .map(clean)
         .find(|n| !n.is_empty());
-    let name = reported.unwrap_or_else(|| {
-        format!(
+    let name = reported.unwrap_or_else(|| match d.transport {
+        TransportKind::Network => {
+            let addr = d.address.as_deref().unwrap_or("").trim();
+            let host = super::network::split_address(addr).map_or(addr.to_owned(), |(h, _)| h);
+            format!("Network printer at {host}")
+        }
+        _ => format!(
             "USB printer on {}",
             d.address.as_deref().unwrap_or("USB").trim()
-        )
+        ),
     });
     name.chars().take(64).collect()
 }
@@ -203,9 +249,12 @@ impl AutoAdd {
             return;
         };
         let outcome = match body {
-            // A USB port the bridge reports (its watch, or a scan); never a
-            // `discovery.probe`'s answer (`command_id`).
-            BridgeBody::PrinterDiscovered(d) if d.command_id.is_none() && is_usb_port(&d) => {
+            // A USB port the bridge reports (its watch, or a scan), or a
+            // checked keyless network printer it found by mDNS (W-11); never
+            // a `discovery.probe`'s answer (`command_id`).
+            BridgeBody::PrinterDiscovered(d)
+                if d.command_id.is_none() && (is_usb_port(&d) || is_keyless_network(&d)) =>
+            {
                 self.consider(&device_id, d).await.map(drop)
             }
             BridgeBody::PrinterCapabilities(report) => match printer_id {
@@ -215,7 +264,7 @@ impl AutoAdd {
             _ => Ok(()),
         };
         if let Err(e) = outcome {
-            tracing::warn!(error = %e, "adding a USB printer by itself");
+            tracing::warn!(error = %e, "adding a printer by itself");
         }
     }
 
@@ -225,7 +274,7 @@ impl AutoAdd {
             self.waiting().values().cloned().collect();
         for (device, found) in waiting {
             if let Err(e) = self.consider(&device, found).await {
-                tracing::warn!(error = %e, "adding a waiting USB printer by itself");
+                tracing::warn!(error = %e, "adding a waiting printer by itself");
             }
         }
         if let Err(e) = self.overdue_notices().await {
@@ -241,7 +290,7 @@ impl AutoAdd {
         found: PrinterDiscovered,
     ) -> Result<Option<PrinterId>, ServiceError> {
         let key = (device.to_string(), found.discovery_key.clone());
-        if !enabled(&self.app).await? {
+        if !enabled(&self.app).await? || !(is_usb_port(&found) || is_keyless_network(&found)) {
             self.waiting().remove(&key);
             return Ok(None);
         }
@@ -269,13 +318,31 @@ impl AutoAdd {
         }
         // Never while a printer on that bridge is busy: try again later.
         if self.bridge_busy(device, &printers).await? {
-            tracing::info!(device_id = %device, port = ?found.address, "a USB printer waits: a printer on this PC is busy");
+            tracing::info!(device_id = %device, address = ?found.address, "a printer waits: a printer on this PC is busy");
             self.waiting().insert(key, (device.clone(), found));
             return Ok(None);
         }
         self.waiting().remove(&key);
-        let (Some(driver), Some(port)) = (found.driver.clone(), found.address.clone()) else {
+        let (Some(driver), Some(address)) = (found.driver.clone(), found.address.clone()) else {
             return Ok(None);
+        };
+        let connection = if found.transport == TransportKind::Network {
+            // No key, the address the bridge found and checked; the
+            // network add needs that recent checked entry.
+            let Some((host, port)) = super::network::split_address(address.trim()) else {
+                return Ok(None);
+            };
+            super::network::remember(&[super::discovery::found_from(device, found.clone())]);
+            Connection::Network {
+                host,
+                port: Some(port),
+                tls: false,
+            }
+        } else {
+            Connection::Usb {
+                port: address.trim().to_owned(),
+                baud: Some(super::discovery::USB_BAUD),
+            }
         };
         let taken: Vec<String> = printers.iter().map(|p| p.name.clone()).collect();
         let name = unique_name(&first_name(&found), &taken);
@@ -283,10 +350,7 @@ impl AutoAdd {
             device_id: device.clone(),
             name: name.clone(),
             driver,
-            connection: Connection::Usb {
-                port: port.trim().to_owned(),
-                baud: Some(super::discovery::USB_BAUD),
-            },
+            connection,
             access_code: None,
             discovery_key: Some(found.discovery_key.clone()),
         };
@@ -294,7 +358,7 @@ impl AutoAdd {
             Ok(a) => a,
             Err(e) => {
                 let e = e.into_service();
-                tracing::info!(device_id = %device, error = %e, "a USB printer was not added by itself");
+                tracing::info!(device_id = %device, error = %e, "a printer was not added by itself");
                 return Ok(None);
             }
         };
@@ -314,7 +378,7 @@ impl AutoAdd {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        tracing::info!(printer_id = %printer, "a USB printer was added by itself");
+        tracing::info!(printer_id = %printer, "a printer was added by itself");
         Ok(Some(printer))
     }
 
@@ -464,7 +528,7 @@ impl AutoAdd {
         if let Some(record) = record {
             let mut event =
                 NewEvent::new(EventKind::PrinterChanged, format!("Added {}", record.name)).detail(
-                    "Refab added this USB printer by itself. Rename it in Printers if you like.",
+                    "Refab added this printer by itself. Rename it in Printers if you like.",
                 );
             event.printer_id = Some(printer.clone());
             notifications::notify(&self.app, event).await;
@@ -492,11 +556,13 @@ impl AutoAdd {
     }
 }
 
-/// Start following `hub`'s reports (the server's start).
+/// Start following `hub`'s reports (the server's start), and the server's
+/// own look on the network ([`look_on_the_network`]).
 pub fn start(app: &AppState, hub: &Arc<Hub>) -> Arc<AutoAdd> {
     let me = AutoAdd::new(app);
     let mut live = hub.subscribe();
     let task = me.clone();
+    tokio::spawn(look_on_the_network(app.clone(), hub.clone()));
     tokio::spawn(async move {
         let mut every = tokio::time::interval(RETRY_EVERY);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -516,11 +582,70 @@ pub fn start(app: &AppState, hub: &Arc<Hub>) -> Arc<AutoAdd> {
     me
 }
 
+/// The bridges to ask for a network scan now: each connected one that looks
+/// on the network, [`FIRST_SCAN_AFTER`] after it connected (as first seen
+/// here) and then every [`SCAN_EVERY`]. `last` keeps, per bridge, when it
+/// was first seen or last scanned and whether it was scanned yet; bridges
+/// gone are forgotten, so a reconnect counts as new.
+pub fn due_scans(
+    last: &mut HashMap<String, (std::time::Instant, bool)>,
+    connected: &[String],
+    now: std::time::Instant,
+) -> Vec<String> {
+    last.retain(|d, _| connected.contains(d));
+    let mut due = Vec::new();
+    for d in connected {
+        let (at, scanned) = *last.entry(d.clone()).or_insert((now, false));
+        let wait = if scanned {
+            SCAN_EVERY
+        } else {
+            FIRST_SCAN_AFTER
+        };
+        if now.duration_since(at) >= wait {
+            last.insert(d.clone(), (now, true));
+            due.push(d.clone());
+        }
+    }
+    due
+}
+
+/// The server's own look on the network (W-11): while `printers.auto_add`
+/// is on, a read-only `discovery.scan` of each connected bridge that looks
+/// on the network ([`due_scans`]). The scan's reports reach [`AutoAdd`]
+/// through the hub.
+async fn look_on_the_network(app: AppState, hub: Arc<Hub>) {
+    let mut last = HashMap::new();
+    let mut every = tokio::time::interval(Duration::from_secs(10));
+    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every.tick().await;
+        let connected: Vec<String> = hub
+            .sessions()
+            .into_iter()
+            .map(|s| s.device_id)
+            .filter(|d| hub.has_capability(d, "network"))
+            .map(|d| d.to_string())
+            .collect();
+        let due = due_scans(&mut last, &connected, std::time::Instant::now());
+        if due.is_empty() || !enabled(&app).await.unwrap_or(false) {
+            continue;
+        }
+        for device in due {
+            let Ok(device) = DeviceId::parse(&device) else {
+                continue;
+            };
+            if let Err(e) = super::discovery::scan_by_itself(&app, &device).await {
+                tracing::info!(device_id = %device, error = %e, "the network scan for new printers");
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------ the switch
 
 /// The routes, registered by `http::router`.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/printers/auto-add-usb", get(read).put(write))
+    Router::new().route("/v1/printers/auto-add", get(read).put(write))
 }
 
 type JsonBody<T> = Result<Json<T>, axum::extract::rejection::JsonRejection>;
@@ -536,7 +661,7 @@ async fn read(State(app): State<AppState>, person: Person) -> Result<Json<Value>
         &app,
         &person,
         HumanOnlyAction::AutoAddPrinters,
-        "GET /v1/printers/auto-add-usb",
+        "GET /v1/printers/auto-add",
     )
     .await?;
     Ok(Json(json!({"enabled": enabled(&app).await?})))
@@ -551,7 +676,7 @@ async fn write(
         &app,
         &person,
         HumanOnlyAction::AutoAddPrinters,
-        "PUT /v1/printers/auto-add-usb",
+        "PUT /v1/printers/auto-add",
     )
     .await?;
     let Json(req) = body?;
