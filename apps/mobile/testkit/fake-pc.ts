@@ -103,6 +103,8 @@ export class FakePc implements PinnedTransport {
   paired = false;
   /** False: a PC from before the remote link (the claim answers no link keys). */
   remoteLink = true;
+  /** W-09: the claim's `remote` (the PC's welcome-screen tick); absent when undefined. */
+  pairingRemote: boolean | undefined = undefined;
   /** The `link_key` the phone claimed with, if any. */
   phoneLinkKey: string | undefined;
 
@@ -247,7 +249,8 @@ export class FakePc implements PinnedTransport {
       this.paired = true;
       if (this.remoteLink && typeof req.link_key === 'string' && /^[0-9a-f]{64}$/.test(req.link_key)) {
         this.phoneLinkKey = req.link_key;
-        return json(201, { phone_id: PHONE_ID, credential: CREDENTIAL, pc_link_key: PC_LINK_KEY, link_secret: LINK_SECRET });
+        const remote = this.pairingRemote === undefined ? {} : { remote: this.pairingRemote };
+        return json(201, { phone_id: PHONE_ID, credential: CREDENTIAL, pc_link_key: PC_LINK_KEY, link_secret: LINK_SECRET, ...remote });
       }
       return json(201, { phone_id: PHONE_ID, credential: CREDENTIAL });
     }

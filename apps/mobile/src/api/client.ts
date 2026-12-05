@@ -37,6 +37,12 @@ export interface PairedServer {
   credential: string;
   /** The remote link's keys and secret (remote-link.md), when the PC gave them at the claim: secrets. */
   link?: PairedLink;
+  /**
+   * Paired with the PC's welcome-screen tick `Also let this phone reach
+   * Refab away from home` (W-09): the claim answered `remote: true`. Not a
+   * secret; shown only.
+   */
+  awayFromHome?: boolean;
 }
 
 /** The shared client's transport over the pinned one: the paired PC's address, its fingerprint and, once paired, the credential. */
@@ -68,13 +74,13 @@ export async function claimPairing(
 }
 
 export class RefabClient extends RefabApi {
-  readonly server: Omit<PairedServer, 'credential' | 'link'>;
+  readonly server: Omit<PairedServer, 'credential' | 'link' | 'awayFromHome'>;
   private readonly pinned: PinnedTransport;
   private readonly credential: string;
 
   constructor(transport: PinnedTransport, paired: PairedServer) {
     // The link's keys stay out of the client: they are only for starting the link.
-    const { credential, link: _link, ...server } = paired;
+    const { credential, link: _link, awayFromHome: _away, ...server } = paired;
     super(pinnedApiTransport(transport, server, credential));
     this.pinned = transport;
     this.server = Object.freeze(server);
