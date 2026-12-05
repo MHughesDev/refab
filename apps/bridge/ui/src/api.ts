@@ -125,6 +125,24 @@ export interface Grant {
   kind: string;
 }
 
+/** One Claude app's line in Claude on this PC (W-08). */
+export interface ClaudeAppStatus {
+  app: "claude_code" | "claude_desktop";
+  /** Its settings file; absent when the app was not found. */
+  file: string | null;
+  outcome: "connected" | "not_found" | "unparsable" | "taken" | "failed" | "off";
+  /** For `failed`: why (never a secret). */
+  reason: string | null;
+}
+
+/** What `claude_on_this_pc` and `set_claude_on_this_pc` answer (no token). */
+export interface ClaudeStatus {
+  on: boolean;
+  /** The local grant, while there is one. */
+  agent_id: string | null;
+  apps: ClaudeAppStatus[];
+}
+
 export interface GrantWithToken {
   grant: Grant;
   token: string;
@@ -373,6 +391,14 @@ export interface TrayApi {
   setPhoneRemote(phoneId: string, on: boolean): Promise<void>;
   /** **Disconnect** a phone connected remotely now (from Rust). */
   disconnectRemotePhone(phoneId: string): Promise<void>;
+  /** Claude on this PC (W-08; ADR-0057): the switch and the Claude apps found (a read). */
+  claudeOnThisPc(): Promise<ClaudeStatus>;
+  /**
+   * **Let Claude on this PC use Refab** (a person's click; tray only): on,
+   * the local grant and Refab's entry in Claude's settings files; off, both
+   * gone. Never reachable from the chat or a tool.
+   */
+  setClaudeOnThisPc(on: boolean): Promise<ClaudeStatus>;
   /**
    * Settings › Slicer's `Choose…` (G-01): Rust's open dialog for a program,
    * then `PUT /v1/slicer` with its path; the server's answer, or `null` when
@@ -451,6 +477,7 @@ export const PRESS_COMMANDS = [
   "set_remote_link",
   "set_phone_remote",
   "disconnect_remote_phone",
+  "set_claude_on_this_pc",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -534,6 +561,8 @@ export const tauriApi: TrayApi = {
   setRemoteLink: (enabled) => acting("set_remote_link", { enabled }),
   setPhoneRemote: (phoneId, on) => acting("set_phone_remote", { phoneId, on }),
   disconnectRemotePhone: (phoneId) => acting("disconnect_remote_phone", { phoneId }),
+  claudeOnThisPc: () => invoke("claude_on_this_pc"),
+  setClaudeOnThisPc: (on) => acting("set_claude_on_this_pc", { on }),
   onNotification: async (handler) => {
     const stop = await listen<[string, string]>("refab://notification", (event) => {
       const [title, body] = event.payload;

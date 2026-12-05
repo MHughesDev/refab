@@ -65,6 +65,7 @@ const acting: [string, () => Promise<unknown>][] = [
   ["set_remote_link", () => tauriApi.setRemoteLink(true)],
   ["set_phone_remote", () => tauriApi.setPhoneRemote("phn_1", true)],
   ["disconnect_remote_phone", () => tauriApi.disconnectRemotePhone("phn_1")],
+  ["set_claude_on_this_pc", () => tauriApi.setClaudeOnThisPc(true)],
 ];
 
 describe("press", () => {
