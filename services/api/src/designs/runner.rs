@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use refab_protocol::worker::{CancelReason, RunId};
 use tokio::sync::broadcast;
 
+use crate::workers::engine_need::Adding;
 use crate::workers::{ComputeStatus, RunEvent, RunOutcome, RunRequest, SubmitError, WorkerHost};
 
 /// The worker host as the design service uses it.
@@ -24,6 +25,10 @@ pub trait Runner: Send + Sync {
     fn subscribe(&self) -> broadcast::Receiver<RunEvent>;
     /// The PC's compute status.
     fn compute_status(&self) -> ComputeStatus;
+    /// A scan or a design from photos needs the engine pack, which is not
+    /// installed (W-11): mark it wanted for the tray. Returns the
+    /// download's progress, if it runs.
+    fn want_engine(&self) -> Option<Adding>;
 }
 
 /// The real worker host.
@@ -49,5 +54,9 @@ impl Runner for HostRunner {
 
     fn compute_status(&self) -> ComputeStatus {
         self.0.compute_status()
+    }
+
+    fn want_engine(&self) -> Option<Adding> {
+        self.0.want_engine()
     }
 }

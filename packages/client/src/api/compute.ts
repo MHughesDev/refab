@@ -49,8 +49,36 @@ export function firewallWords(firewall: ComputeFirewall | undefined): string | u
   return undefined;
 }
 
+/**
+ * The scan engine wanted on first need and the tray's download of it
+ * (W-11, ADR-0060; desktop-app.md, "Automatic upkeep"): beside the status in
+ * `GET /v1/compute`, absent from a server before W-11.
+ */
+export interface EngineNeed {
+  wanted: boolean;
+  adding: { step: 'downloading' | 'checking' | 'moving'; done: number; total: number } | null;
+}
+
 export interface ComputeResponse {
   compute: ComputeStatus;
+  engine?: EngineNeed;
+}
+
+/** `312 MB` or `1.4 GB` (decimal units, as the server says it). */
+export function sizeWords(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  return `${Math.round(bytes / 1e6)} MB`;
+}
+
+/**
+ * The scan engine's download in one line (`Adding the scan engine: 312 MB of
+ * 1.4 GB`), or undefined when none runs.
+ */
+export function engineNeedWords(need: EngineNeed | undefined): string | undefined {
+  const a = need?.adding;
+  if (!a) return need?.wanted ? 'Adding the scan engine…' : undefined;
+  if (a.step === 'downloading' && a.total > 0) return `Adding the scan engine: ${sizeWords(a.done)} of ${sizeWords(a.total)}`;
+  return 'Adding the scan engine: checking the download…';
 }
 
 /** Highest first. */

@@ -32,6 +32,7 @@ pub mod detect;
 mod detect_windows;
 pub mod engine;
 pub mod engine_gate;
+pub mod engine_need;
 pub mod firewall;
 #[cfg(windows)]
 mod firewall_windows;
