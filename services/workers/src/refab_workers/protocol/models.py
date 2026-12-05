@@ -3351,6 +3351,10 @@ class PrinterDiscovered(BaseModel):
     """
     M2, network only: the printer answered that it needs an API key.
     """
+    printer_board: bool | None = None
+    """
+    USB only: the port's USB vendor and product ID are a known 3D-printer board or USB-serial chip.
+    """
     source: DiscoverySource | None = None
     """
     M2, network only: how the bridge found it.
