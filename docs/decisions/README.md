@@ -62,3 +62,5 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0056 | [The phone's remote-link library is reached over plain JNI, not uniffi](0056-phone-link-library-over-plain-jni.md) | Accepted |
 | 0057 | [Claude on this PC is connected at install, with no token to copy](0057-claude-on-this-pc-connected-at-install.md) | Accepted |
 | 0058 | [One-screen first run: install, scan one code, print](0058-one-screen-first-run.md) | Accepted |
+| 0059 | [One agent-access switch: Limited or Full](0059-one-agent-access-switch.md) | Accepted |
+| 0060 | [Automatic upkeep and fewer settings](0060-automatic-upkeep-and-fewer-settings.md) | Accepted |
