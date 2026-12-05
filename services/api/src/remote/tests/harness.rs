@@ -321,8 +321,19 @@ impl Server {
     /// The whole way in, as the app does it: read the PC record, publish a
     /// knock record with the NAT's outside address, knock, wait for the
     /// PC's knock to come through the NAT, then QUIC.
+    /// Returns once the PC has the connection too: the phone's side of the
+    /// handshake finishes first, and a cut in between would leave the
+    /// phone's side open until its idle timeout, with nothing served.
     pub async fn connect(&self, phone: &Phone) -> Connected {
-        self.connect_as(phone, &phone.key).await.unwrap()
+        let c = self.connect_as(phone, &phone.key).await.unwrap();
+        tokio::time::timeout(WAIT, async {
+            while !self.link.connected(&phone.id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the PC has the connection");
+        c
     }
 
     /// [`Server::connect`] presenting `key` in the QUIC handshake.
