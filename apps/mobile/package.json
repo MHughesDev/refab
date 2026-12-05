@@ -1,0 +1,59 @@
+{
+  "name": "@refab/mobile",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Refab Android app (React Native / Expo): pairing, the Assistant chat with A2UI cards, human-only cards and the printer status strip.",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.ts",
+  "imports": {
+    "#a2ui": "./src/a2ui/index.ts",
+    "#a2ui/react-native": "./src/a2ui/native/react-native.ts"
+  },
+  "scripts": {
+    "test": "tsc -p tsconfig.a2ui.json && tsc --noEmit && tsc --noEmit -p tsconfig.test.json && node --test \"test/**/*.test.{ts,mjs}\" \"src/**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.a2ui.json && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "start": "expo start --dev-client",
+    "expo:prebuild": "expo prebuild --platform android --no-install",
+    "android": "expo run:android",
+    "bundle-modules": "node scripts/bundle-modules.mjs",
+    "notices": "node scripts/notices.mjs"
+  },
+  "dependencies": {
+    "@a2ui/web_core": "0.17.0",
+    "@refab/client": "workspace:*",
+    "@refab/protocol": "workspace:*",
+    "expo": "58.1.0",
+    "expo-camera": "58.0.14",
+    "expo-document-picker": "58.0.5",
+    "expo-file-system": "58.0.16",
+    "expo-gl": "58.0.4",
+    "expo-print": "58.0.9",
+    "expo-secure-store": "58.0.3",
+    "expo-sensors": "58.0.5",
+    "expo-sharing": "58.0.23",
+    "react": "19.3.1",
+    "react-native": "0.88.1",
+    "react-native-svg": "15.16.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.1",
+    "@types/react-test-renderer": "19.3.1",
+    "@types/three": "0.187.0",
+    "ajv": "8.20.0",
+    "react-test-renderer": "19.3.1",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-camera"
+        ]
+      }
+    }
+  }
+}

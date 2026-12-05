@@ -1,0 +1,35 @@
+{
+  "result": {
+    "objects": [
+      "webhooks",
+      "configfile",
+      "mcu",
+      "mcu EBBCan",
+      "gcode_move",
+      "print_stats",
+      "virtual_sdcard",
+      "pause_resume",
+      "display_status",
+      "gcode_macro PAUSE",
+      "gcode_macro RESUME",
+      "gcode_macro CANCEL_PRINT",
+      "heaters",
+      "heater_bed",
+      "extruder",
+      "heater_generic chamber_heater",
+      "temperature_sensor raspberry_pi",
+      "fan",
+      "probe",
+      "bed_mesh",
+      "quad_gantry_level",
+      "filament_switch_sensor runout",
+      "toolhead",
+      "idle_timeout",
+      "system_stats",
+      "motion_report",
+      "query_endstops",
+      "stepper_enable",
+      "manual_probe"
+    ]
+  }
+}

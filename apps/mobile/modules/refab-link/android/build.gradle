@@ -1,0 +1,61 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.refab'
+version = '0.1.0'
+
+// The repository root (apps/mobile/modules/refab-link/android → ../../../../..):
+// the Cargo workspace that holds apps/mobile/native/refab-link.
+def repoRoot = file('../../../../..')
+def rustJniLibs = layout.buildDirectory.dir('rustJniLibs')
+// The three ABIs of remote-link.md, "The phone".
+def rustAbis = ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+
+android {
+  namespace "app.refab.link"
+  ndkVersion = rootProject.ext.has('ndkVersion') ? rootProject.ext.ndkVersion : '27.1.12297006'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+  sourceSets {
+    main {
+      jniLibs.srcDirs += [rustJniLibs.get().asFile]
+    }
+  }
+}
+
+// librefab_link_mobile.so for each ABI, by cargo-ndk (ADR-0055, ADR-0056):
+// `cargo ndk … build --release --locked -p refab-link-mobile`. Needs the Rust
+// Android targets and cargo-ndk (CI: the android-apk job installs both,
+// pinned) and the NDK: ANDROID_NDK_HOME, else the one this build uses.
+def cargoNdkBuild = tasks.register('cargoNdkBuild', Exec) {
+  description = 'Builds the remote link library (apps/mobile/native/refab-link) with cargo-ndk.'
+  workingDir repoRoot
+  inputs.files(
+    fileTree("${repoRoot}/apps/mobile/native/refab-link/src"),
+    file("${repoRoot}/apps/mobile/native/refab-link/Cargo.toml"),
+    fileTree("${repoRoot}/packages/link/src"),
+    file("${repoRoot}/packages/link/Cargo.toml"),
+    file("${repoRoot}/Cargo.lock")
+  )
+  outputs.dir(rustJniLibs)
+  def minSdk = rootProject.ext.has('minSdkVersion') ? rootProject.ext.minSdkVersion : 24
+  def cmd = ['cargo', 'ndk', '--platform', "${minSdk}"]
+  rustAbis.each { cmd += ['-t', it] }
+  cmd += ['-o', rustJniLibs.get().asFile.absolutePath, 'build', '--release', '--locked', '-p', 'refab-link-mobile']
+  commandLine cmd
+  if (!System.getenv('ANDROID_NDK_HOME')) {
+    environment 'ANDROID_NDK_HOME', android.ndkDirectory.absolutePath
+  }
+}
+
+tasks.named('preBuild').configure {
+  dependsOn cargoNdkBuild
+}
+
+dependencies {
+  // None: the module talks to its own native library over plain JNI (ADR-0056).
+}

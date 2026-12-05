@@ -1,0 +1,30 @@
+{
+  "job": {
+    "file": {
+      "name": "refab-job-1.gcode",
+      "path": "refab-job-1.gcode",
+      "display": "refab-job-1.gcode",
+      "origin": "local",
+      "size": 1468987,
+      "date": 1764720000
+    },
+    "estimatedPrintTime": 8811,
+    "lastPrintTime": null,
+    "filament": {
+      "tool0": {
+        "length": 810.2,
+        "volume": 5.83
+      }
+    },
+    "user": "refab"
+  },
+  "progress": {
+    "completion": 22.5,
+    "filepos": 330524,
+    "printTime": 1985,
+    "printTimeLeft": 6826,
+    "printTimeLeftOrigin": "estimate"
+  },
+  "state": "Printing",
+  "error": ""
+}

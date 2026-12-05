@@ -1,0 +1,5 @@
+# The set-up guides are embedded in the server with include_str!: the same bytes on every OS.
+docs/guides/** text eol=lf
+# The specs are read with include_str! too (the design guide, tests that
+# parse their examples): the same bytes on every OS.
+docs/specs/** text eol=lf

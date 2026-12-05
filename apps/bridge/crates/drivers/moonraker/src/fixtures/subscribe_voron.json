@@ -1,0 +1,27 @@
+{
+  "jsonrpc": "2.0",
+  "result": {
+    "eventtime": 31571.01,
+    "status": {
+      "webhooks": {"state": "ready", "state_message": "Printer is ready"},
+      "print_stats": {
+        "filename": "",
+        "total_duration": 0.0,
+        "print_duration": 0.0,
+        "filament_used": 0.0,
+        "state": "standby",
+        "message": "",
+        "info": {"total_layer": null, "current_layer": null}
+      },
+      "virtual_sdcard": {"file_path": null, "progress": 0.0, "is_active": false, "file_position": 0, "file_size": 0},
+      "idle_timeout": {"state": "Idle", "printing_time": 0.0},
+      "pause_resume": {"is_paused": false},
+      "toolhead": {"homed_axes": "", "print_time": 0.0, "estimated_print_time": 0.0, "position": [0.0, 0.0, 0.0, 0.0], "max_velocity": 300.0, "max_accel": 4000.0},
+      "extruder": {"temperature": 24.6, "target": 0.0, "power": 0.0, "can_extrude": false, "pressure_advance": 0.04, "smooth_time": 0.04},
+      "heater_bed": {"temperature": 23.9, "target": 0.0, "power": 0.0},
+      "heater_generic chamber_heater": {"temperature": 22.1, "target": 0.0, "power": 0.0},
+      "filament_switch_sensor runout": {"filament_detected": true, "enabled": true}
+    }
+  },
+  "id": 1
+}

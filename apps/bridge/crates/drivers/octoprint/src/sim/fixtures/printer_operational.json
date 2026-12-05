@@ -1,0 +1,34 @@
+{
+  "temperature": {
+    "tool0": {
+      "actual": 21.4,
+      "target": 0.0,
+      "offset": 0
+    },
+    "bed": {
+      "actual": 20.8,
+      "target": 0.0,
+      "offset": 0
+    }
+  },
+  "sd": {
+    "ready": false
+  },
+  "state": {
+    "text": "Operational",
+    "flags": {
+      "operational": true,
+      "printing": false,
+      "cancelling": false,
+      "pausing": false,
+      "resuming": false,
+      "finishing": false,
+      "paused": false,
+      "error": false,
+      "ready": true,
+      "closedOrError": false,
+      "sdReady": false
+    },
+    "error": ""
+  }
+}

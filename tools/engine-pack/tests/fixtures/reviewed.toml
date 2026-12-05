@@ -1,0 +1,81 @@
+# Test fixture for licences.py: the same shape as tools/engine-pack/reviewed-licences.toml.
+
+[markers]
+"cholmod_" = "SuiteSparse CHOLMOD"
+
+[[file]]
+pattern = "bin/geogram.dll"
+licence = "BSD-3-Clause"
+source = "geogram"
+
+[[file]]
+pattern = "bin/other.dll"
+licence = "BSD-3-Clause"
+source = "another library"
+
+[[file]]
+pattern = "bin/aliceVision_*.exe"
+licence = "MPL-2.0 AND MIT"
+source = "AliceVision"
+
+[[file]]
+pattern = "bin/cu*.dll"
+licence = "LicenseRef-NVIDIA-CUDA-EULA"
+source = "NVIDIA CUDA Toolkit"
+
+[[file]]
+pattern = "bin/gpl-thing.dll"
+licence = "GPL-2.0-or-later"
+source = "a GPL library"
+
+[[file]]
+pattern = "bin/dual.dll"
+licence = "BSD-3-Clause OR GPL-2.0-only"
+source = "a dual-licensed library"
+
+[[file]]
+pattern = "bin/lgpl.dll"
+licence = "LGPL-2.1-only"
+source = "an LGPL library"
+
+[[file]]
+pattern = "bin/gcc-runtime.dll"
+licence = "GPL-3.0-or-later WITH GCC-exception-3.1"
+source = "the GCC runtime"
+
+[[file]]
+pattern = "bin/epl.dll"
+licence = "EPL-1.0"
+source = "Coin-OR"
+
+[[file]]
+pattern = "bin/agpl.dll"
+licence = "AGPL-3.0-only"
+source = "an AGPL library"
+
+[[file]]
+pattern = "share/aliceVision/cameraSensors.db"
+licence = "MPL-2.0"
+source = "AliceVision"
+
+[[file]]
+pattern = "OCP/occt/TK*.dll"
+licence = "LGPL-2.1-only WITH OCCT-exception-1.0"
+source = "Open CASCADE"
+
+[[file]]
+pattern = "OCP/libs/TKfake.dll"
+licence = "LGPL-2.1-only WITH OCCT-exception-1.0"
+source = "Open CASCADE, in the wrong folder"
+
+[ports]
+ceres = { licence = "BSD-3-Clause" }
+zstd = { licence = "BSD-3-Clause OR GPL-2.0-only", copyleft_note = "dual licence; we take BSD" }
+glog = { licence = "BSD-3-Clause" }
+lapack = { licence = "none" }
+
+[[marker_exception]]
+file = "bin/geogram.dll"
+marker = "cholmod_"
+not_imported = "cholmod"
+reason = "symbol names for an optional runtime lookup; no CHOLMOD code is linked"

@@ -1,0 +1,102 @@
+{
+  "profiles": {
+    "_default": {
+      "id": "_default",
+      "name": "Default",
+      "model": "Generic RepRap Printer",
+      "color": "default",
+      "current": false,
+      "default": true,
+      "resource": "http://192.168.1.20/api/printerprofiles/_default",
+      "heatedBed": true,
+      "heatedChamber": false,
+      "volume": {
+        "formFactor": "rectangular",
+        "origin": "lowerleft",
+        "width": 200,
+        "depth": 200,
+        "height": 200,
+        "custom_box": false
+      },
+      "axes": {
+        "x": {
+          "speed": 6000,
+          "inverted": false
+        },
+        "y": {
+          "speed": 6000,
+          "inverted": false
+        },
+        "z": {
+          "speed": 300,
+          "inverted": false
+        },
+        "e": {
+          "speed": 300,
+          "inverted": false
+        }
+      },
+      "extruder": {
+        "count": 1,
+        "offsets": [
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "nozzleDiameter": 0.4,
+        "sharedNozzle": false,
+        "defaultExtrusionLength": 5
+      }
+    },
+    "ender3": {
+      "id": "ender3",
+      "name": "Workshop Ender 3",
+      "model": "Creality Ender-3",
+      "color": "default",
+      "current": true,
+      "default": false,
+      "resource": "http://192.168.1.20/api/printerprofiles/ender3",
+      "heatedBed": true,
+      "heatedChamber": false,
+      "volume": {
+        "formFactor": "rectangular",
+        "origin": "lowerleft",
+        "width": 220,
+        "depth": 220,
+        "height": 250,
+        "custom_box": false
+      },
+      "axes": {
+        "x": {
+          "speed": 6000,
+          "inverted": false
+        },
+        "y": {
+          "speed": 6000,
+          "inverted": false
+        },
+        "z": {
+          "speed": 300,
+          "inverted": false
+        },
+        "e": {
+          "speed": 300,
+          "inverted": false
+        }
+      },
+      "extruder": {
+        "count": 1,
+        "offsets": [
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "nozzleDiameter": 0.4,
+        "sharedNozzle": false,
+        "defaultExtrusionLength": 5
+      }
+    }
+  }
+}

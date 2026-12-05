@@ -1,0 +1,370 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AccountId": {
+      "description": "ID of an account: \"acc_\" followed by a ULID.",
+      "pattern": "^acc_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "AgentId": {
+      "description": "ID of an agent grant: \"agt_\" followed by a ULID.",
+      "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Approval": {
+      "description": "Who approved the start.",
+      "oneOf": [
+        {
+          "description": "A person tapped Approve.",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user."
+            },
+            "kind": {
+              "const": "human",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The printer's auto-approve policy (ADR-0023).",
+          "properties": {
+            "ack_at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When it was accepted."
+            },
+            "ack_by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user who accepted the standing bed-clear acknowledgment."
+            },
+            "kind": {
+              "const": "standing",
+              "type": "string"
+            },
+            "limits": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/AutoApproveLimits"
+                }
+              ],
+              "description": "The limits that applied."
+            }
+          },
+          "required": [
+            "kind",
+            "ack_by_user",
+            "ack_at",
+            "limits"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ApprovalClaims": {
+      "description": "The signed claims. Every field is bound by the signature.",
+      "properties": {
+        "account_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AccountId"
+            }
+          ],
+          "description": "The account."
+        },
+        "approval": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Approval"
+            }
+          ],
+          "description": "Who approved."
+        },
+        "bed_clear": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BedClear"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bed-clear evidence; absent when the printer does not require it."
+        },
+        "device_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/DeviceId"
+            }
+          ],
+          "description": "The bridge it is for."
+        },
+        "expires_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it expires (at most 10 minutes after `issued_at`)."
+        },
+        "gcode_sha256": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sha256Hex"
+            }
+          ],
+          "description": "SHA-256 of the job's G-code."
+        },
+        "issued_at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it was minted."
+        },
+        "job_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ],
+          "description": "The job it is for."
+        },
+        "printer_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer it is for."
+        },
+        "token_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/TokenId"
+            }
+          ],
+          "description": "Unique token ID; each token starts at most one print."
+        }
+      },
+      "required": [
+        "token_id",
+        "account_id",
+        "device_id",
+        "printer_id",
+        "job_id",
+        "gcode_sha256",
+        "approval",
+        "issued_at",
+        "expires_at"
+      ],
+      "type": "object"
+    },
+    "AutoApproveLimits": {
+      "description": "The auto-approve limits that applied to a `standing` approval.",
+      "properties": {
+        "agent_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentId"
+            }
+          ],
+          "description": "The auto-approved agent (it was on the printer's allowed agents)."
+        },
+        "materials": {
+          "description": "Allowed materials.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_bed_c": {
+          "description": "Max bed temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_duration_s": {
+          "description": "Max print duration, seconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_nozzle_c": {
+          "description": "Max nozzle temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent_id",
+        "materials",
+        "max_nozzle_c",
+        "max_bed_c",
+        "max_duration_s"
+      ],
+      "type": "object"
+    },
+    "BedClear": {
+      "description": "Bed-clear evidence carried by the token.",
+      "oneOf": [
+        {
+          "description": "A person confirmed, for this print, that the bed is clear.",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user."
+            },
+            "kind": {
+              "const": "confirmed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The standing acknowledgment (only with a `standing` approval).",
+          "properties": {
+            "at": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Timestamp"
+                }
+              ],
+              "description": "When."
+            },
+            "by_user": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/UserId"
+                }
+              ],
+              "description": "The user who accepted it."
+            },
+            "kind": {
+              "const": "standing_ack",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_user",
+            "at"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DeviceId": {
+      "description": "ID of a paired bridge device: \"dev_\" followed by a ULID.",
+      "pattern": "^dev_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "JobId": {
+      "description": "ID of a print job: \"job_\" followed by a ULID.",
+      "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "KeyId": {
+      "description": "ID of an approval-token signing key.",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "type": "string"
+    },
+    "PrinterId": {
+      "description": "ID of a printer: \"prn_\" followed by a ULID.",
+      "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Sha256Hex": {
+      "description": "SHA-256 digest, 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SignatureHex": {
+      "description": "Ed25519 signature, 128 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{128}$",
+      "type": "string"
+    },
+    "Timestamp": {
+      "description": "UTC instant, whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ (years 1970-9999).",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "type": "string"
+    },
+    "TokenId": {
+      "description": "ID of an approval token: \"tok_\" followed by a ULID.",
+      "pattern": "^tok_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "UserId": {
+      "description": "ID of a user: \"usr_\" followed by a ULID.",
+      "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    }
+  },
+  "description": "A signed approval token, as carried by `job.start` and `job.resume`.\n\nIt can be built only by [`ApprovalToken::mint`] or by parsing, and must be\nchecked with [`ApprovalToken::verify`] before its claims are trusted.",
+  "properties": {
+    "claims": {
+      "$ref": "#/definitions/ApprovalClaims"
+    },
+    "kid": {
+      "$ref": "#/definitions/KeyId"
+    },
+    "sig": {
+      "$ref": "#/definitions/SignatureHex"
+    }
+  },
+  "required": [
+    "claims",
+    "kid",
+    "sig"
+  ],
+  "title": "ApprovalToken",
+  "type": "object"
+}

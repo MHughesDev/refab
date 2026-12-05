@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.refab'
+version = '0.1.0'
+
+android {
+  namespace "app.refab.qrscan"
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+dependencies {
+  // ZXing core: the QR decoder, pure Java, no network, no dependencies of its
+  // own. Apache-2.0 (its parent POM, zxing-parent 3.5.4). ADR-0051.
+  implementation 'com.google.zxing:core:3.5.4'
+
+  // The same tests the plain-JVM build (../jvm-test) runs.
+  testImplementation 'junit:junit:4.13.2'
+}

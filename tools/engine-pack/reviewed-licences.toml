@@ -1,0 +1,268 @@
+# The engine pack's reviewed licence list (P1-15, ADR-0034), read by licences.py.
+#
+# [ports]: every vcpkg port the build installs, with the licence a person read in
+# its share/<port>/copyright file (and the P1 audit, docs/research/photos-to-cad-licences.md).
+# An SPDX expression; "none" for a metaport that installs no code. A port whose
+# copyright text names a GNU licence carries `copyleft_note`: why it still passes.
+# A port missing here fails the build. Changing a licence here needs a reason in
+# the same commit; a licence outside docs/licensing.md and ADR-0034 needs an ADR.
+#
+# [[file]]: shipped files no vcpkg port installed (AliceVision's own, NVIDIA's,
+# data). First matching pattern wins. Unmatched files fail.
+#
+# [markers]: byte strings no shipped binary may contain (symbols of libraries
+# we must not ship). A second line of defence behind the build switches.
+#
+# [[marker_exception]]: one file allowed to contain one marker, with the reason
+# a person found, and only while its import table names no DLL containing
+# `not_imported`.
+
+[markers]
+"cholmod_" = "SuiteSparse CHOLMOD (GPL/LGPL modules)"
+"SuiteSparseQR" = "SuiteSparse SPQR (GPL)"
+"libraw_init" = "LibRaw (LGPL-2.1 or CDDL-1.0)"
+"FreeImage_Initialise" = "FreeImage (GPL or FIPL)"
+"avcodec_open2" = "FFmpeg (LGPL)"
+"libgfortran" = "GCC Fortran runtime (MinGW LAPACK)"
+"libquadmath" = "libquadmath (LGPL)"
+"tetgenio" = "TetGen (non-commercial / AGPL), bundled in geogram"
+# HLBFGS: names geogram exports only when built with it. The bare word stays in
+# geogram.dll without it (CVT.cpp asks for the "HLBFGS" optimizer and warns when
+# it is missing; the bibliography cites it).
+"INIT_HLBFGS" = "HLBFGS (non-commercial), bundled in geogram"
+"HLBFGSOptimizer" = "HLBFGS (non-commercial), bundled in geogram"
+"OrtGetApiBase" = "ONNX Runtime (models without a licence; turned off)"
+
+[[marker_exception]]
+file = "bin/geogram.dll"
+marker = "cholmod_"
+not_imported = "cholmod"
+reason = "OpenNL's nl_cholmod.c keeps CHOLMOD's function names as strings for an optional runtime lookup (nlFindFunction); no CHOLMOD code is linked, and on Windows the library name it tries is the placeholder libcholmod.xxx, so it never loads one"
+
+# --- AliceVision's own files -------------------------------------------------------
+
+[[file]]
+pattern = "bin/*vlsift*.dll"
+licence = "BSD-2-Clause"
+source = "AliceVision v3.3.7 (VLFeat SIFT, src/nonFree/sift)"
+note = "VLFeat; SIFT's US patent expired 2020-03-28"
+
+[[file]]
+pattern = "bin/aliceVision_*.exe"
+licence = "MPL-2.0 AND MIT AND BSD-2-Clause"
+source = "AliceVision v3.3.7"
+note = "MPL-2.0; libmv-derived parts MIT; kvld BSD-2-Clause (COPYING.md)"
+
+[[file]]
+pattern = "bin/aliceVision_*.dll"
+licence = "MPL-2.0 AND MIT AND BSD-2-Clause"
+source = "AliceVision v3.3.7"
+note = "MPL-2.0; libmv-derived parts MIT; kvld BSD-2-Clause; Coin-OR (EPL-1.0) linked in statically through clp/osi/coinutils"
+
+[[file]]
+pattern = "share/aliceVision/cameraSensors.db"
+licence = "MPL-2.0"
+source = "AliceVision v3.3.7 (src/aliceVision/sensorDB)"
+
+[[file]]
+pattern = "share/aliceVision/config.ocio"
+licence = "MPL-2.0"
+source = "AliceVision v3.3.7 (src/aliceVision/image/share)"
+
+[[file]]
+pattern = "share/aliceVision/luts/*"
+licence = "MPL-2.0"
+source = "AliceVision v3.3.7 (src/aliceVision/image/share)"
+note = "in AliceVision's MPL-2.0 tree with no other notice; ACES-style shaper LUTs, origin to confirm (open question)"
+
+# --- NVIDIA CUDA (Attachment A files only; licences.py restricts the names) ---------
+
+[[file]]
+pattern = "bin/cu*.dll"
+licence = "LicenseRef-NVIDIA-CUDA-EULA"
+source = "NVIDIA CUDA Toolkit (see manifest.json)"
+note = "unmodified; EULA 1.1.2 conditions; M4 legal review"
+
+[[file]]
+pattern = "bin/npp*.dll"
+licence = "LicenseRef-NVIDIA-CUDA-EULA"
+source = "NVIDIA CUDA Toolkit (see manifest.json)"
+
+[[file]]
+pattern = "bin/nv*.dll"
+licence = "LicenseRef-NVIDIA-CUDA-EULA"
+source = "NVIDIA CUDA Toolkit (see manifest.json)"
+
+# --- vcpkg ports ---------------------------------------------------------------------
+
+[ports]
+# vcpkg's own build helpers (host tools: CMake scripts, no code that ships). MIT is vcpkg's licence.
+vcpkg-boost = { licence = "MIT" }
+vcpkg-cmake = { licence = "MIT" }
+vcpkg-cmake-config = { licence = "MIT" }
+vcpkg-cmake-get-vars = { licence = "MIT" }
+vcpkg-get-python = { licence = "MIT" }
+vcpkg-get-python-packages = { licence = "MIT" }
+vcpkg-pkgconfig-get-modules = { licence = "MIT" }
+vcpkg-tool-meson = { licence = "MIT" }
+cuda = { licence = "MIT", note = "finds the CUDA toolkit; installs vcpkg's licence as its copyright, no code" }
+
+# Metaports: no code of their own.
+blas = { licence = "none", note = "BLAS is OpenBLAS" }
+lapack = { licence = "none", note = "Refab overlay: LAPACK is OpenBLAS's C LAPACK" }
+opencv = { licence = "none", note = "opencv4 without default features" }
+
+alembic = { licence = "BSD-3-Clause" }
+assimp = { licence = "BSD-3-Clause" }
+bzip2 = { licence = "bzip2-1.0.6" }
+cctag = { licence = "MPL-2.0", copyleft_note = "the MPL-2.0 text names the GPL only in its 'Secondary License' definition" }
+ceres = { licence = "BSD-3-Clause", note = "built without SuiteSparse and LAPACK (eigensparse, schur)" }
+clp = { licence = "EPL-1.0", note = "Coin-OR Clp 1.17.6, AliceVision's CMake port; EPL-1.0 per file headers (audit S15); static" }
+coinutils = { licence = "EPL-1.0", note = "Coin-OR CoinUtils 2.11.4; EPL-1.0 per file headers (audit S15); static" }
+osi = { licence = "EPL-1.0", note = "Coin-OR Osi 0.108.6; EPL-1.0 per file headers (audit S15); static" }
+draco = { licence = "Apache-2.0" }
+eigen3 = { licence = "MPL-2.0 AND BSD-3-Clause AND Apache-2.0", copyleft_note = "COPYING.README says a few files are LGPL; the triplet defines EIGEN_MPL2_ONLY, so any port including them fails to compile. COPYING.MINPACK covers unsupported/NonLinearOptimization only (open question)" }
+expat = { licence = "MIT" }
+flann = { licence = "BSD-3-Clause" }
+fmt = { licence = "MIT" }
+geogram = { licence = "BSD-3-Clause AND MIT AND LicenseRef-Public-Domain", copyleft_note = "license.dox lists bundled LM6 (LGPL; vcpkg swaps in libMeshb, MIT), TetGen (AGPL / non-commercial) and ANN (test programs only). Refab's overlay builds geogram without TetGen, Triangle, HLBFGS and Lua; Shewchuk's exact predicates are public domain, rply and amgcl MIT" }
+gflags = { licence = "BSD-3-Clause" }
+giflib = { licence = "MIT" }
+glog = { licence = "BSD-3-Clause" }
+hwloc = { licence = "BSD-3-Clause" }
+imath = { licence = "BSD-3-Clause" }
+jhasse-poly2tri = { licence = "BSD-3-Clause" }
+kubazip = { licence = "MIT" }
+libdeflate = { licence = "MIT" }
+libjpeg-turbo = { licence = "IJG AND BSD-3-Clause AND Zlib" }
+liblemon = { licence = "BSL-1.0" }
+liblzma = { licence = "0BSD", copyleft_note = "xz's COPYING names the GPL and LGPL for its command-line tools and scripts; liblzma itself is 0BSD" }
+libpng = { licence = "libpng-2.0" }
+lz4 = { licence = "BSD-2-Clause", copyleft_note = "lz4's LICENSE: the lib directory is BSD-2-Clause, the command-line programs (not built by vcpkg) GPL-2.0" }
+minizip = { licence = "Zlib" }
+minizip-ng = { licence = "Zlib" }
+nanoflann = { licence = "BSD-2-Clause" }
+openblas = { licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI", note = "Refab overlay: OpenBLAS with its C translation of netlib LAPACK (lapack-netlib/LICENSE, the BSD-3-Clause text with Open MPI's header lines)" }
+opencolorio = { licence = "BSD-3-Clause" }
+opencv4 = { licence = "Apache-2.0", note = "the registry port 4.11.0#9, no default features, contrib only (optflow, ADR-0054): no nonfree, CUDA, dnn, FFmpeg, IPP, HDF5 or Tesseract (needed by CCTag)" }
+openexr = { licence = "BSD-3-Clause" }
+openimageio = { licence = "Apache-2.0", note = "features opencolorio, gif, openjpeg only: no LibRaw, FFmpeg, FreeType or OpenCV" }
+openjpeg = { licence = "BSD-2-Clause" }
+openjph = { licence = "BSD-2-Clause" }
+openmesh = { licence = "BSD-3-Clause" }
+polyclipping = { licence = "BSL-1.0" }
+popsift = { licence = "MPL-2.0", copyleft_note = "the MPL-2.0 text names the GPL only in its 'Secondary License' definition" }
+pugixml = { licence = "MIT" }
+pystring = { licence = "BSD-3-Clause" }
+rapidjson = { licence = "MIT", note = "headers only; license.txt's JSON License covers bin/jsonchecker, which is not built" }
+robin-map = { licence = "MIT" }
+stb = { licence = "MIT OR LicenseRef-Public-Domain" }
+tbb = { licence = "Apache-2.0" }
+tiff = { licence = "libtiff" }
+utfcpp = { licence = "BSL-1.0" }
+yaml-cpp = { licence = "MIT" }
+zlib = { licence = "Zlib" }
+zstd = { licence = "BSD-3-Clause OR GPL-2.0-only", copyleft_note = "dual licence; we take BSD-3-Clause" }
+
+# Boost (BSL-1.0), every port the closure installs.
+boost-accumulators = { licence = "BSL-1.0" }
+boost-algorithm = { licence = "BSL-1.0" }
+boost-align = { licence = "BSL-1.0" }
+boost-any = { licence = "BSL-1.0" }
+boost-array = { licence = "BSL-1.0" }
+boost-asio = { licence = "BSL-1.0" }
+boost-assert = { licence = "BSL-1.0" }
+boost-atomic = { licence = "BSL-1.0" }
+boost-bimap = { licence = "BSL-1.0" }
+boost-bind = { licence = "BSL-1.0" }
+boost-chrono = { licence = "BSL-1.0" }
+boost-circular-buffer = { licence = "BSL-1.0" }
+boost-cmake = { licence = "BSL-1.0" }
+boost-compute = { licence = "BSL-1.0" }
+boost-concept-check = { licence = "BSL-1.0" }
+boost-config = { licence = "BSL-1.0" }
+boost-container = { licence = "BSL-1.0" }
+boost-container-hash = { licence = "BSL-1.0" }
+boost-context = { licence = "BSL-1.0" }
+boost-conversion = { licence = "BSL-1.0" }
+boost-core = { licence = "BSL-1.0" }
+boost-crc = { licence = "BSL-1.0" }
+boost-date-time = { licence = "BSL-1.0" }
+boost-describe = { licence = "BSL-1.0" }
+boost-detail = { licence = "BSL-1.0" }
+boost-dynamic-bitset = { licence = "BSL-1.0" }
+boost-endian = { licence = "BSL-1.0" }
+boost-exception = { licence = "BSL-1.0" }
+boost-filesystem = { licence = "BSL-1.0" }
+boost-foreach = { licence = "BSL-1.0" }
+boost-format = { licence = "BSL-1.0" }
+boost-function = { licence = "BSL-1.0" }
+boost-function-types = { licence = "BSL-1.0" }
+boost-functional = { licence = "BSL-1.0" }
+boost-fusion = { licence = "BSL-1.0" }
+boost-geometry = { licence = "BSL-1.0" }
+boost-graph = { licence = "BSL-1.0" }
+boost-headers = { licence = "BSL-1.0" }
+boost-integer = { licence = "BSL-1.0" }
+boost-interprocess = { licence = "BSL-1.0" }
+boost-interval = { licence = "BSL-1.0" }
+boost-intrusive = { licence = "BSL-1.0" }
+boost-io = { licence = "BSL-1.0" }
+boost-iterator = { licence = "BSL-1.0" }
+boost-json = { licence = "BSL-1.0" }
+boost-lambda = { licence = "BSL-1.0" }
+boost-lexical-cast = { licence = "BSL-1.0" }
+boost-log = { licence = "BSL-1.0" }
+boost-logic = { licence = "BSL-1.0" }
+boost-math = { licence = "BSL-1.0" }
+boost-move = { licence = "BSL-1.0" }
+boost-mp11 = { licence = "BSL-1.0" }
+boost-mpl = { licence = "BSL-1.0" }
+boost-multi-array = { licence = "BSL-1.0" }
+boost-multi-index = { licence = "BSL-1.0" }
+boost-multiprecision = { licence = "BSL-1.0" }
+boost-numeric-conversion = { licence = "BSL-1.0" }
+boost-optional = { licence = "BSL-1.0" }
+boost-parameter = { licence = "BSL-1.0" }
+boost-phoenix = { licence = "BSL-1.0" }
+boost-polygon = { licence = "BSL-1.0" }
+boost-pool = { licence = "BSL-1.0" }
+boost-predef = { licence = "BSL-1.0" }
+boost-preprocessor = { licence = "BSL-1.0" }
+boost-program-options = { licence = "BSL-1.0" }
+boost-property-map = { licence = "BSL-1.0" }
+boost-property-tree = { licence = "BSL-1.0" }
+boost-proto = { licence = "BSL-1.0" }
+boost-ptr-container = { licence = "BSL-1.0" }
+boost-qvm = { licence = "BSL-1.0" }
+boost-random = { licence = "BSL-1.0" }
+boost-range = { licence = "BSL-1.0" }
+boost-ratio = { licence = "BSL-1.0" }
+boost-rational = { licence = "BSL-1.0" }
+boost-regex = { licence = "BSL-1.0" }
+boost-scope = { licence = "BSL-1.0" }
+boost-serialization = { licence = "BSL-1.0" }
+boost-smart-ptr = { licence = "BSL-1.0" }
+boost-spirit = { licence = "BSL-1.0" }
+boost-stacktrace = { licence = "BSL-1.0" }
+boost-static-assert = { licence = "BSL-1.0" }
+boost-system = { licence = "BSL-1.0" }
+boost-test = { licence = "BSL-1.0" }
+boost-thread = { licence = "BSL-1.0" }
+boost-throw-exception = { licence = "BSL-1.0" }
+boost-timer = { licence = "BSL-1.0" }
+boost-tokenizer = { licence = "BSL-1.0" }
+boost-tti = { licence = "BSL-1.0" }
+boost-tuple = { licence = "BSL-1.0" }
+boost-type-index = { licence = "BSL-1.0" }
+boost-type-traits = { licence = "BSL-1.0" }
+boost-typeof = { licence = "BSL-1.0" }
+boost-ublas = { licence = "BSL-1.0" }
+boost-uninstall = { licence = "none", note = "vcpkg helper port: installs only a CMake script, no code and no copyright file" }
+boost-unordered = { licence = "BSL-1.0" }
+boost-utility = { licence = "BSL-1.0" }
+boost-uuid = { licence = "BSL-1.0" }
+boost-variant = { licence = "BSL-1.0" }
+boost-variant2 = { licence = "BSL-1.0" }
+boost-winapi = { licence = "BSL-1.0" }
+boost-xpressive = { licence = "BSL-1.0" }

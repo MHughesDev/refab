@@ -1,0 +1,166 @@
+[package]
+name = "refab-api"
+description = "The Refab server on the control PC: API, MCP server, Device Hub (ADR-0028)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# `test-support`: seams for the end-to-end tests (tests/e2e, M1-12) only.
+# Off in every normal build; it adds items and changes none.
+[features]
+test-support = []
+
+[lib]
+name = "refab_api"
+path = "src/lib.rs"
+
+[[bin]]
+name = "refab-api"
+path = "src/main.rs"
+
+# Test only: the fake worker the worker host's tests start (P1-04). It is
+# built with the crate but never bundled (the tray ships only refab-api).
+[[bin]]
+name = "refab-fake-worker"
+path = "src/workers/fake_worker.rs"
+test = false
+doc = false
+
+# Test only: the fake slicer the slicing tests run (P1-10). Built with the
+# crate but never bundled; Refab never ships or downloads a real slicer.
+[[bin]]
+name = "refab-fake-slicer"
+path = "src/slicing/fake_slicer.rs"
+test = false
+doc = false
+
+# Exact versions are pinned in Cargo.lock. Everything here ships to the
+# user's PC, so all of it is distributed (ADR-0028); licences are checked by
+# `just licenses`:
+# - axum, bytes, tokio, tracing, tracing-subscriber, tower, http-body-util: MIT
+# - async-trait, getrandom, hmac, log, serde, serde_json, sha2, sqlx,
+#   windows-sys: MIT OR Apache-2.0
+# - SQLite through sqlx's bundled libsqlite3-sys (MIT; SQLite itself is
+#   public domain). No extension loading.
+# - rcgen, tokio-rustls: MIT OR Apache-2.0; rustls: Apache-2.0 OR ISC OR MIT;
+#   ring (rustls' and rcgen's crypto provider, never aws-lc-rs): Apache-2.0
+#   AND ISC. The LAN listener's TLS and its self-signed certificate (M1-16).
+# - Device Hub (M1-08): futures-util, zeroize: MIT OR Apache-2.0; hyper,
+#   hyper-util, tokio-tungstenite: MIT. The `/hub` upgrade is done with
+#   hyper's upgrade and tokio-tungstenite 0.30, the version the bridge uses.
+# - Refab Assistant (M1-14): reqwest (MIT OR Apache-2.0) with rustls and
+#   the `ring` provider only (`rustls-no-provider`), and the OS trust store
+#   through rustls-platform-verifier (MIT OR Apache-2.0), as in the bridge,
+#   at the versions the bridge already uses: the Claude Messages API with
+#   the user's own key.
+# - Projects (P1-13): zip 9.9.0 (MIT) for the `.refab` export and import,
+#   with deflate only (no other codec, no encryption); flate2 1.1.11 (MIT OR
+#   Apache-2.0) is named only to pick its pure-Rust backend, miniz_oxide
+#   (MIT OR Zlib OR Apache-2.0). zip's own dependencies: crc32fast, indexmap,
+#   typed-path, zeroize (MIT OR Apache-2.0), memchr (Unlicense OR MIT),
+#   constant_time_eq (CC0-1.0 OR MIT-0 OR Apache-2.0).
+# - Worker host (P1-04): libc 0.2.191 (MIT OR Apache-2.0) on Linux and macOS
+#   only (process groups, killpg, statvfs); on Windows, windows-sys (above)
+#   for the job object and windows 0.62.2 (MIT OR Apache-2.0, the version
+#   the bridge pins) for DXGI's COM interfaces and, for the workers' firewall
+#   rules (P1-22), Windows Firewall's (INetFwPolicy2). NVML is loaded from the
+#   NVIDIA driver at run time with LoadLibraryExW; nothing of NVIDIA's is
+#   linked or shipped.
+# - MCP server (M3-01, ADR-0024): rmcp =3.12.0 (Apache-2.0, checked on
+#   crates.io 2026-12-03; 3.12.1 is a day old), default features off, with
+#   `server` and `transport-streamable-http-server` only (no client, no
+#   auth, no child processes). New with it: pastey, sse-stream (MIT OR
+#   Apache-2.0), unicode-general-category (Apache-2.0); its schemars, uuid,
+#   rand, tokio-util and http crates are MIT OR Apache-2.0.
+# - Remote link (R-01, ADR-0055): refab-remote-link (ours); quinn 0.11
+#   (MIT OR Apache-2.0) with rustls and the `ring` provider only, no
+#   platform verifier; pkarr 9 (MIT) with only its `dht` backend (mainline,
+#   MIT), never its HTTP relays; portmapper 0.20 (MIT OR Apache-2.0) for
+#   UPnP-IGD, PCP and NAT-PMP; ed25519-dalek (BSD-3-Clause) for the PC's
+#   link key; socket2 (MIT OR Apache-2.0) for the dual-stack socket. Their transitive crates are checked by `cargo deny`.
+# `log` turns sqlx's statement logging off. `max_level_debug` compiles out
+# every TRACE record of the `log` facade, as in the bridge (docs/plan
+# "Rulings": tungstenite logs whole frames at TRACE, and `printer.add`
+# frames carry access codes).
+[dependencies]
+refab-protocol.workspace = true
+refab-config.workspace = true
+refab-policy.workspace = true
+refab-remote-link.workspace = true
+async-trait = "0.1.89"
+axum = "0.8.9"
+bytes = "1.11.1"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+getrandom = "0.4.3"
+hmac = "0.13.0"
+# Unlicense OR MIT. The time-zone database is bundled (jiff-tzdb, the IANA
+# tz data, public domain), so the PC and CI read the same rules. `tz-system`
+# reads the PC's zone once, at first start (Windows names mapped to IANA
+# names with Unicode CLDR data, Unicode-3.0; windows-link, MIT OR Apache-2.0).
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
+hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+log = { version = "0.4.35", features = ["max_level_debug"] }
+rmcp = { version = "=3.12.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "json"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs", "io-std", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter"] }
+zeroize = "1.9.2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+ed25519-dalek = { version = "2.2.0", features = ["zeroize"] }
+pkarr = { version = "9.0.0", default-features = false, features = ["dht"] }
+portmapper = "0.20.3"
+socket2 = "0.6.5"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+
+# Windows DPAPI for the secret store (`secrets::dpapi`); the worker host's
+# job objects, disk and memory facts and NVML loading; DXGI for the GPUs.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Environment",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_System_Com",
+] }
+
+# The worker host on Linux and macOS (development and CI).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+# Test-only. Licences: http-body-util, tokio: MIT; tower: MIT. (ed25519-dalek,
+# which the hub tests' fake bridge signs challenges with, is now a normal
+# dependency: the remote link's key.)
+[dev-dependencies]
+http-body-util = "0.1.3"
+tokio = { version = "1.54.1", features = ["test-util", "io-util"] }
+tower = { version = "0.5.3", features = ["util"] }

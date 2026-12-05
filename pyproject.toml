@@ -1,0 +1,8 @@
+# uv workspace root (ADR-0017). Virtual: it holds no package of its own.
+# `uv sync` and `uv run pytest` work from here or from services/workers.
+
+[tool.uv.workspace]
+members = ["services/workers"]
+
+[tool.pytest.ini_options]
+testpaths = ["services/workers/tests"]

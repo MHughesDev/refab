@@ -1,0 +1,32 @@
+{
+  "result": {
+    "system_info": {
+      "python": {"version": [3, 11, 2, "final", 0], "version_string": "3.11.2 (main, Mar 13 2023, 12:18:29) [GCC 12.2.0]"},
+      "cpu_info": {
+        "cpu_count": 4,
+        "bits": "64bit",
+        "processor": "aarch64",
+        "cpu_desc": "",
+        "serial_number": "10000000a1b2c3d4",
+        "hardware_desc": "",
+        "model": "Raspberry Pi 4 Model B Rev 1.4",
+        "total_memory": 3881580,
+        "memory_units": "kB"
+      },
+      "sd_info": {"manufacturer_id": "03", "manufacturer": "Sandisk", "oem_id": "5344", "product_name": "SR32G", "capacity": "29.7 GiB"},
+      "distribution": {"name": "Debian GNU/Linux 12 (bookworm)", "id": "debian", "version": "12", "version_parts": {"major": "12", "minor": "", "build_number": ""}, "like": "", "codename": "bookworm"},
+      "available_services": ["klipper", "moonraker", "crowsnest"],
+      "instance_ids": {"moonraker": "moonraker", "klipper": "klipper"},
+      "service_state": {
+        "klipper": {"active_state": "active", "sub_state": "running"},
+        "moonraker": {"active_state": "active", "sub_state": "running"}
+      },
+      "virtualization": {"virt_type": "none", "virt_identifier": "none"},
+      "network": {
+        "wlan0": {"mac_address": "dc:a6:32:11:22:33", "ip_addresses": [{"family": "ipv4", "address": "192.168.1.42", "is_link_local": false}]},
+        "eth0": {"mac_address": "dc:a6:32:44:55:66", "ip_addresses": []}
+      },
+      "canbus": {}
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "$comment": "The vcpkg registry baseline AliceVision v3.3.7 pins (its vcpkg-configuration.json): microsoft/vcpkg at f6735d5 (2026-03-09). The build checks out vcpkg at this same commit (VCPKG_COMMIT in .github/workflows/engine-pack.yml). Overlay ports and triplets are passed on the command line by build-deps.ps1.",
+  "default-registry": {
+    "kind": "builtin",
+    "baseline": "f6735d5aa1537081e8d425372ea7e585b0ad65e8"
+  }
+}

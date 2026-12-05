@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Windows app, home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2457D6}a:hover{color:#1A43AA}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; display: flex; background: #FAFAF8; font-family: Inter, system-ui, sans-serif; color: #16181B;">
+
+  <aside style="width: 232px; flex-shrink: 0; box-sizing: border-box; padding: 16px 8px; background: #FFFFFF; border-right: 1px solid #E6E6E1; display: flex; flex-direction: column;">
+    <div style="height: 40px; padding: 0 10px; display: flex; align-items: center; font-size: 18px; font-weight: 600; letter-spacing: -0.01em;">Refab</div>
+    <nav aria-label="Main" style="margin-top: 8px; display: flex; flex-direction: column;">
+      <button aria-current="page" style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: #F2F2EE; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; font-weight: 600; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z"></path><path d="M10 20v-6h4v6"></path></svg>
+        <span style="flex-grow: 1;">Home</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M4 9h16M9 14h6v4H9z"></path></svg>
+        <span style="flex-grow: 1;">Printers</span>
+        <span style="font-size: 12px; font-weight: 400; color: #5E636B;">3</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"></path><circle cx="4" cy="6" r="1"></circle><circle cx="4" cy="12" r="1"></circle><circle cx="4" cy="18" r="1"></circle></svg>
+        <span style="flex-grow: 1;">Jobs</span>
+        <span aria-label="1 waiting" style="min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #B26A00; color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center;">1</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+        <span style="flex-grow: 1;">Projects</span>
+        <span style="font-size: 12px; font-weight: 400; color: #5E636B;">5</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg>
+        <span style="flex-grow: 1;">Assistant</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"></rect><path d="M11 18h2"></path></svg>
+        <span style="flex-grow: 1;">Phones &amp; agents</span>
+        <span style="font-size: 12px; font-weight: 400; color: #5E636B;">1 phone</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"></path></svg>
+        <span style="flex-grow: 1;">Activity</span>
+      </button>
+      <button style="height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; display: flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 14px; color: #16181B; text-align: left;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>
+        <span style="flex-grow: 1;">Settings</span>
+      </button>
+    </nav>
+
+    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px;">
+      <div style="padding: 12px; border-radius: 12px; background: #F6F6F3; display: flex; flex-direction: column; gap: 4px;">
+        <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;"><span style="width: 8px; height: 8px; border-radius: 4px; background: #2E7D4F;"></span>Running</span>
+        <span style="font-size: 12px; color: #5E636B;">Server · Bridge · Workers</span>
+        <span style="font-size: 12px; color: #5E636B;">Up to date · v0.3.0</span>
+      </div>
+      <button style="height: 44px; border: 0; border-radius: 22px; background: #C62828; color: #FFFFFF; font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+        Stop everything
+      </button>
+    </div>
+  </aside>
+
+  <main style="flex-grow: 1; min-width: 0; box-sizing: border-box; padding: 28px; display: flex; flex-direction: column; gap: 24px;">
+    <header style="height: 40px; display: flex; align-items: center; justify-content: space-between;">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em;">Home</h1>
+      <button style="height: 40px; padding: 0 18px; border: 0; border-radius: 20px; background: #2457D6; color: #FFFFFF; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6"></path></svg>
+        Print a file
+      </button>
+    </header>
+
+    <section aria-label="Waiting for your OK" style="padding: 16px 24px; background: #FFFFFF; border: 2px solid #2457D6; border-radius: 16px; display: flex; align-items: center; gap: 32px;">
+      <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 2px;">
+        <span style="font-size: 12px; font-weight: 600; color: #2457D6; text-transform: uppercase; letter-spacing: 0.04em;">Needs your OK</span>
+        <span style="font-size: 18px; font-weight: 600;">Wall bracket on MK4</span>
+        <span style="font-size: 13px; color: #5E636B;">1 h 12 min · PLA · 215° / 60°</span>
+      </div>
+      <label style="display: flex; align-items: center; gap: 10px; font-size: 14px;">
+        <input type="checkbox" checked style="width: 18px; height: 18px; margin: 0; accent-color: #2457D6;">
+        The bed is clear
+      </label>
+      <div style="display: flex; gap: 8px;">
+        <button style="height: 40px; padding: 0 20px; border: 1px solid #DCDCD6; border-radius: 20px; background: #FFFFFF; font-size: 14px; font-weight: 600; color: #16181B;">Not now</button>
+        <button style="height: 40px; padding: 0 24px; border: 0; border-radius: 20px; background: #2457D6; font-size: 14px; font-weight: 600; color: #FFFFFF;">Approve</button>
+      </div>
+    </section>
+
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;">
+      <article style="height: 192px; box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E6E1; border-radius: 16px; display: flex; flex-direction: column;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="flex-grow: 1; font-size: 16px; font-weight: 600;">Ender 3</span>
+          <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="#DCE4F7" stroke-width="3"></circle><circle cx="10" cy="10" r="7" fill="none" stroke="#2457D6" stroke-width="3" stroke-dasharray="18.5 44" transform="rotate(-90 10 10)"></circle></svg>
+          <span style="font-size: 13px;">Printing</span>
+        </div>
+        <span style="margin-top: 2px; font-size: 12px; color: #5E636B;">Creality Ender 3 · USB COM3</span>
+        <span style="margin-top: 16px; font-size: 14px; font-weight: 600;">Dryer knob</span>
+        <div style="margin-top: 8px; height: 6px; border-radius: 3px; background: #E8ECF6; overflow: hidden;"><div style="width: 42%; height: 6px; background: #2457D6;"></div></div>
+        <div style="margin-top: 8px; display: flex; justify-content: space-between; font-size: 13px; color: #5E636B;"><span><span style="font-weight: 600; color: #16181B;">42%</span> · 38 min left</span><span>Layer 63 of 150</span></div>
+        <div style="margin-top: auto; display: flex; align-items: center; justify-content: space-between;">
+          <span style="font-size: 13px;"><span style="color: #5E636B;">Nozzle / bed</span>&nbsp; 215° / 60°</span>
+          <button style="height: 32px; padding: 0 14px; border: 1px solid #C62828; border-radius: 16px; background: #FFFFFF; color: #C62828; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+            Stop
+          </button>
+        </div>
+      </article>
+
+      <article style="height: 192px; box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E6E1; border-radius: 16px; display: flex; flex-direction: column;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="flex-grow: 1; font-size: 16px; font-weight: 600;">MK4</span>
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: #2E7D4F;"></span>
+          <span style="font-size: 13px;">Ready</span>
+        </div>
+        <span style="margin-top: 2px; font-size: 12px; color: #5E636B;">Prusa MK4 · 192.168.1.42</span>
+        <div style="margin-top: 16px; display: flex; align-items: center; gap: 8px; font-size: 13px;">
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: #B26A00;"></span>
+          <span><span style="color: #5E636B;">Up next:</span> Wall bracket <span style="color: #B26A00;">(waiting)</span></span>
+        </div>
+        <div style="margin-top: auto; display: flex; align-items: center; justify-content: space-between; min-height: 32px;">
+          <span style="font-size: 13px;"><span style="color: #5E636B;">Nozzle / bed</span>&nbsp; 24° / 23°</span>
+        </div>
+      </article>
+
+      <article style="height: 192px; box-sizing: border-box; padding: 20px; background: #FFFFFF; border: 1px solid #E6E6E1; border-radius: 16px; display: flex; flex-direction: column; color: #8A8F98;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="flex-grow: 1; font-size: 16px; font-weight: 600;">Voron</span>
+          <span style="width: 8px; height: 8px; border-radius: 4px; background: #8A8F98;"></span>
+          <span style="font-size: 13px;">Offline</span>
+        </div>
+        <span style="margin-top: 2px; font-size: 12px;">Offline · last seen 2 h ago</span>
+        <div style="margin-top: auto; display: flex; align-items: center; justify-content: space-between;">
+          <span style="font-size: 13px;">Nozzle / bed&nbsp; — / —</span>
+          <button style="height: 32px; padding: 0 14px; border: 1px solid #DCDCD6; border-radius: 16px; background: #FFFFFF; color: #16181B; font-size: 13px; font-weight: 600;">Help</button>
+        </div>
+      </article>
+    </div>
+
+    <div style="flex-grow: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px;">
+      <section aria-label="Today" style="padding: 20px; background: #FFFFFF; border: 1px solid #E6E6E1; border-radius: 16px; display: flex; flex-direction: column;">
+        <div style="height: 24px; display: flex; align-items: center; justify-content: space-between;">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 600;">Today</h2>
+          <button style="border: 0; background: transparent; padding: 0; font-size: 13px; font-weight: 600; color: #2457D6;">All activity</button>
+        </div>
+        <div style="margin-top: 8px; display: flex; flex-direction: column; font-size: 13px;">
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center; border-bottom: 1px solid #EEEEEA;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">14:02</span><span style="color: #5E636B;">Assistant</span><span>Sliced Wall bracket for MK4</span></div>
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center; border-bottom: 1px solid #EEEEEA;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">13:59</span><span style="color: #5E636B;">Ender 3</span><span>Started Dryer knob</span></div>
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center; border-bottom: 1px solid #EEEEEA;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">13:58</span><span style="color: #5E636B;">You (phone)</span><span>Approved Dryer knob</span></div>
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center; border-bottom: 1px solid #EEEEEA;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">13:54</span><span style="color: #5E636B;">Assistant</span><span>Sliced Dryer knob for Ender 3</span></div>
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center; border-bottom: 1px solid #EEEEEA;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">13:40</span><span style="color: #5E636B;">Claude Desktop</span><span>Read printer status</span></div>
+          <div style="height: 40px; display: grid; grid-template-columns: 56px 136px minmax(0, 1fr); align-items: center;"><span style="color: #5E636B; font-variant-numeric: tabular-nums;">11:20</span><span style="color: #5E636B;">Assistant</span><span>Made Dryer knob version 2</span></div>
+        </div>
+      </section>
+
+      <section aria-label="This PC" style="padding: 20px; background: #FFFFFF; border: 1px solid #E6E6E1; border-radius: 16px; display: flex; flex-direction: column;">
+        <div style="height: 24px; display: flex; align-items: center;">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 600;">This PC</h2>
+        </div>
+        <dl style="margin: 8px 0 0; display: flex; flex-direction: column; font-size: 13px;">
+          <div style="height: 40px; display: flex; align-items: center; border-bottom: 1px solid #EEEEEA;"><dt style="width: 96px; color: #5E636B;">Server</dt><dd style="margin: 0; display: flex; align-items: center; gap: 8px;"><span style="width: 8px; height: 8px; border-radius: 4px; background: #2E7D4F;"></span>Running · 3 days</dd></div>
+          <div style="height: 40px; display: flex; align-items: center; border-bottom: 1px solid #EEEEEA;"><dt style="width: 96px; color: #5E636B;">Bridge</dt><dd style="margin: 0; display: flex; align-items: center; gap: 8px;"><span style="width: 8px; height: 8px; border-radius: 4px; background: #2E7D4F;"></span>Connected</dd></div>
+          <div style="height: 40px; display: flex; align-items: center; border-bottom: 1px solid #EEEEEA;"><dt style="width: 96px; color: #5E636B;">Scanning</dt><dd style="margin: 0;">NVIDIA RTX 3060 · Fast</dd></div>
+          <div style="height: 40px; display: flex; align-items: center; border-bottom: 1px solid #EEEEEA;"><dt style="width: 96px; color: #5E636B;">Disk</dt><dd style="margin: 0;">212 GB free</dd></div>
+          <div style="height: 40px; display: flex; align-items: center; border-bottom: 1px solid #EEEEEA;"><dt style="width: 96px; color: #5E636B;">Phones</dt><dd style="margin: 0;">Pixel 8 · seen now</dd></div>
+          <div style="height: 40px; display: flex; align-items: center;"><dt style="width: 96px; color: #5E636B;">Slicer</dt><dd style="margin: 0;">OrcaSlicer 2.3</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

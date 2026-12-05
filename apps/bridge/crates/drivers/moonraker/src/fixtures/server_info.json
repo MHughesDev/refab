@@ -1,0 +1,33 @@
+{
+  "result": {
+    "klippy_connected": true,
+    "klippy_state": "ready",
+    "components": [
+      "secrets",
+      "template",
+      "klippy_connection",
+      "database",
+      "file_manager",
+      "klippy_apis",
+      "machine",
+      "data_store",
+      "shell_command",
+      "proc_stats",
+      "job_state",
+      "job_queue",
+      "http_client",
+      "announcements",
+      "webcam",
+      "extensions",
+      "authorization"
+    ],
+    "failed_components": [],
+    "registered_directories": ["config", "logs", "gcodes", "config_examples", "docs"],
+    "warnings": [],
+    "websocket_count": 1,
+    "moonraker_version": "v0.9.3-21-g3a2e7c1",
+    "missing_klippy_requirements": [],
+    "api_version": [1, 5, 0],
+    "api_version_string": "1.5.0"
+  }
+}

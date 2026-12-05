@@ -1,0 +1,7 @@
+{
+  "$comment": "The same vcpkg baseline as tools/engine-pack (microsoft/vcpkg f6735d5, VCPKG_COMMIT in .github/workflows/engine-pack.yml). The triplet is tools/engine-pack/triplets/x64-windows-refab.cmake.",
+  "default-registry": {
+    "kind": "builtin",
+    "baseline": "f6735d5aa1537081e8d425372ea7e585b0ad65e8"
+  }
+}

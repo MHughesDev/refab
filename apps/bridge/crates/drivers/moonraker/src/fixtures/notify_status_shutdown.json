@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "method": "notify_status_update",
+  "params": [
+    {
+      "webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Timer too close\nThis often indicates the host computer is overloaded."},
+      "print_stats": {"state": "error", "message": "MCU 'mcu' shutdown: Timer too close"}
+    },
+    31700.9
+  ]
+}

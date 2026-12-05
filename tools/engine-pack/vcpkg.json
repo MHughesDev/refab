@@ -1,0 +1,88 @@
+{
+  "$comment": [
+    "The engine pack's native dependencies (P1-15, ADR-0034). Derived from AliceVision v3.3.7's own vcpkg.json,",
+    "with what the P1 audit (docs/research/photos-to-cad-licences.md) does not allow left out:",
+    "ceres without suitesparse (and without lapack); no onnxruntime, usd, swig or python;",
+    "openimageio without libraw, ffmpeg, freetype, opencv and pybind11; opencv4 (needed by CCTag; ADR-0052) with",
+    "only contrib (for optflow, ADR-0054): no nonfree, cuda, dnn, ffmpeg, ipp, hdf, text, sfm or freetype; no libe57format.",
+    "LAPACK comes from OpenBLAS (overlay-ports/lapack), never from lapack-reference and MinGW gfortran.",
+    "Versions: the registry baseline in vcpkg-configuration.json plus the overrides AliceVision v3.3.7 pins."
+  ],
+  "name": "refab-engine-pack",
+  "version": "0.1.0",
+  "dependencies": [
+    "boost-algorithm",
+    "boost-accumulators",
+    "boost-atomic",
+    "boost-container",
+    "boost-date-time",
+    "boost-exception",
+    "boost-geometry",
+    "boost-graph",
+    "boost-json",
+    "boost-log",
+    "boost-program-options",
+    "boost-property-tree",
+    "boost-ptr-container",
+    "boost-regex",
+    "boost-serialization",
+    "boost-system",
+    "boost-test",
+    "boost-thread",
+    "boost-timer",
+    "boost-format",
+    "assimp",
+    "openexr",
+    "alembic",
+    "geogram",
+    "cctag",
+    "popsift",
+    "expat",
+    "flann",
+    "nanoflann",
+    "openmesh",
+    "tbb",
+    "cuda",
+    "liblemon",
+    "clp",
+    "coinutils",
+    "osi",
+    {
+      "name": "openimageio",
+      "default-features": false,
+      "features": ["opencolorio", "gif", "openjpeg"]
+    },
+    {
+      "name": "ceres",
+      "default-features": false,
+      "features": ["eigensparse", "schur"]
+    },
+    {
+      "name": "opencv",
+      "default-features": false
+    },
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": ["contrib"]
+    },
+    {
+      "name": "minizip-ng",
+      "default-features": false,
+      "features": ["zlib"]
+    }
+  ],
+  "overrides": [
+    { "name": "openimageio", "version": "3.0.9.1#1" },
+    { "name": "opencolorio", "version": "2.4.2" },
+    { "name": "liblemon", "version": "2019-06-13#10" },
+    { "name": "clp", "version": "1.17.6#1" },
+    { "name": "osi", "version": "0.108.6#1" },
+    { "name": "coinutils", "version": "2.11.4#1" },
+    { "name": "ceres", "version": "2.2.0#0" },
+    { "name": "popsift", "version": "0.9" },
+    { "name": "cctag", "version": "1.0.4" },
+    { "name": "eigen3", "version": "3.4.1#1" },
+    { "name": "opencv4", "version": "4.11.0", "port-version": 9 }
+  ]
+}
