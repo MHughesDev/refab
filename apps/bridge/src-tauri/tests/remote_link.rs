@@ -536,8 +536,71 @@ fn uninstall_removes_the_remote_rule() {
         .expect("removed as administrator");
     assert!(guard < check && check < remove, "{body}");
     assert!(body[remove..].contains("Remove-NetFirewallRule -DisplayName '${REFAB_REMOTE_RULE}'"));
-    // Never added by the installer: only a person's switch adds it.
+    // The installer adds it only through the server program's `firewall
+    // add`, never by name here (W-09).
     let post = hooks.find("!macro NSIS_HOOK_POSTINSTALL").unwrap();
     let post_body = &hooks[post..post + hooks[post..].find("!macroend").unwrap()];
     assert!(!post_body.contains("REFAB_REMOTE_RULE"));
+}
+
+/// W-09: the installer's one elevated step adds the remote link's rule
+/// with the others (`refab-api firewall add`), after `firewall check`
+/// found the phones' or workers' rules missing.
+#[test]
+fn installer_adds_the_remote_rule_with_the_others() {
+    let hooks = read(&manifest_dir().join("windows/hooks.nsh"));
+    let post = hooks.find("!macro NSIS_HOOK_POSTINSTALL").unwrap();
+    let body = &hooks[post..post + hooks[post..].find("!macroend").unwrap()];
+    let check = body.find("firewall check").expect("checked first");
+    let add = body
+        .find(r#"ExecShellWait "runas" "$INSTDIR\refab-api.exe" "firewall add""#)
+        .expect("one elevated add");
+    assert!(check < add, "{body}");
+    assert_eq!(body.matches("runas").count(), 1, "one prompt");
+    assert!(hooks[..post].contains("remote link's inbound UDP rule included"));
+}
+
+/// W-09: with the installer's rule in place, `Reach from anywhere` turns
+/// the link on without a prompt; off still removes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn switch_on_skips_the_prompt_when_the_install_rule_is_in_place() {
+    use refab_bridge::firewall::{REMOTE_RULE_NAME, RuleGroup, RuleState, RuleStatus};
+    struct Installed(Log);
+    impl FirewallTool for Installed {
+        fn status(&self) -> Result<FirewallStatus, String> {
+            Ok(FirewallStatus {
+                rules: vec![RuleStatus {
+                    name: REMOTE_RULE_NAME.into(),
+                    group: RuleGroup::Remote,
+                    state: RuleState::InPlace,
+                    problem: None,
+                }],
+            })
+        }
+        fn add_elevated(&self) -> Elevated {
+            self.0.lock().unwrap().push("firewall add".into());
+            Elevated::Exited(0)
+        }
+        fn can_fix(&self) -> bool {
+            true
+        }
+        fn remote_rule_elevated(&self, change: RemoteRule) -> Elevated {
+            self.0.lock().unwrap().push(format!("prompt {change:?}"));
+            Elevated::Exited(0)
+        }
+    }
+    let log = log();
+    let fw = Firewall::new(Arc::new(Installed(log.clone())));
+    fw.refresh().await;
+    assert_eq!(fw.view().remote, RuleState::InPlace);
+    let server = FakeServer::new(&log);
+    let a = switch(&fw, Some(&server), true).await.unwrap();
+    assert_eq!(a.status, 200);
+    assert_eq!(seen(&log), ["POST /v1/remote-link enabled=true"]);
+    let a = switch(&fw, Some(&server), false).await.unwrap();
+    assert_eq!(a.status, 200);
+    assert_eq!(
+        seen(&log)[1..],
+        ["POST /v1/remote-link enabled=false", "prompt Remove"]
+    );
 }

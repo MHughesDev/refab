@@ -338,15 +338,24 @@ impl TrayClient {
         self.send(Method::GET, "/healthz", None).await.map(drop)
     }
 
-    /// `POST /v1/pairing/qr`: a new QR code (any unused one is cancelled).
-    /// `409 lan_off` while the phones' listener is off.
-    pub async fn pairing_qr(&self) -> Result<PairingQr, ApiError> {
+    /// `POST /v1/pairing/qr` `{remote}`: a new QR code (any unused one is
+    /// cancelled). `remote` is the welcome screen's tick (W-09): a phone
+    /// that pairs with this code and sends its link key gets remote access,
+    /// and the remote link is turned on. `409 lan_off` while the phones'
+    /// listener is off.
+    pub async fn pairing_qr(&self, remote: bool) -> Result<PairingQr, ApiError> {
         #[derive(Deserialize)]
         struct Answer {
             payload: Secret,
             expires_at: Timestamp,
         }
-        let a: Answer = self.json(Method::POST, "/v1/pairing/qr", None).await?;
+        let a: Answer = self
+            .json(
+                Method::POST,
+                "/v1/pairing/qr",
+                Some(serde_json::json!({ "remote": remote })),
+            )
+            .await?;
         Ok(PairingQr {
             payload: a.payload,
             expires_at: a.expires_at,

@@ -49,6 +49,10 @@ pub enum RuleGroup {
     Workers,
     /// The server's inbound rule for phones (G-03).
     Phones,
+    /// The remote link's inbound UDP rule (R-03, added by the installer
+    /// from W-09); `Reach from anywhere` asks for no prompt while it is in
+    /// place.
+    Remote,
 }
 
 /// A rule's state (`refab-api firewall status`'s `state`), and a group's.
@@ -125,6 +129,8 @@ pub struct FirewallView {
     pub phones: RuleState,
     /// The workers' rules.
     pub workers: RuleState,
+    /// The remote link's rule (W-09): not needed for `Fix`'s all-in-place.
+    pub remote: RuleState,
     /// `Fix` can run on this PC (Windows).
     pub can_fix: bool,
     /// `Fix` is running: Windows' administrator prompt is up.
@@ -280,18 +286,15 @@ impl Firewall {
     /// The last state read.
     pub fn view(&self) -> FirewallView {
         let s = self.lock();
-        let (checked, phones, workers, rules) = match &s.status {
-            None => (
-                false,
-                RuleState::Unchecked,
-                RuleState::Unchecked,
-                Vec::new(),
-            ),
-            Some(Err(_)) => (true, RuleState::Unchecked, RuleState::Unchecked, Vec::new()),
+        let unchecked = RuleState::Unchecked;
+        let (checked, phones, workers, remote, rules) = match &s.status {
+            None => (false, unchecked, unchecked, unchecked, Vec::new()),
+            Some(Err(_)) => (true, unchecked, unchecked, unchecked, Vec::new()),
             Some(Ok(status)) => (
                 true,
                 group_state(status, RuleGroup::Phones),
                 group_state(status, RuleGroup::Workers),
+                group_state(status, RuleGroup::Remote),
                 status.rules.clone(),
             ),
         };
@@ -299,6 +302,7 @@ impl Firewall {
             checked,
             phones,
             workers,
+            remote,
             can_fix: self.tool.can_fix(),
             fixing: s.fixing,
             message: s.message.clone(),

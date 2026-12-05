@@ -69,6 +69,7 @@
     "allow-set-phone-remote",
     "allow-disconnect-remote-phone",
     "allow-claude-on-this-pc",
-    "allow-set-claude-on-this-pc"
+    "allow-set-claude-on-this-pc",
+    "allow-finish-first-run"
   ]
 }

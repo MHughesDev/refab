@@ -397,6 +397,7 @@ pub fn run() {
             pair_bridge,
             set_autostart,
             set_keep_running,
+            finish_first_run,
             quit_app,
             export_project,
             import_project,
@@ -495,8 +496,8 @@ async fn window_settings(host: State<'_, Host>) -> UiResult<WindowSettings> {
 }
 
 #[tauri::command]
-async fn pairing_qr(host: State<'_, Host>) -> UiResult<QrView> {
-    commands::pairing_qr(&host).await
+async fn pairing_qr(host: State<'_, Host>, remote: Option<bool>) -> UiResult<QrView> {
+    commands::pairing_qr(&host, remote.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -732,6 +733,17 @@ async fn set_keep_running(
 ) -> UiResult<WindowSettings> {
     pressed(&guard, "set_keep_running", activation.as_ref())?;
     commands::set_keep_running(&host, on)
+}
+
+/// `Done` on the welcome screen (W-09).
+#[tauri::command]
+async fn finish_first_run(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    activation: Option<Activation>,
+) -> UiResult<()> {
+    pressed(&guard, "finish_first_run", activation.as_ref())?;
+    commands::finish_first_run(&host)
 }
 
 /// `Quit anyway` in the quit question: stops the server and the bridge,

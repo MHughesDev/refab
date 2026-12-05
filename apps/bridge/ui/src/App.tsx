@@ -17,6 +17,7 @@ import { PrintersPage } from "./pages/Printers";
 import { ProjectPage } from "./projects/ProjectPage";
 import { ProjectsPage } from "./projects/ProjectsPage";
 import { QuitDialog } from "./shell/QuitDialog";
+import { Welcome } from "./components/Welcome";
 import { PAGES, Sidebar, type PageId } from "./shell/Sidebar";
 import { applyTheme, readThemeChoice } from "./theme";
 import { Panel } from "./ui";
@@ -79,6 +80,9 @@ export function App() {
   const live = useLiveSource(api, server);
   const [place, setPlace] = useState<Place>({ page: "home" });
   const [finding, setFinding] = useState(false);
+  /** The welcome screen (W-09): at the first run, and from Home's `Set up`. */
+  const [welcome, setWelcome] = useState(false);
+  const firstRunSeen = useRef(false);
   const [notes, setNotes] = useState<TrayNotification[]>([]);
   const main = useRef<HTMLElement>(null);
 
@@ -114,7 +118,16 @@ export function App() {
 
   useEffect(() => {
     main.current?.scrollTo?.(0, 0);
-  }, [place]);
+  }, [place, welcome]);
+
+  // The first run opens on the welcome screen, once (desktop-app.md, "First run").
+  const firstRun = live.status?.first_run === true;
+  useEffect(() => {
+    if (firstRun && !firstRunSeen.current) {
+      firstRunSeen.current = true;
+      setWelcome(true);
+    }
+  }, [firstRun]);
 
   useEffect(() => {
     let stop: (() => void) | null = null;
@@ -135,13 +148,19 @@ export function App() {
   }, [api]);
 
   const stale = staleFor(live);
-  const go = (page: PageId) => setPlace({ page });
-  const openPrinter = (printerId: string, edit?: boolean) => setPlace({ page: "printers", printerId, edit });
+  const go = (page: PageId) => {
+    setWelcome(false);
+    setPlace({ page });
+  };
+  const openPrinter = (printerId: string, edit?: boolean) => {
+    setWelcome(false);
+    setPlace({ page: "printers", printerId, edit });
+  };
 
   const page = ((): ReactNode => {
     switch (place.page) {
       case "home":
-        return <Home onOpenPrinter={openPrinter} />;
+        return <Home onOpenPrinter={openPrinter} onSetUp={() => setWelcome(true)} />;
       case "printers":
         return place.printerId ? (
           <PrinterPage
@@ -188,7 +207,17 @@ export function App() {
               Not updated for {stale} s
             </div>
           )}
-          {page}
+          {welcome ? (
+            <Welcome
+              onDone={() => {
+                setWelcome(false);
+                setPlace({ page: "home" });
+                live.refresh();
+              }}
+            />
+          ) : (
+            page
+          )}
         </main>
       </div>
       {notes.length > 0 && (

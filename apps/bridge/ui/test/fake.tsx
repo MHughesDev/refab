@@ -16,6 +16,7 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "setAllowAutoApprove",
     "stopPrinter",
     "pairingQr",
+    "finishFirstRun",
     "enablePhoneAccess",
     "phones",
     "removePhone",
