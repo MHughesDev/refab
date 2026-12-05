@@ -230,6 +230,25 @@ pub struct JobCache {
     dir: PathBuf,
     downloader: Arc<dyn Downloader>,
     max_bytes: AtomicU64,
+    /// `.part` files being written now: eviction leaves them alone (another
+    /// job's fetch removing one made that job fail with `cache_io`).
+    downloading: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+}
+
+/// Takes a `.part` file off [`JobCache::downloading`] when its fetch ends.
+struct Downloading<'a> {
+    cache: &'a JobCache,
+    part: PathBuf,
+}
+
+impl Drop for Downloading<'_> {
+    fn drop(&mut self) {
+        self.cache
+            .downloading
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.part);
+    }
 }
 
 impl fmt::Debug for JobCache {
@@ -249,6 +268,7 @@ impl JobCache {
             dir: dir.into(),
             downloader,
             max_bytes: AtomicU64::new(DEFAULT_MAX_BYTES),
+            downloading: Default::default(),
         }
     }
 
@@ -294,11 +314,12 @@ impl JobCache {
             return Ok(path);
         }
         blocking(|| fs::create_dir_all(&self.dir)).map_err(io_err)?;
-        self.evict(size, in_use);
-
         let mut part = path.clone().into_os_string();
         part.push(".part");
         let part = PathBuf::from(part);
+        let _downloading = self.start_download(&part);
+        self.evict(size, in_use);
+
         let result = self.download(url, &part, sha, size).await;
         match result {
             Ok(()) => {
@@ -358,7 +379,19 @@ impl JobCache {
         Ok(())
     }
 
-    /// Remove the oldest cached files (and leftover `.part` files) until
+    fn start_download(&self, part: &Path) -> Downloading<'_> {
+        self.downloading
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(part.to_path_buf());
+        Downloading {
+            cache: self,
+            part: part.to_path_buf(),
+        }
+    }
+
+    /// Remove the oldest cached files (and leftover `.part` files, not those
+    /// being written now) until
     /// `incoming` more bytes fit, never one in `keep`.
     fn evict(&self, incoming: u64, keep: &[PathBuf]) {
         let max = self.max_bytes();
@@ -375,7 +408,14 @@ impl JobCache {
                 }
                 match path.extension().and_then(|e| e.to_str()) {
                     Some("part") => {
-                        let _ = fs::remove_file(&path);
+                        let busy = self
+                            .downloading
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .contains(&path);
+                        if !busy {
+                            let _ = fs::remove_file(&path);
+                        }
                     }
                     Some("gcode") => {
                         let modified = meta.modified().ok();
@@ -543,6 +583,25 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Another job's fetch removes leftover `.part` files, never one being
+    /// written now.
+    #[test]
+    fn eviction_keeps_a_part_file_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = JobCache::new(dir.path(), Arc::new(FakeDownloader::default()));
+        let busy = dir.path().join("a.gcode.part");
+        let stale = dir.path().join("b.gcode.part");
+        fs::write(&busy, b"half").unwrap();
+        fs::write(&stale, b"left").unwrap();
+        let writing = cache.start_download(&busy);
+        cache.evict(0, &[]);
+        assert!(busy.exists(), "being written: kept");
+        assert!(!stale.exists(), "left over: removed");
+        drop(writing);
+        cache.evict(0, &[]);
+        assert!(!busy.exists(), "once its fetch ended: removed");
     }
 
     #[test]
