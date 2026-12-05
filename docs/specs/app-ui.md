@@ -117,6 +117,14 @@ As built (M1-31): the screen is the frame's own, opened by `Assistant` at the to
 
 As built (M1-32): the card catalog has the `SettingsCard` section `assistant` (placed with no ID at all) and the human-only renderer function `checkAssistantConnection` (`{}`), in the catalog and the server's `HUMAN_ONLY_FUNCTIONS` together. The `assistant` card is this screen's form in a card, with the same rules and words from `packages/client`: no key field (`Enter in Settings` opens this screen), `Save` from its own press, `Check connection` from its own press. A proposal of `assistant.*` keys is saved with `PATCH /v1/assistant/settings` carrying the proposal's `base_version` and `proposal_id` (never the install layer's route); its `409 version_conflict` shows the values now from `GET /v1/assistant`. On the phone a save that moved the provider, address or model runs Check connection in the same tap, as `Save` here does. The Windows app's chat takes one press per command, so there a save that moved them shows `The address or model changed: check the connection.` and `Check connection` waits for the person's next click.
 
+
+## Settings → Agent access (ADR-0059, W-10)
+One human-only card in Settings, `Agent access`, under `Assistant`: the same choice as the Windows app's Phones & agents › Agent access, for every agent on this install (`configuration.md`, `agents.access`).
+- Two options, `Limited` and `Full`, the chosen one marked, each with its one plain sentence: `Limited`: `Agents can look, design and prepare prints.`; `Full`: `Agents can also ask to print and control printers. You still approve every print.`
+- The card reads `GET /v1/agents/access` when Settings opens. A tap on the other option is the person's own press and sends one `PUT /v1/agents/access` `{"access"}` with the phone's credential; nothing is sent without it, and the shown value changes only when the PC answers. A refusal shows in its own words and the old value stays.
+- It is the app's own card, placed by the app and never by an agent: no A2UI message, tool or Assistant reply shows, fills or presses it, and nothing about it goes to the Assistant (CLAUDE.md rule 6). Approvals, bed-clear, Stop and the kill switch are unchanged.
+- Test (W-10): `agent_access_card_needs_a_tap` (`test/agent-access.test.ts`: both options and sentences show; opening Settings sends no change; a tap sends exactly one `PUT` with the other level; the card is the frame's, not an A2UI card).
+
 ## Design
 The owner's direction: minimal, intuitive, little to read. The reference screens are in `docs/design/app-screens/` (Home first open, Home printing with an approval, the printer page, Printers, the menu, Add printer find and confirm, Projects, a project; the Windows app's screens are `Desktop*` and follow `desktop-app.md`). Where this text and the screens differ, this text wins.
 
