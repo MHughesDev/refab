@@ -7,9 +7,15 @@ import { CertificateMismatchError, RefabClient } from '../src/api/client.ts';
 import { joinByQr, PairingRefused } from '../src/pairing/join.ts';
 import { parsePairingQr, QrError } from '../src/pairing/qr.ts';
 import { PairingStore } from '../src/pairing/store.ts';
+import { TransportError } from '../src/api/transport.ts';
+import type { PinnedRequest, PinnedResponse, PinnedSocket, PinnedSocketRequest, PinnedTransport, PinnedUpload, SocketHandlers } from '../src/api/transport.ts';
+import type { LinkStartConfig, LinkStatus, RemoteLinkNative } from '../src/link/native.ts';
+import { PathChooser, routedTransport } from '../src/link/path.ts';
+import { AWAY_FROM_HOME_CHAT_LINE, AWAY_FROM_HOME_WORDS, awayFromHomeLine } from '../src/pairing/away.ts';
 import { mountApp, pairedStorage } from '../testkit/app.ts';
-import { CREDENTIAL, FakePc, MemoryStorage, OTHER_FINGERPRINT, PAIRING_CODE, PC_FINGERPRINT, PHONE_ID, QR } from '../testkit/fake-pc.ts';
-import { fire, flush } from '../testkit/render.ts';
+import { CREDENTIAL, FakePc, LINK_SECRET, MemoryStorage, OTHER_FINGERPRINT, PAIRING_CODE, PC_FINGERPRINT, PC_LINK_KEY, PHONE_ID, QR } from '../testkit/fake-pc.ts';
+import { fire, flush, textOf } from '../testkit/render.ts';
+import { openSettings } from './nav.ts';
 
 test('join_by_qr_pins_certificate: scanning the tray code pairs, stores the pin and uses only it', async () => {
   const { view, pc, storage } = await mountApp({ paired: false });
@@ -147,4 +153,131 @@ test('pairing: the credential never appears in logs', async () => {
     Object.assign(console, original);
   }
   for (const line of logged) assert.doesNotMatch(line, new RegExp(CREDENTIAL.split('.')[2]));
+});
+
+// --- Away from home (W-09, ADR-0058; app-ui.md, "Away from home") -------------
+
+const PHONE_SEED = 'bb'.repeat(32);
+const PHONE_PUBLIC = 'cc'.repeat(32);
+
+/** The link module: makes the phone's key; starts on the link's loopback port. */
+class OneLink implements RemoteLinkNative {
+  readonly starts: LinkStartConfig[] = [];
+  running = false;
+  readonly port = 40123;
+  async generateKey(): Promise<{ seed: string; publicKey: string }> {
+    return { seed: PHONE_SEED, publicKey: PHONE_PUBLIC };
+  }
+  async start(config: LinkStartConfig): Promise<number> {
+    this.starts.push(config);
+    this.running = true;
+    return this.port;
+  }
+  async awaitSettled(): Promise<LinkStatus> {
+    return this.status();
+  }
+  status(): LinkStatus {
+    return this.running ? { state: 'connected', path: 'ipv6' } : { state: 'stopped' };
+  }
+  stop(): void {
+    this.running = false;
+  }
+  addListener(): { remove(): void } {
+    return { remove: () => undefined };
+  }
+}
+
+/** Away from home: the PC's local address does not answer; the link's loopback port does while it runs. */
+class Away implements PinnedTransport {
+  readonly pc: FakePc;
+  readonly link: OneLink;
+  constructor(pc: FakePc, link: OneLink) {
+    this.pc = pc;
+    this.link = link;
+  }
+  private pass(url: string): void {
+    const u = new URL(url);
+    if (u.hostname === '127.0.0.1' && this.link.running && u.port === String(this.link.port)) return;
+    throw new TransportError('unreachable', 'no route to host');
+  }
+  async request(r: PinnedRequest): Promise<PinnedResponse> {
+    this.pass(r.url);
+    return this.pc.request(r);
+  }
+  async upload(u: PinnedUpload): Promise<PinnedResponse> {
+    this.pass(u.url);
+    return this.pc.upload(u);
+  }
+  openSocket(r: PinnedSocketRequest, handlers: SocketHandlers): PinnedSocket {
+    return this.pc.openSocket(r, handlers);
+  }
+}
+
+test('pairing_with_remote_keeps_away_from_home_and_sets_up_the_link', async () => {
+  const pc = new FakePc();
+  pc.pairingRemote = true;
+  const storage = new MemoryStorage();
+  const link = new OneLink();
+  const paired = await joinByQr(QR, 'Ana’s phone', { transport: pc, store: new PairingStore(storage), link });
+  assert.equal(paired.awayFromHome, true);
+  const stored = await new PairingStore(storage).load();
+  assert.equal(stored?.awayFromHome, true);
+  assert.ok(stored?.link, 'kept with the link keys');
+  // The claim asked for nothing more: the phone never turns remote access on.
+  const claim = pc.requests.find(r => r.path === '/v1/pairing/claim');
+  assert.deepEqual(Object.keys(JSON.parse(claim?.body ?? '{}')).sort(), ['code', 'link_key', 'name']);
+  assert.ok(!pc.requests.some(r => r.path.startsWith('/v1/remote-link') || r.path.startsWith('/v1/phones')));
+
+  // Away from home, the first call sets the link up by itself: no tap.
+  const net = new Away(pc, link);
+  const chooser = new PathChooser({ transport: net, server: stored!, link: { native: link, keys: stored!.link! } });
+  const client = new RefabClient(routedTransport(net, chooser), stored!);
+  await client.listPrinters();
+  assert.equal(chooser.state(), 'remote');
+  assert.equal(link.starts.length, 1);
+  // The secrets stay out of the client and the chooser.
+  assert.ok(!JSON.stringify({ client, chooser }).includes(PHONE_SEED));
+
+  // `false` or absent: kept off.
+  for (const remote of [false, undefined]) {
+    const other = new FakePc();
+    other.pairingRemote = remote;
+    const s = new MemoryStorage();
+    const p = await joinByQr(QR, 'phone', { transport: other, store: new PairingStore(s), link: new OneLink() });
+    assert.equal(p.awayFromHome, false);
+    assert.equal((await new PairingStore(s).load())?.awayFromHome, false);
+  }
+  // A damaged flag costs only the line, never the pairing.
+  const damaged = new MemoryStorage();
+  await damaged.setItemAsync('refab.pairing.v1', JSON.stringify({ ...stored, awayFromHome: 'yes' }));
+  const loaded = await new PairingStore(damaged).load();
+  assert.equal(loaded?.phoneId, PHONE_ID);
+  assert.equal(loaded?.awayFromHome, undefined);
+});
+
+test('settings_shows_away_from_home', async () => {
+  const LINK = { phoneSeed: PHONE_SEED, pcLinkKey: PC_LINK_KEY, linkSecret: LINK_SECRET };
+  assert.equal(awayFromHomeLine({ link: LINK, awayFromHome: true }), AWAY_FROM_HOME_WORDS.on);
+  assert.equal(awayFromHomeLine({ link: LINK, awayFromHome: false }), AWAY_FROM_HOME_WORDS.off);
+  assert.equal(awayFromHomeLine({ link: LINK }), AWAY_FROM_HOME_WORDS.off);
+  assert.equal(awayFromHomeLine({}), AWAY_FROM_HOME_WORDS.noKeys);
+  assert.match(AWAY_FROM_HOME_WORDS.off, /Phones & agents/);
+
+  // In the app: the chat's first screen and Settings, for a phone paired with it.
+  const pc = new FakePc();
+  const storage = new MemoryStorage();
+  await new PairingStore(storage).save({ host: '192.168.1.20', port: 47101, fingerprint: PC_FINGERPRINT, phoneId: PHONE_ID, credential: CREDENTIAL, link: LINK, awayFromHome: true });
+  pc.paired = true;
+  const { view } = await mountApp({ paired: true, pc, storage });
+  assert.equal(textOf(view.find('chat:away')), AWAY_FROM_HOME_CHAT_LINE);
+  await openSettings(view);
+  assert.equal(textOf(view.find('settings:away:line')), AWAY_FROM_HOME_WORDS.on);
+  await view.unmount();
+
+  // Paired without link keys: no chat line, and Settings says to pair again.
+  const plain = await mountApp({ paired: true });
+  assert.equal(plain.view.find('chat:away'), undefined);
+  await openSettings(plain.view);
+  assert.equal(textOf(plain.view.find('settings:away:line')), AWAY_FROM_HOME_WORDS.noKeys);
+  await plain.view.unmount();
 });

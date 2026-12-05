@@ -47,7 +47,8 @@ function valid(p: Partial<PairedServer> | null | undefined): p is PairedServer {
     typeof p.phoneId === 'string' &&
     typeof p.credential === 'string' &&
     isCredentialFor(p.credential, p.phoneId) &&
-    (p.link === undefined || isPairedLink(p.link))
+    (p.link === undefined || isPairedLink(p.link)) &&
+    (p.awayFromHome === undefined || typeof p.awayFromHome === 'boolean')
   );
 }
 
@@ -71,6 +72,7 @@ export class PairingStore {
       const parsed = JSON.parse(text) as Partial<PairedServer>;
       // A damaged link record costs only remote access, never the pairing.
       if (parsed && parsed.link !== undefined && !isPairedLink(parsed.link)) delete parsed.link;
+      if (parsed && parsed.awayFromHome !== undefined && typeof parsed.awayFromHome !== 'boolean') delete parsed.awayFromHome;
       return valid(parsed) ? parsed : undefined;
     } catch {
       return undefined;

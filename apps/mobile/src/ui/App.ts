@@ -41,6 +41,7 @@ import { ProjectBody, ProjectsBody } from './Projects.ts';
 import { askAbout, PrinterPage } from './PrinterPage.ts';
 import { StopSheetBody } from './Safety.ts';
 import { PrinterSettings, SettingsBody } from './Settings.ts';
+import { AWAY_FROM_HOME_CHAT_LINE, awayFromHomeLine } from '../pairing/away.ts';
 
 type Connection = 'ok' | 'unreachable' | 'certificate_mismatch';
 
@@ -230,6 +231,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
       draft,
       setDraft,
       onAssistantSettings: () => push({ kind: 'assistant-settings' }),
+      awayLine: server.awayFromHome === true && server.link ? AWAY_FROM_HOME_CHAT_LINE : undefined,
       openUrl: platform.openUrl,
       suggestions: suggestions(frame.items, frame.jobs),
       // The oldest print waiting for this person, pinned above the composer while one waits.
@@ -298,6 +300,7 @@ function Home({ server, onUnpaired }: { server: PairedServer; onUnpaired: () => 
         networkPrinters: frame.networkPrinterIds,
         onAssistant: () => push({ kind: 'assistant-settings' }),
         onLicences: () => push({ kind: 'notices' }),
+        away: awayFromHomeLine(server),
       }),
     );
   } else if (top.kind === 'assistant-settings') {

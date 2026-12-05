@@ -146,11 +146,72 @@ function useOutcome() {
   return { busy, result, run };
 }
 
+/** The words of the USB auto-add switch (W-09). */
+export const AUTO_ADD_USB = "Add USB printers when they are plugged in";
+
+/**
+ * `Add USB printers when they are plugged in` (W-09; `printers.auto_add_usb`):
+ * the tray's own switch, `GET`/`PUT /v1/printers/auto-add-usb` (tray only on
+ * the server; the `PUT` is a press).
+ */
+export function AutoAddUsb() {
+  const tray = useApi();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    tray.api({ method: "GET", path: "/v1/printers/auto-add-usb" }).then(
+      (a) => {
+        try {
+          if (a.status === 200) setOn((JSON.parse(a.body) as { enabled: boolean }).enabled);
+        } catch {
+          setOn(null);
+        }
+      },
+      () => setOn(null),
+    );
+  }, [tray]);
+  const change = async (next: boolean) => {
+    setError(null);
+    try {
+      const a = await tray.api({ method: "PUT", path: "/v1/printers/auto-add-usb", body: JSON.stringify({ enabled: next }) });
+      if (a.status !== 200) throw new Error("That did not go through. Try again.");
+      setOn((JSON.parse(a.body) as { enabled: boolean }).enabled);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : errorMessage(e));
+    }
+  };
+  return (
+    <div className="stack">
+      <div className="row">
+        <input
+          id="auto-add-usb"
+          type="checkbox"
+          role="switch"
+          checked={on === true}
+          disabled={on === null}
+          onChange={onPress((e) => void change(e.target.checked))}
+        />
+        <label htmlFor="auto-add-usb">{AUTO_ADD_USB}</label>
+      </div>
+      <p className="muted small">Refab adds a USB printer it finds, reading only what it is. It never moves, heats or prints without you.</p>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
 function PrintersAndSafety({ onOpenPrinter }: { onOpenPrinter?: (printerId: string) => void }) {
   const live = useLive();
   const items = live.frame?.items ?? [];
-  if (items.length === 0) return <p className="muted">No printers yet.</p>;
+  if (items.length === 0)
+    return (
+      <>
+        <AutoAddUsb />
+        <p className="muted">No printers yet.</p>
+      </>
+    );
   return (
+    <>
+    <AutoAddUsb />
     <table className="table" aria-label="Printers & safety">
       <tbody>
         {items.map((p) => (
@@ -168,6 +229,7 @@ function PrintersAndSafety({ onOpenPrinter }: { onOpenPrinter?: (printerId: stri
         ))}
       </tbody>
     </table>
+    </>
   );
 }
 

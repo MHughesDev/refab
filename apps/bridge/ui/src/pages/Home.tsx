@@ -191,7 +191,7 @@ function ThisPc() {
   );
 }
 
-export function Home({ onOpenPrinter }: { onOpenPrinter: (printerId: string) => void }) {
+export function Home({ onOpenPrinter, onSetUp }: { onOpenPrinter: (printerId: string) => void; onSetUp?: () => void }) {
   const live = useLive();
   const items = live.frame?.items ?? [];
   const jobs = live.frame?.jobs ?? null;
@@ -199,7 +199,16 @@ export function Home({ onOpenPrinter }: { onOpenPrinter: (printerId: string) => 
   const printerName = (id: string) => items.find((i) => i.printerId === id)?.name;
   return (
     <>
-      <PageHeader title="Home" />
+      <PageHeader
+        title="Home"
+        actions={
+          onSetUp && (
+            <button type="button" className="outlined" onClick={onSetUp}>
+              Set up
+            </button>
+          )
+        }
+      />
       <div className="home-grid">
         <div className="home-main">
           <NeedsYourOk />

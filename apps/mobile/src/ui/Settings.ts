@@ -119,6 +119,7 @@ export function SettingsBody({
   networkPrinters,
   onAssistant,
   onLicences,
+  away,
 }: {
   client: RefabClient;
   session: RefabA2uiSession;
@@ -127,6 +128,8 @@ export function SettingsBody({
   /** Opens Settings → Assistant. */
   onAssistant: () => void;
   onLicences: () => void;
+  /** W-09: `Away from home: …` for this phone (pairing/away.ts). */
+  away?: string;
 }): ReturnType<typeof h> {
   const { primitives: P, openUrl } = usePlatform();
   const { styles } = useTheme();
@@ -139,6 +142,14 @@ export function SettingsBody({
     // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
     h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(GroupLabel, { text: 'Scans' }), h(LocalCardView, { session, card: { component: 'ComputeTierCard' } })),
     h(SlicerLine, { client }),
+    away
+      ? h(
+          P.View as never,
+          { testID: 'settings:away', style: { gap: SPACE.xs } },
+          h(GroupLabel, { text: 'Away from home' }),
+          h(P.Text as never, { testID: 'settings:away:line', style: styles.body }, away),
+        )
+      : null,
     h(
       P.Text as never,
       { style: styles.secondary },

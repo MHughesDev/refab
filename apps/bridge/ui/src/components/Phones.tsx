@@ -15,9 +15,10 @@ export function remaining(expiresAt: number, now: number): string {
  * The phone-pairing QR code (`POST /v1/pairing/qr` through the tray). It
  * shows when it expires, counts down, and is replaced by a fresh one when
  * it expires or on "New code". Only the image is shown: the code inside it
- * is never written out as text.
+ * is never written out as text. `remote` (the welcome screen's tick, W-09)
+ * goes with the request; a change makes a new code.
  */
-export function PairingQr() {
+export function PairingQr({ remote = false }: { remote?: boolean } = {}) {
   const api = useApi();
   const [qr, setQr] = useState<QrView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,12 +27,12 @@ export function PairingQr() {
   const refresh = useCallback(async () => {
     setError(null);
     try {
-      setQr(await api.pairingQr());
+      setQr(remote ? await api.pairingQr(true) : await api.pairingQr());
     } catch (e) {
       setQr(null);
       setError(errorMessage(e));
     }
-  }, [api]);
+  }, [api, remote]);
 
   useEffect(() => {
     void refresh();

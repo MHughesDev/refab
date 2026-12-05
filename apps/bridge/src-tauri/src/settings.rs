@@ -2,8 +2,9 @@
 //! listener address a person chose, whether start-with-Windows was set up,
 //! and whether closing the window keeps Refab running
 //! (`desktop-app.md`, "Running in the background"), and Claude on this PC
-//! (W-08: on or off, the installer's choice not yet applied). No secret is
-//! ever stored here.
+//! (W-08: on or off, the installer's choice not yet applied), and the first
+//! run (W-09: whether the welcome screen was finished, whether phone access
+//! was turned on by itself). No secret is ever stored here.
 
 use std::fs;
 use std::io;
@@ -39,6 +40,16 @@ pub struct TraySettings {
     /// there: while off, it is removed at start.
     #[serde(default)]
     pub claude_registered: bool,
+    /// The welcome screen was finished (`first_run.done`, W-09): `false`
+    /// for a new install, `true` for a file written before W-09 (an update
+    /// never shows it).
+    #[serde(default = "on")]
+    pub first_run_done: bool,
+    /// Phone access was turned on by itself at a first start (W-09), or
+    /// this is a file from before W-09 (an update keeps what it had). Until
+    /// then each start tries again.
+    #[serde(default = "on")]
+    pub phone_access_initialized: bool,
 }
 
 fn on() -> bool {
@@ -54,6 +65,8 @@ impl Default for TraySettings {
             claude_on_this_pc: false,
             claude_pending: None,
             claude_registered: false,
+            first_run_done: false,
+            phone_access_initialized: false,
         }
     }
 }
@@ -130,5 +143,25 @@ mod tests {
         assert!(SettingsStore::open(&path).get().keep_running_when_closed);
         fs::write(&path, b"garbage").unwrap();
         assert_eq!(SettingsStore::open(&path).get(), TraySettings::default());
+    }
+
+    #[test]
+    fn first_run_done_is_kept_and_old_settings_count_as_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tray.json");
+        // A new install: the welcome screen shows, phone access not yet
+        // turned on by itself.
+        let store = SettingsStore::open(&path);
+        assert!(!store.get().first_run_done);
+        assert!(!store.get().phone_access_initialized);
+        store.update(|s| s.first_run_done = true).unwrap();
+        assert!(SettingsStore::open(&path).get().first_run_done);
+        // A file from before W-09 (an update): done, and phone access left
+        // as the person had it.
+        fs::write(&path, br#"{"autostart_initialized": true}"#).unwrap();
+        let old = SettingsStore::open(&path).get();
+        assert!(old.first_run_done);
+        assert!(old.phone_access_initialized);
+        assert_eq!(old.lan_addr, None);
     }
 }

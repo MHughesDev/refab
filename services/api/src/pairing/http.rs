@@ -1,6 +1,9 @@
 //! The pairing and phone routes (safety policy, "Pairing a phone").
 //!
-//! - `POST /v1/pairing/qr` (tray only) → `{payload, expires_at}`.
+//! - `POST /v1/pairing/qr` `{remote?}` (tray only) → `{payload,
+//!   expires_at}`. `remote` is the welcome screen's tick (W-09, ADR-0058):
+//!   the claim of a phone with a link key then turns the remote link and
+//!   that phone's remote access on, in one step (see `remote_at_pairing`).
 //! - `POST /v1/pairing/claim` `{code, name, link_key?}` (local-network
 //!   listener only, never over the remote link, no credential) → `201
 //!   {phone_id, credential}`, plus `pc_link_key` and `link_secret` when the
@@ -66,10 +69,20 @@ async fn log(app: &AppState, entry: Entry) -> ApiResult<()> {
         .map_err(|e| ServiceError::from(e).into())
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct QrRequest {
+    /// The welcome screen's tick "Also let this phone reach Refab away from
+    /// home".
+    #[serde(default)]
+    remote: bool,
+}
+
 async fn qr(
     State(app): State<AppState>,
     person: Person,
     ext: Option<Extension<Arc<Pairing>>>,
+    body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
     tray_only(
         &app,
@@ -78,8 +91,19 @@ async fn qr(
         "POST /v1/pairing/qr",
     )
     .await?;
+    let req: QrRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        QrRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|_| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "send {} or {\"remote\": true|false}",
+            )
+        })?
+    };
     let pairing = pairing(ext)?;
-    let qr = pairing.qr().map_err(|QrError::LanOff| {
+    let qr = pairing.qr_with(req.remote).map_err(|QrError::LanOff| {
         ApiError::new(
             StatusCode::CONFLICT,
             "lan_off",
@@ -93,7 +117,7 @@ async fn qr(
             "phone.pairing_started",
             Outcome::Ok,
         )
-        .detail(json!({"expires_at": qr.expires_at})),
+        .detail(json!({"expires_at": qr.expires_at, "remote": req.remote})),
     )
     .await?;
     Ok(Json(json!({
@@ -152,6 +176,7 @@ async fn claim(
             phone,
             credential,
             link,
+            remote,
         }) => {
             // The phone is paired: a failure to log must not lose its
             // credential.
@@ -176,6 +201,8 @@ async fn claim(
                 res["pc_link_key"] = json!(crate::auth::hex(&pc_key));
                 res["link_secret"] = json!(secret.to_hex());
             }
+            let remote = remote && remote_at_pairing(&app, &pairing, &phone.phone_id).await;
+            res["remote"] = json!(remote);
             Ok((StatusCode::CREATED, Json(res)))
         }
         Err(ClaimError::RateLimited) => {
@@ -201,6 +228,64 @@ async fn claim(
         )),
         Err(ClaimError::Unavailable(e)) => Err(store_unavailable(e)),
     }
+}
+
+/// The welcome screen's tick, at the claim (W-09, ADR-0058; `remote-link.md`,
+/// "The Windows app"): this phone's remote access on, then the remote link
+/// on, in one step, each logged with the tray (the person who ticked it) as
+/// the actor. While the kill switch is engaged the link stays off. Answers
+/// whether the phone's remote access is on; a failure is logged and leaves
+/// the phone paired.
+async fn remote_at_pairing(app: &AppState, pairing: &Arc<Pairing>, phone_id: &str) -> bool {
+    let Some(link) = pairing.remote().cloned() else {
+        return false;
+    };
+    let tray = ActorRef {
+        kind: "person",
+        id: Some(crate::principal::PersonVia::Tray.actor_id()),
+    };
+    match pairing.phones().set_remote(phone_id, true).await {
+        Ok(Some(info)) if info.link_key => {}
+        Ok(_) => return false,
+        Err(e) => {
+            tracing::error!(error = %e, "could not give the paired phone remote access");
+            return false;
+        }
+    }
+    let entry = Entry::new(tray.clone(), "phone.remote_on", Outcome::Ok)
+        .subject(phone_id.to_owned())
+        .detail(json!({"via": "pairing"}));
+    if let Err(e) = activity::record_alone(&app.db, entry).await {
+        tracing::error!(error = %e, "could not log remote access given at pairing");
+    }
+    let stopped = match app.db.read().await {
+        Ok(mut tx) => {
+            let on = crate::kill_switch::engaged(&mut tx).await.unwrap_or(true);
+            let _ = tx.rollback().await;
+            on
+        }
+        Err(_) => true,
+    };
+    let was_on = crate::remote::load_settings(&app.db)
+        .await
+        .map(|s| s.enabled)
+        .unwrap_or(false);
+    if stopped {
+        tracing::info!("the kill switch is on: the remote link stays off after pairing");
+    } else if !was_on {
+        match link.set_enabled(true).await {
+            Ok(()) => {
+                let entry = Entry::new(tray, "remote_link.enabled", Outcome::Ok)
+                    .detail(json!({"via": "pairing"}));
+                if let Err(e) = activity::record_alone(&app.db, entry).await {
+                    tracing::error!(error = %e, "could not log the remote link turned on at pairing");
+                }
+            }
+            Err(e) => tracing::error!(error = %e, "could not turn the remote link on at pairing"),
+        }
+    }
+    link.refresh().await;
+    true
 }
 
 async fn list(

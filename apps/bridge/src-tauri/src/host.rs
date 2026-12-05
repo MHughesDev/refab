@@ -247,6 +247,9 @@ impl Host {
                 power: refab_bridge_core::keep_awake::platform_power(),
             },
         )?;
+        // USB ports reported as they are plugged in, while the link is up
+        // (W-09): listing opens no port.
+        core.watch_usb();
 
         let settings = SettingsStore::open(config.bridge_dir.join("tray.json"));
         // The installer's Claude on this PC choice (W-08), in the install
@@ -254,7 +257,30 @@ impl Host {
         if let Some(install_dir) = config.server_program.parent() {
             crate::claude::take_installer_choice(install_dir, &settings);
         }
-        let lan_addr = lan::resolve_saved(settings.get().lan_addr, &lan::private_addresses());
+        // Phone access: the saved address, or at a first start the default
+        // route's private address, turned on by itself (W-09, ADR-0058).
+        let saved = settings.get();
+        let available = lan::private_addresses();
+        let default_route = if saved.phone_access_initialized {
+            None
+        } else {
+            lan::default_route_ip()
+        };
+        let (lan_addr, turned_on) = lan::at_start(
+            saved.phone_access_initialized,
+            saved.lan_addr,
+            default_route,
+            &available,
+        );
+        if turned_on {
+            tracing::info!(addr = ?lan_addr, "phone access turned on at the first start");
+            if let Err(e) = settings.update(|s| {
+                s.lan_addr = lan_addr;
+                s.phone_access_initialized = true;
+            }) {
+                tracing::warn!(error = %e, "cannot save phone access");
+            }
+        }
         // Refab's own listeners are never a printer (ADR-0045).
         core.set_server_listeners(own_listeners(config.listen_addr, lan_addr));
         let mut server = ServerConfig::new(&config.server_program, &config.data_dir);

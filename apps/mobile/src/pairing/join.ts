@@ -104,7 +104,12 @@ export async function joinByQr(
     credential: claimed.credential,
   };
   const link = linkKey ? { phoneSeed: linkKey.seed, pcLinkKey: claimed.pc_link_key, linkSecret: claimed.link_secret } : undefined;
-  if (isPairedLink(link)) paired.link = link;
+  if (isPairedLink(link)) {
+    paired.link = link;
+    // W-09: the PC's welcome-screen tick. The phone only keeps it; the
+    // link starts by itself when home does not answer (link/path.ts).
+    paired.awayFromHome = claimed.remote === true;
+  }
   await deps.store.save(paired);
   return paired;
 }

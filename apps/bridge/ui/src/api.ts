@@ -52,13 +52,15 @@ export interface FirewallView {
   phones: FirewallRuleState;
   /** The rules that keep the workers off the network. */
   workers: FirewallRuleState;
+  /** The remote link's rule (W-09: added by the installer). Absent from an older tray. */
+  remote?: FirewallRuleState;
   /** `Fix` can run on this PC (Windows). */
   can_fix: boolean;
   /** Windows' administrator prompt is up. */
   fixing: boolean;
   /** What the last `Fix` did, in words. */
   message: string | null;
-  rules: { name: string; group: "workers" | "phones"; state: FirewallRuleState; problem: string | null }[];
+  rules: { name: string; group: "workers" | "phones" | "remote"; state: FirewallRuleState; problem: string | null }[];
 }
 
 export interface TrayStatus {
@@ -71,6 +73,8 @@ export interface TrayStatus {
   update_waiting: string | null;
   /** The app's version (`0.1.0`). */
   version?: string;
+  /** The welcome screen shows (W-09): the first run is not done. Absent from an older tray. */
+  first_run?: boolean;
 }
 
 export interface PrinterRow {
@@ -291,7 +295,14 @@ export interface TrayApi {
   addNetworkPrinter(request: string, key: string): Promise<WindowAnswer>;
   setAllowAutoApprove(printerId: string, on: boolean): Promise<boolean>;
   stopPrinter(printerId: string): Promise<StopResult>;
-  pairingQr(): Promise<QrView>;
+  /**
+   * A new pairing code (a read). `remote` is the welcome screen's tick `Also
+   * let this phone reach Refab away from home` (W-09): kept by the server
+   * with the code, never in it.
+   */
+  pairingQr(remote?: boolean): Promise<QrView>;
+  /** The welcome screen's `Done` (W-09; a press): the window opens on Home from then on. */
+  finishFirstRun(): Promise<void>;
   enablePhoneAccess(ip: string): Promise<PhoneAccessChange>;
   phones(): Promise<Phone[]>;
   removePhone(phoneId: string): Promise<void>;
@@ -478,6 +489,7 @@ export const PRESS_COMMANDS = [
   "set_phone_remote",
   "disconnect_remote_phone",
   "set_claude_on_this_pc",
+  "finish_first_run",
 ] as const;
 
 type PressCommand = (typeof PRESS_COMMANDS)[number];
@@ -505,7 +517,8 @@ export const tauriApi: TrayApi = {
   addNetworkPrinter: (request, key) => acting("add_network_printer", { request, key }),
   setAllowAutoApprove: (printerId, on) => acting("set_allow_auto_approve", { printerId, on }),
   stopPrinter: (printerId) => acting("stop_printer", { printerId }),
-  pairingQr: () => invoke("pairing_qr"),
+  pairingQr: (remote = false) => invoke("pairing_qr", { remote }),
+  finishFirstRun: () => acting("finish_first_run"),
   enablePhoneAccess: (ip) => acting("enable_phone_access", { ip }),
   phones: () => invoke("phones"),
   removePhone: (phoneId) => acting("remove_phone", { phoneId }),

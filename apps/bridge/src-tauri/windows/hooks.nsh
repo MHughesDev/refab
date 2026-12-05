@@ -74,6 +74,12 @@ Var RefabClaudeState
   !verbose pop
 !macroend
 
+; Refab's Windows Firewall rules, with one administrator prompt (G-03,
+; P1-22): `firewall add` adds every rule the server program lists, the
+; remote link's inbound UDP rule included (W-09, ADR-0058; nothing answers
+; on that port while Reach from anywhere is off). `firewall check` needs
+; only the phones' and workers' rules, so an update never asks again for the
+; remote link's rule once a person turned Reach from anywhere off.
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
   nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'

@@ -31,6 +31,12 @@ export interface ClaimRequest {
 export interface ClaimResponse {
   phone_id: string;
   credential: string;
+  /**
+   * W-09: the PC's welcome screen had `Also let this phone reach Refab away
+   * from home` ticked, and this phone's remote access and the remote link
+   * were turned on with the claim (a phone that sent its link key only).
+   */
+  remote?: boolean;
 }
 
 /** `GET /v1/me` for a paired phone. */

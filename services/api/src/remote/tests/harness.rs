@@ -198,7 +198,18 @@ impl Server {
 
     /// Pair a phone over the local network, with a link key or without.
     pub async fn pair(&self, name: &str, with_link: bool) -> Phone {
-        let (status, qr) = self.tray_call("POST", "/v1/pairing/qr", None).await;
+        self.pair_with(name, with_link, None).await.0
+    }
+
+    /// Pair a phone with `qr` as the tray's QR request body (the welcome
+    /// screen's tick, W-09); returns the phone and the claim's answer.
+    pub async fn pair_with(
+        &self,
+        name: &str,
+        with_link: bool,
+        qr: Option<Value>,
+    ) -> (Phone, Value) {
+        let (status, qr) = self.tray_call("POST", "/v1/pairing/qr", qr).await;
         assert_eq!(status, 200, "{qr}");
         let (_, code, _) = crate::pairing::parse_payload(qr["payload"].as_str().unwrap()).unwrap();
         let key = LinkKey::generate();
@@ -222,14 +233,15 @@ impl Server {
             assert!(res.get("pc_link_key").is_none() && res.get("link_secret").is_none());
         }
         let (pc_key, secret) = link.unwrap_or(([0; 32], LinkSecret::new([0; 32])));
-        Phone {
+        let phone = Phone {
             id: res["phone_id"].as_str().unwrap().to_owned(),
             cred: res["credential"].as_str().unwrap().to_owned(),
             key,
             pc_key,
             secret,
             fingerprint: self.fingerprint(),
-        }
+        };
+        (phone, res)
     }
 
     /// Give `phone` remote access (the tray's switch for that phone).

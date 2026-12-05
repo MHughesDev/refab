@@ -120,6 +120,8 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
     state.relay = hub.clone();
     let jobs = jobs::Runtime::start(&state, hub.clone()).await?;
     let _ = state.jobs.set(jobs);
+    // USB printers added as they are found (W-09, ADR-0058).
+    fleet::auto_add::start(&state, &hub);
     start_workers(&state, config).await?;
     Ok((state, hub))
 }

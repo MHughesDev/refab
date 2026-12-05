@@ -16,6 +16,7 @@
 //! the PC, PC sleep and wake, the pending update.
 
 mod network_ops;
+mod usb_watch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

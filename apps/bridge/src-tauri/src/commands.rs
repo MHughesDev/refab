@@ -97,6 +97,8 @@ pub struct TrayStatus {
     pub update_waiting: Option<String>,
     /// The app's version.
     pub version: &'static str,
+    /// The welcome screen shows (W-09): the first run is not done yet.
+    pub first_run: bool,
 }
 
 /// The status.
@@ -128,6 +130,7 @@ pub fn status(host: &Host) -> TrayStatus {
         printing: printing(&core.snapshot_now()),
         update_waiting,
         version: env!("CARGO_PKG_VERSION"),
+        first_run: !host.inner.settings.get().first_run_done,
     }
 }
 
@@ -243,10 +246,12 @@ pub struct QrView {
     pub address: Option<String>,
 }
 
-/// A new pairing QR code (any unused one is cancelled). `lan_off` until a
-/// person turned phone access on.
-pub async fn pairing_qr(host: &Host) -> UiResult<QrView> {
-    let qr_code = client(host)?.pairing_qr().await?;
+/// A new pairing QR code (any unused one is cancelled). `lan_off` until
+/// phone access is on. `remote` is the welcome screen's tick `Also let this
+/// phone reach Refab away from home` (W-09, ADR-0058): kept by the server
+/// with the code, never in it.
+pub async fn pairing_qr(host: &Host, remote: bool) -> UiResult<QrView> {
+    let qr_code = client(host)?.pairing_qr(remote).await?;
     Ok(QrView {
         svg: qr::svg(&qr_code.payload)
             .ok_or_else(|| UiError::new("bad_answer", "the QR code could not be drawn"))?,
@@ -459,6 +464,15 @@ pub fn window_settings(host: &Host) -> WindowSettings {
     WindowSettings {
         keep_running_when_closed: host.inner.settings.get().keep_running_when_closed,
     }
+}
+
+/// The welcome screen's `Done` (W-09): the first run is done, so the
+/// window opens on Home from now on (`Set up` opens it again).
+pub fn finish_first_run(host: &Host) -> UiResult<()> {
+    host.inner
+        .settings
+        .update(|s| s.first_run_done = true)
+        .map_err(|e| UiError::new("not_saved", e.to_string()))
 }
 
 /// `Keep running when closed`.

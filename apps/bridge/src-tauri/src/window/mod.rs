@@ -83,6 +83,7 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "set_phone_remote",
     "disconnect_remote_phone",
     "set_claude_on_this_pc",
+    "finish_first_run",
 ];
 
 /// The active printers, by name, for the quit question. Names come from the

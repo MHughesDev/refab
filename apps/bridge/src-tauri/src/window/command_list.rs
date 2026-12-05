@@ -104,4 +104,7 @@ pub const COMMANDS: &[&str] = &[
     // Never a window route.
     "claude_on_this_pc",
     "set_claude_on_this_pc",
+    // W-09, the welcome screen (ADR-0058). Acts: `Done`, the end of the
+    // first run (the window opens on Home from then on).
+    "finish_first_run",
 ];

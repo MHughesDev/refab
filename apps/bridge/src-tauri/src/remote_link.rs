@@ -133,7 +133,12 @@ pub async fn switch<S: LinkServer>(
 ) -> Result<SwitchAnswer, UiError> {
     let server = server.ok_or_else(server_down)?;
     if enabled {
-        if firewall.can_change() {
+        // The installer's rule (W-09) already lets the link in: no prompt.
+        let in_place = firewall.view().remote == crate::firewall::RuleState::InPlace;
+        if in_place {
+            tracing::info!("Reach from anywhere: the firewall rule is in place, no prompt");
+        }
+        if firewall.can_change() && !in_place {
             let (status, body) = server.read().await.map_err(|_| server_down())?;
             if !(200..300).contains(&status) {
                 // The server refused the read: say so as it did, change nothing.

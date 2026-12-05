@@ -20,4 +20,6 @@ export interface LinkClaimResponse {
   credential: string;
   pc_link_key?: string;
   link_secret?: string;
+  /** W-09: the PC turned this phone's remote access and the link on at pairing (the welcome screen's tick). */
+  remote?: boolean;
 }

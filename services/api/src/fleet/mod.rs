@@ -20,6 +20,9 @@ macro_rules! identity_check_sql {
     };
 }
 
+pub mod auto_add;
+#[cfg(test)]
+mod auto_add_tests;
 pub mod discovery;
 pub mod logbook;
 pub mod network;
@@ -475,6 +478,17 @@ async fn add_as(
     actor: ActorRef,
     req: AddPrinter,
 ) -> Result<Added, network::NetError> {
+    add_marked(app, actor, req, false).await
+}
+
+/// [`add_as`], logged with `{"auto": true}` when `auto` (a USB printer the
+/// server added by itself, [`auto_add`]).
+async fn add_marked(
+    app: &AppState,
+    actor: ActorRef,
+    req: AddPrinter,
+    auto: bool,
+) -> Result<Added, network::NetError> {
     let name = printer_name(&req.name)?;
     if let Connection::Network { host, port, tls } = &req.connection {
         if network::NETWORK_DRIVERS.contains(&req.driver.as_str()) {
@@ -534,16 +548,20 @@ async fn add_as(
         }
         .into());
     }
+    let mut detail = json!({
+        "device_id": req.device_id,
+        "driver": req.driver,
+        "access_code_relayed": has_code,
+    });
+    if auto {
+        detail["auto"] = json!(true);
+    }
     let mut tx = app.db.write().await?;
     activity::record(
         &mut tx,
         Entry::new(actor, "printer.added", Outcome::Ok)
             .printer(&printer)
-            .detail(json!({
-                "device_id": req.device_id,
-                "driver": req.driver,
-                "access_code_relayed": has_code,
-            })),
+            .detail(detail),
     )
     .await?;
     let syncs = config::bump_and_build_syncs(&mut tx, &Target::Printer(printer.clone())).await?;

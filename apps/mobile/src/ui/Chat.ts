@@ -143,7 +143,15 @@ function AssistantOff({ onSettings }: { onSettings: () => void }): ReturnType<ty
 }
 
 /** The empty conversation: a heading, one muted line, three suggestions that fill the composer. */
-function EmptyChat({ suggestions, onSuggest }: { suggestions: readonly Suggestion[]; onSuggest: (text: string) => void }): ReturnType<typeof h> {
+function EmptyChat({
+  suggestions,
+  onSuggest,
+  awayLine,
+}: {
+  suggestions: readonly Suggestion[];
+  onSuggest: (text: string) => void;
+  awayLine?: string;
+}): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const { styles: s, color } = useTheme();
   return h(
@@ -154,6 +162,7 @@ function EmptyChat({ suggestions, onSuggest }: { suggestions: readonly Suggestio
       { style: { gap: SPACE.xs + 2 } },
       h(P.Text as never, { testID: 'chat:heading', style: s.heading, role: 'header' }, EMPTY_CHAT_HEADING),
       h(P.Text as never, { testID: 'chat:hint', style: s.muted }, EMPTY_CHAT_LINE),
+      awayLine ? h(P.Text as never, { testID: 'chat:away', style: s.muted }, awayLine) : null,
     ),
     h(
       P.View as never,
@@ -188,6 +197,7 @@ export function Chat({
   pinned,
   openUrl,
   onAssistantSettings,
+  awayLine,
 }: {
   link: AppLink;
   snapshot: LinkSnapshot;
@@ -203,6 +213,8 @@ export function Chat({
   openUrl: (url: string) => void;
   /** Opens Settings → Assistant (the key, the provider, the address). */
   onAssistantSettings: () => void;
+  /** W-09: `Away from home: on…` on the first screen, for a phone paired with it. */
+  awayLine?: string;
 }): ReturnType<typeof h> {
   const platform = usePlatform();
   const P = platform.primitives;
@@ -265,7 +277,7 @@ export function Chat({
       snapshot.chat.map(entry => h(Entry, { key: entry.id, entry, link, openUrl })),
     ),
     // Outside the scrolling conversation: suggestions only fill the composer.
-    empty ? h(P.View as never, { style: { paddingHorizontal: SPACE.xl, paddingBottom: SPACE.l } }, h(EmptyChat, { suggestions, onSuggest: setDraft })) : null,
+    empty ? h(P.View as never, { style: { paddingHorizontal: SPACE.xl, paddingBottom: SPACE.l } }, h(EmptyChat, { suggestions, onSuggest: setDraft, awayLine })) : null,
     pinned ? h(P.View as never, { testID: 'approval-pin', style: { paddingHorizontal: SPACE.m, paddingBottom: SPACE.s + 2, gap: SPACE.s } }, pinned) : null,
     upload.text && !off
       ? h(P.Text as never, { testID: 'upload:status', style: { ...(upload.phase === 'failed' ? s.error : s.secondary), paddingHorizontal: SPACE.l } }, upload.text)
