@@ -3,7 +3,7 @@
 //! other half (requeue, approval request) is the API's. S10 is in
 //! `settings.rs`, S11 in `kill_switch.rs`.
 
-use refab_config::{ApprovalMode, GrantScope};
+use refab_config::{AgentAccess, ApprovalMode};
 use refab_protocol::AutoApproveLimits;
 use refab_protocol::events::{Heater, PauseReason, PrinterState};
 
@@ -302,13 +302,12 @@ fn auto_approve_checked_per_agent() {
 
 // ---------------------------------------------------------------- the Assistant
 
-/// The Assistant's grant and an outside agent's grant with the same scopes
-/// get the same decisions, everywhere (ADR-0021).
+/// The Assistant's grant and an outside agent's grant get the same
+/// decisions, everywhere, at either access level (ADR-0021, ADR-0059).
 #[test]
 fn assistant_grant_same_rules_as_mcp_agent() {
     let mcp = mcp_grant(claude(), "Claude");
     let asst = assistant_grant();
-    assert_eq!(mcp.scopes, asst.scopes);
 
     let resume = |h: bool| Action::Resume {
         human_approval: h.then(|| HumanApproval {
@@ -351,6 +350,9 @@ fn assistant_grant_same_rules_as_mcp_agent() {
         reason: PauseReason::Runout,
     };
     worlds.push(faulted);
+    let mut limited = World::auto(&[claude(), assistant()]);
+    limited.install.agent_access = AgentAccess::Limited;
+    worlds.push(limited);
 
     for (i, w) in worlds.iter().enumerate() {
         for action in &actions {
@@ -367,10 +369,9 @@ fn assistant_grant_same_rules_as_mcp_agent() {
 
 #[test]
 fn suspended_grant_refused_except_view() {
-    let w = World::auto(&[claude()]);
+    let mut w = World::auto(&[claude()]);
     for mut g in [claude_grant(), assistant_grant()] {
         g.suspended = true;
-        g.scopes.push(GrantScope::RawGcode);
         let a = agent(g.clone());
         assert!(w.decide(&a, &Action::View).is_allow());
         assert!(w.decide(&a, &Action::Camera).is_allow());
@@ -382,15 +383,21 @@ fn suspended_grant_refused_except_view() {
             Action::Pause,
             Action::Cancel,
             Action::Move,
-            Action::RawGcode,
         ] {
             let d = w.decide(&a, &action);
             assert!(d.is_refuse(), "{action:?}");
             assert_eq!(code(&d), "suspended_by_kill_switch", "{action:?}");
         }
-        // A suspended grant that never had `view` has nothing.
-        g.scopes.retain(|s| *s != GrantScope::View);
-        assert_eq!(code(&w.decide(&agent(g), &Action::View)), "missing_scope");
+        // Raw G-code is refused to every agent, suspended or not.
+        assert_eq!(code(&w.decide(&a, &Action::RawGcode)), "human_only");
+        // Under Limited too, a suspended grant keeps `view` only.
+        w.install.agent_access = AgentAccess::Limited;
+        assert!(w.decide(&a, &Action::View).is_allow());
+        assert_eq!(
+            code(&w.decide(&a, &Action::Prepare)),
+            "suspended_by_kill_switch"
+        );
+        w.install.agent_access = AgentAccess::Full;
     }
     // A revoked grant has no scope at all.
     let mut g = claude_grant();

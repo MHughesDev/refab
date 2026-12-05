@@ -788,18 +788,16 @@ mod tests {
         async fn upload_needs_design_now_and_later() {
             let w = world().await;
             let person = Person::new(PersonVia::Tray, w.app.install.person_id.clone());
-            let view_only = crate::grants::create(
-                &w.app.db,
-                &person,
-                crate::grants::NewGrant {
-                    name: "viewer".into(),
-                    scopes: vec![GrantScope::View],
-                    printers: None,
-                },
-            )
-            .await
-            .unwrap();
-            let viewer = Principal::Agent(view_only.principal());
+            // A grant left with `view` only (the kill switch; ADR-0059).
+            let view_only =
+                crate::grants::create(&w.app.db, &person, crate::grants::NewGrant::named("viewer"))
+                    .await
+                    .unwrap();
+            let viewer = Principal::Agent(crate::principal::AgentPrincipal::new(
+                view_only.grant.agent_id.clone(),
+                crate::principal::AgentKind::Mcp,
+                vec![GrantScope::View],
+            ));
             let r = create_upload(&w.app, &viewer, &mesh("a.stl")).await;
             assert_eq!(r.unwrap_err().code(), "scope_missing");
 

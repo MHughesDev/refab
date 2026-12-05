@@ -194,16 +194,9 @@ pub fn decide_settings_change(req: &SettingsRequest<'_>) -> ChangeDecision<Appli
         );
     }
     if let Actor::Agent(grant) = req.actor {
+        // Every agent reaches every printer (ADR-0059): the scope is all.
         if let Err(r) = require_scope(grant, req.install, GrantScope::Prepare) {
             return ChangeDecision::refuse(Check::Scopes, r);
-        }
-        if let Some(p) = &printer
-            && !grant.allows_printer(p)
-        {
-            return ChangeDecision::refuse(
-                Check::AllowList,
-                Reason::PrinterNotAllowed { printer: p.clone() },
-            );
         }
     }
     match result {

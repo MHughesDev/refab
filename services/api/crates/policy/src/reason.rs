@@ -299,7 +299,6 @@ fn scope_name(s: GrantScope) -> &'static str {
         GrantScope::Prepare => "prepare",
         GrantScope::Print => "print",
         GrantScope::Control => "control",
-        GrantScope::RawGcode => "raw_gcode",
     }
 }
 
@@ -493,7 +492,7 @@ impl fmt::Display for Reason {
             Reason::GrantRevoked { agent } => write!(f, "the agent grant {agent} is revoked"),
             Reason::MissingScope { scope } => write!(
                 f,
-                "the agent's grant does not include the {} scope",
+                "the agent access level does not include the {} scope; a person can choose Full in the Refab app",
                 scope_name(*scope)
             ),
             Reason::SuspendedByKillSwitch { scope } => write!(

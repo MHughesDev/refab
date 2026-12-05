@@ -1,6 +1,6 @@
 //! What an agent sees of the fleet (mcp-tools spec, `list_printers` and
-//! `get_printer_status`): the fleet service filters by the grant's
-//! allow-list, and the status carries the current job and whether a camera
+//! `get_printer_status`): every agent reaches every printer (ADR-0059), and
+//! the status carries the current job and whether a camera
 //! is set up, never a camera address.
 
 use refab_protocol::events::Telemetry;
@@ -8,16 +8,9 @@ use refab_protocol::events::Telemetry;
 use super::*;
 use crate::fleet;
 
-/// A new MCP agent whose allow-list is `printers`, as a principal.
-async fn agent_for(t: &T, printers: Option<Vec<PrinterId>>) -> Principal {
-    let grant = AgentGrant {
-        agent_id: crate::ids::agent(),
-        name: "Claude Desktop".into(),
-        scopes: vec![GrantScope::View, GrantScope::Control],
-        printers,
-        revoked: false,
-        suspended: false,
-    };
+/// A new MCP agent, as a principal.
+async fn agent_for(t: &T) -> Principal {
+    let grant = AgentGrant::new(crate::ids::agent(), "Claude Desktop");
     let mut tx = t.app.db.write().await.unwrap();
     grants::insert(&mut tx, &grant, AgentKind::Mcp)
         .await
@@ -29,7 +22,7 @@ async fn agent_for(t: &T, printers: Option<Vec<PrinterId>>) -> Principal {
         .unwrap()
         .unwrap();
     tx.rollback().await.unwrap();
-    assert_eq!(record.grant.printers, grant.printers);
+    assert_eq!(record.grant, grant);
     Principal::Agent(record.principal())
 }
 
@@ -40,17 +33,19 @@ fn ids(printers: &[fleet::PrinterRecord]) -> Vec<String> {
     ids
 }
 
+/// Every agent reaches every printer (ADR-0059), at either access level:
+/// the fleet service and the tool list them all, as for a person.
 #[tokio::test]
-async fn allow_list_filter_in_fleet_service() {
+async fn every_agent_reaches_every_printer() {
     let t = T::new().await;
     let bridge = t.pair().await;
     let a = t.add_printer(&bridge.device_id, ender3()).await;
     let b = t.add_printer(&bridge.device_id, ender3()).await;
 
-    // A person sees every printer; an agent with no list (`null`) too.
+    // A person sees every printer; every agent too.
     let mut all = vec![a.to_string(), b.to_string()];
     all.sort();
-    for who in [t.tray(), t.phone().await.0, agent_for(&t, None).await] {
+    for who in [t.tray(), t.phone().await.0, agent_for(&t).await] {
         let seen = fleet::list_printers_for(&t.app, &who).await.unwrap();
         assert_eq!(ids(&seen), all);
         for p in [&a, &b] {
@@ -59,43 +54,25 @@ async fn allow_list_filter_in_fleet_service() {
         }
     }
 
-    // An agent limited to A sees only A, in the service itself.
-    let only_a = agent_for(&t, Some(vec![a.clone()])).await;
-    let seen = fleet::list_printers_for(&t.app, &only_a).await.unwrap();
-    assert_eq!(ids(&seen), vec![a.to_string()]);
-    fleet::get_printer_for(&t.app, &only_a, &a).await.unwrap();
-    let e = fleet::get_printer_for(&t.app, &only_a, &b)
-        .await
-        .unwrap_err();
-    assert_eq!(code(&e), "not_found");
-    let e = fleet::printer_status(&t.app, &only_a, &b)
-        .await
-        .unwrap_err();
-    assert_eq!(code(&e), "not_found");
-
-    // An empty list: nothing.
-    let none = agent_for(&t, Some(vec![])).await;
-    assert!(
-        fleet::list_printers_for(&t.app, &none)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-
-    // The tool shows the same.
-    let Principal::Agent(agent) = &only_a else {
+    // The tool shows the same, under Limited too.
+    let who = agent_for(&t).await;
+    let Principal::Agent(agent) = &who else {
         unreachable!()
     };
-    let out = crate::tools::call(&t.app, agent.agent_id(), "list_printers", json!({}))
-        .await
-        .unwrap();
-    let listed: Vec<&str> = out.result["printers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["printer_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(listed, vec![a.as_str()]);
+    for level in [AgentAccess::Full, AgentAccess::Limited] {
+        t.set_access(level).await;
+        let out = crate::tools::call(&t.app, agent.agent_id(), "list_printers", json!({}))
+            .await
+            .unwrap();
+        let mut listed: Vec<String> = out.result["printers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["printer_id"].as_str().unwrap().to_owned())
+            .collect();
+        listed.sort();
+        assert_eq!(listed, all, "{level:?}");
+    }
 }
 
 #[tokio::test]

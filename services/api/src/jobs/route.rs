@@ -199,16 +199,11 @@ fn sliced_ask(row: &JobRow) -> JobAsk {
     }
 }
 
-/// The allow-list of whoever the job is routed for, as they stand now: a
-/// person reaches every printer; an agent its grant's list; anyone else
-/// none.
+/// The printers whoever the job is routed for reaches: a person and every
+/// agent reach every printer (ADR-0059); anyone else none.
 fn allows_actor(actor: &Actor) -> Box<dyn Fn(&PrinterId) -> bool + Send + Sync> {
     match actor {
-        Actor::Person { .. } => Box::new(|_| true),
-        Actor::Agent(grant) => {
-            let grant = grant.clone();
-            Box::new(move |p| grant.allows_printer(p))
-        }
+        Actor::Person { .. } | Actor::Agent(_) => Box::new(|_| true),
         _ => Box::new(|_| false),
     }
 }

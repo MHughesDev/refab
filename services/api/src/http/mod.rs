@@ -138,6 +138,8 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::remote::http::routes())
         .merge(crate::auth::tokens::routes())
         .merge(crate::auth::local::routes())
+        // The one agent-access switch (W-10, ADR-0059): a person only.
+        .merge(crate::auth::access::routes())
         // The Refab Assistant and the app socket (M1-14), for a person only.
         .merge(crate::assistant::http::routes())
         // Saved projects (P1-13, projects spec): reading with `view`; every

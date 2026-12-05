@@ -2,8 +2,10 @@
 //!
 //! There are no accounts and no users. A **person** is someone at the PC
 //! using the tray app, or someone holding a paired phone. An **agent** acts
-//! under an agent grant created in the tray (scopes, printer allow-list,
-//! revocation). Human-only actions accept only a person (ADR-0022).
+//! under an agent grant created in the tray (its identity and revocation),
+//! with the scopes of the install's one access level (ADR-0059); every agent
+//! reaches every printer. Human-only actions accept only a person
+//! (ADR-0022).
 //!
 //! How a credential becomes an [`Identity`] is behind [`CredentialVerifier`]
 //! (phone pairing, tray and agent tokens are package M1-16's `auth`). This
@@ -81,22 +83,16 @@ pub struct AgentPrincipal {
     agent: AgentId,
     kind: AgentKind,
     scopes: Vec<GrantScope>,
-    printers: Option<Vec<PrinterId>>,
 }
 
 impl AgentPrincipal {
-    /// An agent acting under grant `agent` with these effective scopes.
-    pub fn new(
-        agent: AgentId,
-        kind: AgentKind,
-        scopes: Vec<GrantScope>,
-        printers: Option<Vec<PrinterId>>,
-    ) -> Self {
+    /// An agent acting under grant `agent` with these effective scopes
+    /// (the access level's, after revocation and the kill switch).
+    pub fn new(agent: AgentId, kind: AgentKind, scopes: Vec<GrantScope>) -> Self {
         AgentPrincipal {
             agent,
             kind,
             scopes,
-            printers,
         }
     }
 
@@ -110,14 +106,9 @@ impl AgentPrincipal {
         self.kind
     }
 
-    /// Does the grant hold this scope (after revocation and suspension)?
+    /// Does the agent hold this scope (after revocation and suspension)?
     pub fn has_scope(&self, scope: GrantScope) -> bool {
         self.scopes.contains(&scope)
-    }
-
-    /// Does the grant reach this printer?
-    pub fn allows_printer(&self, printer: &PrinterId) -> bool {
-        self.printers.as_ref().is_none_or(|p| p.contains(printer))
     }
 
     /// The settings actor for this agent.
@@ -153,12 +144,11 @@ impl Principal {
         }
     }
 
-    /// May this principal reach `printer`?
-    pub fn reaches(&self, printer: &PrinterId) -> bool {
-        match self {
-            Principal::Person(_) => true,
-            Principal::Agent(a) => a.allows_printer(printer),
-        }
+    /// May this principal reach `printer`? Everyone may: a person, and
+    /// every agent (ADR-0059: grants have no printer list). Kept so the
+    /// services' printer filters read as before.
+    pub fn reaches(&self, _printer: &PrinterId) -> bool {
+        true
     }
 }
 

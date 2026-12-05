@@ -25,6 +25,12 @@ fn every_route(h: &World) -> Vec<(Method, String, Option<Value>)> {
         (Method::GET, "/healthz".into(), None),
         (Method::GET, "/v1/me".into(), None),
         (Method::GET, "/v1/grants".into(), None),
+        (Method::GET, "/v1/agents/access".into(), None),
+        (
+            Method::PUT,
+            "/v1/agents/access".into(),
+            Some(json!({"access": "limited"})),
+        ),
         (
             Method::POST,
             "/v1/grants".into(),
@@ -231,7 +237,8 @@ fn human_only(w: &World) -> Vec<(Method, String, Option<Value>)> {
 async fn human_only_endpoints_refuse_agent_credentials() {
     let h = Harness::new().await;
     let w = world(&h).await;
-    // An outside agent with every scope there is, raw G-code included.
+    // An outside agent under Full, created by an older app that still sends
+    // scopes (ignored; ADR-0059).
     let (status, created) = h
         .call(
             Method::POST,
@@ -257,6 +264,7 @@ async fn human_only_endpoints_refuse_agent_credentials() {
         "POST /v1/jobs/job_x/cancel",
         "POST /v1/kill-switch",
         "PATCH /v1/settings/install",
+        "PUT /v1/agents/access",
         "PUT /v1/secrets/model-api-key",
         "GET /v1/secrets",
     ] {
@@ -410,12 +418,11 @@ async fn assistant_grant_created_at_install_with_default_scopes() {
     assert_eq!(g["kind"], "assistant");
     assert_eq!(g["name"], "Refab Assistant");
     assert_eq!(g["agent_id"], h.assistant_id.as_str());
-    assert_eq!(
-        g["scopes"],
-        json!(["view", "design", "prepare", "print", "control"]),
-        "default scopes, never raw_gcode"
-    );
-    assert_eq!(g["printers"], Value::Null, "every printer");
+    // A grant is an identity only: its scopes are the access level's, Full
+    // by default, and it reaches every printer (ADR-0059).
+    assert!(g.get("scopes").is_none(), "{g}");
+    assert!(g.get("printers").is_none(), "{g}");
+    assert_eq!(g["last_used_at"], Value::Null, "not used yet");
     assert_eq!(g["revoked"], false);
     assert_eq!(g["suspended"], false);
 
@@ -452,12 +459,193 @@ async fn assistant_grant_created_at_install_with_default_scopes() {
     assert_eq!(n, 1);
     // The schema allows only one.
     let err = sqlx::query(
-        "INSERT INTO agent_grants (agent_id, kind, name, scopes, created_at, updated_at)
-         VALUES ('agt_01J0000000000000000000000X', 'assistant', 'Second', '[]', 0, 0)",
+        "INSERT INTO agent_grants (agent_id, kind, name, created_at, updated_at)
+         VALUES ('agt_01J0000000000000000000000X', 'assistant', 'Second', 0, 0)",
     )
     .execute(reopened.pool())
     .await
     .expect_err("a second Assistant");
     assert!(err.to_string().contains("UNIQUE"), "{err}");
     reopened.close().await;
+}
+
+/// W-10 (ADR-0059): the one agent-access switch is a person's, from the tray
+/// or a paired phone, and every change is logged. An agent's credential,
+/// the Assistant's included, gets `403 human_only` (logged) and changes
+/// nothing; a bad body is `400`; the same value again logs nothing.
+#[tokio::test]
+async fn access_route_is_human_only_and_logged() {
+    let h = Harness::new().await;
+    let read = |token: String| {
+        let h = &h;
+        async move {
+            h.call(Method::GET, "/v1/agents/access", Some(&token), None)
+                .await
+        }
+    };
+    let (status, res) = read(h.tray.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"access": "full"}), "Full by default");
+
+    let changes = |log: &[Value]| {
+        log.iter()
+            .filter(|e| e["action"] == "agents.access_changed")
+            .count()
+    };
+    // The tray sets Limited, a paired phone sets Full again.
+    for (token, from, to) in [
+        (h.tray.clone(), "full", "limited"),
+        (h.phone.clone(), "limited", "full"),
+    ] {
+        let (status, res) = h
+            .call(
+                Method::PUT,
+                "/v1/agents/access",
+                Some(&token),
+                Some(json!({ "access": to })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert_eq!(res["access"], to);
+        assert_eq!(read(token.clone()).await.1["access"], to);
+        let log = h.activity().await;
+        let e = log
+            .iter()
+            .find(|e| e["action"] == "agents.access_changed" && e["detail"]["to"] == to)
+            .expect("logged");
+        assert_eq!(e["actor_kind"], "person", "{e}");
+        assert_eq!(e["detail"]["from"], from, "{e}");
+    }
+    assert_eq!(changes(&h.activity().await), 2);
+
+    // The same value again changes nothing and logs nothing.
+    let (status, _) = h
+        .call(
+            Method::PUT,
+            "/v1/agents/access",
+            Some(&h.tray),
+            Some(json!({"access": "full"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changes(&h.activity().await), 2);
+
+    // Any other body is refused.
+    for body in [
+        json!({"access": "everything"}),
+        json!({"access": "full", "scopes": ["control"]}),
+        json!({}),
+    ] {
+        let (status, res) = h
+            .call(
+                Method::PUT,
+                "/v1/agents/access",
+                Some(&h.tray),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {res}");
+    }
+
+    // Agents: the Assistant and an outside agent, read or write.
+    let (_, created) = h
+        .call(
+            Method::POST,
+            "/v1/grants",
+            Some(&h.tray),
+            Some(json!({"name": "Claude Desktop"})),
+        )
+        .await;
+    let outside_id =
+        refab_protocol::AgentId::parse(created["grant"]["agent_id"].as_str().unwrap()).unwrap();
+    let outside = h.agent_token(&outside_id);
+    let refusals = |log: &[Value]| {
+        log.iter()
+            .filter(|e| e["action"] == "human_only.refused")
+            .count()
+    };
+    let refused_before = refusals(&h.activity().await);
+    for token in [&h.assistant, &outside] {
+        for (method, body) in [
+            (Method::PUT, Some(json!({"access": "limited"}))),
+            (Method::GET, None),
+        ] {
+            let (status, res) = h
+                .call(method.clone(), "/v1/agents/access", Some(token), body)
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {res}");
+            assert_eq!(res["error"]["code"], "human_only");
+        }
+    }
+    let log = h.activity().await;
+    assert_eq!(refusals(&log) - refused_before, 4, "each refusal logged");
+    assert_eq!(changes(&log), 2, "nothing changed");
+    assert_eq!(read(h.tray.clone()).await.1["access"], "full");
+}
+
+/// W-10: an older app's `POST /v1/grants` with `scopes` and `printers`, and
+/// a `PATCH` with them, are accepted and the fields ignored: the grant is
+/// an identity whose powers are the access level's (ADR-0059).
+#[tokio::test]
+async fn old_grant_requests_with_scopes_are_ignored() {
+    let h = Harness::new().await;
+    let device = h.pair_bridge().await;
+    let printer = h.add_printer(&device, None).await;
+    let (status, created) = h
+        .call(
+            Method::POST,
+            "/v1/grants",
+            Some(&h.tray),
+            Some(json!({
+                "name": "Old app",
+                "scopes": ["view"],
+                "printers": [],
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let grant = &created["grant"];
+    assert_eq!(grant["name"], "Old app");
+    assert!(grant.get("scopes").is_none(), "{grant}");
+    assert!(grant.get("printers").is_none(), "{grant}");
+    let id = grant["agent_id"].as_str().unwrap().to_owned();
+    let token = h.agent_token(&refab_protocol::AgentId::parse(&id).unwrap());
+
+    // The empty printer list was ignored: it reaches the printer.
+    let path = format!("/v1/printers/{printer}");
+    let (status, res) = h.call(Method::GET, &path, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+
+    let (status, res) = h
+        .call(
+            Method::PATCH,
+            &format!("/v1/grants/{id}"),
+            Some(&h.tray),
+            Some(json!({"scopes": ["view"], "printers": [], "name": "Renamed"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let (_, list) = h.call(Method::GET, "/v1/grants", Some(&h.tray), None).await;
+    let g = list["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["agent_id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(g["name"], "Renamed");
+    assert!(g.get("scopes").is_none(), "{g}");
+    let (status, _) = h.call(Method::GET, &path, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Unknown fields other than those two are still refused.
+    let (status, _) = h
+        .call(
+            Method::POST,
+            "/v1/grants",
+            Some(&h.tray),
+            Some(json!({"name": "x", "raw_gcode": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

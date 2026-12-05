@@ -13,7 +13,6 @@ use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use refab_config::GrantScope;
 use refab_protocol::worker::{ErrorCode, RunId, Task, Tier};
 use refab_protocol::{AgentId, Timestamp};
 use serde_json::{Value, json};
@@ -1308,26 +1307,24 @@ async fn revision_forms_and_conflicts() {
 
 // --- The tool layer's checks ---------------------------------------------------------------
 
-/// Scopes: a grant without `design` reads designs but cannot create,
-/// revise or abandon one; the printer allow-list applies to a printer
-/// named in the intake answers too.
+/// Scopes: a grant left with `view` only (the kill switch) reads designs
+/// but cannot create, revise or abandon one. Both access levels hold
+/// `design`, and every agent reaches every printer, one named in the intake
+/// answers too (ADR-0059).
 #[tokio::test(flavor = "multi_thread")]
 async fn tools_follow_scopes_and_allow_list() {
     let w = World::new(false).await;
     let id = intake_design(&w).await;
-    let viewer = crate::grants::create(
-        &w.app.db,
-        &w.person,
-        NewGrant {
-            name: "Reader".into(),
-            scopes: vec![GrantScope::View],
-            printers: Some(Vec::new()),
-        },
-    )
-    .await
-    .unwrap()
-    .grant
-    .agent_id;
+    let viewer = crate::grants::create(&w.app.db, &w.person, NewGrant::named("Reader"))
+        .await
+        .unwrap()
+        .grant
+        .agent_id;
+    let mut suspend = serde_json::Map::new();
+    suspend.insert("suspended".into(), json!(true));
+    crate::grants::change(&w.app.db, &w.person, &viewer, &suspend)
+        .await
+        .unwrap();
     let call = |name: &'static str, input: Value| {
         let app = w.app.clone();
         let agent = viewer.clone();
@@ -1355,7 +1352,7 @@ async fn tools_follow_scopes_and_allow_list() {
     ] {
         assert_eq!(
             call(name, input).await.unwrap_err().code,
-            "scope_missing",
+            "suspended_by_kill_switch",
             "{name}"
         );
     }
@@ -1370,39 +1367,32 @@ async fn tools_follow_scopes_and_allow_list() {
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
     }
 
-    // An agent that may design but reaches no printer.
-    let designer = crate::grants::create(
-        &w.app.db,
-        &w.person,
-        NewGrant {
-            name: "Designer".into(),
-            scopes: vec![GrantScope::View, GrantScope::Design],
-            printers: Some(Vec::new()),
-        },
-    )
-    .await
-    .unwrap()
-    .grant
-    .agent_id;
+    // An agent under Limited may design, and no printer is refused to it
+    // (an unknown one is the service's answer, never `printer_not_allowed`).
+    crate::grants::set_access(&w.app.db, &w.person, refab_config::AgentAccess::Limited)
+        .await
+        .unwrap();
+    let designer = crate::grants::create(&w.app.db, &w.person, NewGrant::named("Designer"))
+        .await
+        .unwrap()
+        .grant
+        .agent_id;
     let printer = refab_protocol::PrinterId::parse(&ids::new_id("prn")).unwrap();
-    let err = crate::tools::call(
-        &w.app,
-        &designer,
-        "answer_intake",
-        json!({"design_id": id, "answers": {"printer_id": printer}}),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.code, "printer_not_allowed");
-    let err = crate::tools::call(
-        &w.app,
-        &designer,
-        "create_design",
-        json!({"name": "x", "source": "description", "printer_id": printer}),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(err.code, "printer_not_allowed");
+    for (name, input) in [
+        (
+            "answer_intake",
+            json!({"design_id": id, "answers": {"printer_id": printer}}),
+        ),
+        (
+            "create_design",
+            json!({"name": "x", "source": "description", "printer_id": printer}),
+        ),
+    ] {
+        if let Err(err) = crate::tools::call(&w.app, &designer, name, input).await {
+            assert_ne!(err.code, "printer_not_allowed", "{name}");
+            assert_ne!(err.code, "scope_missing", "{name}");
+        }
+    }
     // Bad input never reaches the service.
     let err = w
         .tool(

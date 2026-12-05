@@ -31,6 +31,8 @@ async fn approval_by_agent_refused() {
             crate::grants::GrantRecord {
                 grant: t.mcp_agent("Claude Desktop").await,
                 kind: "mcp",
+                last_used_at: None,
+                access: Default::default(),
             }
             .principal(),
         ),

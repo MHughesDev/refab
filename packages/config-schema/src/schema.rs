@@ -9,7 +9,7 @@ use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Value, json};
 
 use crate::fields::FIELDS;
-use crate::grant::{AgentGrant, GRANT_FIELD_OWNER, GRANT_FIELDS};
+use crate::grant::{AgentAccess, AgentGrant, GRANT_FIELD_OWNER, GRANT_FIELDS};
 use crate::profile::EffectiveProfile;
 use crate::views::{
     LocalPrinterSettings, ResolvedBridge, ResolvedInstall, ResolvedJob, ResolvedLocation,
@@ -66,6 +66,7 @@ pub fn settings_schema() -> Value {
         generator.subschema_for::<ResolvedJob>().to_value(),
         generator.subschema_for::<LocalPrinterSettings>().to_value(),
         generator.subschema_for::<AgentGrant>().to_value(),
+        generator.subschema_for::<AgentAccess>().to_value(),
     ];
     let definitions = generator.take_definitions(true);
     json!({

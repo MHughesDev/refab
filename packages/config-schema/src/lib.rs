@@ -37,7 +37,10 @@ pub use error::{Refusal, RefusalReason};
 pub use fields::{
     FIELDS, FieldSpec, POLICY_RELIED_SETUP_KEYS, agent_may_write, class_of, field, local_fields,
 };
-pub use grant::{AgentGrant, GRANT_FIELDS, GrantScope};
+pub use grant::{
+    ACCESS_KEY, AgentAccess, AgentGrant, GRANT_FIELDS, GrantScope, IGNORED_GRANT_FIELDS,
+    effective_scopes,
+};
 pub use layer::{Layer, LayerStack, Resolved, StackError};
 pub use owner::{Actor, AgentBounds, Class, Owner, Scope, View};
 pub use profile::{EffectiveProfile, Source, Sourced, capability_writes};

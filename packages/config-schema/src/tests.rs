@@ -347,13 +347,14 @@ fn defaults_match_spec() {
     assert_eq!(empty.printer().unwrap(), ResolvedPrinter::default());
     assert_eq!(empty.job().unwrap(), ResolvedJob::default());
 
-    // The Assistant's grant (agent grants section).
+    // The Assistant's grant (agent grants section): under the default
+    // level, Full, every scope (ADR-0059).
     let g = AgentGrant::refab_assistant(assistant());
+    assert_eq!(AgentAccess::default(), AgentAccess::Full);
     assert_eq!(
-        serde_json::to_value(&g.scopes).unwrap(),
+        serde_json::to_value(g.effective_scopes(AgentAccess::default())).unwrap(),
         json!(["view", "design", "prepare", "print", "control"])
     );
-    assert!(g.allows_printer(&printer_id()));
 }
 
 #[test]
@@ -540,11 +541,6 @@ fn agent_cannot_change_user_field() {
     let grant = AgentGrant::refab_assistant(assistant());
     let values = [
         ("name", json!("Renamed")),
-        (
-            "scopes",
-            json!(["view", "design", "prepare", "print", "control", "raw_gcode"]),
-        ),
-        ("printers", json!([printer_id()])),
         ("revoked", json!(false)),
         ("suspended", json!(false)),
     ];
@@ -1606,15 +1602,32 @@ fn camera_url_with_credentials_is_refused() {
 #[test]
 fn grant_scopes_follow_suspend_and_revoke() {
     let g = AgentGrant::refab_assistant(assistant());
-    let suspended = g.change("suspended", json!(true), &as_user()).unwrap();
-    assert_eq!(suspended.effective_scopes(), vec![GrantScope::View]);
-    let revoked = g.change("revoked", json!(true), &as_user()).unwrap();
-    assert!(revoked.effective_scopes().is_empty());
-    let narrowed = g
-        .change("printers", json!([printer_id()]), &as_user())
-        .unwrap();
-    assert!(narrowed.allows_printer(&printer_id()));
-    assert!(!narrowed.allows_printer(&other_printer()));
+    for level in [AgentAccess::Limited, AgentAccess::Full] {
+        let suspended = g.change("suspended", json!(true), &as_user()).unwrap();
+        assert_eq!(suspended.effective_scopes(level), vec![GrantScope::View]);
+        let revoked = g.change("revoked", json!(true), &as_user()).unwrap();
+        assert!(revoked.effective_scopes(level).is_empty());
+    }
+    // Old apps' `scopes` and `printers` are accepted and change nothing
+    // (ADR-0059); agents still get no write.
+    for key in IGNORED_GRANT_FIELDS {
+        let same = g
+            .change(key, json!(["view", "raw_gcode"]), &as_user())
+            .unwrap();
+        assert_eq!(same, g, "{key}");
+        for actor in non_user_actors() {
+            assert_eq!(
+                g.change(key, json!(["view"]), &actor).unwrap_err().code(),
+                "settings_change_refused",
+                "{key}"
+            );
+        }
+    }
+    let json = serde_json::to_value(&g).unwrap();
+    assert!(
+        json.get("scopes").is_none() && json.get("printers").is_none(),
+        "{json}"
+    );
     assert_eq!(
         g.change("agent_id", json!(agent()), &as_user())
             .unwrap_err()
@@ -2449,4 +2462,48 @@ fn allowed_macros_is_a_person_only_safety_list_of_names() {
     assert!(valid_macro_name("_X"));
     assert!(valid_macro_name(&"A".repeat(MACRO_NAME_MAX)));
     assert!(!valid_macro_name("\u{c4}BC"));
+}
+
+// ---------------------------------------------------------------- ADR-0059
+
+/// The one access level decides every agent's scopes: Full, Limited, the
+/// kill switch and a revoked grant, each case (safety policy, "Agent
+/// access").
+#[test]
+fn access_level_scopes() {
+    use GrantScope::*;
+    let all = [View, Design, Prepare, Print, Control];
+    assert_eq!(effective_scopes(AgentAccess::Full, false, false), all);
+    assert_eq!(
+        effective_scopes(AgentAccess::Limited, false, false),
+        [View, Design, Prepare]
+    );
+    for level in [AgentAccess::Limited, AgentAccess::Full] {
+        assert_eq!(effective_scopes(level, false, true), [View]);
+        assert!(effective_scopes(level, true, false).is_empty());
+        assert!(effective_scopes(level, true, true).is_empty());
+    }
+    assert!(!AgentAccess::Limited.allows(Print));
+    assert!(!AgentAccess::Limited.allows(Control));
+    assert!(AgentAccess::Full.allows(Control));
+    // The wire names, and nothing else parses.
+    for level in [AgentAccess::Limited, AgentAccess::Full] {
+        assert_eq!(AgentAccess::parse(level.name()), Some(level));
+        assert_eq!(serde_json::to_value(level).unwrap(), json!(level.name()));
+    }
+    assert_eq!(AgentAccess::parse("raw_gcode"), None);
+    // No raw G-code scope.
+    assert!(serde_json::from_value::<GrantScope>(json!("raw_gcode")).is_err());
+}
+
+/// Only a person sets the level; no agent, the Assistant included.
+#[test]
+fn agent_cannot_change_access_level() {
+    for to in [AgentAccess::Limited, AgentAccess::Full] {
+        assert_eq!(AgentAccess::change(to, &as_user()).unwrap(), to);
+        for actor in non_user_actors() {
+            let e = AgentAccess::change(to, &actor).unwrap_err();
+            assert_eq!(e.code(), "settings_change_refused");
+        }
+    }
 }

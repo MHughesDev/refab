@@ -1,7 +1,7 @@
 //! The default rule of every action class (safety policy, "Action classes"),
 //! on a printer with default settings.
 
-use refab_config::GrantScope;
+use refab_config::AgentAccess;
 use refab_protocol::events::{Heater, PauseReason, PrinterState};
 
 use super::fixtures::*;
@@ -22,10 +22,11 @@ fn defaults_observe_and_prepare_allowed_for_scopes() {
         ));
         let d = w.decide(&agent(claude_grant()), &action);
         assert_eq!(d.grounds(), Some(&Grounds::Permitted), "{action:?}");
-        // Without the scope, refused.
-        let mut g = claude_grant();
-        g.scopes.retain(|s| Some(*s) != action.scope());
-        assert_eq!(code(&w.decide(&agent(g), &action)), "missing_scope");
+        // Both levels give these scopes (ADR-0059): Limited allows them too.
+        let mut limited = w.clone();
+        limited.install.agent_access = AgentAccess::Limited;
+        let d = limited.decide(&agent(claude_grant()), &action);
+        assert_eq!(d.grounds(), Some(&Grounds::Permitted), "{action:?}");
     }
 }
 
@@ -69,9 +70,13 @@ fn defaults_resume_after_plain_pause_follows_control() {
         human_approval: None,
     };
     assert!(w.decide(&agent(claude_grant()), &resume).is_allow());
-    let mut g = claude_grant();
-    g.scopes.retain(|s| *s != GrantScope::Control);
-    assert_eq!(code(&w.decide(&agent(g), &resume)), "missing_scope");
+    // Limited has no `control` (ADR-0059).
+    let mut limited = w.clone();
+    limited.install.agent_access = AgentAccess::Limited;
+    assert_eq!(
+        code(&limited.decide(&agent(claude_grant()), &resume)),
+        "missing_scope"
+    );
 }
 
 #[test]
@@ -140,20 +145,18 @@ fn defaults_heat_move_need_idle_or_paused_and_caps() {
 fn defaults_raw_gcode_off() {
     let mut w = World::always_ask();
     assert_eq!(Action::RawGcode.class(), ActionClass::RawGcode);
-    // The default grants (Assistant included) never hold raw_gcode.
-    assert_eq!(
-        code(&w.decide(&agent(assistant_grant()), &Action::RawGcode)),
-        "missing_scope"
-    );
-    // Even with the scope and for the user, the printer's switch is off.
-    let mut g = claude_grant();
-    g.scopes.push(GrantScope::RawGcode);
-    assert_eq!(
-        code(&w.decide(&agent(g.clone()), &Action::RawGcode)),
-        "raw_gcode_off"
-    );
+    // No agent, the Assistant included, sends raw G-code at any level
+    // (ADR-0059: no scope covers it).
+    for g in [assistant_grant(), claude_grant()] {
+        assert_eq!(code(&w.decide(&agent(g), &Action::RawGcode)), "human_only");
+    }
+    // For the user, the printer's switch is off.
     assert_eq!(code(&w.decide(&user(), &Action::RawGcode)), "raw_gcode_off");
-    // The user's opt-in for this printer turns it on.
+    // The user's opt-in for this printer turns it on, for the user only.
     w.settings.safety.raw_gcode_allowed = true;
-    assert!(w.decide(&agent(g), &Action::RawGcode).is_allow());
+    assert!(w.decide(&user(), &Action::RawGcode).is_allow());
+    assert_eq!(
+        code(&w.decide(&agent(claude_grant()), &Action::RawGcode)),
+        "human_only"
+    );
 }

@@ -67,6 +67,29 @@ impl Mcp {
     async fn tray(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
         call(&self.w.loopback, method, path, Some(self.w.tray()), body).await
     }
+
+    /// The install's agent access level, set by a person in the tray
+    /// (ADR-0059).
+    async fn set_access(&self, level: &str) {
+        let (status, res) = self
+            .tray(
+                Method::PUT,
+                "/v1/agents/access",
+                Some(json!({ "access": level })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+        assert_eq!(res["access"], level);
+    }
+}
+
+/// The registry's tools the level holds, in order.
+fn listed_under(level: refab_config::AgentAccess) -> Vec<&'static str> {
+    tools::registry()
+        .iter()
+        .filter(|d| level.allows(d.scope))
+        .map(|d| d.name)
+        .collect()
 }
 
 /// A JSON-RPC request.
@@ -188,10 +211,81 @@ async fn mcp_lists_exactly_the_registry() {
     }
 }
 
+/// W-10: `tools/list` follows the access level, read afresh on every
+/// request: Full lists the registry, Limited leaves out every `print` and
+/// `control` tool; the kill switch does not shorten it.
+#[tokio::test]
+async fn mcp_tools_list_follows_the_access_level() {
+    use refab_config::{AgentAccess, GrantScope};
+    let m = Mcp::new().await;
+    let (agent, token) = m
+        .grant(json!(["view", "design", "prepare", "print", "control"]))
+        .await;
+    let list = |m: &Mcp| {
+        let router = m.loopback.clone();
+        let token = token.clone();
+        async move {
+            let (status, list) =
+                post(&router, Some(&token), &rpc(2, "tools/list", json!({}))).await;
+            assert_eq!(status, StatusCode::OK, "{list}");
+            list["result"]["tools"]
+                .as_array()
+                .expect("tools")
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    let full = list(&m).await;
+    assert_eq!(full, listed_under(AgentAccess::Full));
+    assert_eq!(full.len(), tools::registry().len());
+
+    m.set_access("limited").await;
+    let limited = list(&m).await;
+    assert_eq!(limited, listed_under(AgentAccess::Limited));
+    for name in ["request_print", "set_temperature", "home", "cancel_job"] {
+        assert!(
+            !limited.iter().any(|n| n == name),
+            "{name} listed under Limited"
+        );
+    }
+    for d in tools::registry() {
+        let listed = limited.iter().any(|n| n == d.name);
+        let print_or_control = matches!(d.scope, GrantScope::Print | GrantScope::Control);
+        assert_eq!(listed, !print_or_control, "{}", d.name);
+    }
+    // A call to a tool left out still answers `scope_missing`.
+    let (result, is_error) = call_tool(
+        &m.loopback,
+        &token,
+        "request_print",
+        json!({"job_id": crate::ids::new_id("job")}),
+    )
+    .await;
+    assert!(is_error);
+    assert_eq!(result["code"], "scope_missing", "{result}");
+
+    // The kill switch does not shorten the list.
+    let (status, res) = m
+        .tray(
+            Method::PATCH,
+            &format!("/v1/grants/{agent}"),
+            Some(json!({"suspended": true})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(list(&m).await, limited);
+
+    // Full again: the whole registry on the next request.
+    m.set_access("full").await;
+    assert_eq!(list(&m).await, full);
+}
+
 #[tokio::test]
 async fn mcp_call_goes_through_tools_call_with_the_grant() {
     let m = Mcp::new().await;
     let (agent, token) = m.grant(json!(["view", "design"])).await;
+    m.set_access("limited").await;
 
     // The same answer as the tool layer gives this grant directly.
     let (result, is_error) = call_tool(&m.loopback, &token, "list_printers", json!({})).await;
@@ -211,8 +305,8 @@ async fn mcp_call_goes_through_tools_call_with_the_grant() {
     .await;
     assert!(!is_error, "{result}");
 
-    // The grant decides, not the adapter: a scope it lacks, an unknown tool
-    // and a bad input are the tool layer's refusals.
+    // The tool layer decides, not the adapter: a scope the level lacks, an
+    // unknown tool and a bad input are the tool layer's refusals.
     let (result, is_error) = call_tool(
         &m.loopback,
         &token,
@@ -505,6 +599,7 @@ async fn mcp_kill_switch_suspends_mid_session() {
 async fn stdio_launcher_proxies_and_never_opens_the_database() {
     let m = Mcp::new().await;
     let (agent, token) = m.grant(json!(["view"])).await;
+    m.set_access("limited").await;
     let server = RealServer::start(&m).await;
     let data_dir = TempDir::new("m301-launcher");
 
@@ -544,7 +639,12 @@ async fn stdio_launcher_proxies_and_never_opens_the_database() {
             String::new(),
             rpc(2, "tools/list", json!({})).to_string(),
             tool_call(3, "list_printers", json!({})).to_string(),
-            tool_call(4, "create_project", json!({"name": "x"})).to_string(),
+            tool_call(
+                4,
+                "home",
+                json!({"printer_id": "prn_01ARZ3NDEKTSV4RRFFQ69G5FAV", "axes": ["x"]}),
+            )
+            .to_string(),
             "{not json".to_owned(),
         ],
     )
@@ -565,8 +665,7 @@ async fn stdio_launcher_proxies_and_never_opens_the_database() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    let registry: Vec<&str> = tools::registry().iter().map(|d| d.name).collect();
-    assert_eq!(listed, registry);
+    assert_eq!(listed, listed_under(refab_config::AgentAccess::Limited));
     assert_eq!(by_id(json!(3))["result"]["isError"], false);
     assert_eq!(
         by_id(json!(4))["result"]["structuredContent"]["code"],
@@ -654,6 +753,7 @@ async fn local_grant_launcher_reaches_mcp_with_the_stored_token() {
     let (status, res) = m.tray(Method::POST, "/v1/grants/local", None).await;
     assert_eq!(status, StatusCode::CREATED, "{res}");
     let agent = res["grant"]["agent_id"].as_str().unwrap().to_owned();
+    m.set_access("limited").await;
     let token =
         m.w.secrets
             .get(&crate::auth::local::token_name())
@@ -694,7 +794,7 @@ async fn local_grant_launcher_reaches_mcp_with_the_stored_token() {
         &[
             initialize().to_string(),
             tool_call(2, "list_printers", json!({})).to_string(),
-            // `control` is not one of the local grant's scopes.
+            // `control` is not in Limited's scopes.
             tool_call(
                 3,
                 "set_temperature",

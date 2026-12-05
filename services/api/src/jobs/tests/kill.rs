@@ -225,7 +225,7 @@ async fn kill_switch_sets_suspended_on_every_grant_including_assistant() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(rec.grant.effective_scopes(), vec![GrantScope::View]);
+        assert_eq!(rec.effective_scopes(), vec![GrantScope::View]);
     }
     tx.rollback().await.unwrap();
 

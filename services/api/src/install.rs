@@ -1,7 +1,7 @@
 //! The install (ADR-0028): one data set on the control PC, created at first
 //! start. There is no sign-up: [`bootstrap`] writes the install row, the
-//! install settings layer and the Refab Assistant's grant (default scopes,
-//! never `raw_gcode`), once, and returns the install on every later start.
+//! install settings layer and the Refab Assistant's grant (its identity;
+//! its scopes are the install's access level, ADR-0059), once, and returns the install on every later start.
 
 use refab_config::AgentGrant;
 use refab_protocol::{AccountId, UserId};
@@ -94,7 +94,7 @@ pub async fn bootstrap_with_time_zone(
         &mut tx,
         Entry::new(ActorRef::system(), "grant.created", Outcome::Ok)
             .subject(assistant.agent_id.as_str())
-            .detail(json!({"kind": "assistant", "scopes": assistant.scopes})),
+            .detail(json!({"kind": "assistant"})),
     )
     .await?;
     tx.commit().await?;

@@ -24,7 +24,7 @@ use axum::http::{Method, StatusCode};
 use bytes::Bytes;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
-use refab_config::{AgentGrant, GrantScope};
+use refab_config::{AgentAccess, AgentGrant, GrantScope};
 use refab_protocol::events::{
     Hello, LocalSettings, PrinterSnapshot, PrinterState, PrinterStateChanged, StateSnapshot,
 };
@@ -164,22 +164,22 @@ impl T {
         Principal::Agent(g.principal())
     }
 
-    /// A new outside MCP agent with the default scopes.
+    /// The install's agent access level, set as a person at the PC would
+    /// (ADR-0059).
+    pub async fn set_access(&self, level: AgentAccess) {
+        let person = crate::principal::Person::new(
+            crate::principal::PersonVia::Tray,
+            self.app.install.person_id.clone(),
+        );
+        grants::set_access(&self.app.db, &person, level)
+            .await
+            .unwrap();
+    }
+
+    /// A new outside MCP agent; its scopes are the access level's (Full by
+    /// default).
     pub async fn mcp_agent(&self, name: &str) -> AgentGrant {
-        let grant = AgentGrant {
-            agent_id: crate::ids::agent(),
-            name: name.into(),
-            scopes: vec![
-                GrantScope::View,
-                GrantScope::Design,
-                GrantScope::Prepare,
-                GrantScope::Print,
-                GrantScope::Control,
-            ],
-            printers: None,
-            revoked: false,
-            suspended: false,
-        };
+        let grant = AgentGrant::new(crate::ids::agent(), name);
         let mut tx = self.app.db.write().await.unwrap();
         grants::insert(&mut tx, &grant, AgentKind::Mcp)
             .await

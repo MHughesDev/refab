@@ -3,6 +3,7 @@
 //! order and the first that does not pass decides.
 
 use refab_config::{AgentGrant, ApprovalMode, BuildVolume, GrantScope};
+
 use refab_protocol::events::{Heater, PrinterState};
 
 use crate::action::{Action, HumanApproval, JobFacts, StartRequest};
@@ -90,23 +91,25 @@ pub(crate) fn check_actor(actor: &Actor) -> Result<(), Reason> {
 
 // ---------------------------------------------------------------- 2. scopes
 
-/// The scopes in effect for a grant: none if revoked, `view` only if
+/// The scopes in effect for an agent (ADR-0059): the install's access
+/// level's, none if its grant is revoked, `view` only if the grant is
 /// suspended or while the kill switch is engaged.
 pub fn effective_scopes(grant: &AgentGrant, install: &InstallFacts) -> Vec<GrantScope> {
-    let mut scopes = grant.effective_scopes();
-    if install.kill_switch {
-        scopes.retain(|s| *s == GrantScope::View);
-    }
-    scopes
+    refab_config::effective_scopes(
+        install.agent_access,
+        grant.revoked,
+        grant.suspended || install.kill_switch,
+    )
 }
 
-/// An agent needs `scope` in effect on its grant.
+/// An agent needs `scope` in effect: the access level gives it
+/// (`missing_scope`) and the kill switch has not suspended it.
 pub(crate) fn require_scope(
     grant: &AgentGrant,
     install: &InstallFacts,
     scope: GrantScope,
 ) -> Result<(), Reason> {
-    if !grant.scopes.contains(&scope) {
+    if !install.agent_access.allows(scope) {
         return Err(Reason::MissingScope { scope });
     }
     if !effective_scopes(grant, install).contains(&scope) {
@@ -139,8 +142,8 @@ fn check_scopes(req: &Request<'_>) -> Result<(), Reason> {
 
 // ---------------------------------------------------------------- 3. allow-list
 
-/// Check 3: The printer exists on this install and, for an agent, is in its
-/// grant's allow-list (`null` = every printer).
+/// Check 3: The printer exists on this install. Every agent reaches every
+/// printer (ADR-0059: grants have no printer list).
 fn check_allow_list<'a>(req: &Request<'a>) -> Result<Option<PrinterFacts<'a>>, Reason> {
     let p = match req.printer {
         PrinterRef::NotNamed if req.action.needs_printer() => {
@@ -154,13 +157,6 @@ fn check_allow_list<'a>(req: &Request<'a>) -> Result<Option<PrinterFacts<'a>>, R
         }
         PrinterRef::OnInstall(p) => p,
     };
-    if let Actor::Agent(grant) = req.actor
-        && !grant.allows_printer(p.printer_id)
-    {
-        return Err(Reason::PrinterNotAllowed {
-            printer: p.printer_id.clone(),
-        });
-    }
     Ok(Some(p))
 }
 
