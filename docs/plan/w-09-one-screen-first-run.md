@@ -1,6 +1,6 @@
 # W-09 · One-screen first run: install, scan one code, print
 
-**Milestone:** W · **Status:** to do · **Depends on:** ADR-0058, W-08 (merged first)
+**Milestone:** W · **Status:** done · **Depends on:** ADR-0058, W-08 (merged first)
 
 ## Goal
 Build ADR-0058 exactly. Read CLAUDE.md, ADR-0028, ADR-0048, ADR-0055, ADR-0057, ADR-0058, `docs/specs/desktop-app.md`, `safety-policy.md` ("Two listeners", "Pairing a phone"), `remote-link.md` ("The Windows app"), and `apps/bridge/` (tray, UI, installer) first. Specs first, in the same change.
