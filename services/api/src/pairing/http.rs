@@ -130,10 +130,17 @@ async fn qr(
 #[serde(deny_unknown_fields)]
 struct ClaimRequest {
     code: Secret,
+    /// The phone's device model (W-11: no name field); `Phone` when left
+    /// out. The server makes it unique among the paired phones.
+    #[serde(default = "default_phone_name")]
     name: String,
     /// The phone's Ed25519 link key, 64 lower-case hex.
     #[serde(default)]
     link_key: Option<String>,
+}
+
+fn default_phone_name() -> String {
+    "Phone".to_owned()
 }
 
 fn not_found() -> ApiError {
@@ -258,6 +265,20 @@ async fn remote_at_pairing(app: &AppState, pairing: &Arc<Pairing>, phone_id: &st
     if let Err(e) = activity::record_alone(&app.db, entry).await {
         tracing::error!(error = %e, "could not log remote access given at pairing");
     }
+    link_on(app, &link, tray, "pairing").await;
+    true
+}
+
+/// A phone's remote access was turned on (at pairing, or its row's `Away
+/// from home`, W-11): turn the remote link on too, unless the kill switch
+/// is engaged, logged `remote_link.enabled` with `{"via": via}` when it was
+/// off. Never turns the link off.
+async fn link_on(
+    app: &AppState,
+    link: &Arc<crate::remote::RemoteLink>,
+    actor: ActorRef,
+    via: &str,
+) {
     let stopped = match app.db.read().await {
         Ok(mut tx) => {
             let on = crate::kill_switch::engaged(&mut tx).await.unwrap_or(true);
@@ -271,21 +292,20 @@ async fn remote_at_pairing(app: &AppState, pairing: &Arc<Pairing>, phone_id: &st
         .map(|s| s.enabled)
         .unwrap_or(false);
     if stopped {
-        tracing::info!("the kill switch is on: the remote link stays off after pairing");
+        tracing::info!(via, "the kill switch is on: the remote link stays off");
     } else if !was_on {
         match link.set_enabled(true).await {
             Ok(()) => {
-                let entry = Entry::new(tray, "remote_link.enabled", Outcome::Ok)
-                    .detail(json!({"via": "pairing"}));
+                let entry = Entry::new(actor, "remote_link.enabled", Outcome::Ok)
+                    .detail(json!({"via": via}));
                 if let Err(e) = activity::record_alone(&app.db, entry).await {
-                    tracing::error!(error = %e, "could not log the remote link turned on at pairing");
+                    tracing::error!(error = %e, "could not log the remote link turned on");
                 }
             }
-            Err(e) => tracing::error!(error = %e, "could not turn the remote link on at pairing"),
+            Err(e) => tracing::error!(error = %e, "could not turn the remote link on"),
         }
     }
     link.refresh().await;
-    true
 }
 
 async fn list(
@@ -395,9 +415,6 @@ async fn rename(
                 "this phone was paired without a link key; pair it again to give it remote access",
             ));
         }
-        if let Some(link) = pairing.remote() {
-            link.refresh().await;
-        }
         log(
             &app,
             Entry::new(
@@ -409,9 +426,18 @@ async fn rename(
                 },
                 Outcome::Ok,
             )
-            .subject(phone_id.clone()),
+            .subject(phone_id.clone())
+            .detail(json!({"via": "phone"})),
         )
         .await?;
+        if let Some(link) = pairing.remote() {
+            // Away from home (W-11): on turns the link on too, in the same
+            // step; off never turns the link off.
+            if on {
+                link_on(&app, link, ActorRef::from(&person), "phone").await;
+            }
+            link.refresh().await;
+        }
         phone = Some(info);
     }
     Ok(Json(json!({ "phone": phone })))

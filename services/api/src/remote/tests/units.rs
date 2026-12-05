@@ -116,11 +116,12 @@ fn phones() -> (Phones, Arc<FixedClock>, Arc<MemorySecretStore>) {
     (phones, clock, secrets)
 }
 
-/// A new phone starts without remote access; turned on, it lapses after
-/// 30 days unseen and a person can turn it on again. Turning it off or
+/// A new phone starts without remote access; turned on, it ends once the
+/// phone has not connected for 30 days (W-11: no timer of its own; being
+/// seen keeps it, below) and a person can turn it on again. Turning it off or
 /// removing the phone cuts it at once.
 #[tokio::test]
-async fn remote_access_is_opt_in_and_lapses_after_30_days() {
+async fn remote_access_ends_after_30_days_not_connected() {
     let (phones, clock, _) = phones();
     let cut: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
     let seen = cut.clone();
