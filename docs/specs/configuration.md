@@ -152,6 +152,16 @@ The approval mode is **not** a criterion: routing neither seeks nor avoids a pri
 
 **Never around approval.** Routing only chooses where a job would run. The job is then approved for that printer like any other (`always_ask`: a person's tap that names the printer; `auto_approve`: the standing decision for that printer), and a job that moves after its approval needs a new one (`job-lifecycle.md`, "Routing (M2)"; ADR-0046).
 
+## First run (W-09, ADR-0058)
+Install state, not layer keys: in no resolved view, `config.sync` or settings route, and no agent, tool or card reads or writes them (CLAUDE.md rule 6).
+| Setting | Owner | Default | Where |
+|---|---|---|---|
+| `first_run.done` | user (tray only) | `false` for a new install; `true` for a `tray.json` written before W-09 | the tray's `tray.json` (`first_run_done`), set `true` only by the welcome screen's `Done` (`finish_first_run`, a press) |
+| `printers.auto_add_usb` | user (tray only) | `true` | the server's own `usb_auto_add` table (migration 0016), written only by `PUT /v1/printers/auto-add-usb` (tray only, human only, logged); the ports it added are kept in `usb_auto_added`, so a port is added by itself at most once |
+| Phone access at first start | system, then user | on, at the default route's private address | the tray's `tray.json` (`lan_addr`, and `phone_access_initialized` once it chose one); a person changes the address in Phones & agents or `Wrong network?` |
+
+`printers.auto_add_usb` adds a USB printer the bridge reports with the same read-only add as `Add printer` (`desktop-app.md`, "First run"): it grants nothing physical, and every print still needs approval and the bridge's gate. Network printers are never added by themselves.
+
 ## Agent grants
 scopes, printer allow-list, activity log, revoke, suspended (by the kill switch). Owner: user only, and only in the tray on the PC: grants are created, edited and revoked there and nowhere else. The app shows them read-only. The install has one grant for the **Refab Assistant**, created at install (default scopes `view, design, prepare, print, control`), managed like any other. Whether an agent is auto-approved on a printer is set on the printer (`auto_approve.allowed_agents`), not on the grant.
 
@@ -278,6 +288,7 @@ The install's, the location's and the bridge's set-up keys stay owned by `user` 
 | `assistant.monthly_cap_tokens`, `assistant.retention_days` | user | safety | The Assistant's own limits, the person's spend and data |
 | Agent grants: `name`, `scopes`, `printers`, `revoked`, `suspended` | user (tray only) | safety | Permissions |
 | Paired phones (and each one's remote access); the kill switch | user | safety | Human-only install state |
+| The first run: `first_run.done`, `printers.auto_add_usb` (see "First run") | user (tray only) | safety | Whether printers are added by themselves, and what the window shows first; not layer keys |
 | The remote link: `remote_link.enabled`, `remote_link.port` (47102), `remote_link.stun_servers`, `remote_link.port_mapping` (true) | user (tray only) | safety | It decides whether anything outside the local network can reach the PC (ADR-0055, `remote-link.md`). Not layer keys: the server's own `remote_link` table (migration 0014), written only by `POST /v1/remote-link` (the switch) and the kill switch; in no resolved view, `config.sync` or settings route |
 
 ### Source marks, history and Undo
