@@ -39,8 +39,10 @@ export interface ApiTransport {
  * - `unreachable`: no connection (wrong network, PC off, address changed).
  * - `timeout`: connected or connecting, no answer in time.
  * - `failed`: anything else below HTTP.
+ * - `no_path`: the phone's local address did not answer and its away-from-home
+ *   link found no path either (remote-link.md, "The phone").
  */
-export type TransportErrorKind = 'certificate_mismatch' | 'unreachable' | 'timeout' | 'failed';
+export type TransportErrorKind = 'certificate_mismatch' | 'unreachable' | 'timeout' | 'failed' | 'no_path';
 
 export class TransportError extends Error {
   readonly kind: TransportErrorKind;

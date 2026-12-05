@@ -21,6 +21,7 @@ import type { PairedLink } from '../link/path.ts';
 export {
   CERTIFICATE_MISMATCH_MESSAGE,
   CertificateMismatchError,
+  LINK_UNREACHABLE_MESSAGE,
   PC_UNREACHABLE_MESSAGE,
   PcUnreachableError,
   RefabApiError,

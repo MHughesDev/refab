@@ -17,8 +17,10 @@ import { joinByQr } from '../src/pairing/join.ts';
 import { PairingStore } from '../src/pairing/store.ts';
 import { mountApp } from '../testkit/app.ts';
 import { CREDENTIAL, FakePc, LINK_SECRET, MemoryStorage, PC_FINGERPRINT, PC_LINK_KEY, PHONE_ID, QR } from '../testkit/fake-pc.ts';
-import { flush } from '../testkit/render.ts';
+import { flush, press, textOf } from '../testkit/render.ts';
+import { PC_UNREACHABLE_MESSAGE } from '../src/api/client.ts';
 import { FramePc } from './frame-pc.ts';
+import { openPrinters } from './nav.ts';
 
 const PHONE_SEED = 'bb'.repeat(32);
 const PHONE_PUBLIC = 'cc'.repeat(32);
@@ -238,7 +240,7 @@ test('link_path_unreachable: neither path, the spec message, the link stopped', 
   const { link, net } = setup();
   link.reachable = false;
   const chooser = new PathChooser({ transport: net, server: SERVER, link: { native: link, keys: LINK } });
-  await assert.rejects(chooser.routeNow(), (e: unknown) => e instanceof TransportError && e.kind === 'unreachable');
+  await assert.rejects(chooser.routeNow(), (e: unknown) => e instanceof TransportError && e.kind === 'no_path');
   assert.equal(chooser.state(), 'link_unreachable');
   assert.equal(link.stops, 1);
   assert.equal(link.running, false);
@@ -321,5 +323,23 @@ test('link_app_unreachable_says_so_in_the_spec_words', async () => {
   await flush();
   await flush();
   assert.ok(view.text().includes(LINK_UNREACHABLE_MESSAGE), view.text());
+  await view.unmount();
+});
+
+test('a_failed_link_says_so_on_every_screen', async () => {
+  // Found in the hardware test: on mobile data the notice had the link's
+  // words, while Add printer under it said the phone must be on the same Wi-Fi.
+  const { pc, link, net } = setup();
+  link.reachable = false;
+  const storage = await pairedWithLink(pc);
+  const { view } = await mountApp({ paired: true, pc, storage, link, transport: net });
+  await flush();
+  await flush();
+  await openPrinters(view);
+  await press(view.find('printers:add'));
+  await press(view.find('add-printer:scan'));
+  await flush();
+  assert.equal(textOf(view.find('add-printer:error')), LINK_UNREACHABLE_MESSAGE);
+  assert.ok(!view.text().includes(PC_UNREACHABLE_MESSAGE), view.text());
   await view.unmount();
 });

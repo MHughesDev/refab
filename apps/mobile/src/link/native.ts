@@ -39,9 +39,8 @@ export interface RemoteLinkNative {
 /** The STUN servers the phone asks (the PC's defaults, remote-link.md). */
 export const STUN_SERVERS = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302'];
 
-/** remote-link.md, "The phone": no path within 15 s. */
-export const LINK_UNREACHABLE_MESSAGE =
-  "Can't reach your PC from this network. Try Wi-Fi, or check that Reach from anywhere is on in Refab on your PC.";
+/** remote-link.md, "The phone": no path within 15 s (one text, kept with the client's errors). */
+export { LINK_UNREACHABLE_MESSAGE } from '../api/client.ts';
 
 /** The connection status while the app uses the link. */
 export const REMOTE_LABEL = 'Remote';

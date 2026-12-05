@@ -136,7 +136,7 @@ export class PathChooser {
     if (status.state !== 'connected' || !Number.isInteger(port) || port <= 0 || port > 65535) {
       link.native.stop();
       this.set('link_unreachable');
-      throw new TransportError('unreachable', 'No path to the PC from this network.');
+      throw new TransportError('no_path', 'No path to the PC from this network.');
     }
     this.route = { kind: 'remote', port };
     this.set('remote');

@@ -118,15 +118,22 @@ export class RefabApiError extends Error {
 export const PC_UNREACHABLE_MESSAGE =
   "Can't reach your PC. Your phone must be on the same network (the same Wi-Fi) as the PC running Refab, and the PC must be on with the Refab tray running.";
 
+/** remote-link.md, "The phone": the away-from-home link found no path within 15 s. */
+export const LINK_UNREACHABLE_MESSAGE =
+  "Can't reach your PC from this network. Try Wi-Fi, or check that Reach from anywhere is on in Refab on your PC.";
+
 export const CERTIFICATE_MISMATCH_MESSAGE =
   "The PC answered with a different certificate from the one this phone paired with, so Refab refused to talk to it. If you reinstalled Refab on the PC, pair this phone again from the tray.";
 
-/** The PC did not answer: on the phone, nearly always, the phone is not on the PC's network. */
+/**
+ * The PC did not answer: on the phone, nearly always, the phone is not on the
+ * PC's network; with kind `no_path`, its away-from-home link failed too.
+ */
 export class PcUnreachableError extends Error {
   readonly kind: TransportError['kind'];
 
   constructor(kind: TransportError['kind']) {
-    super(PC_UNREACHABLE_MESSAGE);
+    super(kind === 'no_path' ? LINK_UNREACHABLE_MESSAGE : PC_UNREACHABLE_MESSAGE);
     this.name = 'PcUnreachableError';
     this.kind = kind;
   }

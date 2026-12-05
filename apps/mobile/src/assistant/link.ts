@@ -142,7 +142,7 @@ export class AppLink {
         let assistant = this.state.assistant;
         if (failure?.kind === 'certificate_mismatch') {
           link = 'certificate_mismatch';
-        } else if (failure && (failure.kind === 'unreachable' || failure.kind === 'timeout')) {
+        } else if (failure && (failure.kind === 'unreachable' || failure.kind === 'no_path' || failure.kind === 'timeout')) {
           link = 'unreachable';
         } else if (!opened) {
           // The PC answered but would not open the socket: no Assistant here (yet).

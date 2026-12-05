@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CertificateMismatchError,
+  LINK_UNREACHABLE_MESSAGE,
   PC_UNREACHABLE_MESSAGE,
   PcUnreachableError,
   RefabApi,
@@ -111,6 +112,17 @@ test('client: errors from the server and from the transport', async () => {
   await assert.rejects(requestJson(failing(new TransportError('timeout', 'x')), 'GET', '/v1/me'), (e: unknown) => e instanceof PcUnreachableError && e.kind === 'timeout' && e.message === PC_UNREACHABLE_MESSAGE);
   await assert.rejects(requestJson(failing(new TransportError('certificate_mismatch', 'x')), 'GET', '/v1/me'), CertificateMismatchError);
   await assert.rejects(requestJson(failing(new Error('anything')), 'GET', '/v1/me'), (e: unknown) => e instanceof PcUnreachableError && e.kind === 'failed');
+});
+
+test('no_path_is_the_link_message', async () => {
+  // remote-link.md, "The phone": a failed away-from-home link never says "same Wi-Fi".
+  const failing = (e: unknown): ApiTransport => ({ request: async () => Promise.reject(e) });
+  await assert.rejects(
+    requestJson(failing(new TransportError('no_path', 'x')), 'GET', '/v1/me'),
+    (e: unknown) => e instanceof PcUnreachableError && e.kind === 'no_path' && e.message === LINK_UNREACHABLE_MESSAGE,
+  );
+  assert.notEqual(LINK_UNREACHABLE_MESSAGE, PC_UNREACHABLE_MESSAGE);
+  assert.ok(!LINK_UNREACHABLE_MESSAGE.includes('same'));
 });
 
 test('client: never holds the address or the credential', async () => {
