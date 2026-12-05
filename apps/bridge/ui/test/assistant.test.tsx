@@ -450,14 +450,15 @@ describe("assistant", () => {
   test("no_key_shows_secret_field", async () => {
     const logs = captureConsole();
     try {
-      const setModelApiKey = vi.fn((_value: string) => Promise.resolve());
+      const setModelApiKey = vi.fn((_value: string) => Promise.resolve({ saved: true as const, check: null }));
       const { sent } = await showPage({
         open: true,
         status: { available: false, reason: "no_api_key", provider: "anthropic", message: "Enter your API key in Settings." },
         overrides: { setModelApiKey },
       });
-      expect(await screen.findByText("Enter your API key in Settings.")).toBeTruthy();
-      const field = (await screen.findByLabelText("Model API key")) as HTMLInputElement;
+      // W-11 (ADR-0060 item 8): a calm state, not an error.
+      expect(await screen.findByText("Use Claude on this PC, or add a key")).toBeTruthy();
+      const field = (await screen.findByLabelText("Anthropic API key")) as HTMLInputElement;
       expect(field.type).toBe("password");
       // No composer while the Assistant cannot answer.
       expect(screen.queryByLabelText("Message the Assistant")).toBeNull();

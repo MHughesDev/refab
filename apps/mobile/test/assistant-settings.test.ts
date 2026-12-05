@@ -10,7 +10,7 @@ import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
 import { RECORDED_CHECKS } from './assistant-pc.ts';
 import { FramePc } from './frame-pc.ts';
-import { backToChat, openAssistantSettings, openMenu } from './nav.ts';
+import { backToChat, openAssistantAdvanced, openAssistantSettings, openMenu } from './nav.ts';
 
 /** Calls a control's onPress without a press event, as code (not a person) would. */
 async function callWithoutATap(view: Mounted, testID: string): Promise<void> {
@@ -27,7 +27,7 @@ const actionsOf = (pc: FramePc): string[] => pc.actions.map(r => `${r.method} ${
 test('provider_change_saves_only_on_a_persons_tap', async () => {
   const pc = new FramePc();
   const { view } = await mountApp({ paired: true, pc });
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   assert.ok(pc.requests.some(r => r.method === 'GET' && r.path === '/v1/assistant'), 'the screen reads the settings');
   assert.equal(view.find('assistant:provider:anthropic')?.props.accessibilityState.checked, true);
   assert.match(textOf(view.find('assistant-settings')), /Claude, with your Anthropic API key\./);
@@ -96,11 +96,11 @@ test('key_field_is_a_secure_input_and_never_shown_again', async () => {
     ['chat:input'],
   );
 
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   assert.equal(textOf(view.find('assistant:key:status')), 'Not set');
-  assert.equal(view.find('assistant:key:control'), undefined, 'the field opens only on Enter key');
+  // W-11: without a key the field is open at once, first on the screen.
+  assert.equal(view.find('assistant:key:enter'), undefined);
   assert.equal(view.find('assistant:key:remove'), undefined);
-  await press(view.find('assistant:key:enter'));
   const field = view.find('assistant:key:control');
   assert.ok(field);
   assert.equal(field.props.secureTextEntry, true);
@@ -131,7 +131,7 @@ test('key_field_is_a_secure_input_and_never_shown_again', async () => {
 
   // Opened again: still never shown.
   await backToChat(view);
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   assert.equal(textOf(view.find('assistant:key:status')), 'Set');
   await press(view.find('assistant:key:enter'));
   assert.equal(view.find('assistant:key:control')?.props.value, '');
@@ -139,7 +139,7 @@ test('key_field_is_a_secure_input_and_never_shown_again', async () => {
 
   // Remove.
   await backToChat(view);
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   await press(view.find('assistant:key:remove'));
   assert.equal(pc.actions.at(-1)?.method, 'DELETE');
   assert.equal(pc.actions.at(-1)?.path, '/v1/secrets/model-api-key');
@@ -152,7 +152,7 @@ test('changing_the_address_asks_for_the_key_again', async () => {
   Object.assign(pc.assistant.settings, { provider: 'openai_compatible', base_url: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.1-8b-instruct' });
   pc.assistant.openaiKeyOrigin = 'https://openrouter.ai:443';
   const { view } = await mountApp({ paired: true, pc });
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   assert.equal(textOf(view.find('assistant:key:optional')), 'Optional');
   assert.match(textOf(view.find('assistant:key')), /Most models on your own PC need no key\./);
   assert.equal(textOf(view.find('assistant:key:status')), 'Set for https://openrouter.ai');
@@ -201,7 +201,7 @@ test('check_connection_result_in_plain_words', async () => {
   pc.assistant.lastCheck = { ...RECORDED_CHECKS.key_refused, at: '2030-03-17T17:46:40Z', provider: 'openai_compatible', base_url: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b' };
   pc.assistant.usage = { month: '2030-03', used_tokens: 1_200_000, estimated: true };
   const { view } = await mountApp({ paired: true, pc });
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
 
   // The last check of the saved settings shows when the screen opens.
   assert.equal(textOf(view.find('assistant:check:label')), 'Key refused');
@@ -314,5 +314,53 @@ test('assistant_off_notice_points_to_the_windows_app: a model that cannot use to
   await flush();
   assert.equal(view.find('degraded:settings'), undefined, 'a model that is down: nothing to fix here');
   assert.equal(textOf(view.find('degraded')), "Can't reach the model. Try again later.");
+  await view.unmount();
+});
+
+test('assistant_without_key_is_calm', async () => {
+  // W-11 (ADR-0060 item 8): no key is a calm state, not an error.
+  const pc = new FramePc();
+  pc.assistant.anthropicKey = false;
+  const { view } = await mountApp({ paired: true, pc });
+  await openAssistantSettings(view);
+  assert.equal(textOf(view.find('assistant:no-key:title')), 'Use Claude on this PC, or add a key');
+  assert.match(textOf(view.find('assistant:no-key')), /Claude Code and Claude Desktop on your PC already use Refab/);
+  // The key first, its field open; nothing in the error colour.
+  assert.ok(view.find('assistant:key:control'), 'the key field is open');
+  assert.equal(view.byTestId(/error$/).length, 0);
+  // `Advanced` is closed: provider, address, model, limit, retention and Save are inside it.
+  assert.equal(view.find('assistant:advanced')?.props.accessibilityState.expanded, false);
+  for (const hidden of ['assistant:advanced:body', 'assistant:provider:anthropic', 'assistant:model', 'assistant:cap', 'assistant:retention', 'assistant:check', 'assistant:save']) {
+    assert.equal(view.find(hidden), undefined, hidden);
+  }
+  await press(view.find('assistant:advanced'));
+  assert.ok(view.find('assistant:advanced:body'));
+  assert.ok(view.find('assistant:save'));
+  assert.deepEqual(actionsOf(pc), [], 'opening Advanced sends nothing');
+
+  // The chat says the same, with `Add a key` (opens this screen).
+  await backToChat(view);
+  pc.push({ type: 'assistant.status', available: false, reason: 'no_api_key' });
+  await flush();
+  assert.match(textOf(view.find('degraded')), /Use Claude on this PC, or add a key/);
+  assert.equal(textOf(view.find('degraded:enter-key')), 'Add a key');
+  await view.unmount();
+});
+
+test('saving_a_key_checks_at_once', async () => {
+  const pc = new FramePc();
+  pc.assistant.anthropicKey = false;
+  const { view } = await mountApp({ paired: true, pc });
+  await openAssistantSettings(view);
+  const key = 'sk-ant-api03-not-a-real-key-0123456789';
+  await fire(view.find('assistant:key:control'), 'onChangeText', key);
+  await press(view.find('assistant:key:save'));
+  await flush();
+  // One tap: the key to the PC's secret store, then the check, and nothing else.
+  assert.deepEqual(actionsOf(pc), ['PUT /v1/secrets/model-api-key', 'POST /v1/assistant/check']);
+  // The outcome is shown beside the key, with `Advanced` still closed.
+  assert.ok(view.find('assistant:check:result') ?? view.find('assistant:check:message'), 'the check outcome is shown');
+  assert.equal(view.find('assistant:advanced:body'), undefined);
+  assert.ok(!view.text().includes(key));
   await view.unmount();
 });

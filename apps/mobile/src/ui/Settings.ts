@@ -11,6 +11,11 @@
 // (docs/privacy.md on GitHub, opened in the browser; M4-01). Taps go to the PC's API
 // with the phone's credential; a typed secret lives only in the input's
 // own state until it is sent, and never in the chat or any A2UI data model.
+//
+// From W-11 (ADR-0060 item 9; app-ui.md, "Settings") exactly these groups,
+// in this order, each under its label: `Agent access` (W-10's card),
+// `Assistant`, `Printers`, `Phones`, `Slicer`, `Scanning`, `About`. Updates
+// and back-ups happen by themselves on the PC and have no group here.
 
 import { useEffect, useState } from 'react';
 import type { RefabA2uiSession } from '#a2ui';
@@ -19,6 +24,7 @@ import { phoneSlicerLine } from '@refab/client/status/slicer';
 import type { RefabClient } from '../api/client.ts';
 import type { StripItem } from '../status/strip.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
+import { AWAY_FROM_HOME_WORDS } from '../pairing/away.ts';
 import { GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
 import { AgentAccessCard } from './AgentAccess.ts';
@@ -107,13 +113,32 @@ export function SlicerLine({ client }: { client: RefabClient }): ReturnType<type
   return h(
     P.View as never,
     { testID: 'settings:slicer', style: { gap: SPACE.xs } },
-    h(GroupLabel, { text: 'Slicer' }),
     h(P.Text as never, { testID: 'settings:slicer:line', style: styles.body }, line),
     hint ? h(P.Text as never, { testID: 'settings:slicer:hint', style: styles.secondary }, hint) : null,
   );
 }
 
-/** The menu's Settings: Assistant, every printer's settings, the scan tier, the slicer and the licences link. */
+/** Settings' groups (W-11, ADR-0060 item 9), in order; W-10 puts `Agent access` first. */
+export const SETTINGS_GROUPS = [
+  { id: 'assistant', label: 'Assistant' },
+  { id: 'printers', label: 'Printers' },
+  { id: 'phones', label: 'Phones' },
+  { id: 'slicer', label: 'Slicer' },
+  { id: 'scanning', label: 'Scanning' },
+  { id: 'about', label: 'About' },
+] as const;
+
+/** The one line above `About`: what only the PC does. */
+export const ON_THE_PC_LINE = 'Updates, back-ups, pairing, agent grants and the "Allow auto-approve" tick are on the PC.';
+
+/** One Settings group under its label. */
+function Group({ id, children }: { id: (typeof SETTINGS_GROUPS)[number]['id']; children?: unknown }): ReturnType<typeof h> {
+  const { primitives: P } = usePlatform();
+  const label = SETTINGS_GROUPS.find(g => g.id === id)!.label;
+  return h(P.View as never, { testID: `settings:group:${id}`, style: { gap: SPACE.m } }, h(GroupLabel, { text: label }), children as never);
+}
+
+/** The menu's Settings: Assistant, every printer's settings, the phone, the slicer, the scan tier and About. */
 export function SettingsBody({
   client,
   session,
@@ -138,32 +163,42 @@ export function SettingsBody({
   return h(
     P.View as never,
     { testID: 'settings', style: { gap: SPACE.xxl } },
-    h(LinkRow, { testID: 'settings:assistant', icon: 'chat', label: 'Assistant', detail: 'Model provider, key and limits', last: true, onPress: onAssistant }),
-    // Agent access (W-10; ADR-0059): the app's own human-only card.
-    h(AgentAccessCard, { client }),
-    printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId), client })),
-    printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
-    // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
-    h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(GroupLabel, { text: 'Scans' }), h(LocalCardView, { session, card: { component: 'ComputeTierCard' } })),
-    h(SlicerLine, { client }),
-    away
-      ? h(
-          P.View as never,
-          { testID: 'settings:away', style: { gap: SPACE.xs } },
-          h(GroupLabel, { text: 'Away from home' }),
-          h(P.Text as never, { testID: 'settings:away:line', style: styles.body }, away),
-        )
-      : null,
+    // Agent access (W-10; ADR-0059): the app's own human-only card, first.
+    h(P.View as never, { testID: 'settings:group:agent-access' }, h(AgentAccessCard, { client })),
     h(
-      P.Text as never,
-      { style: styles.secondary },
-      'Pairing phones, agent grants and the "Allow auto-approve" tick are set only in the Refab tray on your PC.',
+      Group,
+      { id: 'assistant' },
+      h(LinkRow, { testID: 'settings:assistant', icon: 'chat', label: 'Assistant', detail: 'Key and model', last: true, onPress: onAssistant }),
     ),
     h(
-      P.View as never,
-      null,
-      h(LinkRow, { testID: 'settings:licences', icon: 'file', label: 'Open-source licences', onPress: onLicences }),
-      h(LinkRow, { testID: 'settings:privacy', icon: 'file', label: 'Privacy policy', detail: 'Opens on GitHub', last: true, onPress: () => openUrl(PRIVACY_POLICY_URL) }),
+      Group,
+      { id: 'printers' },
+      printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId), client })),
+      printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
+    ),
+    h(
+      Group,
+      { id: 'phones' },
+      h(
+        P.View as never,
+        { testID: 'settings:away', style: { gap: SPACE.xs } },
+        h(P.Text as never, { style: styles.secondary }, 'Away from home'),
+        h(P.Text as never, { testID: 'settings:away:line', style: styles.body }, away ?? AWAY_FROM_HOME_WORDS.noKeys),
+      ),
+    ),
+    h(Group, { id: 'slicer' }, h(SlicerLine, { client })),
+    // The scan tier and the scan engine: what the PC's graphics allow, the person's pin and the engine's download (photos-to-cad.md, "A pinned lower tier").
+    h(Group, { id: 'scanning' }, h(P.View as never, { testID: 'settings:scan-tier', style: { gap: SPACE.m } }, h(LocalCardView, { session, card: { component: 'ComputeTierCard' } }))),
+    h(P.Text as never, { testID: 'settings:on-the-pc', style: styles.secondary }, ON_THE_PC_LINE),
+    h(
+      Group,
+      { id: 'about' },
+      h(
+        P.View as never,
+        null,
+        h(LinkRow, { testID: 'settings:licences', icon: 'file', label: 'Open-source licences', onPress: onLicences }),
+        h(LinkRow, { testID: 'settings:privacy', icon: 'file', label: 'Privacy policy', detail: 'Opens on GitHub', last: true, onPress: () => openUrl(PRIVACY_POLICY_URL) }),
+      ),
     ),
   );
 }

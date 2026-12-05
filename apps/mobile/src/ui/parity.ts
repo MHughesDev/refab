@@ -97,6 +97,8 @@ export const NAVIGATION: readonly RegExp[] = [
   /^degraded:(enter-key|settings)$/,
   /^assistant-off:settings$/,
   /^settings:assistant$/,
+  // Settings → Assistant's `Advanced` disclosure only shows more of the screen (W-11).
+  /^assistant:advanced$/,
   // The privacy policy opens in the browser (M4-01).
   /^settings:privacy$/,
   /^assistant:reload$/,

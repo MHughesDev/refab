@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CertificateMismatchError, RefabClient } from '../src/api/client.ts';
-import { joinByQr, PairingRefused } from '../src/pairing/join.ts';
+import { deviceModelName, joinByQr, PairingRefused } from '../src/pairing/join.ts';
 import { parsePairingQr, QrError } from '../src/pairing/qr.ts';
 import { PairingStore } from '../src/pairing/store.ts';
 import { TransportError } from '../src/api/transport.ts';
@@ -19,7 +19,6 @@ import { openSettings } from './nav.ts';
 
 test('join_by_qr_pins_certificate: scanning the tray code pairs, stores the pin and uses only it', async () => {
   const { view, pc, storage } = await mountApp({ paired: false });
-  await fire(view.find('pairing:name'), 'onChangeText', 'Ana’s phone');
   await fire(view.find('pairing:scanner'), 'onScanned', QR);
   await flush();
 
@@ -28,7 +27,8 @@ test('join_by_qr_pins_certificate: scanning the tray code pairs, stores the pin 
   assert.ok(claim, 'the claim was sent');
   assert.equal(claim.fingerprint, PC_FINGERPRINT);
   assert.equal(claim.headers.Authorization, undefined);
-  assert.deepEqual(JSON.parse(claim.body ?? '{}'), { code: PAIRING_CODE, name: 'Ana’s phone' });
+  // W-11: the phone's device model (the test platform's), no typed name.
+  assert.deepEqual(JSON.parse(claim.body ?? '{}'), { code: PAIRING_CODE, name: 'Test phone' });
 
   // The credential and the pin are in secure storage.
   const stored = await new PairingStore(storage).load();
@@ -288,4 +288,31 @@ test('settings_shows_away_from_home', async () => {
   await openSettings(plain.view);
   assert.equal(textOf(plain.view.find('settings:away:line')), AWAY_FROM_HOME_WORDS.noKeys);
   await plain.view.unmount();
+});
+
+test('pairing_screen_has_no_name_field_and_sends_the_model', async () => {
+  // W-11 (ADR-0060 item 6): the heading, the paragraph and the camera; the
+  // phone pairs under its device model and the server keeps names apart.
+  const { view, pc } = await mountApp({ paired: false });
+  assert.equal(view.find('pairing:name'), undefined);
+  assert.deepEqual(
+    view.findAll(n => typeof n.props.onChangeText === 'function').map(n => String(n.props.testID)),
+    [],
+    'no text input on the pairing screen',
+  );
+  assert.doesNotMatch(view.text(), /Name this phone/);
+  await fire(view.find('pairing:scanner'), 'onScanned', QR);
+  await flush();
+  const claim = pc.requests.find(r => r.path === '/v1/pairing/claim');
+  assert.ok(claim);
+  assert.equal((JSON.parse(claim.body ?? '{}') as { name: string }).name, 'Test phone');
+  await view.unmount();
+
+  // The device model, as Android reports it (`Build.MODEL`).
+  assert.equal(deviceModelName({ Model: 'Pixel 8' }), 'Pixel 8');
+  assert.equal(deviceModelName({ Model: '  SM-S918B\n' }), 'SM-S918B');
+  assert.equal(deviceModelName({ Model: '' }), 'Android phone');
+  assert.equal(deviceModelName({}), 'Android phone');
+  assert.equal(deviceModelName(undefined), 'Android phone');
+  assert.equal(deviceModelName({ Model: 'x'.repeat(80) }).length, 64);
 });

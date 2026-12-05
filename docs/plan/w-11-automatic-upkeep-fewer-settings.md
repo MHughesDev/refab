@@ -1,6 +1,6 @@
 # W-11 · Automatic upkeep and fewer settings
 
-**Milestone:** W · **Status:** to do · **Depends on:** ADR-0060
+**Milestone:** W · **Status:** done · **Depends on:** ADR-0060
 
 ## Goal
 Build ADR-0060 exactly (its ten items). Read CLAUDE.md, ADR-0028, 0033, 0045, 0055, 0058, 0060, W-05, P1-26, `docs/specs/desktop-app.md`, `app-ui.md`, `configuration.md`, `remote-link.md`, `safety-policy.md` ("Pairing a phone"). Specs first, in their own commit.

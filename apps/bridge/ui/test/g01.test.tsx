@@ -163,7 +163,7 @@ describe("settings › slicer", () => {
     const answers = [null, refused, chosen];
     const { show, tray } = await setUp(world({ slicer: NO_SLICER }), { chooseSlicer: () => Promise.resolve(answers.shift() ?? null) });
     show(<SettingsPage start="slicer" />);
-    expect((await screen.findByLabelText("Slicer found")).textContent).toBe("No slicer found. Install OrcaSlicer or PrusaSlicer, then Find again.");
+    expect((await screen.findByLabelText("Slicer found")).textContent).toBe("No slicer found. Install OrcaSlicer from orcaslicer.com, then Refab finds it by itself.");
     tray.api.mockClear();
 
     // Cancelled: nothing changes, no line.

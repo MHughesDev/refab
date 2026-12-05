@@ -405,3 +405,90 @@ export function AddPrinter({
     </Panel>
   );
 }
+
+/** The line beside `Looks right` (W-11, ADR-0060 item 7). */
+export const LOOKS_RIGHT_LINE = "Check its hottest nozzle and bed, then confirm.";
+
+/**
+ * A printer whose temperature limits no person has confirmed yet: the caps
+ * the policy enforces are unknown (a network printer always until its
+ * `Looks right`, ADR-0033/0045), so it heats and prints nothing.
+ */
+export function needsLooksRight(profile: PrinterProfile | null): boolean {
+  if (!profile) return false;
+  return profile.temperature_caps.nozzle_c === null || profile.temperature_caps.bed_c === null;
+}
+
+/**
+ * `Looks right` (W-11, ADR-0060 item 7; desktop-app.md "Looks right"), on
+ * the welcome screen's printers and on the printer cards: the same action
+ * as `Add printer`'s step 2 for a network printer (printers-api.md,
+ * "Confirming a network printer's profile"). The hottest nozzle and bed the
+ * printer reported, shown here, become the person's (one settings change
+ * against the version shown, its own press). Without both reported values
+ * it opens the printer's page at `This printer`. It moves, heats and starts
+ * nothing; a printer added by itself waits for this before it can heat.
+ */
+export function LooksRight({ printerId, onOpenPrinter }: { printerId: string; onOpenPrinter?: (printerId: string, edit?: boolean) => void }) {
+  const server = useServer();
+  const [profile, setProfile] = useState<PrinterProfile | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    server.getPrinterProfile(printerId as never).then(
+      (p) => live && setProfile(p),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [server, printerId]);
+  if (!needsLooksRight(profile) || !profile) return null;
+  const nozzle = profile.values.max_nozzle_c;
+  const bed = profile.values.max_bed_c;
+  const known = typeof nozzle.value === "number" && typeof bed.value === "number";
+  const confirm = async () => {
+    if (!known) {
+      onOpenPrinter?.(printerId, true);
+      return;
+    }
+    const set: Record<string, number> = {};
+    if (nozzle.source !== "person") set["machine.max_nozzle_c"] = nozzle.value as number;
+    if (bed.source !== "person") set["machine.max_bed_c"] = bed.value as number;
+    setBusy(true);
+    setResult(null);
+    try {
+      // Against the version of the profile shown (G-04).
+      if (Object.keys(set).length > 0) await server.changePrinterSettings(printerId as never, { set, base_version: profile.version });
+      setProfile(await server.getPrinterProfile(printerId as never));
+    } catch (err) {
+      if (isVersionConflict(err)) {
+        try {
+          setProfile(await server.getPrinterProfile(printerId as never));
+          setResult({ ok: false, text: PROFILE_CHANGED_WORDS });
+        } catch (again) {
+          setResult({ ok: false, text: messageOf(again) });
+        }
+      } else {
+        setResult({ ok: false, text: `The limits were not saved: ${messageOf(err)}` });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="looks-right stack" aria-label="Confirm the limits">
+      <p className="muted small">
+        {LOOKS_RIGHT_LINE}
+        {known ? ` The printer reports a hottest nozzle of ${nozzle.value}° and bed of ${bed.value}°.` : ""}
+      </p>
+      <div className="row">
+        <button type="button" className="outlined" disabled={busy || (!known && !onOpenPrinter)} onClick={onPress(() => void confirm())}>
+          Looks right
+        </button>
+      </div>
+      <Result result={result} />
+    </div>
+  );
+}

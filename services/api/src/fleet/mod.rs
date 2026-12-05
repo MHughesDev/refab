@@ -481,8 +481,9 @@ async fn add_as(
     add_marked(app, actor, req, false).await
 }
 
-/// [`add_as`], logged with `{"auto": true}` when `auto` (a USB printer the
-/// server added by itself, [`auto_add`]).
+/// [`add_as`], logged with `{"auto": true}` when `auto` (a USB printer, or
+/// a network printer that needs no key, the server added by itself,
+/// [`auto_add`]).
 async fn add_marked(
     app: &AppState,
     actor: ActorRef,
@@ -492,7 +493,7 @@ async fn add_marked(
     let name = printer_name(&req.name)?;
     if let Connection::Network { host, port, tls } = &req.connection {
         if network::NETWORK_DRIVERS.contains(&req.driver.as_str()) {
-            return network::add(app, actor, name, req).await;
+            return network::add(app, actor, name, req, auto).await;
         }
         // A network driver this server has no check for (a later package's):
         // the address rules at save still apply.

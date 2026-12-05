@@ -231,10 +231,8 @@ export function AssistantPage({ onGo, onOpenPrinter }: { onGo: (page: PageId) =>
         </section>
       )}
       {notice?.fix === "enter_key" && (
-        <section className="notice" aria-label="The Assistant needs a key">
-          <p role="status">{notice.message}</p>
-          <ModelApiKey />
-        </section>
+        // W-11 (ADR-0060 item 8): no key is a calm state, not an error.
+        <ModelApiKey onSetUpAgent={() => onGo("connections")} />
       )}
       {notice?.fix === "settings" && (
         <section className="card notice" aria-label="The Assistant cannot answer">

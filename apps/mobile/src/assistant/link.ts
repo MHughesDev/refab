@@ -244,7 +244,8 @@ export function degradedNotice(snapshot: LinkSnapshot): string | undefined {
   const keep = 'Printer status, approvals, Stop and the kill switch still work.';
   if (snapshot.assistant.available === false) {
     const why: Record<AssistantUnavailableReason, string> = {
-      no_api_key: 'The Refab Assistant needs your model API key. Add it under "Model API key".',
+      // W-11 (ADR-0060 item 8): calm, not an error.
+      no_api_key: 'Use Claude on this PC, or add a key. Claude Code and Claude Desktop on your PC already use Refab. Or add an Anthropic API key here to chat in Refab.',
       model_unreachable: "The Refab Assistant can't reach its model right now.",
       usage_cap_reached: 'The Refab Assistant has reached the monthly usage cap you set.',
       suspended_by_kill_switch: 'Agents are paused by the kill switch until you turn them back on.',

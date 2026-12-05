@@ -414,6 +414,8 @@ pub struct WorkerHost {
     /// The engine pack's hold and the scans being submitted. Taken before
     /// `runs` when both are needed.
     engine_gate: Mutex<EngineGate>,
+    /// The engine wanted on first need, and the tray's download (W-11).
+    need: Mutex<super::engine_need::EngineNeed>,
     detected: watch::Sender<bool>,
     stopping: AtomicBool,
     total_memory_mb: Option<u64>,
@@ -513,6 +515,7 @@ impl WorkerHost {
                 engine,
             }),
             engine_gate: Mutex::new(EngineGate::default()),
+            need: Mutex::default(),
             detected,
             stopping: AtomicBool::new(false),
             total_memory_mb: sys::total_memory_mb(),
@@ -621,6 +624,42 @@ impl WorkerHost {
             c.detecting = false;
         }
         self.detected.send_replace(true);
+    }
+
+    /// A scan or a design from photos needs the engine (W-11): with no pack
+    /// installed it is marked wanted, for the tray to download. Returns the
+    /// download's progress, if it runs.
+    pub fn want_engine(&self) -> Option<super::engine_need::Adding> {
+        let installed = self.compute.lock().expect("compute lock").engine.is_some();
+        let mut need = self.need.lock().expect("engine need lock");
+        if !installed && !need.wanted {
+            need.wanted = true;
+            tracing::info!("the scan engine is wanted: the tray adds it");
+        }
+        need.adding.clone()
+    }
+
+    /// Whether the engine is wanted and how its download goes.
+    pub fn engine_need(&self) -> super::engine_need::EngineNeed {
+        self.need.lock().expect("engine need lock").clone()
+    }
+
+    /// The tray's report on the download (`PUT /v1/compute/engine/progress`).
+    pub fn engine_progress(
+        &self,
+        progress: &super::engine_need::Progress,
+    ) -> Result<super::engine_need::EngineNeed, super::engine_need::BadStep> {
+        let mut need = self.need.lock().expect("engine need lock");
+        need.report(progress)?;
+        match progress.step.as_str() {
+            "done" => tracing::info!("the scan engine was added"),
+            "failed" => tracing::warn!(
+                why = progress.message.as_deref().unwrap_or(""),
+                "the scan engine could not be added; tried again at the next need"
+            ),
+            _ => {}
+        }
+        Ok(need.clone())
     }
 
     /// Hold the engine pack for the tray (`POST /v1/compute/engine/hold`):

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RefabApi } from '../src/api/client.ts';
-import { firewallWords, pinChoices } from '../src/api/compute.ts';
+import { engineNeedWords, firewallWords, pinChoices } from '../src/api/compute.ts';
 import type { ComputeStatus } from '../src/api/compute.ts';
 import type { ApiRequest } from '../src/api/transport.ts';
 
@@ -55,4 +55,14 @@ test('compute: the pin choices are none and the tiers below the detected one', (
   assert.deepEqual(pinChoices({ detected_tier: 'cpu', pinned_tier: null }), [null]);
   // A pin in force stays a choice after the PC's graphics changed.
   assert.deepEqual(pinChoices({ detected_tier: 'cpu', pinned_tier: 'other_gpu' }), [null, 'other_gpu']);
+});
+
+test('compute: the scan engine download in one line (W-11)', () => {
+  assert.equal(engineNeedWords(undefined), undefined);
+  assert.equal(engineNeedWords({ wanted: false, adding: null }), undefined);
+  assert.equal(engineNeedWords({ wanted: true, adding: null }), 'Adding the scan engine…');
+  assert.equal(
+    engineNeedWords({ wanted: true, adding: { step: 'downloading', done: 312_000_000, total: 1_400_000_000 } }),
+    'Adding the scan engine: 312 MB of 1.4 GB',
+  );
 });

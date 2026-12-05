@@ -12,7 +12,7 @@ import { FakePc } from '../testkit/fake-pc.ts';
 import type { TestApp } from '../testkit/app.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
 import { withAssistant } from './assistant-pc.ts';
-import { backToChat, openAssistantSettings, openMenu, openPrinter } from './nav.ts';
+import { backToChat, openAssistantAdvanced, openMenu, openPrinter } from './nav.ts';
 
 const REFAB = { '@catalogId': REFAB_CATALOG_ID };
 
@@ -180,7 +180,7 @@ test('human_only_taps_call_api_not_assistant: Approve, Deny, Cancel, Stop, kill 
   await press(app.view.find('stop:prn_mk4'));
   await openMenu(app.view);
   await press(app.view.find('kill-switch'));
-  await openAssistantSettings(app.view);
+  await openAssistantAdvanced(app.view);
   await press(app.view.find('assistant:key:enter'));
   await fire(app.view.find('assistant:key:control'), 'onChangeText', 'sk-ant-TEST-KEY');
   await press(app.view.find('assistant:key:save'));
@@ -197,6 +197,8 @@ test('human_only_taps_call_api_not_assistant: Approve, Deny, Cancel, Stop, kill 
     'POST /v1/printers/prn_mk4/stop',
     'POST /v1/kill-switch',
     'PUT /v1/secrets/model-api-key',
+    // W-11 (ADR-0060 item 8): saving the key checks the connection at once, in the same tap.
+    'POST /v1/assistant/check',
   ]);
   const patches = app.pc.actions.filter(r => r.method === 'PATCH').map(r => JSON.parse(r.body ?? '{}'));
   assert.equal(patches[0].set.approval_mode, 'auto_approve');
@@ -266,7 +268,7 @@ test('secure_input_value_never_in_chat_or_data_model', async () => {
   assert.equal(one(app, /^a2ui:secret.*:control$/).props.value, '');
 
   // The model API key input works the same way (Settings → Assistant).
-  await openAssistantSettings(app.view);
+  await openAssistantAdvanced(app.view);
   await press(app.view.find('assistant:key:enter'));
   await fire(app.view.find('assistant:key:control'), 'onChangeText', 'sk-ant-VERY-SECRET');
   await press(app.view.find('assistant:key:save'));

@@ -192,8 +192,10 @@ export type UpdateState =
 export type UpdateStatus = UpdateState & {
   /** This app's version. */
   version: string;
-  /** `Check for updates daily`. */
+  /** `Check for updates daily` as stored (no longer shown; W-11). */
   check_daily: boolean;
+  /** `bridge.auto_update` as last read (W-11): `false` shows `Updates are off`. */
+  auto_update: boolean;
   /** When the last check finished, Unix ms. */
   last_checked_ms: number | null;
 };
@@ -281,6 +283,22 @@ export interface EngineStatus {
   last: { ok: boolean; message: string } | null;
 }
 
+/**
+ * What `Save key` answers (W-11, ADR-0060 item 8): the key is saved, then
+ * Rust runs the connection check in the same press. `check` is the check's
+ * record, or why it could not run; the key never comes back.
+ */
+export interface KeySaved {
+  saved: true;
+  check: { outcome: "works" | "no_tool_calls" | "key_refused" | "unreachable"; message: string } | { error: { code: string; message: string } } | null;
+}
+
+/** The daily back-ups and `bridge.auto_update` (`GET /v1/upkeep`, W-11). */
+export interface Upkeep {
+  auto_update: boolean;
+  backups: { auto: boolean; kept: number; last_at: string | null; folder: string };
+}
+
 /** The model keys Settings › Assistant may remove. */
 export type ModelKeyName = "model-api-key" | "openai-compatible-api-key";
 
@@ -312,29 +330,25 @@ export interface TrayApi {
   /** `Connect another app` (W-10): a grant with only a name; its token is shown once. */
   createGrant(name: string): Promise<GrantWithToken>;
   revokeGrant(agentId: string): Promise<Grant>;
-  setModelApiKey(value: string): Promise<void>;
+  /** `Save key`: saves the Anthropic key, then checks the connection (W-11). */
+  setModelApiKey(value: string): Promise<KeySaved>;
   /** The kill switch: `POST /v1/kill-switch` through `api`. */
   killSwitch(): Promise<void>;
   logs(lines: number): Promise<string[]>;
   pairBridge(): Promise<BridgeStatus>;
+  /** Reads only: both stay on from W-11 (ADR-0060 item 9); Quit is in the tray menu. */
   autostartEnabled(): Promise<boolean>;
-  setAutostart(on: boolean): Promise<boolean>;
   windowSettings(): Promise<WindowSettings>;
-  setKeepRunning(on: boolean): Promise<WindowSettings>;
   /** `Quit anyway`: stops the server and the bridge, then exits. */
   quitApp(): Promise<void>;
   /** The updater's state. */
   updateStatus(): Promise<UpdateStatus>;
-  /** `Check now`: reads the latest release; never downloads or installs. */
+  /**
+   * `Check now`: reads the latest release. From W-11 a newer signed release
+   * installs by itself once every printer is idle, no job waits and no
+   * approval is pending (Rust's updater); the window has no install button.
+   */
   checkForUpdates(): Promise<UpdateStatus>;
-  /** `Check for updates daily`. */
-  setUpdateCheckDaily(on: boolean): Promise<UpdateStatus>;
-  /** `Install`: refused while a printer is in use. */
-  installUpdate(): Promise<UpdateStatus>;
-  /** `Install when idle`: waits until no printer is in use, then installs once. */
-  installUpdateWhenIdle(): Promise<UpdateStatus>;
-  /** `Don't wait`. */
-  cancelUpdateWait(): Promise<UpdateStatus>;
   /** A server route through Rust; a route that acts takes the pending press. */
   api(request: WindowRequest): Promise<WindowAnswer>;
   /** A project file's bytes (the 3D view, photos): a read. */
@@ -355,8 +369,6 @@ export interface TrayApi {
   printAgain(jobId: string): Promise<DeskJob>;
   /** `Export CSV…`: how many entries were written; `null` when cancelled. */
   exportActivity(filter: ActivityFilter): Promise<number | null>;
-  /** `Back up now`: the archive's size; `null` when cancelled. */
-  backUp(): Promise<number | null>;
   /** `Restore…`: what was staged (the server then restarts); `null` when cancelled. */
   restoreBackup(): Promise<StagedRestore | null>;
   /** `Open folder`: the data folder in Explorer. */
@@ -379,8 +391,6 @@ export interface TrayApi {
   copySecretText(text: string): Promise<void>;
   /** The scan engine (P1-26): what this build offers, what is installed, the progress (a read). */
   scanEngine(): Promise<EngineStatus>;
-  /** `Add the scan engine`: starts the download from this version's release. */
-  addScanEngine(): Promise<EngineStatus>;
   /** `Update the scan engine`: this build's pack in place of the one there. */
   updateScanEngine(): Promise<EngineStatus>;
   /** `Remove the scan engine`. */
@@ -451,21 +461,14 @@ export const PRESS_COMMANDS = [
   "revoke_grant",
   "set_model_api_key",
   "pair_bridge",
-  "set_autostart",
-  "set_keep_running",
   "quit_app",
   "export_project",
   "import_project",
   "show_in_folder",
   "check_for_updates",
-  "set_update_check_daily",
-  "install_update",
-  "install_update_when_idle",
-  "cancel_update_wait",
   "print_file",
   "print_again",
   "export_activity",
-  "back_up",
   "restore_backup",
   "open_data_folder",
   "restart_server",
@@ -473,7 +476,6 @@ export const PRESS_COMMANDS = [
   "set_openai_compatible_api_key",
   "remove_model_api_key",
   "copy_secret_text",
-  "add_scan_engine",
   "update_scan_engine",
   "remove_scan_engine",
   "fix_firewall",
@@ -528,16 +530,10 @@ export const tauriApi: TrayApi = {
   logs: (lines) => invoke("logs", { lines }),
   pairBridge: () => acting("pair_bridge"),
   autostartEnabled: () => invoke("autostart_enabled"),
-  setAutostart: (on) => acting("set_autostart", { on }),
   windowSettings: () => invoke("window_settings"),
-  setKeepRunning: (on) => acting("set_keep_running", { on }),
   quitApp: () => acting("quit_app"),
   updateStatus: () => invoke("update_status"),
   checkForUpdates: () => acting("check_for_updates"),
-  setUpdateCheckDaily: (on) => acting("set_update_check_daily", { on }),
-  installUpdate: () => acting("install_update"),
-  installUpdateWhenIdle: () => acting("install_update_when_idle"),
-  cancelUpdateWait: () => acting("cancel_update_wait"),
   api: viaApi,
   projectFile: (fileId) => invoke("project_file", { fileId }),
   exportProject: (projectId, name) => acting("export_project", { projectId, name }),
@@ -548,7 +544,6 @@ export const tauriApi: TrayApi = {
   printFile: (printerId) => acting("print_file", { printerId }),
   printAgain: (jobId) => acting("print_again", { jobId }),
   exportActivity: (filter) => acting("export_activity", { filter }),
-  backUp: () => acting("back_up"),
   restoreBackup: () => acting("restore_backup"),
   openDataFolder: () => acting("open_data_folder"),
   restartServer: () => acting("restart_server"),
@@ -557,7 +552,6 @@ export const tauriApi: TrayApi = {
   removeModelApiKey: (name) => acting("remove_model_api_key", { name }),
   copySecretText: (text) => acting("copy_secret_text", { text }),
   scanEngine: () => invoke("scan_engine"),
-  addScanEngine: () => acting("add_scan_engine"),
   updateScanEngine: () => acting("update_scan_engine"),
   removeScanEngine: () => acting("remove_scan_engine"),
   fixFirewall: () => acting("fix_firewall"),

@@ -47,6 +47,8 @@ struct FakeHost {
     events: broadcast::Sender<RunEvent>,
     engine: AtomicBool,
     cancelled: Mutex<Vec<String>>,
+    /// How many times a need marked the engine wanted (W-11).
+    wanted: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeHost {
@@ -56,6 +58,7 @@ impl FakeHost {
             events: broadcast::channel(64).0,
             engine: AtomicBool::new(engine),
             cancelled: Mutex::new(Vec::new()),
+            wanted: Default::default(),
         })
     }
 
@@ -141,6 +144,11 @@ impl Runner for FakeHost {
             s.scan_quality = "draft";
         }
         s
+    }
+
+    fn want_engine(&self) -> Option<crate::workers::engine_need::Adding> {
+        self.wanted.fetch_add(1, Ordering::SeqCst);
+        None
     }
 }
 
@@ -908,9 +916,53 @@ async fn photos_without_engine_refused() {
         .await
         .unwrap_err();
     assert_eq!(err.code, "engine_missing");
+    // W-11: the words say the engine is being added (no button to press).
+    assert!(
+        err.message
+            .starts_with("Refab is adding the scan engine now (a one-time download)."),
+        "{}",
+        err.message
+    );
     let mut tx = w.app.db.read().await.unwrap();
     assert_eq!(store::active_count(&mut tx).await.unwrap(), 0);
     tx.rollback().await.unwrap();
+}
+
+/// W-11 (ADR-0060 item 3): the engine is wanted when a design from photos
+/// needs it, and only then: not when the compute status is read, not for
+/// the other sources, and not when it is installed.
+#[tokio::test(flavor = "multi_thread")]
+async fn engine_wanted_on_first_need_only() {
+    let w = World::new(false).await;
+    let wanted = || w.host.wanted.load(Ordering::SeqCst);
+    w.tool("get_compute_status", json!({})).await.unwrap();
+    w.tool(
+        "create_design",
+        json!({"name": "Shelf", "source": "description"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        wanted(),
+        0,
+        "reading the status or another source wants nothing"
+    );
+    let err = w
+        .tool("create_design", json!({"name": "Knob", "source": "photos"}))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "engine_missing");
+    assert_eq!(wanted(), 1);
+
+    let w = World::new(true).await;
+    w.tool("create_design", json!({"name": "Knob", "source": "photos"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.host.wanted.load(Ordering::SeqCst),
+        0,
+        "installed: not wanted"
+    );
 }
 
 /// An uploaded model: cleaning (mesh.prepare) → intake; the file moves

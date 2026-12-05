@@ -6,7 +6,9 @@
 //! The engine pack's hold and reload (`worker-protocol.md`, "Adding,
 //! updating and removing it"; P1-26) are the tray's own: a phone gets
 //! `403 tray_only` and an agent `403 human_only`, both logged; while a scan
-//! runs, `409 scan_running`.
+//! runs, `409 scan_running`. So is the download's progress (W-11,
+//! `PUT /v1/compute/engine/progress`); `GET /v1/compute` shows it beside
+//! the status (`engine: {wanted, adding}`).
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -35,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/compute/detect", post(detect))
         .route("/v1/compute/engine/hold", post(engine_hold))
         .route("/v1/compute/engine/reload", post(engine_reload))
+        .route("/v1/compute/engine/progress", put(engine_progress))
 }
 
 fn host(app: &AppState) -> ApiResult<std::sync::Arc<super::WorkerHost>> {
@@ -56,7 +59,9 @@ async fn status(State(app): State<AppState>, principal: Principal) -> ApiResult<
         ));
     }
     let host = host(&app)?;
-    Ok(Json(json!({ "compute": host.compute_status() })))
+    Ok(Json(
+        json!({ "compute": host.compute_status(), "engine": host.engine_need() }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,4 +146,24 @@ async fn engine_reload(State(app): State<AppState>, person: Person) -> ApiResult
     let host = host(&app)?;
     let compute = host.reload_engine().map_err(scan_running)?;
     Ok(Json(json!({ "compute": compute })))
+}
+
+/// `PUT /v1/compute/engine/progress` (W-11): the tray's download of the
+/// scan engine wanted on first need; `done` or `failed` ends it.
+async fn engine_progress(
+    State(app): State<AppState>,
+    person: Person,
+    body: JsonBody<super::engine_need::Progress>,
+) -> ApiResult<Json<Value>> {
+    tray_only(&app, &person, "PUT /v1/compute/engine/progress").await?;
+    let Json(body) = body?;
+    let host = host(&app)?;
+    let need = host.engine_progress(&body).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "step is downloading, checking, moving, done or failed",
+        )
+    })?;
+    Ok(Json(json!({ "engine": need })))
 }

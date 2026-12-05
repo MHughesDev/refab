@@ -14,6 +14,7 @@ import { FirewallFix, firewallLine } from "../components/Firewall";
 import { Card, PageHeader, Progress, Status } from "../ui";
 import { activityWhat, whenWord, whoWord } from "../words";
 import { NeedsYourOk } from "./NeedsYou";
+import { LooksRight } from "./AddPrinter";
 
 /** The job running on a printer, if any. */
 export function runningJob(jobs: readonly JobRecord[] | null, printerId: string): JobRecord | undefined {
@@ -57,6 +58,7 @@ export function PrinterCard({ item, job, needsYou, onOpen }: { item: StripItem; 
         <span className="temps">{tempsPair(item)}</span>
         {item.active && <StopButton printerId={item.printerId} label="Stop" name={item.name} />}
       </div>
+      <LooksRight printerId={item.printerId} onOpenPrinter={onOpen} />
     </article>
   );
 }

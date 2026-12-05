@@ -26,23 +26,23 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
 }
 
 describe("scanning", () => {
-  test("scanning_settings_show_add_with_its_size", async () => {
-    const api = fakeApi({
-      scanEngine: () => Promise.resolve(status()),
-      addScanEngine: () => Promise.resolve(status({ working: { action: "add", step: "downloading", done: 0, total: SIZE } })),
-    });
+  test("scanning_settings_say_it_downloads_by_itself", async () => {
+    // W-11 (ADR-0060 item 3): no `Add` button; the engine downloads by
+    // itself on the first need, and its progress shows here.
+    let now = status();
+    const api = fakeApi({ scanEngine: () => Promise.resolve(now) });
     renderWith(api, <ScanEngine />);
-    const add = await screen.findByRole("button", { name: "Add the scan engine" });
-    expect(screen.getByText("1.4 GB download")).toBeTruthy();
+    await screen.findByText("Downloads by itself the first time you scan (1.4 GB).");
     expect(screen.getByText(/checked against the size and SHA-256 built into Refab/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add the scan engine" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove the scan engine" })).toBeNull();
-    // Nothing acts until the click; the click sends exactly add_scan_engine.
-    expect(api.addScanEngine).not.toHaveBeenCalled();
-    fireEvent.click(add);
-    await screen.findByText(/Downloading… 0 MB of 1.4 GB/);
-    expect(api.addScanEngine).toHaveBeenCalledTimes(1);
     expect(api.updateScanEngine).not.toHaveBeenCalled();
     expect(api.removeScanEngine).not.toHaveBeenCalled();
+    // A need started the add: its progress shows.
+    now = status({ working: { action: "add", step: "downloading", done: 327_155_712, total: SIZE } });
+    cleanup();
+    renderWith(api, <ScanEngine />);
+    await screen.findByText("Adding the scan engine… 312 MB of 1.4 GB");
   });
 
   test("installed_shows_version_update_and_remove_asks_first", async () => {

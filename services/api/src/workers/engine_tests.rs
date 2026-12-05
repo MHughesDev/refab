@@ -150,3 +150,117 @@ async fn engine_hold_and_reload_are_the_trays_own() {
     assert!(host.cancel(&run, CancelReason::Person));
     host.wait(&run).await.expect("the run ends");
 }
+
+/// A host without an engine pack.
+async fn host_without_engine(w: &World) -> Arc<WorkerHost> {
+    let install = w.dir.0.join("install");
+    std::fs::create_dir_all(&install).unwrap();
+    let mut cfg =
+        HostConfig::for_install(&w.dir.0, &install, Arc::new(FixedAdapters(Ok(Vec::new()))));
+    cfg.fence = NetworkFence::Unchecked;
+    let host = WorkerHost::start(
+        w.app.db.clone(),
+        w.app.files.clone(),
+        w.app.clock.clone(),
+        cfg,
+    )
+    .await
+    .expect("the host starts");
+    host.detection_done().await;
+    let _ = w.app.workers.set(host.clone());
+    host
+}
+
+/// W-11: the engine is wanted on a need only (never by reading the
+/// status), the tray's progress is shown to whoever asked (the phone's
+/// compute status and the refusal's words), and the end clears it.
+#[tokio::test]
+async fn engine_progress_reported_to_whoever_asked() {
+    let w = World::new().await;
+    let host = host_without_engine(&w).await;
+    let (_, phone) = w.pair_phone("Pixel 8").await;
+    let (s, body) = call(&w.lan, Method::GET, "/v1/compute", Some(&phone), None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["engine"], json!({"wanted": false, "adding": null}));
+
+    // A need: wanted, and the tray sees it.
+    assert_eq!(host.want_engine(), None);
+    let (_, body) = call(
+        &w.loopback,
+        Method::GET,
+        "/v1/compute",
+        Some(w.tray()),
+        None,
+    )
+    .await;
+    assert_eq!(body["engine"]["wanted"], true);
+    assert_eq!(body["compute"]["engine_pack"]["installed"], false);
+
+    // The tray's progress reaches the phone and the refusal's words.
+    let (s, body) = call(
+        &w.loopback,
+        Method::PUT,
+        "/v1/compute/engine/progress",
+        Some(w.tray()),
+        Some(json!({"step": "downloading", "done": 312_000_000u64, "total": 1_400_000_000u64})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (_, body) = call(&w.lan, Method::GET, "/v1/compute", Some(&phone), None).await;
+    assert_eq!(
+        body["engine"]["adding"],
+        json!({"step": "downloading", "done": 312_000_000u64, "total": 1_400_000_000u64})
+    );
+    let adding = host.want_engine();
+    assert!(
+        super::engine_need::missing_words(adding.as_ref())
+            .ends_with("downloading: 312 MB of 1.4 GB."),
+    );
+
+    // The end clears it: a failed download waits for the next need.
+    let (s, _) = call(
+        &w.loopback,
+        Method::PUT,
+        "/v1/compute/engine/progress",
+        Some(w.tray()),
+        Some(json!({"step": "failed", "message": "the download was cut off"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        host.engine_need(),
+        super::engine_need::EngineNeed::default()
+    );
+    let (s, _) = call(
+        &w.loopback,
+        Method::PUT,
+        "/v1/compute/engine/progress",
+        Some(w.tray()),
+        Some(json!({"step": "unpacking"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// W-11: only the tray reports the download.
+#[tokio::test]
+async fn engine_progress_route_is_tray_only() {
+    let w = World::new().await;
+    let host = host_without_engine(&w).await;
+    host.want_engine();
+    let (_, phone) = w.pair_phone("Pixel 8").await;
+    let (_, agent) = w
+        .grant(json!(["view", "prepare", "print", "control"]))
+        .await;
+    let body = Some(json!({"step": "done"}));
+    let path = "/v1/compute/engine/progress";
+    let (status, res) = call(&w.lan, Method::PUT, path, Some(&phone), body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+    assert_eq!(res["error"]["code"], "tray_only");
+    let (status, res) = call(&w.loopback, Method::PUT, path, Some(&agent), body.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
+    assert_eq!(res["error"]["code"], "human_only");
+    let (status, _) = call(&w.loopback, Method::PUT, path, None, body).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(host.engine_need().wanted, "still wanted");
+}

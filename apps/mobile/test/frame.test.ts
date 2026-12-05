@@ -15,7 +15,7 @@ import { mountApp } from '../testkit/app.ts';
 import type { Mounted } from '../testkit/render.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
 import { FramePc, KNOB, OLD, withLogbook } from './frame-pc.ts';
-import { backToChat, openAssistantSettings, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
+import { backToChat, openAssistantAdvanced, openJobs, openMenu, openPrinter, openPrinters, openProject, openProjects, openSettings } from './nav.ts';
 
 const gets = (pc: FramePc): string[] => pc.requests.filter(r => r.method === 'GET').map(r => r.path);
 const actions = (pc: FramePc): string[] => pc.actions.map(r => `${r.method} ${r.path}`);
@@ -641,7 +641,7 @@ test('frame_actions_all_have_a_chat_path (the parity table)', async () => {
   // Settings → Assistant, with an OpenAI-compatible address saved and its key set.
   Object.assign(pc.assistant.settings, { provider: 'openai_compatible', base_url: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b' });
   pc.assistant.openaiKeyOrigin = 'http://127.0.0.1:11434';
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   visit();
   await press(view.find('assistant:model:choose'));
   visit(); // the models the address lists

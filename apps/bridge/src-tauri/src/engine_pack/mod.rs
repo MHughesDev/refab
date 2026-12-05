@@ -1,8 +1,10 @@
 //! The scan engine (P1-26; ADR-0043; `worker-protocol.md`, "Adding,
 //! updating and removing it"; `desktop-app.md`, Settings › Scanning): the
-//! tray adds the engine pack from this version's GitHub release, updates it
-//! and removes it, each on a person's press, never while a scan runs, and
-//! with no administrator prompt.
+//! tray adds the engine pack from this version's GitHub release by itself
+//! the first time a scan or a design from photos needs it (W-11, ADR-0060:
+//! [`ScanEngine::add_if_wanted`]), updates it and removes it, each on a
+//! person's press, never while a scan runs, and with no administrator
+//! prompt.
 //!
 //! - [`BuiltIn`]: the file name, size and SHA-256 built into this app at
 //!   compile time; the only thing the tray trusts. None in a development
@@ -224,12 +226,22 @@ impl From<PackError> for UiError {
 }
 
 /// The server's side: hold the engine while the folder changes, then read
-/// the manifest again (`POST /v1/compute/engine/hold`, `/reload`).
+/// the manifest again (`POST /v1/compute/engine/hold`, `/reload`); and,
+/// from W-11, whether a need wants the engine and the download's progress
+/// for whoever asked (`GET /v1/compute`, `PUT /v1/compute/engine/progress`).
 pub trait EngineServer: Send + Sync {
     /// Hold the engine: refused (`scan_running`) while a scan runs.
     fn hold(&self) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Read the manifest again; ends the hold.
     fn reload(&self) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// A scan or a design from photos wants the engine.
+    fn wanted(&self) -> impl Future<Output = Result<bool, ApiError>> + Send;
+    /// The download's progress (`{step, done, total}`), or its end
+    /// (`{step: "done"}`, `{step: "failed", message}`).
+    fn progress(
+        &self,
+        report: serde_json::Value,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
 }
 
 impl EngineServer for TrayClient {
@@ -240,7 +252,21 @@ impl EngineServer for TrayClient {
     async fn reload(&self) -> Result<(), ApiError> {
         self.engine_reload().await
     }
+
+    async fn wanted(&self) -> Result<bool, ApiError> {
+        self.engine_wanted().await
+    }
+
+    async fn progress(&self, report: serde_json::Value) -> Result<(), ApiError> {
+        self.engine_progress(report).await
+    }
 }
+
+/// How often the tray reads whether the engine is wanted (W-11).
+pub const WANTED_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How often a download the tray started by itself reports its progress.
+pub const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What a press asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -490,6 +516,54 @@ impl ScanEngine {
             engine.finish(&outcome);
         });
         Ok(self.status())
+    }
+
+    /// W-11 (ADR-0060 item 3): when a scan or a design from photos wants
+    /// the engine, no pack is installed, this build offers one and nothing
+    /// runs, the same `Add` as the press, without one; its progress goes to
+    /// the server for whoever asked, and its end clears the want (a failed
+    /// download waits for the next need). `None` when nothing was started.
+    /// Reading never downloads anything by itself.
+    pub async fn add_if_wanted<S: EngineServer>(
+        &self,
+        server: &S,
+    ) -> Option<Result<String, PackError>> {
+        {
+            let job = self.job.lock().expect("scan engine lock");
+            if self.built_in.is_none() || job.working.is_some() {
+                return None;
+            }
+        }
+        if self.engines.installed().is_some() || !server.wanted().await.unwrap_or(false) {
+            return None;
+        }
+        tracing::info!("the scan engine is wanted: adding it");
+        let run = self.run(Action::Add, Some(server));
+        tokio::pin!(run);
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut run => break outcome,
+                () = tokio::time::sleep(PROGRESS_EVERY) => {
+                    if let Some(w) = self.status().working {
+                        let _ = server
+                            .progress(serde_json::json!({
+                                "step": w.step,
+                                "done": w.done,
+                                "total": w.total,
+                            }))
+                            .await;
+                    }
+                }
+            }
+        };
+        let end = match &outcome {
+            Ok(_) => serde_json::json!({"step": "done"}),
+            Err(e) => serde_json::json!({"step": "failed", "message": e.message}),
+        };
+        if let Err(e) = server.progress(end).await {
+            tracing::warn!(code = %e.code, "the scan engine's end was not reported");
+        }
+        Some(outcome)
     }
 
     /// Run `action` to its end: the line to show, or why not.

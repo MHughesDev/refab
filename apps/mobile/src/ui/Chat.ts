@@ -267,7 +267,7 @@ export function Chat({
             Notice,
             { testID: 'degraded', text: notice },
             fix === 'enter_key'
-              ? h(Button, { testID: 'degraded:enter-key', label: 'Enter your API key', tone: 'secondary', compact: true, onPress: onAssistantSettings })
+              ? h(Button, { testID: 'degraded:enter-key', label: 'Add a key', tone: 'secondary', compact: true, onPress: onAssistantSettings })
               : fix === 'settings'
                 ? h(Button, { testID: 'degraded:settings', label: 'Assistant settings', tone: 'secondary', compact: true, onPress: onAssistantSettings })
                 : null,

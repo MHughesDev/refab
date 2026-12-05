@@ -14,7 +14,7 @@ import { EMPTY_LIVE, LiveContext, type Live } from "../src/live";
 import { windowApi } from "../src/server";
 import { CLAUDE_EVERY_MS, WELCOME_WORDS, Welcome } from "../src/components/Welcome";
 import { Home } from "../src/pages/Home";
-import { AUTO_ADD_USB, AutoAddUsb } from "../src/pages/Other";
+import { AUTO_ADD, AutoAdd } from "../src/pages/Other";
 import { fakeApi, type FakeApi } from "./fake";
 
 afterEach(cleanup);
@@ -113,7 +113,7 @@ function setUp(opts: { phone?: PhoneAccess; claude?: ClaudeStatus; overrides?: P
     pairingQr: () => Promise.resolve(qr(++made)),
     enablePhoneAccess: () => Promise.resolve({ restarting_now: true, message: "Turning phone access on: the server restarts now." }),
     claudeOnThisPc: () => Promise.resolve(opts.claude ?? CLAUDE),
-    setModelApiKey: () => Promise.resolve(),
+    setModelApiKey: () => Promise.resolve({ saved: true as const, check: { outcome: "works" as const, message: "Claude answered and can use Refab's tools." } }),
     finishFirstRun: () => Promise.resolve(),
     addNetworkPrinter: (request) => {
       const req = JSON.parse(request) as { name: string; connection: unknown };
@@ -264,7 +264,8 @@ describe("welcome", () => {
     fireEvent.change(field, { target: { value: "sk-ant-test" } });
     fireEvent.submit(field.closest("form")!);
     await waitFor(() => expect(tray.setModelApiKey).toHaveBeenCalledWith("sk-ant-test"));
-    expect(await screen.findByText("Saved.")).toBeTruthy();
+    // W-11: the save checks the connection at once.
+    expect(await screen.findByText("Saved. Works. Claude answered and can use Refab's tools.")).toBeTruthy();
     expect(field.value).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(screen.queryByLabelText(WELCOME_WORDS.keyLabel)).toBeNull();
@@ -293,7 +294,7 @@ describe("welcome", () => {
     expect(setUpAgain).toHaveBeenCalled();
   });
 
-  test("settings_switch_adds_usb_printers_by_themselves_or_not", async () => {
+  test("settings_switch_adds_printers_by_themselves_or_not", async () => {
     let enabled = true;
     const calls: WindowRequest[] = [];
     const tray = fakeApi({
@@ -305,13 +306,13 @@ describe("welcome", () => {
     });
     render(
       <ApiContext.Provider value={tray}>
-        <AutoAddUsb />
+        <AutoAdd />
       </ApiContext.Provider>,
     );
-    const toggle = (await screen.findByRole("switch", { name: AUTO_ADD_USB })) as HTMLInputElement;
+    const toggle = (await screen.findByRole("switch", { name: AUTO_ADD })) as HTMLInputElement;
     await waitFor(() => expect(toggle.checked).toBe(true));
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.checked).toBe(false));
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/printers/auto-add-usb", "PUT /v1/printers/auto-add-usb"]);
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/printers/auto-add", "PUT /v1/printers/auto-add"]);
   });
 });

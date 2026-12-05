@@ -66,7 +66,8 @@ export function SlicerSettings() {
   return (
     <div className="stack" aria-label="Slicer">
       <p className="muted">
-        Refab uses OrcaSlicer or PrusaSlicer installed on this PC when it slices a model, through its command line. Refab never downloads a slicer.
+        Refab finds OrcaSlicer or PrusaSlicer on this PC by itself, at every start and before each slice, and uses it through its command line. Refab
+        never downloads a slicer.
       </p>
       {lines && (
         <div className="stack" aria-label="Slicer found">

@@ -296,8 +296,21 @@ pub fn run() {
             app.manage(ActivationGuard::new());
             app.manage(AssistantLink::new());
             // The scan engine (P1-26): this build's values and this
-            // version's release only.
-            app.manage(Arc::new(ScanEngine::for_install(&install_dir())));
+            // version's release only. W-11: added by itself the first time
+            // a scan or a design from photos needs it.
+            let engine = Arc::new(ScanEngine::for_install(&install_dir()));
+            {
+                let (engine, host) = (engine.clone(), app.state::<Host>().inner().clone());
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(crate::engine_pack::WANTED_POLL).await;
+                        if let Some(client) = host.client() {
+                            let _ = engine.add_if_wanted(&client).await;
+                        }
+                    }
+                });
+            }
+            app.manage(engine);
 
             let open = MenuItem::with_id(app, "open", "Open Refab", true, None::<&str>)?;
             let stop = MenuItem::with_id(app, "stop", "Stop everything", true, None::<&str>)?;
@@ -393,24 +406,17 @@ pub fn run() {
             revoke_grant,
             set_model_api_key,
             pair_bridge,
-            set_autostart,
-            set_keep_running,
             finish_first_run,
             quit_app,
             export_project,
             import_project,
             show_in_folder,
             check_for_updates,
-            set_update_check_daily,
-            install_update,
-            install_update_when_idle,
-            cancel_update_wait,
             install_info,
             third_party_notices,
             print_file,
             print_again,
             export_activity,
-            back_up,
             restore_backup,
             open_data_folder,
             restart_server,
@@ -419,7 +425,6 @@ pub fn run() {
             remove_model_api_key,
             copy_secret_text,
             scan_engine,
-            add_scan_engine,
             update_scan_engine,
             remove_scan_engine,
             fix_firewall,
@@ -673,7 +678,7 @@ async fn set_model_api_key(
     guard: State<'_, ActivationGuard>,
     value: String,
     activation: Option<Activation>,
-) -> UiResult<()> {
+) -> UiResult<serde_json::Value> {
     let value = Secret::new(value);
     pressed(&guard, "set_model_api_key", activation.as_ref())?;
     commands::set_model_api_key(&host, value).await
@@ -687,38 +692,6 @@ async fn pair_bridge(
 ) -> UiResult<BridgeStatus> {
     pressed(&guard, "pair_bridge", activation.as_ref())?;
     commands::pair_bridge(&host).await
-}
-
-#[tauri::command]
-async fn set_autostart(
-    app: AppHandle,
-    guard: State<'_, ActivationGuard>,
-    on: bool,
-    activation: Option<Activation>,
-) -> UiResult<bool> {
-    pressed(&guard, "set_autostart", activation.as_ref())?;
-    let launcher = app.autolaunch();
-    let done = if on {
-        launcher.enable()
-    } else {
-        launcher.disable()
-    };
-    done.and_then(|()| launcher.is_enabled())
-        .map_err(|e| UiError {
-            code: "autostart".into(),
-            message: e.to_string(),
-        })
-}
-
-#[tauri::command]
-async fn set_keep_running(
-    host: State<'_, Host>,
-    guard: State<'_, ActivationGuard>,
-    on: bool,
-    activation: Option<Activation>,
-) -> UiResult<WindowSettings> {
-    pressed(&guard, "set_keep_running", activation.as_ref())?;
-    commands::set_keep_running(&host, on)
 }
 
 /// `Done` on the welcome screen (W-09).
@@ -851,53 +824,6 @@ async fn check_for_updates(
     Ok(updater.check_now().await)
 }
 
-/// `Check for updates daily`.
-#[tauri::command]
-async fn set_update_check_daily(
-    updater: State<'_, Updater>,
-    guard: State<'_, ActivationGuard>,
-    on: bool,
-    activation: Option<Activation>,
-) -> UiResult<UpdateStatus> {
-    pressed(&guard, "set_update_check_daily", activation.as_ref())?;
-    updater.set_check_daily(on)
-}
-
-/// `Install`: refused while a printer is active, with one line naming it.
-/// When it works, the app exits and the installer starts the new version.
-#[tauri::command]
-async fn install_update(
-    updater: State<'_, Updater>,
-    guard: State<'_, ActivationGuard>,
-    activation: Option<Activation>,
-) -> UiResult<UpdateStatus> {
-    pressed(&guard, "install_update", activation.as_ref())?;
-    updater.install().await
-}
-
-/// `Install when idle`: waits until no printer is active, then installs
-/// once.
-#[tauri::command]
-async fn install_update_when_idle(
-    updater: State<'_, Updater>,
-    guard: State<'_, ActivationGuard>,
-    activation: Option<Activation>,
-) -> UiResult<UpdateStatus> {
-    pressed(&guard, "install_update_when_idle", activation.as_ref())?;
-    updater.install_when_idle().await
-}
-
-/// `Don't wait`: stop waiting to install; the update stays offered.
-#[tauri::command]
-async fn cancel_update_wait(
-    updater: State<'_, Updater>,
-    guard: State<'_, ActivationGuard>,
-    activation: Option<Activation>,
-) -> UiResult<UpdateStatus> {
-    pressed(&guard, "cancel_update_wait", activation.as_ref())?;
-    Ok(updater.cancel_wait().await)
-}
-
 // --- W-04: Jobs, Activity, Settings › Data, Diagnostics and Assistant -------
 
 /// This install's folder, version, server path and port (no secret).
@@ -1008,23 +934,6 @@ async fn export_activity(
     desk::export_activity(client.as_ref(), &filter, &dest)
         .await
         .map(Some)
-}
-
-/// `Back up now`: the save dialog, then the archive streamed to it.
-#[tauri::command]
-async fn back_up(
-    app: AppHandle,
-    host: State<'_, Host>,
-    guard: State<'_, ActivationGuard>,
-    activation: Option<Activation>,
-) -> UiResult<Option<u64>> {
-    pressed(&guard, "back_up", activation.as_ref())?;
-    let name = format!("refab-backup-{}.zip", &crate::data::stamp_now()[..8]);
-    let Some(dest) = choose_file(&app, ("Refab back-up", &["zip"]), Some(name)).await else {
-        return Ok(None);
-    };
-    let client = host.client();
-    desk::back_up(client.as_ref(), &dest).await.map(Some)
 }
 
 /// `Restore…` (after the window asked first): the open dialog, the archive
@@ -1173,19 +1082,6 @@ async fn copy_secret_text(
 #[tauri::command]
 async fn scan_engine(engine: State<'_, Arc<ScanEngine>>) -> UiResult<EngineStatus> {
     Ok(engine.status())
-}
-
-/// `Add the scan engine`: from this version's release, in the background;
-/// the window reads `scan_engine` for its progress.
-#[tauri::command]
-async fn add_scan_engine(
-    host: State<'_, Host>,
-    engine: State<'_, Arc<ScanEngine>>,
-    guard: State<'_, ActivationGuard>,
-    activation: Option<Activation>,
-) -> UiResult<EngineStatus> {
-    pressed(&guard, "add_scan_engine", activation.as_ref())?;
-    Ok(engine.start(Action::Add, host.client())?)
 }
 
 /// `Update the scan engine`: this build's pack in place of the one there.

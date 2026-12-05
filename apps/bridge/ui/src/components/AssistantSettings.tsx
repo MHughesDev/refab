@@ -8,9 +8,16 @@
 // to Rust (`set_model_api_key`, `set_openai_compatible_api_key`), which
 // sends it to the server with the saved address's origin; it never goes
 // through the `api` gateway, never comes back, and the field is cleared.
+//
+// W-11 (ADR-0060 item 8): the key comes first, alone, with the last check
+// beside it; `Save key` saves the Anthropic key and checks the connection
+// in the same press (Rust sends both requests). Everything else is under
+// `Advanced`, closed by default (open when the provider is not Anthropic).
+// Without a key the group says, calmly, `Use Claude on this PC, or add a
+// key`: not an error.
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { errorCode, errorMessage } from "../api";
+import { errorCode, errorMessage, type KeySaved } from "../api";
 import { useApi, useServer } from "../context";
 import { onPress } from "../press";
 import { DEFAULT_ANTHROPIC_MODEL, PROVIDER_CHOICES, usageLine } from "@refab/client";
@@ -39,17 +46,61 @@ export function formProblem(form: Settings): string | null {
   return null;
 }
 
-const CHECK_MARK: Record<AssistantCheck["outcome"], string> = {
+export const CHECK_MARK: Record<AssistantCheck["outcome"], string> = {
   works: "Works",
   no_tool_calls: "Can't use tools",
   key_refused: "Key refused",
   unreachable: "Can't reach it",
 };
 
-function KeyField({ overview, provider, onSaved }: { overview: AssistantDocument; provider: Provider; onSaved: () => void }) {
+/** The calm no-key state's words (W-11, ADR-0060 item 8). */
+export const NO_KEY_WORDS = {
+  title: "Use Claude on this PC, or add a key",
+  line: "Claude Code and Claude Desktop on this PC already use Refab. Or paste an Anthropic API key here to chat in Refab.",
+} as const;
+
+/** `Save key`'s outcome line: saved, then what the connection check found. */
+export function keySavedResult(saved: KeySaved | void | null | undefined): { ok: boolean; text: string } {
+  const check = saved?.check;
+  if (!check) return { ok: true, text: "Saved. The key is stored encrypted on this PC." };
+  if ("error" in check) return { ok: false, text: `Saved. The connection could not be checked: ${check.error.message}` };
+  return { ok: check.outcome === "works", text: `Saved. ${CHECK_MARK[check.outcome]}. ${check.message}` };
+}
+
+/** The calm state when the Assistant has no key (W-11): words, never a warning. */
+export function NoKey({ onSetUpAgent }: { onSetUpAgent?: () => void }) {
+  return (
+    <div className="stack" aria-label={NO_KEY_WORDS.title}>
+      <p>
+        <strong>{NO_KEY_WORDS.title}</strong>
+      </p>
+      <p className="muted small">{NO_KEY_WORDS.line}</p>
+      {onSetUpAgent && (
+        <div className="row">
+          <button type="button" className="outlined" onClick={onSetUpAgent}>
+            Set up an agent
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function KeyField({
+  overview,
+  provider,
+  check,
+  onSaved,
+}: {
+  overview: AssistantDocument;
+  provider: Provider;
+  check: AssistantCheck | null;
+  onSaved: () => void;
+}) {
   const tray = useApi();
   const [value, setValue] = useState("");
-  const [open, setOpen] = useState(false);
+  const anthropicUnset = provider === "anthropic" && !overview.keys.model_api_key?.set;
+  const [open, setOpen] = useState(anthropicUnset);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   if (provider === "none") return null;
   const anthropic = provider === "anthropic";
@@ -70,11 +121,18 @@ function KeyField({ overview, provider, onSaved }: { overview: AssistantDocument
     setValue("");
     setResult(null);
     try {
-      if (anthropic) await tray.setModelApiKey(typed);
-      else await tray.setOpenAiCompatibleApiKey(typed);
-      setOpen(false);
-      setResult({ ok: true, text: "Saved. The key is stored encrypted on this PC." });
-      onSaved();
+      if (anthropic) {
+        // One press: saved, then checked at once (W-11).
+        const saved = await tray.setModelApiKey(typed);
+        setOpen(false);
+        setResult(keySavedResult(saved));
+        onSaved();
+      } else {
+        await tray.setOpenAiCompatibleApiKey(typed);
+        setOpen(false);
+        setResult({ ok: true, text: "Saved. The key is stored encrypted on this PC." });
+        onSaved();
+      }
     } catch (err) {
       setResult({ ok: false, text: errorMessage(err) });
     }
@@ -95,6 +153,11 @@ function KeyField({ overview, provider, onSaved }: { overview: AssistantDocument
         <strong>API key</strong>
         {!anthropic && <span className="muted">Optional</span>}
         <span>{state}</span>
+        {key?.set && check && !result && (
+          <span className={check.outcome === "works" ? "ok" : "note"} data-testid="last-check">
+            {CHECK_MARK[check.outcome]}
+          </span>
+        )}
         <button type="button" className="outlined" onClick={() => setOpen(true)}>
           {key?.set && (anthropic || compat?.matches) ? "Replace" : "Enter key"}
         </button>
@@ -189,8 +252,19 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
     }
   };
 
+  const noKey = saved.provider === "anthropic" && !overview.keys.model_api_key?.set;
   return (
     <div className="stack">
+      {noKey && <NoKey onSetUpAgent={onSetUpAgent} />}
+      <KeyField
+        overview={overview}
+        provider={saved.provider}
+        check={check}
+        onSaved={() => void load()}
+      />
+      <details className="advanced" open={saved.provider !== "anthropic" ? true : undefined}>
+        <summary>Advanced</summary>
+        <div className="stack">
       <fieldset className="stack">
         <legend>Model provider</legend>
         {PROVIDER_CHOICES.map((p) => (
@@ -250,7 +324,6 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
           )}
         </div>
       )}
-      <KeyField overview={overview} provider={saved.provider === form.provider ? form.provider : "none"} onSaved={() => void load()} />
       {saved.provider !== "none" && form.provider === saved.provider && (
         <div className="row">
           <button type="button" className="outlined" onClick={onPress(() => void runCheck())}>
@@ -288,6 +361,8 @@ export function AssistantSettings({ onSetUpAgent }: { onSetUpAgent?: () => void 
         {problem && changed && <span className="muted small">{problem}</span>}
         <Result result={result} />
       </div>
+        </div>
+      </details>
     </div>
   );
 }

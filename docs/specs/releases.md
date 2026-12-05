@@ -8,7 +8,7 @@ How a Refab version is built, published on GitHub and Google Play, and updated o
 3. On the phone, install **Refab** from Google Play, or `Refab_X.Y.Z.apk` from the same release.
 4. In the Refab window on the PC, choose **Phones & agents → Turn on phone access**, then scan the QR code with the phone.
 5. Add a printer, on the phone or the PC.
-6. To scan objects (Photos → CAD), choose **Settings › Scanning → Add the scan engine** in the Refab window: it downloads the engine pack from the same release, checks it and adds it, with no administrator prompt (ADR-0043). Everything else works without it.
+6. To scan objects (Photos → CAD), just start a scan: the first time one is asked for, Refab downloads the engine pack from the same release by itself, checks it and adds it, with no administrator prompt (ADR-0043, ADR-0060); **Settings › Scanning** shows its progress. Everything else works without it.
 
 There is no account and no sign-in. The phone talks only to the PC.
 
@@ -78,7 +78,8 @@ Every action in both workflows is pinned to a full commit SHA. The workflows' to
 - **What the person sees:**
   - `Update available · X.Y.Z` in the sidebar's PC panel, and in Settings → Updates with the release notes, `Install` and `Install when idle`.
   - Nothing is downloaded or installed without one of those clicks.
-- **When it installs:** only while no printer is active (printing, paused, preparing, or a heater target above 0) and no job is `delivering` or `starting`. `Install when idle` waits for that state. `Install` with a printer active is refused, with one line saying which printer.
+  - **From W-11 (ADR-0060 item 1) updates install by themselves**, and the two buttons are gone: with `bridge.auto_update` on (default), a signed newer version found by a check waits as `Install when idle` did and installs the first time no printer is active and no job is waiting or under way (no approval or bed-clear confirmation pending); the PC panel and Settings → Updates show one status line (`Up to date`, `Updating to X.Y.Z when the printers are idle`, …) and `Check now`. The new server logs `app.updated` in the activity log. Details: `desktop-app.md`, "Automatic upkeep".
+- **When it installs:** only while no printer is active (printing, paused, preparing, or a heater target above 0) and no job is `delivering` or `starting`; from W-11 also no job `slicing`, `awaiting_approval`, `queued`, `awaiting_bed_clear`, `printing` or `paused`. `Install when idle` waits for that state. `Install` with a printer active is refused, with one line saying which printer.
 - **How it installs:**
   1. The app downloads the installer.
   2. It verifies the signature.

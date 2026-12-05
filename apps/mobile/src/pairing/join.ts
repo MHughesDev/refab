@@ -46,6 +46,17 @@ export class PairingUnreachable extends PcUnreachableError {
   }
 }
 
+/**
+ * The name the phone pairs under (W-11, ADR-0060 item 6): its device model
+ * as Android reports it (`Build.MODEL`, `Pixel 8`), or `Android phone` when
+ * it reports none. There is no name field; the server keeps names apart
+ * (`Pixel 8 (2)`) and the person renames it in the Windows app.
+ */
+export function deviceModelName(constants: { Model?: unknown } | null | undefined): string {
+  const model = constants?.Model;
+  return cleanPhoneName(typeof model === 'string' ? model : '');
+}
+
 /** A phone name for the tray's list: trimmed, 1 to 64 characters, no control characters. */
 export function cleanPhoneName(name: string): string {
   // eslint-disable-next-line no-control-regex

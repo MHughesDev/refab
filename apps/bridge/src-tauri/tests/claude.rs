@@ -297,3 +297,36 @@ fn the_switch_is_tray_only_and_human_only() {
     let acts = body.find("commands::set_claude_on_this_pc").unwrap();
     assert!(pressed < acts);
 }
+
+/// W-11 (ADR-0060 item 10): a silent install (`/S`, no finish page) writes
+/// the choice `on`, the checkbox's default; an update writes nothing.
+#[test]
+fn silent_install_connects_claude_on_this_pc() {
+    let hooks = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("windows/hooks.nsh"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let post = hooks.find("!macro NSIS_HOOK_POSTINSTALL").unwrap();
+    let body = &hooks[post..post + hooks[post..].find("!macroend").unwrap()];
+    let silent = body.find("${If} ${Silent}").expect("only a silent install");
+    let not_update = body
+        .find("${AndIf} $UpdateMode <> 1")
+        .expect("never an update");
+    let open = body
+        .find(r#"FileOpen $0 "$INSTDIR\${REFAB_CLAUDE_CHOICE}" w"#)
+        .expect("the choice file the tray reads");
+    let write = body.find(r#"FileWrite $0 "on""#).expect("writes on");
+    assert!(
+        silent < not_update && not_update < open && open < write,
+        "{body}"
+    );
+    assert!(!body.contains(r#"FileWrite $0 "off""#));
+    assert!(hooks.contains(&format!("!define REFAB_CLAUDE_CHOICE \"{CHOICE_FILE}\"")));
+    // The tray applies it as the finish page's `on`.
+    let dir = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(dir.path().join("tray.json"));
+    std::fs::write(dir.path().join(CHOICE_FILE), "on").unwrap();
+    claude::take_installer_choice(dir.path(), &settings);
+    assert_eq!(settings.get().claude_pending, Some(true));
+}

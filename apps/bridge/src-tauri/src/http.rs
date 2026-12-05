@@ -515,6 +515,24 @@ impl TrayClient {
             .await
             .map(drop)
     }
+
+    /// Whether a scan or a design from photos wants the scan engine
+    /// (W-11: `GET /v1/compute`'s `engine.wanted`).
+    pub async fn engine_wanted(&self) -> Result<bool, ApiError> {
+        let body = self.send(Method::GET, "/v1/compute", None).await?;
+        Ok(serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|v| v["engine"]["wanted"].as_bool())
+            .unwrap_or(false))
+    }
+
+    /// The scan engine's download, for whoever asked (W-11:
+    /// `PUT /v1/compute/engine/progress`).
+    pub async fn engine_progress(&self, report: Value) -> Result<(), ApiError> {
+        self.send(Method::PUT, "/v1/compute/engine/progress", Some(report))
+            .await
+            .map(drop)
+    }
 }
 
 fn default_code(status: StatusCode) -> &'static str {

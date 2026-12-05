@@ -9,7 +9,7 @@
 // fakes for all of it.
 
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Linking, Platform as NativePlatform, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
@@ -30,6 +30,7 @@ import { chooseScanPictureSize, startStillScan } from '../pairing/scan.ts';
 import type { SecureStorage } from '../pairing/store.ts';
 import { App } from '../ui/App.ts';
 import { Button, h, styles } from '../ui/kit.ts';
+import { deviceModelName } from '../pairing/join.ts';
 import type { PickedFile, Platform, QrScannerProps } from '../ui/kit.ts';
 
 const storage: SecureStorage = {
@@ -136,7 +137,8 @@ const platform: Platform = {
   share: shareFile,
   captureDevice: expoCaptureDevice,
   link,
-  defaultPhoneName: 'Android phone',
+  // W-11: the device model (`Build.MODEL`), `Android phone` without one.
+  defaultPhoneName: deviceModelName(NativePlatform.constants as { Model?: unknown }),
   now: () => Date.now(),
 };
 

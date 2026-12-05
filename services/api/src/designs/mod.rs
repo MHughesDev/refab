@@ -657,9 +657,11 @@ pub async fn create(
         Source::Photos => {
             let rt = rt.as_ref().ok_or_else(not_started)?;
             if !rt.runner.compute_status().engine_pack.installed {
+                // Wanted on first need (W-11): the tray downloads it.
+                let adding = rt.runner.want_engine();
                 return Err(conflict(
                     "engine_missing",
-                    "Scanning needs the scan engine, which is not installed on this PC. Install it from the tray, or design from measurements or an uploaded model.",
+                    crate::workers::engine_need::missing_words(adding.as_ref()),
                 ));
             }
             None
@@ -1523,9 +1525,11 @@ pub async fn finish_capture(
     }
     let status = rt.runner.compute_status();
     if !status.engine_pack.installed {
+        // Wanted on first need (W-11): the tray downloads it.
+        let adding = rt.runner.want_engine();
         return Err(conflict(
             "engine_missing",
-            "the scan engine is not installed on this PC",
+            crate::workers::engine_need::missing_words(adding.as_ref()),
         ));
     }
     let full = status.scan_quality == "full";

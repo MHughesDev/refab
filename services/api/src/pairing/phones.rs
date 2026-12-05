@@ -166,6 +166,24 @@ pub fn clean_name(name: &str) -> Option<String> {
         .then(|| name.to_owned())
 }
 
+/// `name`, or `name (2)`, `name (3)`… when another phone has it (compared
+/// without case), at most [`MAX_NAME_CHARS`] characters.
+pub fn unique_name(taken: &[&str], name: &str) -> String {
+    let free = |n: &str| !taken.iter().any(|t| t.to_lowercase() == n.to_lowercase());
+    if free(name) {
+        return name.to_owned();
+    }
+    (2..)
+        .map(|i| {
+            let suffix = format!(" ({i})");
+            let room = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
+            let base: String = name.chars().take(room).collect();
+            format!("{}{suffix}", base.trim_end())
+        })
+        .find(|n| free(n))
+        .expect("a free name")
+}
+
 /// The paired phones.
 pub struct Phones {
     secrets: Arc<dyn SecretStore>,
@@ -254,7 +272,8 @@ impl Phones {
 
     /// [`Phones::add`] with the phone's link key: the phone also gets a new
     /// link secret `S`, returned this once (with the credential). Its
-    /// remote access starts off.
+    /// remote access starts off. A name another paired phone has (in any
+    /// case) gets ` (2)`, ` (3)`… (W-11: the name is the device model).
     pub async fn add_with_link(
         &self,
         name: &str,
@@ -274,10 +293,15 @@ impl Phones {
             zeroize::Zeroize::zeroize(&mut s);
             secret
         });
+        let taken: Vec<&str> = cache
+            .as_ref()
+            .map(|s| s.phones.iter().map(|p| p.name.as_str()).collect())
+            .unwrap_or_default();
+        let name = unique_name(&taken, name);
         let record = Record {
             phone_id,
             user_id: ids::user().to_string(),
-            name: name.to_owned(),
+            name,
             paired_at: self.now(),
             last_seen: None,
             hash: hex(&sha256(credential.expose().as_bytes())),

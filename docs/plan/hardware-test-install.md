@@ -51,20 +51,20 @@ When the window first opens it shows **Welcome to Refab**: one screen, nothing o
 2. **Away from home:** **Also let this phone reach Refab away from home** is ticked. Leave it ticked to test the remote link: the phone you pair next can then reach the PC from mobile data too, with no second step and no administrator prompt. Untick it to keep the phone on your local network only (the code is replaced).
 3. **Printers:** the list fills in by itself (step 5).
 4. **Claude on this PC:** says which Claude apps were found and connected.
-5. **API key (optional):** paste your Anthropic key into **Anthropic API key** and choose **Save key**, or **Skip**. Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key again, never logs it, and never sends it anywhere except to Anthropic when the Assistant answers you. You can also enter it later in **Settings → Assistant**, or from the phone, in its Settings.
+5. **API key (optional):** paste your Anthropic key into **Anthropic API key** and choose **Save key**, or **Skip**. Refab keeps the key encrypted on this PC (Windows DPAPI). It never shows the key again, never logs it, and never sends it anywhere except to Anthropic when the Assistant answers you. You can also enter it later in **Settings → Assistant**, or from the phone, in its Settings. Saving the key checks it at once and says **Works** (or why not).
 6. Keep the screen open for the next steps; choose **Done** at the end.
 
 ## 4. Install the app on the phone and pair
 1. Copy the APK (`app-release.apk` or `Refab_X.Y.Z.apk`) to the phone (USB, or a cloud drive you already use) and open it.
 2. Android asks to allow installs from that app (Files, Drive or the browser). Allow it for this install, then install **Refab**. You can turn the permission off again afterwards.
-3. Open Refab, give the phone a name (the tray lists it by this name), and allow the camera. The camera is used only to scan the code.
+3. Open Refab and allow the camera. The camera is used only to scan the code. There is no name to type: the phone sends its model (for example **Pixel 8**), and you can rename it later in the Refab window under **Phones & agents**.
 4. Scan the QR code shown on the welcome screen. The phone pairs and opens the chat (with **Away from home: on** under it when the tick was on): a one-line header on top (**☰** for the menu, one chip per printer, and red **Stop** once there is a printer), **What shall we make?** with three suggestions, and the message box at the bottom. The app follows the phone's light or dark setting.
-5. Check the Refab window: under **Phones & agents → Phones**, your phone is listed (with **Remote access** on, and **Reach from anywhere** on, when the tick was on).
+5. Check the Refab window: under **Phones & agents → Phones**, your phone is listed by its model (with **Away from home** on in its row, and **Reach from anywhere** on, when the tick was on). The code under **Phones & agents** has the same tick, on by default, for any further phone.
 
 ## 5. Add the Ender 3
 1. Plug the printer into the PC by USB and switch it on.
    - If no port appears in *Device Manager → Ports (COM & LPT)*, install the CH340 driver (hardware checklist, "What you need").
-2. Within a few seconds the welcome screen lists it as **Added Ender 3.** (the model its firmware reports; at first it may show the USB port's name) with **Rename**. Refab added it by itself, read-only: it asked the printer what it is and nothing moved or heated. Choose **Rename** if you want another name. (Turn this off in **Settings → Printers & safety → Add USB printers when they are plugged in**.)
+2. Within a few seconds the welcome screen lists it as **Added Ender 3.** (the model its firmware reports; at first it may show the USB port's name) with **Rename**. Refab added it by itself, read-only: it asked the printer what it is and nothing moved or heated. Choose **Rename** if you want another name. (Turn this off in **Settings → Printers → Add printers when they are found**. A network printer that needs no key, such as a Klipper printer whose Moonraker has no API key, is added the same way; its row then shows **Looks right**: check its hottest nozzle and bed and press it, as until then Refab will not heat or print on it.)
 3. To check what Refab read, open **Printers → Ender 3** in the window, or on the phone tap the **Ender 3** chip in the header.
 4. On the printer's page, check **This printer**: **Bed size** 220 × 220 × 250 mm, **Nozzle** 0.4 mm and **Hottest allowed** Nozzle 260° · Bed 110° are marked **Usual for this model** (from the Creality Ender 3 profile); **Bed levelling** is marked **From printer**. If something is wrong (for example you fitted a 0.6 mm nozzle), choose **Change** (on the PC, **Edit**), correct it in the form (the value you change is marked **Set by you**) and tap **Save**. The 260 °C and 110 °C are the Ender 3's own maximums; you can lower them under **☰ → Settings** (**Safety limits**), and the hardware checklist never goes above 200 °C and 60 °C. 
 5. Within a few seconds the header shows an **Ender 3** chip with a green dot and **Ready**. The printer's page (also a tap on the chip) has **Back**, its name and a red **Stop** on top; then its status, two big **Nozzle** and **Bed** tiles (for example **24°** and **Off**), **Heat and home** (the heater fields and **Home all**), **Up next** (**Nothing queued**), **This printer** (each value with **From printer**, **Usual for this model** or **Set by you**, and **Change**), **Before each print** and **Ask about this printer**. Do not tap Home all or set a heater now.
@@ -79,6 +79,8 @@ Where things are on the phone:
 - While the kill switch is on, the header shows **Kill switch on** in place of Stop; tap it and choose **Release kill switch** to turn things back on.
 - A print waiting for you shows its approval card (**Needs your OK**) just above the message box, with **Not now** and **Approve**. With more than one, **+1 more waiting** opens the others under **☰ → Jobs**.
 
+Refab keeps itself up to date (ADR-0060): it installs updates by itself only while no printer is in use and nothing waits for your OK (**Settings → Updates** shows the state), and backs up its data every day into the `backups` folder of its data folder (**Settings → Data**).
+
 The checklist asks for "the bridge log". It is `%LOCALAPPDATA%\Refab Data\logs\tray.log` (paste that path into the File Explorer address bar). Secrets are removed before anything is written to it, so you can send it as it is.
 
 Go to the [hardware checklist](hardware-checklist-ender3.md) and start at step 1. Steps 1 and 2 are already partly done: you plugged the printer in during step 5 above. Note the COM port and capture the `M115` reply exactly as step 2 says (quit Refab first).
@@ -89,7 +91,7 @@ If something in this guide does not match what you see, stop there and send back
 The remote link (ADR-0055). With **Also let this phone reach Refab away from home** ticked when you paired (step 3), it is already on for your phone: skip to step 4. Otherwise:
 1. In the Refab window, **Phones & agents → Reach from anywhere**: turn the switch on and read what it does, then choose **Turn on**. The installer added its firewall rule, so Windows only asks for administrator permission if the rule is missing. If you decline, the switch stays off and says why.
 2. Under the switch, note the status line (for example **Phones connect by hole punching** or **Reachable directly (IPv6)**).
-3. In the phone's row under **Paired phones**, turn **Remote access** on. Without it the phone cannot use the link.
+3. In the phone's row under **Paired phones**, turn **Away from home** on (it turns **Reach from anywhere** on too, if it was off). Without it the phone cannot use the link.
 4. On the phone, turn Wi-Fi off so it uses mobile data, open Refab and check that the printers load (it can take up to 15 s). The window shows the phone under **Connected remotely now** and a Windows notification says it connected from outside your network. If the phone says it can't reach your PC from this network, send back the status line from step 2.
 5. Choose **Disconnect** next to the phone, then turn **Reach from anywhere** off again (allow the prompt that removes the rule).
 

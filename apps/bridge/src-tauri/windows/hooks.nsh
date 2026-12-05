@@ -23,8 +23,10 @@
 ; calls the page's own leave function first). The tray reads that file once
 ; at its next start, deletes it and applies the choice (the grant and the
 ; entries in Claude's settings files: apps/bridge/src-tauri/src/claude.rs).
-; Passive and silent installs (updates, /S) skip the finish page, so they
-; write nothing and never change the person's choice.
+; Passive installs and updates skip the finish page, so they write nothing
+; and never change the person's choice. A silent install (/S) that is not an
+; update writes `on`, the page's default (W-11, ADR-0060 item 10), in
+; NSIS_HOOK_POSTINSTALL below.
 ;
 ; Tauri's template declares the finish page with MUI_PAGE_FINISH and its own
 ; PRE function, so this file wraps that macro: MUI2's MUI_PAGE_FINISH is
@@ -82,6 +84,18 @@ Var RefabClaudeState
 ; remote link's rule once a person turned Reach from anywhere off.
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
+  ; W-11 (ADR-0060 item 10): a silent install (/S) shows no finish page, so
+  ; it writes the checkbox's default, `on`; an update ($UpdateMode) writes
+  ; nothing and keeps the person's choice.
+  ${If} ${Silent}
+  ${AndIf} $UpdateMode <> 1
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${REFAB_CLAUDE_CHOICE}" w
+    ${IfNot} ${Errors}
+      FileWrite $0 "on"
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
   nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'
   Pop $0
   ${If} $0 != 0

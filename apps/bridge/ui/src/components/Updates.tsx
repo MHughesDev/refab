@@ -1,11 +1,13 @@
 // Updates (releases.md, "Updates"; desktop-app.md, Settings → Updates and
-// the PC panel). The window only shows the updater's state and passes the
-// person's presses on: Rust checks the signature, refuses an install while
-// a printer is in use, and stops the server and the bridge before the
-// installer runs. Nothing is downloaded or installed without `Install` or
-// `Install when idle`.
+// the PC panel). The window only shows the updater's state and passes
+// `Check now` on. From W-11 (ADR-0060 item 1) a signed newer version
+// installs by itself (`bridge.auto_update`, on by default) the first time
+// every printer is idle, no job is waiting and no approval is pending:
+// Rust checks the signature, waits, and stops the server and the bridge
+// before the installer runs. There is no `Install`, `Install when idle`,
+// `Don't wait` or `Check for updates daily`.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { errorMessage, type UpdateStatus } from "../api";
 import { useApi } from "../context";
 import { onPress } from "../press";
@@ -69,12 +71,12 @@ export function updateLine(status: UpdateStatus | null, version?: string): strin
     case "up_to_date":
       return `${mine} · Up to date`;
     case "available":
-      return `Update available · ${status.release.version}`;
+      return status.auto_update === false ? `${mine} · Updates are off` : `Updating to ${status.release.version} when the printers are idle`;
     case "waiting_for_idle":
-      return `Installs when idle · ${status.release.version}`;
+      return `Updating to ${status.release.version} when the printers are idle`;
     case "downloading":
     case "installing":
-      return `Installing ${status.release.version}`;
+      return `Installing ${status.release.version}…`;
     case "could_not_check":
       return "Update could not be checked";
     case "not_installed":
@@ -88,24 +90,53 @@ function checkedWord(ms: number | null): string | null {
   return `Last checked ${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.`;
 }
 
-/** Settings → Updates. */
+/**
+ * Settings › Updates' one status line (W-11): `Refab 0.2.0 · Up to date`,
+ * `Updating to 0.3.0 when the printers are idle`, `Installing 0.3.0…`,
+ * `Updates are off`, `Updates are not set up in this build.`, or why the
+ * last check or install failed. `detail` is the reason it waits, or the
+ * failure's words.
+ */
+export function updateStatusLine(status: UpdateStatus): { line: string; detail?: string } {
+  const mine = `Refab ${status.version}`;
+  switch (status.state) {
+    case "not_set_up":
+      return { line: "Updates are not set up in this build." };
+    case "not_checked":
+      return { line: status.auto_update === false ? `${mine} · Updates are off` : `${mine} · Not checked yet` };
+    case "checking":
+      return { line: `${mine} · Checking for updates…` };
+    case "up_to_date":
+      return { line: `${mine} · Up to date` };
+    case "available":
+      if (status.auto_update === false) return { line: `${mine} · Updates are off`, detail: `Refab ${status.release.version} is available.` };
+      return { line: `Updating to ${status.release.version} when the printers are idle` };
+    case "waiting_for_idle":
+      if (status.auto_update === false) return { line: `${mine} · Updates are off`, detail: `Refab ${status.release.version} is available.` };
+      return { line: `Updating to ${status.release.version} when the printers are idle`, detail: status.reason ?? undefined };
+    case "downloading":
+    case "installing":
+      return { line: `Installing ${status.release.version}…`, detail: "Refab closes and opens again by itself." };
+    case "could_not_check":
+      return { line: "Update could not be checked", detail: status.message };
+    case "not_installed":
+      return { line: "Update not installed", detail: status.message };
+  }
+}
+
+/** Settings → Updates: the status line and `Check now`. */
 export function Updates() {
   const api = useApi();
   const status = useUpdate();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const run = (call: () => Promise<UpdateStatus>, done?: string) => {
+  const check = () => {
     setBusy(true);
     setResult(null);
-    call()
-      .then(
-        (s) => {
-          publishUpdate(s);
-          if (done) setResult({ ok: true, text: done });
-        },
-        (e: unknown) => setResult({ ok: false, text: errorMessage(e) }),
-      )
+    api
+      .checkForUpdates()
+      .then(publishUpdate, (e: unknown) => setResult({ ok: false, text: errorMessage(e) }))
       .finally(() => setBusy(false));
   };
 
@@ -120,112 +151,27 @@ export function Updates() {
 
   const notSetUp = status.state === "not_set_up";
   const working = status.state === "checking" || status.state === "downloading" || status.state === "installing";
-
-  let body: ReactNode;
-  switch (status.state) {
-    case "not_set_up":
-      body = <p className="muted">Updates are not set up in this build.</p>;
-      break;
-    case "not_checked":
-      body = <p className="muted">Not checked yet.</p>;
-      break;
-    case "checking":
-      body = <p className="muted">Checking for updates…</p>;
-      break;
-    case "up_to_date":
-      body = <p>Refab is up to date.</p>;
-      break;
-    case "available":
-      body = (
-        <>
-          <p>
-            <strong>Update available · {status.release.version}</strong>
-          </p>
-          {status.release.notes && <p className="update-notes">{status.release.notes}</p>}
-          <p className="muted small">Refab closes for a moment while it installs, then opens again. It installs only while no printer is in use.</p>
-          <div className="row">
-            <button type="button" className="primary" disabled={busy} onClick={onPress(() => run(() => api.installUpdate()))}>
-              Install
-            </button>
-            <button
-              type="button"
-              className="outlined"
-              disabled={busy}
-              onClick={onPress(() => run(() => api.installUpdateWhenIdle(), "It installs when no printer is in use."))}
-            >
-              Install when idle
-            </button>
-          </div>
-        </>
-      );
-      break;
-    case "waiting_for_idle":
-      body = (
-        <>
-          <p>
-            <strong>Installs when idle · {status.release.version}</strong>
-          </p>
-          <p className="muted">{status.reason ? `Waiting: ${status.reason}` : "Waiting until no printer is in use."}</p>
-          <div className="row">
-            <button type="button" className="outlined" disabled={busy} onClick={onPress(() => run(() => api.cancelUpdateWait()))}>
-              Don&apos;t wait
-            </button>
-          </div>
-        </>
-      );
-      break;
-    case "downloading":
-    case "installing":
-      body = <p>Installing {status.release.version}. Refab closes and opens again by itself.</p>;
-      break;
-    case "could_not_check":
-      body = (
-        <>
-          <p>
-            <strong>Update could not be checked</strong>
-          </p>
-          <p className="muted">{status.message}</p>
-        </>
-      );
-      break;
-    case "not_installed":
-      body = (
-        <>
-          <p>
-            <strong>Update not installed</strong>
-          </p>
-          <p className="muted">{status.message}</p>
-        </>
-      );
-      break;
-  }
-
+  const { line, detail } = updateStatusLine(status);
   const checked = status.state === "up_to_date" || status.state === "could_not_check" ? checkedWord(status.last_checked_ms) : null;
 
   return (
     <section className="card" aria-label="Updates">
       <h2>Updates</h2>
-      <p>Refab {status.version}</p>
-      {body}
+      <p data-testid="update-status">
+        <strong>{line}</strong>
+      </p>
+      {detail && <p className="muted">{detail}</p>}
       {checked && <p className="muted small">{checked}</p>}
-      {result && <p className={result.ok ? "ok" : "error"} role={result.ok ? "status" : "alert"}>{result.text}</p>}
+      {result && (
+        <p className={result.ok ? "ok" : "error"} role={result.ok ? "status" : "alert"}>
+          {result.text}
+        </p>
+      )}
+      <p className="muted small">Updates install by themselves while every printer is idle, never during a print or while a print waits for you.</p>
       <div className="row">
-        <button type="button" disabled={busy || notSetUp || working} onClick={onPress(() => run(() => api.checkForUpdates()))}>
+        <button type="button" disabled={busy || notSetUp || working} onClick={onPress(check)}>
           Check now
         </button>
-      </div>
-      <div className="row">
-        <input
-          id="update-check-daily"
-          type="checkbox"
-          checked={status.check_daily}
-          disabled={busy || notSetUp}
-          onChange={onPress((e) => {
-            const on = e.target.checked;
-            run(() => api.setUpdateCheckDaily(on));
-          })}
-        />
-        <label htmlFor="update-check-daily">Check for updates daily</label>
       </div>
     </section>
   );

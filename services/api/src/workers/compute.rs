@@ -204,7 +204,7 @@ pub fn status(
         message.push_str(" A lower tier is pinned in Settings.");
     }
     if engine.is_none() {
-        message.push_str(" Scans are off until the scan engine is added (in the tray).");
+        message.push_str(" Scans start once the scan engine is added: it downloads by itself the first time you scan.");
     }
     if detecting {
         message.push_str(" Checking this PC's graphics now.");
