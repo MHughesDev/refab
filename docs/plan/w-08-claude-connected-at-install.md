@@ -1,6 +1,6 @@
 # W-08 · Claude on this PC connected at install
 
-**Milestone:** W · **Status:** planned · **Depends on:** ADR-0057, W-04, W-07, M3-01
+**Milestone:** W · **Status:** done · **Depends on:** ADR-0057, W-04, W-07, M3-01
 
 ## Goal
 After installing Refab, Claude Code and Claude Desktop on the same PC can use Refab's MCP server with nothing to set up (ADR-0057). Read CLAUDE.md, ADR-0057, ADR-0038, `docs/specs/desktop-app.md` ("Set-up for agents on the PC", W-07's extension), `docs/specs/mcp-tools.md` ("Transports"), `docs/specs/configuration.md` ("Agent grants"), the stdio launcher (`refab-api mcp`), the tray's first-start code and the NSIS installer hooks first. Spec first: write the contract into those specs, then the code.
