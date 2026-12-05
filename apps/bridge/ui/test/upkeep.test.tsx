@@ -398,6 +398,13 @@ describe("looks right", () => {
     expect(button.disabled).toBe(false);
     fireEvent.click(button);
     await waitFor(() => expect(opened).toEqual([[PRINTER_ID, true]]));
+    cleanup();
+
+    // The printer card on Home: the same, with the form open (never the page alone).
+    s.show(<Home onOpenPrinter={(...a) => opened.push(a)} />);
+    const card = await screen.findByRole("article", { name: "Ender 3" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Looks right" }));
+    await waitFor(() => expect(opened).toEqual([[PRINTER_ID, true], [PRINTER_ID, true]]));
     expect(sent).toEqual([]);
   });
 });

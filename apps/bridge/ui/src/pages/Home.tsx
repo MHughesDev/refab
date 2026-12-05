@@ -29,7 +29,20 @@ export function tempsPair(item: StripItem): string {
   return `${t(item.nozzle)} / ${t(item.bed)}`;
 }
 
-export function PrinterCard({ item, job, needsYou, onOpen }: { item: StripItem; job?: JobRecord; needsYou: ReadonlySet<string>; onOpen: () => void }) {
+export function PrinterCard({
+  item,
+  job,
+  needsYou,
+  onOpen,
+  onEdit,
+}: {
+  item: StripItem;
+  job?: JobRecord;
+  needsYou: ReadonlySet<string>;
+  onOpen: () => void;
+  /** Opens the printer at `This printer` with its form open (`Looks right` without a known limit). */
+  onEdit?: () => void;
+}) {
   const chip = chipOf(item, needsYou);
   const left = leftLabel(item.etaS);
   return (
@@ -58,7 +71,7 @@ export function PrinterCard({ item, job, needsYou, onOpen }: { item: StripItem; 
         <span className="temps">{tempsPair(item)}</span>
         {item.active && <StopButton printerId={item.printerId} label="Stop" name={item.name} />}
       </div>
-      <LooksRight printerId={item.printerId} onOpenPrinter={onOpen} />
+      <LooksRight printerId={item.printerId} onOpenPrinter={onEdit ?? onOpen} />
     </article>
   );
 }
@@ -193,7 +206,7 @@ function ThisPc() {
   );
 }
 
-export function Home({ onOpenPrinter, onSetUp }: { onOpenPrinter: (printerId: string) => void; onSetUp?: () => void }) {
+export function Home({ onOpenPrinter, onSetUp }: { onOpenPrinter: (printerId: string, edit?: boolean) => void; onSetUp?: () => void }) {
   const live = useLive();
   const items = live.frame?.items ?? [];
   const jobs = live.frame?.jobs ?? null;
@@ -223,6 +236,7 @@ export function Home({ onOpenPrinter, onSetUp }: { onOpenPrinter: (printerId: st
                 job={runningJob(jobs, item.printerId)}
                 needsYou={needsYou}
                 onOpen={() => onOpenPrinter(item.printerId)}
+                onEdit={() => onOpenPrinter(item.printerId, true)}
               />
             ))}
           </section>
