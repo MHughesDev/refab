@@ -21,6 +21,9 @@
     },
     {
       "$ref": "#/definitions/AgentGrant"
+    },
+    {
+      "$ref": "#/definitions/AgentAccess"
     }
   ],
   "definitions": {
@@ -42,8 +45,23 @@
       ],
       "type": "object"
     },
+    "AgentAccess": {
+      "description": "The install's one agent access level, `agents.access` (ADR-0059): the\nonly access choice a person makes, for every agent alike. Human-only:\nchanged by a person in the tray or on a paired phone, never by an agent.",
+      "oneOf": [
+        {
+          "const": "limited",
+          "description": "Look, design, slice and queue: `view, design, prepare`.",
+          "type": "string"
+        },
+        {
+          "const": "full",
+          "description": "Also ask to print and control printers: `view, design, prepare,\nprint, control`. Every print still goes through the approvals.",
+          "type": "string"
+        }
+      ]
+    },
     "AgentGrant": {
-      "description": "One agent's grant on this install. Created, edited and revoked only in\nthe tray on the PC; its token is a secret, never a field.",
+      "description": "One agent's grant on this install: its identity only. Created and\nrevoked only in the tray on the PC; its token is a secret, never a field.",
       "properties": {
         "agent_id": {
           "allOf": [
@@ -57,26 +75,9 @@
           "description": "Name shown to the user.",
           "type": "string"
         },
-        "printers": {
-          "description": "Printer allow-list; `null` = every printer of the install.",
-          "items": {
-            "$ref": "#/definitions/PrinterId"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
         "revoked": {
           "description": "Revoked: no scope at all.",
           "type": "boolean"
-        },
-        "scopes": {
-          "description": "Granted scopes.",
-          "items": {
-            "$ref": "#/definitions/GrantScope"
-          },
-          "type": "array"
         },
         "suspended": {
           "description": "Suspended by the kill switch: `view` only.",
@@ -86,7 +87,6 @@
       "required": [
         "agent_id",
         "name",
-        "scopes",
         "revoked",
         "suspended"
       ],
@@ -903,41 +903,6 @@
         "sliding_mm"
       ],
       "type": "object"
-    },
-    "GrantScope": {
-      "description": "A scope an agent grant can hold.",
-      "oneOf": [
-        {
-          "const": "view",
-          "description": "Read status, jobs, settings.",
-          "type": "string"
-        },
-        {
-          "const": "design",
-          "description": "Designs and uploads.",
-          "type": "string"
-        },
-        {
-          "const": "prepare",
-          "description": "Slice, queue, calibrate, discover.",
-          "type": "string"
-        },
-        {
-          "const": "print",
-          "description": "Ask to start a job.",
-          "type": "string"
-        },
-        {
-          "const": "control",
-          "description": "Pause, resume, cancel, heat, home.",
-          "type": "string"
-        },
-        {
-          "const": "raw_gcode",
-          "description": "Raw G-code (off by default).",
-          "type": "string"
-        }
-      ]
     },
     "Identity": {
       "description": "Printer identity.",
@@ -3556,20 +3521,6 @@
     {
       "class": "safety",
       "key": "name",
-      "owner": "user",
-      "scopes": [],
-      "view": "grant"
-    },
-    {
-      "class": "safety",
-      "key": "scopes",
-      "owner": "user",
-      "scopes": [],
-      "view": "grant"
-    },
-    {
-      "class": "safety",
-      "key": "printers",
       "owner": "user",
       "scopes": [],
       "view": "grant"

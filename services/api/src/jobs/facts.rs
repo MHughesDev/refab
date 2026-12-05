@@ -155,7 +155,8 @@ pub(crate) fn utc_offset_s(tz: Option<&str>, now: Timestamp) -> Option<i32> {
     Some(tz.to_offset(at).seconds())
 }
 
-/// The install facts at `now`: the kill switch as given, and the UTC
+/// The install facts at `now`: the kill switch as given, the default
+/// access level (Full; [`install_facts`] reads the stored one), and the UTC
 /// offset of the install's time zone `tz` at `now`, worked out here so the
 /// policy keeps receiving a plain offset (ADR-0049).
 pub(crate) fn install_facts_at(
@@ -165,6 +166,7 @@ pub(crate) fn install_facts_at(
 ) -> InstallFacts {
     InstallFacts {
         kill_switch,
+        agent_access: refab_config::AgentAccess::default(),
         utc_offset_s: utc_offset_s(tz, now),
     }
 }
@@ -175,11 +177,14 @@ pub(crate) async fn install_facts(
     now: Timestamp,
 ) -> Result<InstallFacts, ServiceError> {
     let settings = install_settings(tx).await?;
-    Ok(install_facts_at(
+    let mut facts = install_facts_at(
         crate::kill_switch::engaged(tx).await?,
         settings.time_zone.as_deref(),
         now,
-    ))
+    );
+    // The install's one access level decides every agent's scopes (ADR-0059).
+    facts.agent_access = crate::grants::access(tx).await?;
+    Ok(facts)
 }
 
 /// A paired phone's person ID, or `None` if it is not paired (removed).

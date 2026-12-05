@@ -18,7 +18,7 @@
 //! "other"}` answers pairing with a key set other than the one in `ready`.
 //!
 //! `refab-fake-api mcp` stands in for the stdio launcher `refab-api mcp`
-//! (`mcp-tools.md`, "Transports"; the W-07 extension test): it needs
+//! (`mcp-tools.md`, "Transports"; the Claude on this PC tests): it needs
 //! `REFAB_AGENT_TOKEN` shaped like a grant token, reads only the port of
 //! `REFAB_LISTEN_ADDR` (default 47100; the address is always 127.0.0.1),
 //! and forwards each line of standard input to `POST /v1/mcp` with the
@@ -205,7 +205,6 @@ fn local_grant(state: &State, method: &str, path: &str) -> Option<(&'static str,
     let grant = |id: &str| {
         json!({
             "agent_id": id, "name": "Claude on this PC",
-            "scopes": ["view", "design", "prepare", "print"], "printers": null,
             "revoked": false, "suspended": false, "kind": "mcp",
         })
     };

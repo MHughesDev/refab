@@ -103,6 +103,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "usb_auto_add",
         sql: include_str!("../../migrations/0016_usb_auto_add.sql"),
     },
+    Migration {
+        version: 17,
+        name: "agent_access",
+        sql: include_str!("../../migrations/0017_agent_access.sql"),
+    },
 ];
 
 fn checksum(sql: &str) -> String {

@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use refab_config::Scope;
+use refab_config::{AgentAccess, Scope};
 use refab_policy::{Reason, SettingsLink};
 use refab_protocol::events::TransportKind;
 use refab_protocol::{CommandBody, DeviceId, Secret, Timestamp};
@@ -104,21 +104,25 @@ impl World {
         }
     }
 
-    /// An outside agent's grant, as a person creates it in the tray.
-    async fn grant(&self, scopes: &[GrantScope], printers: Option<Vec<PrinterId>>) -> AgentId {
+    /// An outside agent's grant, as a person creates it in the tray. What
+    /// it may do is the install's access level (ADR-0059).
+    async fn grant(&self) -> AgentId {
         crate::grants::create(
             &self.app.db,
             &self.person,
-            NewGrant {
-                name: "Claude Desktop".into(),
-                scopes: scopes.to_vec(),
-                printers,
-            },
+            NewGrant::named("Claude Desktop"),
         )
         .await
         .unwrap()
         .grant
         .agent_id
+    }
+
+    /// The install's agent access level, as a person sets it (ADR-0059).
+    async fn set_access(&self, level: AgentAccess) {
+        crate::grants::set_access(&self.app.db, &self.person, level)
+            .await
+            .unwrap();
     }
 
     async fn change_grant(&self, agent: &AgentId, key: &str, value: Value) {
@@ -1109,16 +1113,6 @@ fn def(name: &str) -> &'static ToolDef {
     registry().iter().find(|d| d.name == name).unwrap()
 }
 
-fn all_scopes() -> Vec<GrantScope> {
-    vec![
-        GrantScope::View,
-        GrantScope::Design,
-        GrantScope::Prepare,
-        GrantScope::Print,
-        GrantScope::Control,
-    ]
-}
-
 // --- Registry ----------------------------------------------------------------
 
 /// The slice's tools and their scopes (mcp-tools spec, Tools). A change
@@ -1256,7 +1250,6 @@ fn registry_has_no_human_only_tool() {
         ("cancel_job", GrantScope::Control),
         ("set_temperature", GrantScope::Control),
         ("home", GrantScope::Control),
-        ("send_gcode", GrantScope::RawGcode),
         ("get_activity_log", GrantScope::View),
         ("get_settings", GrantScope::View),
         ("request_settings_change", GrantScope::View),
@@ -2040,67 +2033,117 @@ async fn unknown_tool_refused_and_logged() {
     );
 }
 
+/// Limited (ADR-0059): every tool that needs `print` or `control` answers
+/// `scope_missing` and reaches no service; the others are not refused for
+/// their scope.
 #[tokio::test]
-async fn tool_without_scope_refused() {
+async fn limited_refuses_print_and_control_tools() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let viewer = w.grant(&[GrantScope::View], None).await;
-    let fake = Fake::new(&p, &viewer);
+    let agent = w.grant().await;
+    w.set_access(AgentAccess::Limited).await;
+    let fake = Fake::new(&p, &agent);
     let job = new_job_id();
     let file = new_file_id();
-    for case in cases(&p, &job, &file, &viewer) {
-        let res = w.fake(&fake, &viewer, case.tool, case.input.clone()).await;
-        if def(case.tool).scope == GrantScope::View {
-            if !case.tool.starts_with("request_") {
-                res.unwrap_or_else(|e| panic!("{}: {e:?}", case.tool));
-            }
-        } else {
+    let limited = |s: GrantScope| matches!(s, GrantScope::Print | GrantScope::Control);
+    for case in cases(&p, &job, &file, &agent) {
+        let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
+        if limited(def(case.tool).scope) {
             let err = res.unwrap_err();
             assert_eq!(err.code, "scope_missing", "{}", case.tool);
+            assert!(err.message.contains("Limited"), "{}", err.message);
+        } else if let Err(e) = res {
+            assert_ne!(e.code, "scope_missing", "{}: {e:?}", case.tool);
         }
     }
     let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
     for m in [
-        "scan_for_printers",
-        "add_found_printer",
-        "create_upload",
-        "queue_job",
         "request_print",
         "cancel_job",
         "pause_job",
         "resume_job",
         "set_temperature",
         "home",
-        "create_project",
-        "add_project_note",
-        "update_printer_setup",
-        "log_printer_event",
-        "create_design",
-        "answer_intake",
-        "update_design",
-        "measure_model",
-        "render_preview",
-        "abandon_design",
-        "slice",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
-            "{m} was called without its scope"
+            "{m} was called under Limited"
         );
     }
-    // `raw_gcode` is never the Assistant's, and no slice tool needs it.
+    // The two named in the safety policy, through the real services too:
+    // nothing reaches a bridge.
+    for (tool, input) in [
+        ("request_print", json!({"job_id": job})),
+        (
+            "set_temperature",
+            json!({"printer_id": p, "heater": "nozzle", "index": 0, "target_c": 200}),
+        ),
+    ] {
+        let err = w.real(&agent, tool, input).await.unwrap_err();
+        assert_eq!(err.code, "scope_missing", "{tool}");
+    }
     let refused = w
         .tool_log()
         .await
         .into_iter()
         .filter(|e| e.result == "refused" && e.detail["code"] == "scope_missing")
         .count();
-    let not_view = registry()
-        .iter()
-        .filter(|d| d.scope != GrantScope::View)
-        .count();
-    assert_eq!(refused, not_view);
-    assert_eq!(not_view, 22);
+    let print_or_control = registry().iter().filter(|d| limited(d.scope)).count();
+    assert_eq!(refused, print_or_control + 2);
+    assert_eq!(print_or_control, 6);
+
+    // Full again: the same agent's control tools work on the next call.
+    w.set_access(AgentAccess::Full).await;
+    let fake = Fake::new(&p, &agent);
+    w.fake(
+        &fake,
+        &agent,
+        "home",
+        json!({"printer_id": p, "axes": ["x"]}),
+    )
+    .await
+    .unwrap();
+}
+
+/// The kill switch leaves `view` only, under either level (ADR-0059).
+#[tokio::test]
+async fn kill_switch_leaves_view_under_either_level() {
+    let w = World::new().await;
+    let p = w.add_printer("Ender 3").await;
+    let agent = w.grant().await;
+    w.change_grant(&agent, "suspended", json!(true)).await;
+    for level in [AgentAccess::Full, AgentAccess::Limited] {
+        w.set_access(level).await;
+        let fake = Fake::new(&p, &agent);
+        let job = new_job_id();
+        let file = new_file_id();
+        for case in cases(&p, &job, &file, &agent) {
+            let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
+            let scope = def(case.tool).scope;
+            if scope == GrantScope::View {
+                if !case.tool.starts_with("request_") {
+                    res.unwrap_or_else(|e| panic!("{} {level:?}: {e:?}", case.tool));
+                }
+            } else {
+                let err = res.unwrap_err();
+                assert!(
+                    ["suspended_by_kill_switch", "scope_missing"].contains(&err.code.as_str()),
+                    "{} {level:?}: {err:?}",
+                    case.tool
+                );
+            }
+        }
+        assert!(
+            fake.calls().iter().all(|(m, _)| ![
+                "queue_job",
+                "request_print",
+                "home",
+                "create_design"
+            ]
+            .contains(&m.as_str())),
+            "{level:?}"
+        );
+    }
 }
 
 /// The four control tools need `control` (mcp-tools spec, Tools): without
@@ -2116,19 +2159,11 @@ async fn agent_control_tools_need_control_scope() {
     for tool in control {
         assert_eq!(def(tool).scope, GrantScope::Control, "{tool}");
     }
-    let without = w
-        .grant(
-            &[
-                GrantScope::View,
-                GrantScope::Design,
-                GrantScope::Prepare,
-                GrantScope::Print,
-            ],
-            None,
-        )
-        .await;
-    let with = w.grant(&all_scopes(), None).await;
-    for (agent, allowed) in [(&without, false), (&with, true)] {
+    // The level is the install's (ADR-0059): the same agent under Limited,
+    // then under Full.
+    let agent = &w.grant().await;
+    for (level, allowed) in [(AgentAccess::Limited, false), (AgentAccess::Full, true)] {
+        w.set_access(level).await;
         let fake = Fake::new(&p, agent);
         for case in cases(&p, &job, &file, agent)
             .into_iter()
@@ -2151,11 +2186,9 @@ async fn agent_control_tools_need_control_scope() {
         }
     }
     // The services check the scope too, whatever calls them.
+    w.set_access(AgentAccess::Limited).await;
     let mut tx = w.app.db.read().await.unwrap();
-    let grant = crate::grants::get(&mut tx, &without)
-        .await
-        .unwrap()
-        .unwrap();
+    let grant = crate::grants::get(&mut tx, agent).await.unwrap().unwrap();
     tx.rollback().await.unwrap();
     let who = Principal::Agent(grant.principal());
     let e = crate::fleet::home(
@@ -2178,77 +2211,80 @@ async fn agent_control_tools_need_control_scope() {
     );
 }
 
+/// Every agent reaches every printer (ADR-0059): no tool answers
+/// `printer_not_allowed`, under either level, and the printer is still
+/// noted in the log.
 #[tokio::test]
-async fn printer_outside_allow_list_refused() {
+async fn every_agent_reaches_every_printer_through_tools() {
     let w = World::new().await;
-    let allowed = w.add_printer("Ender 3").await;
+    let first = w.add_printer("Ender 3").await;
     let other = w.add_printer("Prusa MK4").await;
-    let agent = w.grant(&all_scopes(), Some(vec![allowed.clone()])).await;
-    // The fake's jobs are all on `other`.
-    let fake = Fake::new(&other, &agent);
-    let job = new_job_id();
-    let file = new_file_id();
-    for case in cases(&other, &job, &file, &agent) {
-        let takes_printer =
-            case.input.get("printer_id").is_some() || case.input.get("job_id").is_some();
-        let res = w.fake(&fake, &agent, case.tool, case.input.clone()).await;
-        if takes_printer {
-            let err = res.unwrap_err();
-            assert_eq!(err.code, "printer_not_allowed", "{}", case.tool);
+    let agent = w.grant().await;
+    for level in [AgentAccess::Full, AgentAccess::Limited] {
+        w.set_access(level).await;
+        let fake = Fake::new(&other, &agent);
+        let job = new_job_id();
+        let file = new_file_id();
+        for case in cases(&other, &job, &file, &agent) {
+            if let Err(e) = w.fake(&fake, &agent, case.tool, case.input.clone()).await {
+                assert_ne!(e.code, "printer_not_allowed", "{} {level:?}", case.tool);
+            }
         }
     }
-    let calls: Vec<String> = fake.calls().into_iter().map(|(m, _)| m).collect();
-    for m in [
-        "printer_status",
-        "queue_job",
-        "request_print",
-        "cancel_job",
-        "pause_job",
-        "resume_job",
-        "set_temperature",
-        "home",
-        "get_settings",
-        "decide_settings_request",
-        "slice",
-        "get_slice",
-    ] {
-        assert!(
-            !calls.contains(&m.to_owned()),
-            "{m} called for a printer outside the list"
-        );
-    }
-    // The refusal is logged with the printer.
     let log = w.tool_log().await;
-    assert!(log.iter().any(|e| e.detail["code"] == "printer_not_allowed"
-        && e.printer_id.as_deref() == Some(other.as_str())
-        && e.result == "refused"));
+    assert!(
+        log.iter()
+            .all(|e| e.detail["code"] != "printer_not_allowed")
+    );
+    assert!(
+        log.iter()
+            .any(|e| e.printer_id.as_deref() == Some(other.as_str()) && e.result == "ok")
+    );
 
-    // The allowed printer works; list_printers (real services) shows only it.
-    let ok = w
-        .real(&agent, "get_printer_status", json!({"printer_id": allowed}))
-        .await
-        .unwrap();
-    assert_eq!(ok.result["printer"]["printer_id"], json!(allowed));
+    // Real services: both printers, read and listed.
+    for p in [&first, &other] {
+        let ok = w
+            .real(&agent, "get_printer_status", json!({"printer_id": p}))
+            .await
+            .unwrap();
+        assert_eq!(ok.result["printer"]["printer_id"], json!(p));
+        w.real(&agent, "get_settings", json!({"printer_id": p}))
+            .await
+            .unwrap();
+    }
     let list = w.real(&agent, "list_printers", json!({})).await.unwrap();
-    let ids: Vec<&str> = list.result["printers"]
+    let mut ids: Vec<&str> = list.result["printers"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p["printer_id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, vec![allowed.as_str()]);
-    let err = w
-        .real(&agent, "get_settings", json!({"printer_id": other}))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, "printer_not_allowed");
+    ids.sort();
+    let mut all = vec![first.as_str(), other.as_str()];
+    all.sort();
+    assert_eq!(ids, all);
+
+    // The agents list's `Last used` (W-10): this agent called tools; a new
+    // one has not.
+    let fresh = w.grant().await;
+    let mut tx = w.app.db.read().await.unwrap();
+    let list = crate::grants::list(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    let last = |id: &AgentId| {
+        list.iter()
+            .find(|r| &r.grant.agent_id == id)
+            .unwrap()
+            .last_used_at
+    };
+    assert!(matches!(last(&agent), Some(Some(_))));
+    assert_eq!(last(&fresh), Some(None));
 }
 
 #[tokio::test]
 async fn suspended_by_kill_switch_refused_except_view() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    for agent in [w.assistant.clone(), w.grant(&all_scopes(), None).await] {
+    for agent in [w.assistant.clone(), w.grant().await] {
         // The kill switch suspends every grant (M1-10 sets the flag; the
         // grant's `suspended` field is what the tool layer reads).
         w.change_grant(&agent, "suspended", json!(true)).await;
@@ -2300,7 +2336,7 @@ async fn suspended_by_kill_switch_refused_except_view() {
 async fn revoked_grant_refused_at_once() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let agent = w.grant(&all_scopes(), None).await;
+    let agent = w.grant().await;
     let fake = Fake::new(&p, &agent);
     w.fake(&fake, &agent, "list_printers", json!({}))
         .await
@@ -2368,7 +2404,9 @@ async fn job_tool_maps_unavailable() {
 async fn every_call_logged_with_agent_as_actor() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let viewer = w.grant(&[GrantScope::View], None).await;
+    // Under Limited, some calls are refused for their scope.
+    let viewer = w.grant().await;
+    w.set_access(AgentAccess::Limited).await;
     let job = new_job_id();
     let file = new_file_id();
     let mut expected = 0;
@@ -2438,8 +2476,8 @@ async fn s10(w: &World, agent: &AgentId, p: &PrinterId, key: &str, value: Value)
 async fn s10_world() -> (World, PrinterId, AgentId) {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    // An outside agent with every scope, `prepare` included: still refused.
-    let agent = w.grant(&all_scopes(), None).await;
+    // An outside agent under Full, every scope: still refused.
+    let agent = w.grant().await;
     (w, p, agent)
 }
 
@@ -2496,7 +2534,7 @@ async fn agent_cannot_add_allowed_agent() {
             .real(
                 a,
                 "request_settings_change",
-                json!({"agent_id": target, "changes": {"scopes": ["view", "raw_gcode"]}}),
+                json!({"agent_id": target, "changes": {"scopes": ["view", "control"]}}),
             )
             .await
             .unwrap_err();
@@ -2511,9 +2549,55 @@ async fn agent_cannot_add_allowed_agent() {
     let mut tx = w.app.db.read().await.unwrap();
     let g = crate::grants::get(&mut tx, &agent).await.unwrap().unwrap();
     tx.rollback().await.unwrap();
+    assert!(!g.grant.revoked && !g.grant.suspended, "nothing changed");
+}
+
+/// W-10 (ADR-0059): no agent changes or proposes the access level. There is
+/// no tool for it; `request_settings_change` naming `agents.access` is
+/// refused with a pointer to the app and the tray, and nothing changes.
+/// (The route's `403 human_only` is `access_route_is_human_only_and_logged`.)
+#[tokio::test]
+async fn agent_cannot_change_access_level() {
+    let (w, _p, agent) = s10_world().await;
+    w.set_access(AgentAccess::Limited).await;
     assert!(
-        !g.grant.scopes.contains(&GrantScope::RawGcode),
-        "nothing changed"
+        registry()
+            .iter()
+            .all(|d| !d.name.contains("access") || d.name == "get_activity_log"),
+        "no access tool"
+    );
+    for a in [&agent, &w.assistant] {
+        for changes in [
+            json!({"agents.access": "full"}),
+            json!({"agents.access": "limited", "x": 1}),
+        ] {
+            let err = w
+                .real(
+                    a,
+                    "request_settings_change",
+                    json!({"changes": changes, "reason": "to print"}),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "settings_change_refused");
+            let detail = err.detail.unwrap();
+            assert_eq!(detail["key"], "agents.access");
+            assert_eq!(
+                detail["where"],
+                json!({"path": "agents/access", "surfaces": ["app", "tray"]})
+            );
+            assert!(err.message.contains("Nothing was changed"));
+        }
+    }
+    assert_eq!(
+        crate::grants::access_now(&w.app.db).await.unwrap(),
+        AgentAccess::Limited
+    );
+    assert!(
+        w.activity()
+            .await
+            .iter()
+            .all(|e| e.action != "agents.access_changed" || e.actor_kind != "agent")
     );
 }
 
@@ -2718,14 +2802,14 @@ async fn agent_reads_the_profile_but_cannot_write_it() {
         assert_eq!(err.code, "settings_change_refused", "{key}");
     }
     assert_eq!(w.settings(Target::Printer(p.clone())).await, before);
-    // A printer outside the agent's allow-list is not readable.
+    // Every agent reads every printer's profile, under Limited too
+    // (ADR-0059).
     let other = w.add_printer("Prusa").await;
-    let narrow = w.grant(&[GrantScope::View], Some(vec![p.clone()])).await;
-    let err = w
-        .real(&narrow, "get_printer_profile", json!({"printer_id": other}))
+    let any = w.grant().await;
+    w.set_access(AgentAccess::Limited).await;
+    w.real(&any, "get_printer_profile", json!({"printer_id": other}))
         .await
-        .unwrap_err();
-    assert_eq!(err.code, "printer_not_allowed");
+        .unwrap();
 }
 
 // --- Behaviour tests that need M1-10's job service --------------------------
@@ -2737,7 +2821,7 @@ async fn agent_reads_the_profile_but_cannot_write_it() {
 async fn request_print_returns_awaiting_approval_with_reason() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let agent = w.grant(&all_scopes(), None).await;
+    let agent = w.grant().await;
     let ack = json!({"user": w.app.install.person_id, "printer": p, "at": w.clock.now()});
     crate::config::change_as_person(
         &w.app,
@@ -2842,7 +2926,7 @@ async fn request_print_returns_awaiting_approval_with_reason() {
 async fn get_job_lists_every_agents_jobs_with_actor() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let claude = w.grant(&all_scopes(), None).await;
+    let claude = w.grant().await;
     let mut jobs = Vec::new();
     for agent in [&w.assistant, &claude] {
         let up = w
@@ -2905,14 +2989,18 @@ async fn get_job_lists_every_agents_jobs_with_actor() {
 // --- Printers from the chat: scan and add (M1-20) ---------------------------
 
 /// `scan_for_printers` and `add_printer` need `prepare` (mcp-tools spec,
-/// Tools): without it each is `scope_missing` and reaches no service; the
-/// service itself also refuses a grant without it. With it, the real scan
-/// answers (no bridge here: nothing found, and the note says why).
+/// Tools). Both levels hold it (ADR-0059); a grant left with `view` only
+/// (the kill switch) is refused by the tool layer and reaches no service;
+/// the service itself also refuses a principal without it. With it, the
+/// real scan answers (no bridge here: nothing found, and the note says why).
 #[tokio::test]
 async fn scan_for_printers_needs_prepare_scope() {
     let w = World::new().await;
     let p = w.add_printer("Ender 3").await;
-    let viewer = w.grant(&[GrantScope::View], None).await;
+    w.set_access(AgentAccess::Limited).await;
+    assert!(AgentAccess::Limited.allows(GrantScope::Prepare));
+    let viewer = w.grant().await;
+    w.change_grant(&viewer, "suspended", json!(true)).await;
     let fake = Fake::new(&p, &viewer);
     for (tool, input) in [
         ("scan_for_printers", json!({})),
@@ -2922,8 +3010,7 @@ async fn scan_for_printers_needs_prepare_scope() {
         ),
     ] {
         let err = w.fake(&fake, &viewer, tool, input).await.unwrap_err();
-        assert_eq!(err.code, "scope_missing", "{tool}");
-        assert!(err.message.contains("prepare"), "{}", err.message);
+        assert_eq!(err.code, "suspended_by_kill_switch", "{tool}");
     }
     assert!(fake.calls().is_empty(), "no service was called");
 
@@ -2934,7 +3021,6 @@ async fn scan_for_printers_needs_prepare_scope() {
             viewer.clone(),
             AgentKind::Mcp,
             scopes,
-            None,
         ))
     };
     let err = crate::fleet::discovery::scan(&w.app, &principal(vec![GrantScope::View]))
@@ -3082,29 +3168,28 @@ async fn search_finds_levelling_for_ender3() {
     assert_eq!(err.code, "not_found");
 }
 
-/// The guide tools are `view`: a view-only grant reads them. A printer
-/// outside the allow-list is refused before anything is searched, and no
-/// match is an empty list.
+/// The guide tools are `view`: a grant left with `view` only (the kill
+/// switch) reads them, for any printer (ADR-0059: every agent reaches every
+/// printer), and no match is an empty list.
 #[tokio::test]
 async fn guide_tools_are_view_and_respect_the_allow_list() {
     let w = World::new().await;
-    let p = w.add_printer("Ender 3").await;
+    let _p = w.add_printer("Ender 3").await;
     let other = w.add_printer("Voron").await;
-    let agent = w.grant(&[GrantScope::View], Some(vec![p.clone()])).await;
+    let agent = w.grant().await;
+    w.change_grant(&agent, "suspended", json!(true)).await;
     let out = w
         .real(&agent, "search_setup_guides", json!({"query": "stringing"}))
         .await
         .unwrap();
     assert_eq!(out.result["results"][0]["guide_id"], "stringing");
-    let err = w
-        .real(
-            &agent,
-            "search_setup_guides",
-            json!({"query": "stringing", "printer_id": other}),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, "printer_not_allowed");
+    w.real(
+        &agent,
+        "search_setup_guides",
+        json!({"query": "stringing", "printer_id": other}),
+    )
+    .await
+    .unwrap();
     let out = w
         .real(&agent, "search_setup_guides", json!({"query": "zzzz"}))
         .await

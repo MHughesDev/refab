@@ -73,6 +73,9 @@ export async function claimPairing(
   return requestJson<LinkClaimResponse>(pinnedApiTransport(transport, server, undefined), 'POST', '/v1/pairing/claim', request);
 }
 
+/** The install's one agent access level (ADR-0059). */
+export type AgentAccessLevel = 'limited' | 'full';
+
 export class RefabClient extends RefabApi {
   readonly server: Omit<PairedServer, 'credential' | 'link' | 'awayFromHome'>;
   private readonly pinned: PinnedTransport;
@@ -147,6 +150,22 @@ export class RefabClient extends RefabApi {
     }
     if (res.status < 200 || res.status >= 300 || res.uri === null) throw parseError(res.status, res.body);
     return { uri: res.uri, bytes: res.bytes };
+  }
+
+  // --- Agent access (W-10; ADR-0059) -----------------------------------------------
+
+  /** `GET /v1/agents/access`: the install's agent access level (a person only). */
+  async getAgentAccess(): Promise<AgentAccessLevel> {
+    return (await this.call<{ access: AgentAccessLevel }>('GET', '/v1/agents/access')).access;
+  }
+
+  /**
+   * `PUT /v1/agents/access` `{"access"}`: a person's own tap on Settings ›
+   * Agent access, never an agent's (the server answers an agent's
+   * credential `403 human_only`). Answers the level now.
+   */
+  async setAgentAccess(access: AgentAccessLevel): Promise<AgentAccessLevel> {
+    return (await this.call<{ access: AgentAccessLevel }>('PUT', '/v1/agents/access', { access })).access;
   }
 
   // --- The app socket (PENDING) ----------------------------------------------------

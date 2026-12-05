@@ -209,6 +209,8 @@ async fn auto_approve_agent_not_on_list_needs_human() {
         crate::grants::GrantRecord {
             grant: t.mcp_agent("Claude Desktop").await,
             kind: "mcp",
+            last_used_at: None,
+            access: Default::default(),
         }
         .principal(),
     );
@@ -555,6 +557,8 @@ async fn agent_cannot_write_ack_or_daily_limit() {
         crate::grants::GrantRecord {
             grant: t.mcp_agent("Claude Desktop").await,
             kind: "mcp",
+            last_used_at: None,
+            access: Default::default(),
         }
         .principal(),
     );

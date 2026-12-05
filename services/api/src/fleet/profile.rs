@@ -489,8 +489,9 @@ mod tests {
             json!({"nozzle_c": null, "bed_c": 100})
         );
 
-        // An agent with `view` reads the same profile; one limited to other
-        // printers gets 404; nobody unpaired gets anything.
+        // An agent reads the same profile; a printer list from an older app
+        // is ignored, so it still does (ADR-0059: every agent reaches every
+        // printer); nobody unpaired gets anything.
         let (_, token) = w.grant(json!(["view"])).await;
         let (status, agent_res) = call(&w.loopback, Method::GET, &path, Some(&token), None).await;
         assert_eq!(status, StatusCode::OK, "{agent_res}");
@@ -506,7 +507,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{res}");
         let (status, _) = call(&w.loopback, Method::GET, &path, Some(&token), None).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(status, StatusCode::OK);
         let (status, _) = call(&w.lan, Method::GET, &path, None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }

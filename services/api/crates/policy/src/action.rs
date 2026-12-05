@@ -61,6 +61,10 @@ pub enum HumanOnlyAction {
     /// Turn on or off adding USB printers by themselves as they are found
     /// (`printers.auto_add_usb`, tray only; W-09, ADR-0058).
     AutoAddPrinters,
+    /// Send raw G-code. No scope covers it (ADR-0059: no tool sends raw
+    /// G-code), so it is refused to every agent; a person still needs
+    /// `safety.raw_gcode_allowed` on the printer.
+    RawGcode,
 }
 
 impl HumanOnlyAction {
@@ -80,6 +84,7 @@ impl HumanOnlyAction {
             HumanOnlyAction::AutoAddPrinters => {
                 "turning adding USB printers by themselves on or off"
             }
+            HumanOnlyAction::RawGcode => "sending raw G-code",
         }
     }
 
@@ -173,7 +178,8 @@ pub enum Action {
     Home,
     /// Move axes (`control`).
     Move,
-    /// One line of raw G-code (`raw_gcode`).
+    /// One line of raw G-code: a person's only (no agent scope covers it,
+    /// ADR-0059), and only with `safety.raw_gcode_allowed`.
     RawGcode,
     /// An action only a person may take.
     HumanOnly(HumanOnlyAction),
@@ -216,7 +222,7 @@ impl Action {
             | Action::SetTemperature { .. }
             | Action::Home
             | Action::Move => GrantScope::Control,
-            Action::RawGcode => GrantScope::RawGcode,
+            Action::RawGcode => return Err(HumanOnlyAction::RawGcode),
             Action::HumanOnly(a) => return Err(*a),
         })
     }
@@ -296,6 +302,7 @@ impl Action {
                 HumanOnlyAction::ManageGrants => "manage_grants",
                 HumanOnlyAction::RemoteLink => "remote_link",
                 HumanOnlyAction::AutoAddPrinters => "auto_add_printers",
+                HumanOnlyAction::RawGcode => "raw_gcode",
             },
         }
     }

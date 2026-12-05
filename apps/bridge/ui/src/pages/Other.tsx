@@ -7,6 +7,7 @@ import { approvalLabel } from "@refab/client";
 import { errorMessage, type InstallInfo } from "../api";
 import { ComputeTierCardView } from "../assistant/cards/projects";
 import type { CardProps } from "../assistant/cards/kit";
+import { AgentAccess } from "../components/AgentAccess";
 import { AssistantSettings } from "../components/AssistantSettings";
 import { ClaudeOnThisPc } from "../components/ClaudeOnThisPc";
 import { Grants } from "../components/Grants";
@@ -45,6 +46,7 @@ export function ConnectionsPage() {
         <Phones access={live.status.phone_access} firewall={live.status.firewall} onChanged={live.refresh} />
       )}
       {up && <ReachFromAnywhere />}
+      {up && <AgentAccess />}
       {up && <ClaudeOnThisPc />}
       {up && <Grants />}
     </>

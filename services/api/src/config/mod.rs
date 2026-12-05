@@ -398,7 +398,7 @@ pub async fn change_as_person(
 }
 
 /// Change settings as any principal (the tool layer's path). An agent needs
-/// the `prepare` scope and the printer in its allow-list, and may write only
+/// the `prepare` scope (every agent reaches every printer, ADR-0059), and may write only
 /// `agent_bounded` fields within their bounds (`save_calibration`); anything
 /// else is refused with `settings_change_refused` and nothing changes.
 pub async fn change(
@@ -408,11 +408,7 @@ pub async fn change(
     request: &ChangeRequest,
 ) -> Result<Changed, ServiceError> {
     if let Principal::Agent(agent) = principal {
-        let allowed = agent.has_scope(refab_config::GrantScope::Prepare)
-            && match target {
-                Target::Printer(p) => agent.allows_printer(p),
-                _ => true,
-            };
+        let allowed = agent.has_scope(refab_config::GrantScope::Prepare);
         if !allowed {
             let err = ServiceError::Forbidden {
                 code: "scope_missing",

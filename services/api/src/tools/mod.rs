@@ -8,21 +8,22 @@
 //! built at the same time. Changing or removing anything here needs the
 //! orchestrator.
 //!
-//! [`call`] loads the agent's grant afresh on every call, so a revoked
-//! grant or the kill switch takes effect at once, and checks the scope, the
-//! printer allow-list and the kill switch before the tool's one service
-//! call. No tool can approve, confirm a bed is clear, read or write a
+//! [`call`] loads the agent's grant and the install's access level afresh
+//! on every call, so a revoked grant, a change of the level or the kill
+//! switch takes effect at once, and checks the scope and the kill switch
+//! before the tool's one service call. Every agent reaches every printer
+//! (ADR-0059). No tool can approve, confirm a bed is clear, read or write a
 //! secret, or change a safety or permission setting.
 //!
 //! The order of the checks (mcp-tools spec, "Slice tools: schemas"):
 //! 1. the tool exists (`unknown_tool`);
 //! 2. the grant exists and is not revoked (`grant_revoked`);
-//! 3. the grant holds the tool's scope (`scope_missing`);
+//! 3. the access level holds the tool's scope (`scope_missing`; ADR-0059);
 //! 4. the kill switch has not suspended that scope; `view` is never
 //!    suspended (`suspended_by_kill_switch`);
 //! 5. the input fits the tool's input schema (`bad_input`);
-//! 6. a `printer_id` argument, or the printer of a `job_id` argument, is in
-//!    the grant's printer allow-list (`printer_not_allowed`);
+//! 6. a `printer_id` argument, or the printer of a `job_id` argument, is
+//!    noted for the activity log (every agent reaches every printer);
 //! 7. exactly one application-service call ([`backend`]), as
 //!    `Principal::Agent`, so the service applies the policy too.
 //!
@@ -412,11 +413,11 @@ async fn dispatch(
         .ok_or_else(|| ToolError::new("unknown_tool", "there is no tool with this name"))?;
 
     let grant = load_grant(app, agent).await?;
-    if !grant.grant.scopes.contains(&def.scope) {
+    if !grant.access.allows(def.scope) {
         return Err(ToolError::new(
             "scope_missing",
             format!(
-                "this agent's grant does not include the {} scope; a person can add it in the tray on the PC",
+                "agent access is Limited, which does not include the {} scope; a person can choose Full in the Refab app (Phones & agents) or on a paired phone (Settings)",
                 scope_name(def.scope)
             ),
         ));
@@ -444,16 +445,6 @@ async fn dispatch(
     {
         let view = backend.get_job(&who, &job).await.map_err(service_error)?;
         *printer = Some(view.printer_id);
-    }
-    if let Some(p) = printer.as_ref()
-        && !who.reaches(p)
-    {
-        return Err(ToolError::new(
-            "printer_not_allowed",
-            format!(
-                "printer {p} is not in this agent's printer allow-list; a person can change it in the tray on the PC"
-            ),
-        ));
     }
 
     run(def.name, backend, &who, &grant, input).await
@@ -876,17 +867,11 @@ fn scan_summary(scan: &ScanResult) -> String {
 }
 
 /// What adding a printer did, and what the person does next.
-fn added_summary(added: &Added, in_allow_list: bool) -> String {
-    let mut s = format!(
+fn added_summary(added: &Added) -> String {
+    format!(
         "Added printer {} ({}). It starts in always_ask with no machine profile, so it cannot heat or start a print until the person picks its profile or sets its limits in the settings card.",
         added.printer.name, added.printer.printer_id
-    );
-    if !in_allow_list {
-        s.push_str(
-            " It is not in this agent's printer allow-list: you cannot see or use it until a person adds it there in the tray on the PC.",
-        );
-    }
-    s
+    )
 }
 
 /// `request_print`'s status (mcp-tools spec): what the job's state means for
@@ -1118,15 +1103,15 @@ async fn run(
                     ),
                     other => service_error(other),
                 })?;
-            let in_allow_list =
-                PrinterId::parse(&added.printer.printer_id).is_ok_and(|p| who.reaches(&p));
+            // Every agent reaches every printer (ADR-0059); the field stays
+            // for older clients.
             output(
                 json!({
                     "printer_id": added.printer.printer_id,
                     "printer": to_json(&added.printer)?,
-                    "in_allow_list": in_allow_list,
+                    "in_allow_list": true,
                 }),
-                added_summary(&added, in_allow_list),
+                added_summary(&added),
             )
         }
         "upload_file" => {
@@ -1323,6 +1308,21 @@ async fn run(
         }
         "request_settings_change" => {
             let i: SettingsChangeInput = parse(input)?;
+            // The access level is the person's alone (ADR-0059): never
+            // proposed, nothing stored, and the answer says where it is.
+            if i.printer_id.is_none()
+                && i.agent_id.is_none()
+                && i.changes.keys().any(|k| k == refab_config::ACCESS_KEY)
+            {
+                return Err(ToolError::new(
+                    "settings_change_refused",
+                    "agents.access is the person's choice alone: no agent changes or proposes it. Nothing was changed. A person chooses Limited or Full in the Refab app (Phones & agents) or on a paired phone (Settings).",
+                )
+                .with_detail(json!({
+                    "key": refab_config::ACCESS_KEY,
+                    "where": {"path": "agents/access", "surfaces": ["app", "tray"]},
+                })));
+            }
             let ask = match (i.printer_id, i.agent_id) {
                 (Some(_), Some(_)) => {
                     return Err(ToolError::new(

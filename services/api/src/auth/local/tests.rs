@@ -22,8 +22,9 @@ async fn stored(w: &World) -> Option<String> {
         .map(|s| s.expose().to_owned())
 }
 
-/// Created once, with exactly `view, design, prepare, print` and every
-/// printer; its token is stored (hash and DPAPI entry) and never answered.
+/// Created once; like every grant it carries no scopes and no printer list
+/// (its scopes are the access level's, every printer; ADR-0059); its token
+/// is stored (hash and DPAPI entry) and never answered.
 #[tokio::test]
 async fn local_grant_created_once_with_exactly_those_scopes() {
     let logs = crate::auth::test_logs::capture();
@@ -38,11 +39,8 @@ async fn local_grant_created_once_with_exactly_those_scopes() {
     assert_eq!(res["created"], true);
     let grant = &res["grant"];
     assert_eq!(grant["name"], "Claude on this PC");
-    assert_eq!(
-        grant["scopes"],
-        json!(["view", "design", "prepare", "print"])
-    );
-    assert_eq!(grant["printers"], Value::Null);
+    assert!(grant.get("scopes").is_none(), "{grant}");
+    assert!(grant.get("printers").is_none(), "{grant}");
     assert_eq!(grant["kind"], "mcp");
     assert!(res.get("token").is_none(), "{res}");
     let agent = AgentId::parse(grant["agent_id"].as_str().unwrap()).unwrap();

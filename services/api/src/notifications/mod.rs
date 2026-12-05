@@ -421,6 +421,8 @@ async fn windows_allowed(
     };
     let facts = refab_policy::InstallFacts {
         kill_switch: false,
+        // Only the local time is read here.
+        agent_access: refab_config::AgentAccess::default(),
         utc_offset_s: crate::jobs::facts::utc_offset_s(
             install.time_zone.as_deref(),
             app.clock.now(),

@@ -4,8 +4,7 @@
 //! `refab-api`.
 
 use refab_config::{
-    AgentGrant, Class, FIELDS, GrantScope, Layer, LayerStack, POLICY_RELIED_SETUP_KEYS, Scope,
-    Write, class_of,
+    AgentGrant, Class, FIELDS, Layer, LayerStack, POLICY_RELIED_SETUP_KEYS, Scope, Write, class_of,
 };
 use serde_json::json;
 
@@ -188,18 +187,20 @@ fn agent_writes_setup_key_with_prepare_only() {
         let applied = d.outcome.unwrap();
         assert_eq!(applied.writes.len(), 3);
     }
-    let mut view_only = claude_grant();
-    view_only.scopes = vec![GrantScope::View];
-    let d = decide(&agent(view_only), &install(), Scope::Printer, &writes);
-    assert_eq!(d.outcome.unwrap_err().code(), "missing_scope");
+    // `prepare` is in both levels (ADR-0059): Limited writes them too.
+    let mut limited = install();
+    limited.agent_access = refab_config::AgentAccess::Limited;
+    let d = decide(&agent(claude_grant()), &limited, Scope::Printer, &writes);
+    assert!(d.outcome.is_ok());
+    // A revoked grant has no scope at all.
+    let mut revoked = claude_grant();
+    revoked.revoked = true;
+    let d = decide(&agent(revoked), &install(), Scope::Printer, &writes);
+    assert!(d.outcome.is_err());
     let mut killed = install();
     killed.kill_switch = true;
     let d = decide(&agent(assistant_grant()), &killed, Scope::Printer, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "suspended_by_kill_switch");
-    let mut narrowed = claude_grant();
-    narrowed.printers = Some(vec![other_printer_id()]);
-    let d = decide(&agent(narrowed), &install(), Scope::Printer, &writes);
-    assert_eq!(d.outcome.unwrap_err().code(), "printer_not_allowed");
     // A person writes them too.
     assert!(
         decide(&user(), &install(), Scope::Printer, &writes)

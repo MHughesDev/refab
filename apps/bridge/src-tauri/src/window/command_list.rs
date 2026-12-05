@@ -34,7 +34,6 @@ pub const COMMANDS: &[&str] = &[
     "remove_phone",
     "rename_phone",
     "create_grant",
-    "rotate_grant_token",
     "revoke_grant",
     "set_model_api_key",
     "pair_bridge",
@@ -71,9 +70,6 @@ pub const COMMANDS: &[&str] = &[
     "set_openai_compatible_api_key",
     "remove_model_api_key",
     "copy_secret_text",
-    // W-07. Acts: `Add to Claude Desktop` saves an extension that holds no
-    // token and makes its grant.
-    "add_to_claude_desktop",
     // P1-26, Settings › Scanning. A read: what the build offers, what is
     // installed and the progress (no path, no secret). Then the three
     // actions, each with its own press.

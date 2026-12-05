@@ -236,27 +236,19 @@ async fn settings_patch_user_field_by_agent_refused() {
         .count();
     assert_eq!(refusals, 6);
 
-    // Without `prepare`, or for a printer outside its allow-list, an agent
-    // may not write even agent-bounded fields.
+    // Without `prepare` (a grant left with `view` by the kill switch), an
+    // agent may not write even agent-bounded fields. Every agent reaches
+    // every printer (ADR-0059), so no printer list refuses it.
     let calibration = set(json!({"calibration.hole_compensation_mm": {"PLA": 0.2}}));
     let viewer = Principal::Agent(AgentPrincipal::new(
         refab_api::ids::agent(),
         AgentKind::Mcp,
         vec![GrantScope::View],
-        None,
     ));
-    let elsewhere = Principal::Agent(AgentPrincipal::new(
-        refab_api::ids::agent(),
-        AgentKind::Mcp,
-        vec![GrantScope::View, GrantScope::Prepare],
-        Some(vec![refab_api::ids::printer()]),
-    ));
-    for p in [&viewer, &elsewhere] {
-        let err = config::change(&h.app, p, &target, &calibration)
-            .await
-            .expect_err("refused");
-        assert_eq!(err.code(), "scope_missing");
-    }
+    let err = config::change(&h.app, &viewer, &target, &calibration)
+        .await
+        .expect_err("refused");
+    assert_eq!(err.code(), "scope_missing");
     // Agent-bounded fields outside the user's range are refused.
     let err = config::change(
         &h.app,

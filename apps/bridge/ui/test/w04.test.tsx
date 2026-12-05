@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Grant, InstallInfo, WindowAnswer, WindowRequest } from "../src/api";
 import { Grants } from "../src/components/Grants";
-import { setupTexts, TOKEN_PLACEHOLDER } from "../src/components/AgentSetup";
+import { connectBlock } from "../src/components/AgentSetup";
 import { usageLine, type AssistantDocument } from "@refab/client";
 import { AssistantSettings, changeOf } from "../src/components/AssistantSettings";
 import { ActivityPage, activityFilter } from "../src/pages/Activity";
@@ -113,54 +113,51 @@ describe("activity", () => {
 });
 
 describe("agents", () => {
+  // W-10 replaced the set-up tabs with `Connect another app`'s one block.
   test("agent_setup_text_matches_spec", () => {
-    const t = setupTexts({ exe: INFO.exe, port: 47100, token: TOKEN });
-    expect(t.claudeCode).toBe(`claude mcp add --scope user --transport stdio --env REFAB_AGENT_TOKEN=${TOKEN} refab -- "${INFO.exe}" mcp`);
-    expect(t.claudeCodeHttp).toBe(`claude mcp add --scope user --transport http refab http://127.0.0.1:47100/v1/mcp --header "Authorization: Bearer ${TOKEN}"`);
-    const desktop = JSON.parse(t.claudeDesktop) as { mcpServers: { refab: { command: string; args: string[]; env: Record<string, string> } } };
+    const text = connectBlock({ exe: INFO.exe, port: 47100, token: TOKEN });
+    const [code, json] = text.split('Any other MCP client: add this under "mcpServers" in its settings.\n');
+    expect(code).toBe(
+      `Claude Code: run this in a terminal.\nclaude mcp add --scope user --transport stdio --env REFAB_AGENT_TOKEN=${TOKEN} refab -- "${INFO.exe}" mcp\n\n`,
+    );
+    const desktop = JSON.parse(json) as { mcpServers: { refab: { command: string; args: string[]; env: Record<string, string> } } };
     expect(desktop.mcpServers.refab).toEqual({ command: INFO.exe, args: ["mcp"], env: { REFAB_AGENT_TOKEN: TOKEN } });
-    expect(t.claudeDesktop).toContain('"command": "C:\\\\Program Files\\\\Refab\\\\refab-api.exe"');
-    expect(t.otherStdio).toBe(`Command: ${INFO.exe}\nArguments: mcp\nEnvironment: REFAB_AGENT_TOKEN=${TOKEN}`);
-    expect(t.otherHttp).toBe(`URL: http://127.0.0.1:47100/v1/mcp\nHeader: Authorization: Bearer ${TOKEN}`);
-    // Another port: every stdio block also sets REFAB_LISTEN_ADDR.
-    const other = setupTexts({ exe: INFO.exe, port: 47200, token: TOKEN });
-    expect(other.claudeCode).toContain(`--env REFAB_AGENT_TOKEN=${TOKEN} --env REFAB_LISTEN_ADDR=127.0.0.1:47200 refab --`);
-    expect(JSON.parse(other.claudeDesktop).mcpServers.refab.env).toEqual({ REFAB_AGENT_TOKEN: TOKEN, REFAB_LISTEN_ADDR: "127.0.0.1:47200" });
-    expect(other.claudeCodeHttp).toContain("http://127.0.0.1:47200/v1/mcp");
-    // Without the token: the placeholder.
-    expect(setupTexts({ exe: INFO.exe, port: 47100, token: null }).claudeCode).toContain(`REFAB_AGENT_TOKEN=${TOKEN_PLACEHOLDER} `);
+    expect(json).toContain('"command": "C:\\\\Program Files\\\\Refab\\\\refab-api.exe"');
+    // Another port: both halves also set REFAB_LISTEN_ADDR.
+    const other = connectBlock({ exe: INFO.exe, port: 47200, token: TOKEN });
+    expect(other).toContain(`--env REFAB_AGENT_TOKEN=${TOKEN} --env REFAB_LISTEN_ADDR=127.0.0.1:47200 refab --`);
+    const otherJson = other.split("settings.\n")[1];
+    expect(JSON.parse(otherJson).mcpServers.refab.env).toEqual({ REFAB_AGENT_TOKEN: TOKEN, REFAB_LISTEN_ADDR: "127.0.0.1:47200" });
+    // No HTTP form and no placeholder any more: the block is only shown with its token.
+    expect(other).not.toContain("http://");
   });
 
   test("agent_setup_text_shows_token_only_once", async () => {
     const console = captureConsole();
     try {
-      const grant: Grant = { agent_id: "agt_1", name: "Claude Code", scopes: ["view"], printers: null, revoked: false, suspended: false, kind: "mcp" };
+      const grant: Grant = { agent_id: "agt_1", name: "Another app", last_used_at: null, revoked: false, suspended: false, kind: "mcp" };
       const copySecretText = vi.fn((_text: string) => Promise.resolve());
       const api = fakeApi({
         grants: () => Promise.resolve([grant]),
         installInfo: () => Promise.resolve(INFO),
         createGrant: () => Promise.resolve({ grant, token: TOKEN }),
-        rotateGrantToken: () => Promise.resolve(TOKEN.replace("0123", "9999")),
         copySecretText,
       });
       renderWith(api, <Grants />);
-      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Claude Code" } });
-      fireEvent.click(screen.getByRole("button", { name: "Create agent token" }));
-      // After Create: the set-up text holds the token.
-      const block = await screen.findByLabelText("Command (stdio)");
+      const connect = await screen.findByRole("button", { name: "Connect another app" });
+      await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(connect);
+      // After Connect: the block holds the token, once.
+      const block = await screen.findByLabelText("Paste this");
       expect(block.textContent).toContain(TOKEN);
       fireEvent.click(within(block.parentElement!).getByRole("button", { name: "Copy" }));
       await waitFor(() => expect(copySecretText).toHaveBeenCalledTimes(1));
       expect(copySecretText.mock.calls[0][0]).toContain(TOKEN);
-      // Once the token was shown and closed: the placeholder, and New token.
-      fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
+      // Done drops it, and nothing brings it back.
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
       expect(document.body.innerHTML).not.toContain(TOKEN);
-      expect(screen.getByLabelText("Command (stdio)").textContent).toContain(TOKEN_PLACEHOLDER);
-      expect(screen.getByText(/The token was shown once\. Make a new token to fill it in\./)).toBeTruthy();
-      // Closing and opening the set-up again never brings it back.
-      fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-      fireEvent.click(screen.getByRole("button", { name: "Set up" }));
-      fireEvent.click(screen.getByRole("tab", { name: "Claude Desktop" }));
+      expect(screen.queryByLabelText("Paste this")).toBeNull();
+      expect(screen.queryByRole("button", { name: "New token" })).toBeNull();
       expect(document.body.innerHTML).not.toContain(TOKEN);
       // Never logged, never on the clipboard by the web view.
       expect(console.text()).not.toContain(TOKEN);

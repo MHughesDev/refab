@@ -197,13 +197,14 @@ async fn file_content_for_people_and_agents_with_view() {
 #[tokio::test]
 async fn upload_needs_design_scope() {
     let h = Harness::new().await;
-    // The person narrows the Assistant to `view`.
+    // The kill switch leaves the Assistant `view` only (ADR-0059: no level
+    // lacks `design`).
     let (status, body) = h
         .call(
             Method::PATCH,
             &format!("/v1/grants/{}", h.assistant_id),
             Some(&h.tray),
-            Some(json!({"scopes": ["view"]})),
+            Some(json!({"suspended": true})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");

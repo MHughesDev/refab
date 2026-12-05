@@ -632,7 +632,8 @@ legend {
   border-radius: 8px;
 }
 
-.segmented label.on {
+.segmented label.on,
+.segmented button.on {
   border-color: var(--c-accent);
 }
 

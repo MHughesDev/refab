@@ -134,8 +134,8 @@ pub(crate) async fn scan_within(
     Ok(scan)
 }
 
-/// An agent sees nothing of a printer outside its grant's allow-list, not
-/// even its ID: such an entry is left out of its scan. A person sees all.
+/// Leave out entries of printers `who` does not reach. Every agent and
+/// every person reach every printer (ADR-0059), so nothing is left out.
 fn hide_unreachable(who: &Principal, found: &mut Vec<FoundPrinter>) {
     found.retain(|f| match &f.added_printer_id {
         None => true,
@@ -527,8 +527,10 @@ mod allow_list_tests {
         }
     }
 
+    /// Every agent reaches every printer (ADR-0059): its scan shows every
+    /// entry, added or not, like a person's.
     #[test]
-    fn scan_hides_printers_outside_the_agents_allow_list() {
+    fn scan_shows_every_printer_to_every_agent() {
         let mine = crate::ids::printer();
         let other = crate::ids::printer();
         let all = vec![
@@ -540,18 +542,16 @@ mod allow_list_tests {
             crate::ids::agent(),
             AgentKind::Mcp,
             vec![GrantScope::View, GrantScope::Prepare],
-            Some(vec![mine.clone()]),
         ));
         let mut seen = all.clone();
         hide_unreachable(&agent, &mut seen);
         let keys: Vec<_> = seen.iter().map(|f| f.discovery_key.as_str()).collect();
-        assert_eq!(keys, ["usb:COM3", "usb:COM4"]);
+        assert_eq!(keys, ["usb:COM3", "usb:COM4", "usb:COM5"]);
 
         let unrestricted = Principal::Agent(AgentPrincipal::new(
             crate::ids::agent(),
             AgentKind::Mcp,
             vec![GrantScope::Prepare],
-            None,
         ));
         let mut seen = all.clone();
         hide_unreachable(&unrestricted, &mut seen);
@@ -685,7 +685,6 @@ pub(crate) mod tests {
                 crate::ids::agent(),
                 AgentKind::Mcp,
                 scopes,
-                None,
             ))
         }
 
@@ -1449,21 +1448,14 @@ pub(crate) mod tests {
     }
 
     impl S {
-        /// An outside agent's grant, as a person creates it in the tray.
-        async fn agent_grant(
-            &self,
-            scopes: &[GrantScope],
-            printers: Option<Vec<PrinterId>>,
-        ) -> AgentId {
+        /// An outside agent's grant, as a person creates it in the tray. Its
+        /// scopes are the install's access level, Full by default (ADR-0059).
+        async fn agent_grant(&self) -> AgentId {
             let person = Person::new(PersonVia::Tray, self.w.app.install.person_id.clone());
             crate::grants::create(
                 &self.w.app.db,
                 &person,
-                crate::grants::NewGrant {
-                    name: "Claude Desktop".into(),
-                    scopes: scopes.to_vec(),
-                    printers,
-                },
+                crate::grants::NewGrant::named("Claude Desktop"),
             )
             .await
             .unwrap()
@@ -1531,12 +1523,10 @@ pub(crate) mod tests {
         }
     }
 
-    const PREPARE: &[GrantScope] = &[GrantScope::View, GrantScope::Prepare];
-
     #[tokio::test]
     async fn scan_for_printers_returns_found_and_note() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
 
         // No bridge connected: nothing found, and the note says why.
         let out = s
@@ -1598,7 +1588,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_add_printer_usb_only() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
         let no_driver = PrinterDiscovered {
             driver: None,
@@ -1653,7 +1643,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_add_printer_never_takes_an_access_code() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
 
         // No field of the tool's input takes a secret, a driver or a
@@ -1709,7 +1699,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_added_printer_is_always_ask_with_no_profile() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
         let out = s
             .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
@@ -1763,7 +1753,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_add_printer_not_seen_now_is_not_found() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
 
         // Seen in an earlier scan, unplugged since: the fresh scan decides.
@@ -1808,7 +1798,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_add_printer_already_added_is_conflict() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
         // A person added COM3 by hand, without a discovery key.
         let taken = s.add(&bridge, "COM3", None).await;
@@ -1832,7 +1822,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn agent_add_printer_suspended_by_kill_switch() {
         let s = S::new().await;
-        let agent = s.agent_grant(PREPARE, None).await;
+        let agent = s.agent_grant().await;
         let mut bridge = s.bridge("Workshop PC").await;
         crate::kill_switch::engage(&s.w.app, &s.tray())
             .await
@@ -1887,8 +1877,8 @@ pub(crate) mod tests {
         let s = S::new().await;
         let mut bridge = s.bridge("Workshop PC").await;
         let existing = s.add(&bridge, "COM4", Some("usb:COM4")).await;
-        // This agent's grant lists printers: the new one is not among them.
-        let agent = s.agent_grant(PREPARE, Some(vec![existing.clone()])).await;
+        // Every agent reaches every printer, the new one too (ADR-0059).
+        let agent = s.agent_grant().await;
 
         let out = s
             .agent_add(&agent, &mut bridge, "usb:COM3", &[usb("COM3", None)])
@@ -1919,14 +1909,9 @@ pub(crate) mod tests {
         assert_eq!(id.as_deref(), Some(agent.as_str()));
         assert_eq!(detail, &json!({"tool": "add_printer", "code": "ok"}));
 
-        // The new printer is in no grant's allow-list, and the result says so.
-        assert_eq!(out.result["in_allow_list"], false);
-        assert!(
-            out.summary
-                .contains("not in this agent's printer allow-list"),
-            "{}",
-            out.summary
-        );
+        // Every agent reaches the new printer at once (ADR-0059).
+        assert_eq!(out.result["in_allow_list"], true);
+        assert!(!out.summary.contains("allow-list"), "{}", out.summary);
         let listed = s
             .tool(&agent, "list_printers", json!({}))
             .await
@@ -1938,6 +1923,7 @@ pub(crate) mod tests {
             .iter()
             .map(|p| p["printer_id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, [existing.as_str()]);
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(ids.contains(&existing.as_str()) && ids.contains(&printer.as_str()));
     }
 }

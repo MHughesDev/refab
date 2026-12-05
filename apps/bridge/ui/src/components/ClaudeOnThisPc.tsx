@@ -13,8 +13,8 @@ import { onPress } from "../press";
 export const CLAUDE_WORDS = {
   title: "Claude on this PC",
   switch: "Let Claude on this PC use Refab",
-  scopes: "Claude can view, design, prepare and ask to print. Every print still waits for your OK.",
-  off: "Off. Claude Code and Claude Desktop do not use Refab unless you set them up below.",
+  scopes: "Claude uses Refab with the agent access above.",
+  off: "Off. Claude Code and Claude Desktop do not use Refab.",
   checking: "Checking Claude Code and Claude Desktop on this PC…",
 } as const;
 
@@ -36,7 +36,7 @@ export function claudeAppLine(a: ClaudeAppStatus): string {
     case "not_found":
       return `${name}: not found on this PC`;
     case "unparsable":
-      return `${name}: its settings file could not be read, so Refab changed nothing. Use Set up below.`;
+      return `${name}: its settings file could not be read, so Refab changed nothing. Use Connect another app below.`;
     case "taken":
       return `${name}: already has another server named "refab", so Refab changed nothing.`;
     case "failed":

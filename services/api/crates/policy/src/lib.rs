@@ -9,11 +9,12 @@
 //! 1. authenticated actor: a person (the tray, or a paired phone that has
 //!    not been removed) or an agent grant that is not revoked; there are no
 //!    accounts (ADR-0028);
-//! 2. scopes: the grant's effective scopes (the kill switch leaves `view`);
-//!    human-only actions are refused to every agent, and tray-only ones to
-//!    a paired phone; a person holds every scope;
-//! 3. allow-list: the printer exists on this install and is in the grant's
-//!    list;
+//! 2. scopes: the effective scopes of the install's one access level,
+//!    `agents.access` (ADR-0059; the kill switch leaves `view`); human-only
+//!    actions, raw G-code among them, are refused to every agent, and
+//!    tray-only ones to a paired phone; a person holds every scope;
+//! 3. printer: the printer exists on this install (every agent reaches
+//!    every printer, ADR-0059);
 //! 4. schedule: the printer is enabled and in a state for the action, and
 //!    the schedule and quiet hours allow a start now;
 //! 5. fit: the action is allowed on the printer, within its caps, and a job

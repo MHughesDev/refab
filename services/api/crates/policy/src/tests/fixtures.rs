@@ -1,7 +1,7 @@
 //! A small world to decide in: one install, an Ender 3, three agents.
 
 use refab_config::{
-    AgentGrant, ApprovalMode, BedClearAck, BuildVolume, ClockTime, GrantScope, LoadedMaterial,
+    AgentAccess, AgentGrant, ApprovalMode, BedClearAck, BuildVolume, ClockTime, LoadedMaterial,
     LocalPrinterSettings, ResolvedPrinter, TimeWindow,
 };
 use refab_protocol::events::PrinterState;
@@ -62,24 +62,10 @@ pub fn hm(h: u16, m: u16) -> ClockTime {
     ClockTime::new(h, m).unwrap()
 }
 
-pub const DEFAULT_SCOPES: [GrantScope; 5] = [
-    GrantScope::View,
-    GrantScope::Design,
-    GrantScope::Prepare,
-    GrantScope::Print,
-    GrantScope::Control,
-];
-
-/// An outside MCP agent's grant with the Assistant's default scopes.
+/// An outside MCP agent's grant: its identity only (ADR-0059); what it may
+/// do is the install's access level, Full in [`install`].
 pub fn mcp_grant(agent: AgentId, name: &str) -> AgentGrant {
-    AgentGrant {
-        agent_id: agent,
-        name: name.into(),
-        scopes: DEFAULT_SCOPES.to_vec(),
-        printers: None,
-        revoked: false,
-        suspended: false,
-    }
+    AgentGrant::new(agent, name)
 }
 
 pub fn claude_grant() -> AgentGrant {
@@ -124,6 +110,7 @@ pub fn people() -> [Actor; 2] {
 pub fn install() -> InstallFacts {
     InstallFacts {
         kill_switch: false,
+        agent_access: AgentAccess::Full,
         utc_offset_s: Some(0),
     }
 }

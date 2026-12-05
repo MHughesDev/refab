@@ -3,8 +3,8 @@
 //! storing and `config.sync` are the API's (M1-10).
 
 use refab_config::{
-    APPROVAL_MODE_KEY, AgentGrant, ApprovalMode, BED_CLEAR_ACK_KEY, BedClearAck, GrantScope, Layer,
-    LayerStack, ResolvedPrinter, Scope, Write,
+    APPROVAL_MODE_KEY, AgentAccess, AgentGrant, ApprovalMode, BED_CLEAR_ACK_KEY, BedClearAck,
+    GrantScope, Layer, LayerStack, ResolvedPrinter, Scope, Write,
 };
 use refab_protocol::{JobId, PrinterId};
 use serde_json::json;
@@ -184,11 +184,11 @@ fn kill_switch_suspends_agent_write_scopes_keeps_view() {
     let plan = kill(&user(), &[], &[], &[], &grants).unwrap();
     assert_eq!(plan.grants.len(), 3, "the Assistant's too");
     assert!(plan.grants.iter().all(|g| g.suspended));
-    assert!(
-        plan.grants
+    assert!(plan.grants.iter().all(|g| {
+        [AgentAccess::Limited, AgentAccess::Full]
             .iter()
-            .all(|g| g.effective_scopes() == vec![GrantScope::View])
-    );
+            .all(|l| g.effective_scopes(*l) == vec![GrantScope::View])
+    }));
 
     // Once engaged, every agent keeps only `view`.
     let mut w = World::auto(&[claude(), assistant()]);

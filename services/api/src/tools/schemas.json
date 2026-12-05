@@ -2751,7 +2751,7 @@
           },
           "in_allow_list": {
             "type": "boolean",
-            "description": "Whether this agent's grant reaches the new printer. False when the grant lists printers and this one is not among them: a person adds it there in the tray on the PC."
+            "description": "Always true: every agent reaches every printer (ADR-0059). Kept so older clients still read it."
           }
         },
         "required": [
@@ -3323,7 +3323,7 @@
           "agent_id": {
             "type": "string",
             "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-            "description": "An agent grant's field (scopes, printers). Give at most one of printer_id and agent_id; neither means the install's settings."
+            "description": "An agent grant's field (name, revoked). Give at most one of printer_id and agent_id; neither means the install's settings."
           },
           "changes": {
             "type": "object",

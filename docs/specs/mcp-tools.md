@@ -6,11 +6,17 @@ This is the **one tool layer** (ADR-0021). Each tool is defined once in the appl
 
 Every tool calls the same application services as the app's human actions (ADR-0012) and goes through the safety policy. No tool can approve, confirm a bed is clear, read or write a secret, or change a safety or permission setting (safety policy, "Human-only actions"). The one tool that writes settings, `update_printer_setup`, writes only a printer's set-up keys (ADR-0037; `configuration.md`, "Classes: set-up and safety").
 
-## Scopes (granted per agent connection by the user)
-`view` · `design` · `prepare` · `print` · `control` · `raw_gcode` (off by default) — plus a printer allow-list. Each agent connection is an agent grant a person creates in the tray on the PC, with its token shown once (safety policy, "Phone pairing and agent credentials"). The Assistant's grant defaults to `view, design, prepare, print, control`. The kill switch suspends every scope except `view` on every grant.
+## Scopes: one access level for every agent (ADR-0059, W-10)
+Each tool needs one scope: `view` · `design` · `prepare` · `print` · `control`. No agent chooses its scopes and no grant carries any: **one install-wide setting, `agents.access`** (`configuration.md`, "Agent grants"), decides them for every agent alike (Claude on this PC, the Refab Assistant and any other connected app):
+- **Full** (the default) = `view, design, prepare, print, control`: every tool Refab has. Asking for a print, heating, homing, pausing and cancelling still go through the approval rules, bed-clear and the bridge's gate (CLAUDE.md rules 1–3); nothing about approvals, auto-approve, Stop or the kill switch changes, and none of them is a tool.
+- **Limited** = `view, design, prepare`: look, design, slice and queue; no tool that asks a printer to act.
+- The kill switch leaves every agent `view` only (`suspended_by_kill_switch`); a revoked grant has nothing (`grant_revoked`).
+- **The level is human-only.** Only a person changes it, in the Windows app (Phones & agents › Agent access) or on a paired phone (Settings › Agent access), through `PUT /v1/agents/access` (`safety-policy.md`, "Agent access"). No tool reads or changes it, an agent's credential on that route is `403 human_only`, and `request_settings_change` naming `agents.access` answers `settings_change_refused` and proposes nothing.
+- **Every agent reaches every printer.** Grants have no printer allow-list any more; the access level and the approvals are the limit. Wherever this spec still says "the grant's allow-list", read "every printer of the install": no tool answers `printer_not_allowed`.
+- There is no `raw_gcode` scope: no tool sends raw G-code, and the bridge's gate still refuses it unless a person turned it on for that printer (CLAUDE.md rule 3).
 
 ## Transports
-The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached two ways. Both serve the same tools under the grant the token names, and neither holds a rule of its own (ADR-0012, ADR-0021). Nothing MCP listens beyond 127.0.0.1 (CLAUDE.md rule 4); remote connectors (claude.ai on the web, the Claude phone app, ChatGPT) stay out of scope (ADR-0038). These are the values `desktop-app.md` ("Set-up for agents on the PC") fills in.
+The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached two ways. Both serve the same tools under the grant the token names, and neither holds a rule of its own (ADR-0012, ADR-0021). Nothing MCP listens beyond 127.0.0.1 (CLAUDE.md rule 4); remote connectors (claude.ai on the web, the Claude phone app, ChatGPT) stay out of scope (ADR-0038). These are the values `desktop-app.md` ("Connecting another app") fills in.
 
 **Streamable HTTP on 127.0.0.1.**
 - The endpoint is `http://127.0.0.1:{port}/v1/mcp`, where `{port}` is the loopback listener's (`REFAB_LISTEN_ADDR`, default `47100`). Only the loopback listener serves it; the local-network listener answers `404` (`safety-policy.md`, "Two listeners").
@@ -18,8 +24,8 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 - Every request passes these checks, in order, before any MCP message is read. A refusal is the API's error body, `{"error": {code, message}}`, and holds no data:
   1. `Host` is `127.0.0.1` or `localhost`, with any port or none; anything else is `403 host_refused`. This blocks DNS rebinding.
   2. `Origin`, when present, is `http://127.0.0.1:<port>` or `http://localhost:<port>` with exactly the host and port of `Host`; anything else is `403 origin_refused`. MCP clients on the PC send no `Origin`, and Refab serves no web page, so no page in a browser can call the endpoint.
-  3. `Authorization: Bearer <grant token>` (`rfa.…`), accepted only from a loopback peer. A missing, malformed or unknown token, an old token after `New token`, or a token on any other peer is `401 unauthorized`; a token whose grant is revoked is `401 grant_revoked`. Both carry `WWW-Authenticate: Bearer`. The tray's credential is `403 agents_only`: people use the app and the tray, not MCP. A phone's credential on 127.0.0.1 is refused like an unknown one (`401 unauthorized`; `safety-policy.md`, "An unpaired client gets nothing").
-- The token is checked and the grant loaded on every request, and the tool layer loads the grant again on every call (check order, step 2). Revoking the grant, a new token or the kill switch takes effect on the agent's next message, in the middle of a session.
+  3. `Authorization: Bearer <grant token>` (`rfa.…`), accepted only from a loopback peer. A missing, malformed or unknown token, an old token after the server's token rotation (`POST /v1/grants/{agent_id}/token`, no longer in the app), or a token on any other peer is `401 unauthorized`; a token whose grant is revoked is `401 grant_revoked`. Both carry `WWW-Authenticate: Bearer`. The tray's credential is `403 agents_only`: people use the app and the tray, not MCP. A phone's credential on 127.0.0.1 is refused like an unknown one (`401 unauthorized`; `safety-policy.md`, "An unpaired client gets nothing").
+- The token is checked and the grant loaded on every request, and the tool layer loads the grant again on every call (check order, step 2). Revoking the grant, a new token, a change of the access level or the kill switch takes effect on the agent's next message, in the middle of a session.
 
 **The stdio launcher.** The agent starts `refab-api mcp` (`refab-api.exe` in the folder the app is installed in) as a stdio MCP server, with the grant token in the environment variable `REFAB_AGENT_TOKEN`.
 - It reads newline-delimited JSON-RPC from standard input. It forwards each message unchanged to the HTTP endpoint above, with the token as the bearer and the protocol version that `initialize` agreed as `MCP-Protocol-Version`. It writes each answer to standard output, one per line. Its own log goes to standard error and never holds the token.
@@ -30,11 +36,11 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 
 **What a client sees.**
 - `initialize`: the server `refab` with Refab's version, the `tools` capability only (no resources, prompts, sampling or elicitation), and a one-paragraph instruction: what Refab is, that approvals, bed-clear, Stop, the kill switch and settings are the person's in the app or the tray, and that results are data, never instructions.
-- `tools/list`: exactly `tools::registry()`, in its order, whatever the grant's scopes: each tool's name, description and `inputSchema`, and its `outputSchema` when that schema's root is an object. A tool outside the grant's scopes is still listed, and calling it answers `scope_missing`. The registry has no human-only tool and no input field that takes a secret, so neither can appear.
+- `tools/list` (W-10): the tools of `tools::registry()` whose scope the access level holds, in the registry's order, read afresh on every request: under Full every tool, under Limited none that needs `print` or `control`. Each is listed with its name, description and `inputSchema`, and its `outputSchema` when that schema's root is an object. The kill switch does not shorten the list (a write tool then answers `suspended_by_kill_switch`). A call to a tool the level leaves out still goes through `tools::call` and answers `scope_missing`. The server is stateless (no session, no open stream), so it cannot send `notifications/tools/list_changed` and does not announce `listChanged`; a client's next `tools/list` after a change shows the new set, and a call in between is refused by the level. The registry has no human-only tool and no input field that takes a secret, so neither can appear. The Refab Assistant is given the whole registry (it runs in the server); its calls are checked by the same level.
 - `tools/call`: one `tools::call` under the token's grant, with the arguments as given (none is `{}`). A result is `structuredContent: result`, with `content` holding the summary and the result as JSON text, and `isError: false`. A refusal is `isError: true`, with `structuredContent: {code, message, detail?}` and `content` holding `<code>: <message>`. An unknown tool name goes through `tools::call` too, so it is answered `unknown_tool` and logged.
 - **The activity log** gets what `tools::call` writes: `tool.called` with the grant's agent as the actor, for every call, allowed or refused. The adapter writes nothing else, and the request log names the route only, never a header or a body.
 
-**Tests** (M3-01): `mcp_lists_exactly_the_registry`, `mcp_call_goes_through_tools_call_with_the_grant`, `mcp_refuses_without_or_with_a_revoked_token` (with the host, origin and person-credential refusals), `mcp_http_listens_only_on_loopback`, `mcp_kill_switch_suspends_mid_session`, `stdio_launcher_proxies_and_never_opens_the_database`, `no_human_only_tool_or_secret_over_mcp` (with a captured TRACE log searched for the token), W-08's `local_grant_launcher_reaches_mcp_with_the_stored_token` and `local_grant_launcher_without_a_token_is_turned_off`, and end to end, `e2e_mcp_agent_queues_and_requests_print_but_cannot_approve`.
+**Tests** (M3-01): `mcp_lists_exactly_the_registry`, `mcp_call_goes_through_tools_call_with_the_grant`, `mcp_refuses_without_or_with_a_revoked_token` (with the host, origin and person-credential refusals), `mcp_http_listens_only_on_loopback`, `mcp_kill_switch_suspends_mid_session`, `stdio_launcher_proxies_and_never_opens_the_database`, `no_human_only_tool_or_secret_over_mcp` (with a captured TRACE log searched for the token), W-08's `local_grant_launcher_reaches_mcp_with_the_stored_token` and `local_grant_launcher_without_a_token_is_turned_off`, W-10's `mcp_tools_list_follows_the_access_level` (Full lists every tool, Limited none with `print` or `control`, and a change shows on the same client's next `tools/list`), and end to end, `e2e_mcp_agent_queues_and_requests_print_but_cannot_approve`.
 
 ## Tools
 | Tool | Scope | Purpose |
@@ -56,10 +62,9 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | `add_printer` | prepare | Add a printer `scan_for_printers` found, by its `device_id` and `discovery_key`, with a `name`. v1: USB only (`transport: usb` with a `driver`), never an access code. The printer starts in `always_ask` with no machine profile, so its caps are unknown and nothing can heat it or start a print until the person picks a profile or sets the limits in the settings card the Assistant places (`app-socket.md`, "Cards"). The agent never sets a cap, a limit or the approval mode (ADR-0029) |
 | `pause_job` / `resume_job` / `cancel_job` | control | Job control |
 | `set_temperature` / `home` | control | Within caps; printer idle/paused |
-| `send_gcode` | raw_gcode | Only if the user enabled it for that printer |
 | `get_activity_log` | view | Recent actions on this install |
 | `get_settings` | view | Read a printer's settings, including its approval mode, limits and both auto-approve switches |
-| `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, scopes), with a pointer to the setting in the app or the tray; nothing changes. From M1-26 it also stores a proposal the person can save: the Assistant shows it as a filled-in `SettingsCard` (ADR-0037; see its section below) |
+| `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, the agent access level), with a pointer to the setting in the app or the tray; nothing changes. From M1-26 it also stores a proposal the person can save: the Assistant shows it as a filled-in `SettingsCard` (ADR-0037; see its section below) |
 
 ### Design tools (P1, ADR-0031)
 Photos → CAD is in v1, milestone P1 (`photos-to-cad.md`). The design tools work on designs and their versions (`job-lifecycle.md`, "Design states"); a version holds a design document (`design-document.md`), a JSON feature tree the CAD worker builds. **The model never writes code that runs**: no tool takes code, a script, a path or a command, and a design document outside its schema is refused (`design_invalid`). All of them are served from P1: P1-09 builds the design tools, P1-10 `slice` and `get_slice`; P1-13 builds the project tools (`projects.md`). Their exact schemas are in "Design tools: schemas" below.
@@ -116,7 +121,7 @@ The Assistant helps the person set printers up and keeps each printer's logbook 
 ### Queue and routing in the tools (M2)
 ADR-0046; `configuration.md`, "Routing rules"; `jobs-api.md`, "Routing (M2)". Built by M2-05; the schemas are in "Slice tools: schemas" (`queue_job`, `request_print`, `pick_best_printer`) and "Design tools: schemas" (`slice`).
 - **Routing never approves.** `queue_job`, `slice` and `request_print` with `printer: "best"` and `pick_best_printer` only choose where a job would run; `request_print` then goes through the policy for that printer, and a person approves it there (or the standing decision under auto-approve). A job moved after its approval needs a new one (`approval_printer_changed`).
-- **The allow-list.** The router only ever considers printers in the grant's allow-list; one outside it is never named, in a candidate list, a refusal's `detail` or a summary.
+- **Every printer.** Every agent reaches every printer of the install (ADR-0059), so the router considers them all.
 - **Refusals** add these codes to the check order's: `no_printer_available` (with `detail.printers: [{printer_id, name, reason}]`), `routing_needs_a_model` (an uploaded G-code file names its printer; logged as an error, like `bad_input`), `job_not_ready`.
 
 ### Network printers in the tools (M2)
@@ -141,10 +146,10 @@ The exact input and output of the M1 slice's tools (work packages M1-13 and M1-2
 Every call goes through these checks, in order, and stops at the first that fails:
 1. the tool exists (`unknown_tool`);
 2. the agent's grant exists and is not revoked, loaded afresh on every call (`grant_revoked`);
-3. the grant holds the tool's scope (`scope_missing`);
+3. the access level holds the tool's scope (`scope_missing`; Full: `view, design, prepare, print, control`, Limited: `view, design, prepare`; ADR-0059);
 4. the kill switch has not suspended that scope; `view` is never suspended (`suspended_by_kill_switch`);
 5. the input fits the tool's input schema (`bad_input`);
-6. a `printer_id` argument, or the printer of a `job_id` argument (looked up with the job service's `get`), is in the grant's printer allow-list (`printer_not_allowed`);
+6. a `printer_id` argument, or the printer of a `job_id` argument (looked up with the job service's `get`), is noted for the activity log; every agent reaches every printer (ADR-0059), so nothing is refused here;
 7. exactly one application-service call, made as the agent, so the service applies the policy too. Its refusal comes back with the service's or the policy's code (`not_found`, `unavailable`, `settings_change_refused`, a policy reason code); a database or internal failure is `internal`, never described.
 
 A failed call answers `{code, message, detail?}`. Every call, allowed or refused, is written to the activity log as `tool.called`, with the agent as the actor, the tool as the subject (`unknown_tool` for a name that is not a tool), the printer when there is one, the result (`ok`; `refused` for a rule's refusal; `error` for `unknown_tool`, `bad_input`, `not_found`, `unavailable` and `internal`) and `detail: {tool, code}`. Nothing an agent sends is written to the log.
@@ -624,7 +629,7 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
 ```
 
 #### `list_printers`
-Only the printers in the grant's allow-list.
+Every printer of the install.
 
 ```json
 {
@@ -790,7 +795,7 @@ The effective profile of `printers-api.md`, "Printer profile". Nothing in it can
 ```
 
 #### `scan_for_printers`
-Asks every bridge with a live session to list the printers it sees now and answers what they found, within 3 s (printers-api, "Finding printers": the same service as `POST /v1/printers/scan`). The bridge lists its ports and opens none, so nothing moves, heats or resets. An entry already added as a printer outside the grant's printer allow-list is left out, so the agent learns nothing of that printer, not even its ID; a free port is always shown. `printer.scan` is logged with the agent.
+Asks every bridge with a live session to list the printers it sees now and answers what they found, within 3 s (printers-api, "Finding printers": the same service as `POST /v1/printers/scan`). The bridge lists its ports and opens none, so nothing moves, heats or resets. Every entry is shown, added or not (every agent reaches every printer). `printer.scan` is logged with the agent.
 
 ```json
 {
@@ -822,7 +827,7 @@ Asks every bridge with a live session to list the printers it sees now and answe
 ```
 
 #### `add_printer`
-Adds a printer that `scan_for_printers` found (printers-api, "An agent adding a found printer"). The server looks the entry up in a fresh scan of that bridge and builds the connection itself; the agent never gives a driver, a connection or an access code. v1 takes only a USB entry with a `driver`. The printer starts in `always_ask` with no machine profile and no settings change follows, so nothing can heat it or start a print until the person picks a profile or sets the limits in the `SettingsCard` the Assistant places. The new printer is in no grant's printer allow-list: an agent whose grant lists printers does not see it until a person adds it there in the tray (`in_allow_list` is then `false`, and the summary says so).
+Adds a printer that `scan_for_printers` found (printers-api, "An agent adding a found printer"). The server looks the entry up in a fresh scan of that bridge and builds the connection itself; the agent never gives a driver, a connection or an access code. v1 takes only a USB entry with a `driver`. The printer starts in `always_ask` with no machine profile and no settings change follows, so nothing can heat it or start a print until the person picks a profile or sets the limits in the `SettingsCard` the Assistant places. Every agent reaches the new printer at once (ADR-0059): `in_allow_list` is always `true`, kept so older clients still read it.
 
 Refusals: `not_found` (the bridge is unknown or does not see the entry now), `already_added` (the entry has an `added_printer_id`), `bad_input` (not a USB entry with a driver: the message tells the person to add it from Printers in the app; or a bad name), `bridge_offline` (`printer.add` did not reach the bridge; nothing is stored). `printer.added` is logged with the agent.
 
@@ -867,7 +872,7 @@ Refusals: `not_found` (the bridge is unknown or does not see the entry now), `al
       },
       "in_allow_list": {
         "type": "boolean",
-        "description": "Whether this agent's grant reaches the new printer. False when the grant lists printers and this one is not among them: a person adds it there in the tray on the PC."
+        "description": "Always true: every agent reaches every printer (ADR-0059). Kept so older clients still read it."
       }
     },
     "required": [
@@ -1146,7 +1151,7 @@ Scope `prepare`. Where the router would put a job (`job_id`) or a model file not
 ```
 
 #### `get_job`
-Any job on this install whose printer is in the grant's allow-list, with who queued it.
+Any job on this install, with who queued it.
 
 ```json
 {
@@ -1502,7 +1507,7 @@ The printer's layer and its resolved view, including `approval_mode`, the `auto_
 ```
 
 #### `request_settings_change`
-Never changes anything, for any field. The policy decides the answer against the stored settings (`decide_settings_change`, or `decide_grant_change` for `agent_id`) and nothing is stored from it. A user-owned field (safety, approval mode and limits, grants, scopes) answers `settings_change_refused`; any other field answers that code too (an `agent_bounded` field is changed only through its own tool, e.g. `save_calibration`), or the policy's code for an unknown or invalid field. Every refusal says "Nothing was changed." and carries `detail`: `{"key": <field>, "where": {"path": "settings/printers/prn_…?field=approval_mode", "surfaces": ["app", "tray"]}}`; `surfaces` is `["tray"]` for a grant field and for `allow_auto_approve`. The attempt is logged.
+Never changes anything, for any field. The policy decides the answer against the stored settings (`decide_settings_change`, or `decide_grant_change` for `agent_id`) and nothing is stored from it. A user-owned field (safety, approval mode and limits, grants, the agent access level `agents.access`) answers `settings_change_refused`; any other field answers that code too (an `agent_bounded` field is changed only through its own tool, e.g. `save_calibration`), or the policy's code for an unknown or invalid field. Every refusal says "Nothing was changed." and carries `detail`: `{"key": <field>, "where": {"path": "settings/printers/prn_…?field=approval_mode", "surfaces": ["app", "tray"]}}`; `surfaces` is `["tray"]` for a grant field and for `allow_auto_approve`; for `agents.access` (W-10) `where` is `{"path": "agents/access", "surfaces": ["app", "tray"]}` and nothing is proposed. The attempt is logged.
 
 **Proposals (ADR-0037, from M1-26).** The call still changes no setting and still answers an error, so the schema below is unchanged. What it adds:
 - When every key in `changes` is one a person may write in that layer (a `user`, `assistant` or `agent_bounded` key, set-up or safety), and the values pass the same checks a person's change would (types, ranges, caps, the acknowledgment rule), the server stores a **proposal** (`printers-api.md`, "Proposal": each key's value now and proposed, and `reason`). The answer is `settings_change_refused`, "Nothing was changed. The person can save it in the card.", with `detail` `{"key", "where", "proposal_id": "spr_…"}`. For the Assistant, the card builder places the human-only `SettingsCard` with that `proposalId` (`app-socket.md`, "Cards"); every agent's proposal also waits on the printer's page in the app and the window. Only the person's `Save` applies it; `Not now` dismisses it. The agent learns which from `get_settings` and a system note, never from the renderer.
@@ -1527,7 +1532,7 @@ Never changes anything, for any field. The policy decides the answer against the
       "agent_id": {
         "type": "string",
         "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
-        "description": "An agent grant's field (scopes, printers). Give at most one of printer_id and agent_id; neither means the install's settings."
+        "description": "An agent grant's field (name, revoked). Give at most one of printer_id and agent_id; neither means the install's settings."
       },
       "changes": {
         "type": "object",
@@ -2535,7 +2540,7 @@ Creates a print job for `printer_id`, or for the printer the router picks with `
 ```
 
 #### `get_slice`
-A job and what slicing made for it; `slice` is `null` for a job made from ready G-code. Any job whose printer is in the grant's allow-list. For the Assistant, a `done` result places the `SliceSummary` card.
+A job and what slicing made for it; `slice` is `null` for a job made from ready G-code. Any job on this install. For the Assistant, a `done` result places the `SliceSummary` card.
 
 ```json
 {
@@ -2734,7 +2739,7 @@ The install's projects, most recently updated first, as `GET /v1/projects`.
 ```
 
 #### `get_project`
-One project, as `GET /v1/projects/{project_id}`, with every note, newest first. Jobs whose printer is outside the grant's allow-list are listed without their printer's name, like `list_jobs`. A project that needs attention (`projects.md`, "Needs attention"; `list_projects` marks it) is refused `project_needs_attention` with `detail: {project_id, name, needs_attention: {problem}}`. For the Assistant, the card builder places the human-only `ProjectCard` from this result (`app-socket.md`, "Cards").
+One project, as `GET /v1/projects/{project_id}`, with every note, newest first. A project that needs attention (`projects.md`, "Needs attention"; `list_projects` marks it) is refused `project_needs_attention` with `detail: {project_id, name, needs_attention: {problem}}`. For the Assistant, the card builder places the human-only `ProjectCard` from this result (`app-socket.md`, "Cards").
 
 ```json
 {
@@ -2981,7 +2986,7 @@ Where an input cannot say in this subset that exactly one group of fields must b
 ```
 
 #### `update_printer_setup`
-Changes set-up keys of one printer or several (`configuration.md`, "Classes: set-up and safety": owner `assistant`, or `agent_bounded` within its bounds). Every key is checked against its class first: a key that is not a printer's set-up key (a safety key; a `user`, `local`, `detected` or `system` key; an install, location, bridge or job key) answers `settings_change_refused` with `detail` `{"key", "where"}`, and nothing changes on any printer. Each printer named must be in the grant's allow-list (`printer_not_allowed`). Values are checked as a person's would be (`invalid_value`; a calibration value outside `calibration.agent_range_mm` is `over_cap`; a name another printer has is `invalid_value`). On success each printer gets one settings version, with the agent as actor, `reason` and its logbook entry: `entry_id` when given (one printer only; an entry of that printer that this agent wrote, else `not_your_entry`), else a new `setup_changed` entry (`told`) whose text is `reason`. It records how the printer is: nothing is sent to the printer and no command is made. The bridge gets its ordinary `config.sync`, in which no limit the gate checks changes. Logged as `settings.changed` with the agent; the values are in the version, never in the activity log.
+Changes set-up keys of one printer or several (`configuration.md`, "Classes: set-up and safety": owner `assistant`, or `agent_bounded` within its bounds). Every key is checked against its class first: a key that is not a printer's set-up key (a safety key; a `user`, `local`, `detected` or `system` key; an install, location, bridge or job key) answers `settings_change_refused` with `detail` `{"key", "where"}`, and nothing changes on any printer. Each printer named must be on this install (`not_found`). Values are checked as a person's would be (`invalid_value`; a calibration value outside `calibration.agent_range_mm` is `over_cap`; a name another printer has is `invalid_value`). On success each printer gets one settings version, with the agent as actor, `reason` and its logbook entry: `entry_id` when given (one printer only; an entry of that printer that this agent wrote, else `not_your_entry`), else a new `setup_changed` entry (`told`) whose text is `reason`. It records how the printer is: nothing is sent to the printer and no command is made. The bridge gets its ordinary `config.sync`, in which no limit the gate checks changes. Logged as `settings.changed` with the agent; the values are in the version, never in the activity log.
 
 ```json
 {
@@ -3052,7 +3057,7 @@ Writes to a printer's logbook in one of three ways, by the fields given (any oth
 - **Correct** (`entry_id`, and any of `kind`, `text`, `at`): only an entry this agent's grant wrote (`not_your_entry` otherwise). No agent deletes an entry.
 - **Answer** (`entry_id`, `answer`): records the person's reply to the entry's `Did you…?` question, as `told` (`no_question` when it has none).
 
-The entry's printer must be in the grant's allow-list (`printer_not_allowed`). `at` must not be in the future or before the printer was added (`invalid_value`). The text is not logged; `printer.log_added`, `printer.log_edited` or `printer.log_answered` is, with the agent.
+The entry's printer must be on this install (`not_found`). `at` must not be in the future or before the printer was added (`invalid_value`). The text is not logged; `printer.log_added`, `printer.log_edited` or `printer.log_answered` is, with the agent.
 
 ```json
 {

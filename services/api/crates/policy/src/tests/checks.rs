@@ -1,7 +1,7 @@
 //! One test per check, in the spec's order, and the first failing check is
 //! the one reported.
 
-use refab_config::{GrantScope, QuietHours, RemoteAction, TimeWindow};
+use refab_config::{AgentAccess, GrantScope, QuietHours, RemoteAction, TimeWindow};
 use refab_protocol::events::{Heater, PauseReason, PrinterState};
 
 use super::fixtures::*;
@@ -98,10 +98,10 @@ fn check_1_actor_revoked_grant_refused() {
 
 #[test]
 fn check_2_scopes_missing_scope_refused() {
-    let w = World::always_ask();
-    let mut g = claude_grant();
-    g.scopes = vec![GrantScope::View];
-    let d = w.decide(&agent(g), &start(pla_job()));
+    let mut w = World::always_ask();
+    // Limited has no `print` (ADR-0059).
+    w.install.agent_access = AgentAccess::Limited;
+    let d = w.decide(&agent(claude_grant()), &start(pla_job()));
     assert_eq!(d.check, Check::Scopes);
     assert_eq!(
         d.reason(),
@@ -123,19 +123,34 @@ fn check_2_scopes_each_action_needs_its_scope() {
         (Action::Pause, GrantScope::Control),
         (Action::Cancel, GrantScope::Control),
         (Action::Home, GrantScope::Control),
-        (Action::RawGcode, GrantScope::RawGcode),
     ];
     for (action, scope) in cases {
-        let mut g = claude_grant();
-        g.scopes = vec![GrantScope::View, GrantScope::RawGcode];
-        g.scopes.retain(|s| *s != scope);
-        let d = w.decide(&agent(g), &action);
-        assert_eq!(d.check, Check::Scopes, "{action:?}");
-        assert_eq!(
-            d.reason(),
-            Some(&Reason::MissingScope { scope }),
-            "{action:?}"
-        );
+        assert_eq!(action.scope(), Some(scope), "{action:?}");
+        // Each level refuses exactly the scopes it does not give (ADR-0059).
+        for level in [AgentAccess::Limited, AgentAccess::Full] {
+            let mut w = w.clone();
+            w.install.agent_access = level;
+            let d = w.decide(&agent(claude_grant()), &action);
+            if level.allows(scope) {
+                assert_ne!(d.check, Check::Scopes, "{level:?} {action:?}: {d:?}");
+            } else {
+                assert_eq!(d.check, Check::Scopes, "{level:?} {action:?}");
+                assert_eq!(
+                    d.reason(),
+                    Some(&Reason::MissingScope { scope }),
+                    "{level:?} {action:?}"
+                );
+            }
+        }
+    }
+    // No scope covers raw G-code: refused to every agent at any level.
+    assert_eq!(Action::RawGcode.scope(), None);
+    for level in [AgentAccess::Limited, AgentAccess::Full] {
+        let mut w = w.clone();
+        w.install.agent_access = level;
+        w.settings.safety.raw_gcode_allowed = true;
+        let d = w.decide(&agent(claude_grant()), &Action::RawGcode);
+        assert_eq!((d.check, code(&d)), (Check::Scopes, "human_only"));
     }
 }
 
@@ -155,10 +170,9 @@ fn check_2_scopes_human_only_actions_refused_to_agents() {
         HumanOnlyAction::ManageGrants,
         HumanOnlyAction::RemoteLink,
         HumanOnlyAction::AutoAddPrinters,
+        HumanOnlyAction::RawGcode,
     ] {
-        let mut g = claude_grant();
-        g.scopes.push(GrantScope::RawGcode);
-        let d = w.decide(&agent(g), &Action::HumanOnly(a));
+        let d = w.decide(&agent(claude_grant()), &Action::HumanOnly(a));
         assert_eq!((d.check, code(&d)), (Check::Scopes, "human_only"), "{a:?}");
         let d = w.decide(&user(), &Action::HumanOnly(a));
         assert!(d.is_allow(), "{a:?}: {d:?}");
@@ -225,24 +239,17 @@ fn check_2_scopes_tray_only_actions_refused_to_phones() {
 
 // ---------------------------------------------------------------- 3. allow-list
 
+/// Every agent reaches every printer (ADR-0059): grants have no printer
+/// list, so no agent is refused `printer_not_allowed`.
 #[test]
-fn check_3_allow_list_printer_not_in_grant_refused() {
+fn every_agent_reaches_every_printer() {
     let w = World::always_ask();
-    let mut g = claude_grant();
-    g.printers = Some(vec![other_printer_id()]);
-    let d = w.decide(&agent(g.clone()), &Action::View);
-    assert_eq!(
-        (d.check, code(&d)),
-        (Check::AllowList, "printer_not_allowed")
-    );
-
-    g.printers = Some(vec![printer_id()]);
-    assert!(w.decide(&agent(g.clone()), &Action::View).is_allow());
-    g.printers = None;
-    assert!(
-        w.decide(&agent(g), &Action::View).is_allow(),
-        "null = every printer"
-    );
+    for g in [claude_grant(), chatgpt_grant(), assistant_grant()] {
+        for action in [Action::View, Action::Prepare, Action::Pause] {
+            let d = w.decide(&agent(g.clone()), &action);
+            assert!(d.is_allow(), "{action:?}: {d:?}");
+        }
+    }
 }
 
 #[test]
@@ -468,17 +475,20 @@ fn heater_off_allowed_while_printing() {
     );
     assert!(w.decide(&user(), &heater_off(Heater::Bed)).is_allow());
 
-    // Still a person's, or a granted agent's, action.
-    let mut g = claude_grant();
-    g.scopes.retain(|s| *s != GrantScope::Control);
-    let d = w.decide(&agent(g), &heater_off(Heater::Nozzle));
+    // Still a person's, or an agent's under Full: Limited has no `control`.
+    let mut limited = w.clone();
+    limited.install.agent_access = AgentAccess::Limited;
+    let d = limited.decide(&agent(claude_grant()), &heater_off(Heater::Nozzle));
     assert_eq!((d.check, code(&d)), (Check::Scopes, "missing_scope"));
-    let mut g = claude_grant();
-    g.printers = Some(vec![other_printer_id()]);
-    let d = w.decide(&agent(g), &heater_off(Heater::Nozzle));
+    let unknown = other_printer_id();
+    let d = w.decide_on(
+        &agent(claude_grant()),
+        PrinterRef::NotOnInstall(&unknown),
+        &heater_off(Heater::Nozzle),
+    );
     assert_eq!(
         (d.check, code(&d)),
-        (Check::AllowList, "printer_not_allowed")
+        (Check::AllowList, "printer_not_on_install")
     );
     let mut g = claude_grant();
     g.revoked = true;
@@ -765,10 +775,12 @@ fn check_5_fit_detected_build_volume_counts() {
 #[test]
 fn check_5_fit_raw_gcode_off_refused() {
     let w = World::always_ask();
-    let mut g = claude_grant();
-    g.scopes.push(GrantScope::RawGcode);
-    let d = w.decide(&agent(g), &Action::RawGcode);
+    // A person's raw G-code needs it on for the printer; an agent never
+    // gets that far (no scope covers it, ADR-0059).
+    let d = w.decide(&user(), &Action::RawGcode);
     assert_eq!((d.check, code(&d)), (Check::Fit, "raw_gcode_off"));
+    let d = w.decide(&agent(claude_grant()), &Action::RawGcode);
+    assert_eq!((d.check, code(&d)), (Check::Scopes, "human_only"));
 }
 
 // ---------------------------------------------------------------- 6. approval mode
@@ -825,13 +837,13 @@ fn check_6_approval_mode_ack_required() {
 #[test]
 fn first_failing_check_is_reported() {
     let mut w = World::always_ask();
-    // 3: not in the allow-list; 4: disabled; 5: over the cap; 6: always_ask.
+    // 3: not on this install; 4: disabled; 5: over the cap; 6: always_ask.
     w.settings.identity.enabled = false;
     w.settings.safety.max_bed_c = Some(50);
     let mut g = claude_grant();
-    g.printers = Some(vec![other_printer_id()]);
-    // 2: no print scope.
-    g.scopes = vec![GrantScope::View];
+    let unknown = other_printer_id();
+    // 2: no print scope (Limited, ADR-0059).
+    w.install.agent_access = AgentAccess::Limited;
     // 1: revoked.
     g.revoked = true;
 
@@ -845,15 +857,18 @@ fn first_failing_check_is_reported() {
     seen.push(d.check);
     assert_eq!((d.check, code(&d)), (Check::Scopes, "missing_scope"));
 
-    g.scopes = DEFAULT_SCOPES.to_vec();
-    d = w.decide(&agent(g.clone()), &start(pla_job()));
+    w.install.agent_access = AgentAccess::Full;
+    d = w.decide_on(
+        &agent(g.clone()),
+        PrinterRef::NotOnInstall(&unknown),
+        &start(pla_job()),
+    );
     seen.push(d.check);
     assert_eq!(
         (d.check, code(&d)),
-        (Check::AllowList, "printer_not_allowed")
+        (Check::AllowList, "printer_not_on_install")
     );
 
-    g.printers = None;
     d = w.decide(&agent(g.clone()), &start(pla_job()));
     seen.push(d.check);
     assert_eq!((d.check, code(&d)), (Check::Schedule, "printer_disabled"));

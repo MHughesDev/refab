@@ -110,11 +110,11 @@ pub struct Grant {
     pub agent_id: String,
     /// The name shown.
     pub name: String,
-    /// Its scopes (`view`, `design`, `prepare`, `print`, `control`,
-    /// `raw_gcode`).
-    pub scopes: Vec<String>,
-    /// Printer allow-list; `None` = every printer.
-    pub printers: Option<Vec<String>>,
+    /// Its latest tool call (RFC 3339), or `None` (W-10; absent from an
+    /// older server and from a single grant's answer). A grant has no scopes
+    /// or printers: the install's agent access level decides (ADR-0059).
+    #[serde(default)]
+    pub last_used_at: Option<String>,
     /// Revoked.
     pub revoked: bool,
     /// Suspended by the kill switch (`view` only).
@@ -415,37 +415,16 @@ impl TrayClient {
 
     /// `POST /v1/grants`: the grant and its token, the only time the token
     /// is shown.
-    pub async fn create_grant(
-        &self,
-        name: &str,
-        scopes: &[String],
-        printers: Option<&[String]>,
-    ) -> Result<(Grant, Secret), ApiError> {
+    pub async fn create_grant(&self, name: &str) -> Result<(Grant, Secret), ApiError> {
         #[derive(Deserialize)]
         struct Answer {
             grant: Grant,
             token: Secret,
         }
         let a: Answer = self
-            .json(
-                Method::POST,
-                "/v1/grants",
-                Some(json!({ "name": name, "scopes": scopes, "printers": printers })),
-            )
+            .json(Method::POST, "/v1/grants", Some(json!({ "name": name })))
             .await?;
         Ok((a.grant, a.token))
-    }
-
-    /// `POST /v1/grants/{agent_id}/token`: a new token; the old one is
-    /// refused at once.
-    pub async fn rotate_grant_token(&self, agent_id: &str) -> Result<Secret, ApiError> {
-        #[derive(Deserialize)]
-        struct Answer {
-            token: Secret,
-        }
-        let path = format!("/v1/grants/{}/token", path_segment(agent_id)?);
-        let a: Answer = self.json(Method::POST, &path, None).await?;
-        Ok(a.token)
     }
 
     /// `PATCH /v1/grants/{agent_id}` `{"revoked": true}`.

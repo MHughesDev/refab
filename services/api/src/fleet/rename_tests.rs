@@ -331,8 +331,18 @@ async fn agent_cannot_rename_directly() {
         "the refusal is logged"
     );
 
-    // Without `prepare` the set-up path is refused too, and nothing changes.
+    // Without `prepare` (a grant left with `view` by the kill switch) the
+    // set-up path is refused too, and nothing changes.
     let (viewer, _) = w.grant(json!(["view"])).await;
+    let (status, res) = call(
+        &w.loopback,
+        Method::PATCH,
+        &format!("/v1/grants/{viewer}"),
+        Some(w.tray()),
+        Some(json!({"suspended": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{res}");
     let err = crate::tools::call(
         &w.app,
         &viewer,
@@ -341,6 +351,6 @@ async fn agent_cannot_rename_directly() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err.code, "scope_missing", "{err:?}");
+    assert_eq!(err.code, "suspended_by_kill_switch", "{err:?}");
     assert_eq!(get(&w, &path).await["printer"]["name"], "Ender 3");
 }

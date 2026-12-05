@@ -3,8 +3,7 @@
 //! scope. They get `settings_change_refused` with a link; nothing changes.
 
 use refab_config::{
-    AgentGrant, ApprovalMode, BedClearAck, FIELDS, GRANT_FIELDS, GrantScope, Layer, LayerStack,
-    Scope, Write,
+    AgentGrant, ApprovalMode, BedClearAck, FIELDS, GRANT_FIELDS, Layer, LayerStack, Scope, Write,
 };
 use serde_json::{Value, json};
 
@@ -51,14 +50,12 @@ fn change(
     })
 }
 
-/// Every agent the install might have: an outside agent, one with `view`
-/// only (`request_settings_change`), and the Assistant.
+/// Every agent the install might have: two outside agents and the
+/// Assistant (their scopes are the install's level, ADR-0059).
 fn agents() -> Vec<Actor> {
-    let mut view_only = chatgpt_grant();
-    view_only.scopes = vec![GrantScope::View];
     vec![
         agent(claude_grant()),
-        agent(view_only),
+        agent(chatgpt_grant()),
         agent(assistant_grant()),
     ]
 }
@@ -231,24 +228,20 @@ fn agent_bounded_calibration_within_range_needs_prepare_and_allow_list() {
     };
     assert_eq!(code, "outside_agent_bounds");
 
-    // Without `prepare`, or with the kill switch engaged, refused.
-    let mut view_only = claude_grant();
-    view_only.scopes = vec![GrantScope::View];
-    let d = change(&agent(view_only), &install(), Scope::Printer, &writes);
-    assert_eq!(d.outcome.unwrap_err().code(), "missing_scope");
+    // A revoked grant, or the kill switch engaged, refused; `prepare` is in
+    // both levels (ADR-0059).
+    let mut revoked = claude_grant();
+    revoked.revoked = true;
+    let d = change(&agent(revoked), &install(), Scope::Printer, &writes);
+    assert!(d.outcome.is_err());
+    let mut limited = install();
+    limited.agent_access = refab_config::AgentAccess::Limited;
+    let d = change(&agent(claude_grant()), &limited, Scope::Printer, &writes);
+    assert!(d.outcome.is_ok());
     let mut killed = install();
     killed.kill_switch = true;
     let d = change(&agent(claude_grant()), &killed, Scope::Printer, &writes);
     assert_eq!(d.outcome.unwrap_err().code(), "suspended_by_kill_switch");
-
-    // Not on a printer outside the grant's allow-list.
-    let mut g = claude_grant();
-    g.printers = Some(vec![other_printer_id()]);
-    let d = change(&agent(g), &install(), Scope::Printer, &writes);
-    assert_eq!(
-        (d.check, d.outcome.unwrap_err().code()),
-        (Check::AllowList, "printer_not_allowed")
-    );
 }
 
 #[test]

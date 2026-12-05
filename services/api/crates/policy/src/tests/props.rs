@@ -4,7 +4,8 @@
 
 use proptest::prelude::*;
 use refab_config::{
-    AgentGrant, ApprovalMode, BuildVolume, GrantScope, QuietHours, RemoteAction, TimeWindow,
+    AgentAccess, AgentGrant, ApprovalMode, BuildVolume, GrantScope, QuietHours, RemoteAction,
+    TimeWindow,
 };
 use refab_protocol::events::{PauseReason, PrinterState};
 use refab_protocol::{AgentId, Timestamp};
@@ -12,14 +13,6 @@ use refab_protocol::{AgentId, Timestamp};
 use super::fixtures::*;
 use crate::{Action, ActionClass, Grounds, JobFacts, StartRequest};
 
-const SCOPES: [GrantScope; 6] = [
-    GrantScope::View,
-    GrantScope::Design,
-    GrantScope::Prepare,
-    GrantScope::Print,
-    GrantScope::Control,
-    GrantScope::RawGcode,
-];
 const MATERIALS: [&str; 3] = ["PLA", "PETG", "ABS"];
 
 fn pick<T: Clone>(items: &[T], mask: u8) -> Vec<T> {
@@ -43,20 +36,12 @@ fn window() -> impl Strategy<Value = Option<TimeWindow>> {
 prop_compose! {
     fn grant()(
         agent in prop_oneof![Just(claude()), Just(chatgpt()), Just(assistant())],
-        mask in any::<u8>(),
-        printers in 0u8..3,
         suspended in any::<bool>(),
         revoked in any::<bool>(),
     ) -> AgentGrant {
         AgentGrant {
             agent_id: agent,
             name: "agent".into(),
-            scopes: pick(&SCOPES, mask),
-            printers: match printers {
-                0 => None,
-                1 => Some(vec![printer_id()]),
-                _ => Some(vec![other_printer_id()]),
-            },
             revoked,
             suspended,
         }
@@ -102,6 +87,7 @@ prop_compose! {
         remote in any::<u8>(),
         state in 0u8..5,
         kill_switch in any::<bool>(),
+        full in any::<bool>(),
         offset in proptest::option::of(-12i32..14),
         secs in 0i64..86_400,
     ) -> World {
@@ -136,6 +122,7 @@ prop_compose! {
             _ => PrinterState::Paused { reason: PauseReason::Runout },
         };
         w.install.kill_switch = kill_switch;
+        w.install.agent_access = if full { AgentAccess::Full } else { AgentAccess::Limited };
         w.install.utc_offset_s = offset.map(|h| h * 3600);
         w.now = Timestamp::from_unix_seconds(1_796_169_600 + secs).unwrap();
         w
@@ -154,9 +141,10 @@ proptest! {
 
     #[test]
     fn proptest_agent_without_print_scope_never_starts(
-        w in world(), mut g in grant(), job in job(), human in any::<bool>(),
+        mut w in world(), g in grant(), job in job(), human in any::<bool>(),
     ) {
-        g.scopes.retain(|s| *s != GrantScope::Print);
+        // Limited is the level without `print` (ADR-0059).
+        w.install.agent_access = AgentAccess::Limited;
         // Not even with a person's approval of the job.
         let action = if human { approved_start(job) } else { agent_start(job) };
         let d = w.decide(&agent(g), &action);
@@ -185,7 +173,7 @@ proptest! {
             prop_assert_eq!(Some(ack), s.auto_approve.bed_clear_ack.as_ref());
             prop_assert!(w.local.allow_auto_approve);
             prop_assert!(!w.install.kill_switch);
-            prop_assert!(!g.suspended && !g.revoked && g.scopes.contains(&GrantScope::Print));
+            prop_assert!(!g.suspended && !g.revoked && w.install.agent_access.allows(GrantScope::Print));
             prop_assert!(s.auto_approve.allowed_agents.contains(&g.agent_id));
             prop_assert_eq!(&limits.agent_id, &g.agent_id);
             prop_assert!(job.nozzle_c <= limits.max_nozzle_c);

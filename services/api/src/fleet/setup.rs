@@ -497,6 +497,7 @@ pub async fn update(
     let mut tx = app.db.write().await?;
     let install = InstallFacts {
         kill_switch: crate::kill_switch::engaged(&mut tx).await?,
+        agent_access: crate::grants::access(&mut tx).await?,
         utc_offset_s: None,
     };
     let author = Author::of(&mut tx, who).await?;

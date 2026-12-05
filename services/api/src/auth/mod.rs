@@ -17,6 +17,7 @@
 //! only on the local-network listener. Anything else is refused like an
 //! unknown credential.
 
+pub mod access;
 pub mod local;
 pub mod tokens;
 

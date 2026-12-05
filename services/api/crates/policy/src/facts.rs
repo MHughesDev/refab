@@ -1,7 +1,7 @@
 //! The inputs of a decision: who asks, about which printer of this install,
 //! and when. The API gathers them; the policy only reads them.
 
-use refab_config::{AgentGrant, ClockTime, LocalPrinterSettings, ResolvedPrinter};
+use refab_config::{AgentAccess, AgentGrant, ClockTime, LocalPrinterSettings, ResolvedPrinter};
 use refab_protocol::events::PrinterState;
 use refab_protocol::{PrinterId, Timestamp, UserId};
 
@@ -77,6 +77,9 @@ impl Actor {
 pub struct InstallFacts {
     /// The kill switch is engaged: every agent grant keeps only `view`.
     pub kill_switch: bool,
+    /// The install's one agent access level, `agents.access` (ADR-0059):
+    /// the scopes of every agent.
+    pub agent_access: AgentAccess,
     /// The UTC offset of the install's time zone at `now`, in seconds,
     /// worked out by the caller from `time_zone`. `None` while the time zone
     /// is not known; offsets over 18 h are treated as unknown.
