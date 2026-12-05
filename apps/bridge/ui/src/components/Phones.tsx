@@ -79,6 +79,29 @@ export function PairingQr({ remote = false }: { remote?: boolean } = {}) {
   );
 }
 
+/** The tick under every pairing code (W-09; W-11, ADR-0060 item 5). */
+export const AWAY_TICK = "Also let this phone reach Refab away from home";
+
+/**
+ * A pairing code with the away-from-home tick under it, on by default
+ * (W-11, ADR-0060 item 5): a phone paired with it ticked gets its own
+ * `Away from home` switch on, and the remote link turns on. Unticking it
+ * makes a new code; `New code` keeps the tick as shown. The tick goes with
+ * `pairing_qr` (the window's own command), never in the code.
+ */
+export function PairingCode({ id = "pairing-away" }: { id?: string } = {}) {
+  const [away, setAway] = useState(true);
+  return (
+    <div className="stack">
+      <PairingQr remote={away} />
+      <div className="row">
+        <input id={id} type="checkbox" checked={away} onChange={(e) => setAway(e.target.checked)} />
+        <label htmlFor={id}>{AWAY_TICK}</label>
+      </div>
+    </div>
+  );
+}
+
 /** The paired phones; each can be removed (its credential stops at once). */
 export function PhoneList() {
   const api = useApi();
@@ -211,7 +234,7 @@ export function Phones({
       {access.on ? (
         <>
           <p className="note">Phone access is on at {access.address}.</p>
-          <PairingQr />
+          <PairingCode />
           <PhoneList />
         </>
       ) : (

@@ -86,6 +86,6 @@ test('settings: the slicer is one read-only line from GET /v1/slicer', async () 
   const app = await mountApp({ paired: true, pc: none });
   await openSettings(app.view);
   assert.equal(textOf(app.view.find('settings:slicer:line')), 'No slicer found on the PC');
-  assert.equal(textOf(app.view.find('settings:slicer:hint')), 'Choose it in the Refab app on the PC.');
+  assert.equal(textOf(app.view.find('settings:slicer:hint')), 'Install OrcaSlicer on the PC; Refab finds it by itself.');
   await app.view.unmount();
 });

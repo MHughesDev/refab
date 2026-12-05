@@ -1,6 +1,6 @@
 // R-03 (ADR-0055; remote-link.md, "The Windows app" and "Security
 // requirements"): Phones & agents' Reach from anywhere, its status line,
-// each phone's Remote access, Disconnect, and Stop everything turning the
+// each phone's Away from home (W-11), Disconnect, and Stop everything turning the
 // link off. Human-only, tray-only: never reachable from the chat.
 
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -55,7 +55,7 @@ describe("reach from anywhere", () => {
     const ask = within(s.card).getByRole("group", { name: "Turn on Reach from anywhere?" });
     expect(ask.textContent).toContain("Your paired phones can reach this PC from any network. Nothing else can.");
     expect(ask.textContent).toContain("administrator permission");
-    expect(ask.textContent).toContain("Remote access for each phone");
+    expect(ask.textContent).toContain("Away from home for each phone");
     expect(s.tray.setRemoteLink).not.toHaveBeenCalled();
 
     // Cancel sends nothing.
@@ -158,19 +158,19 @@ describe("phone rows", () => {
     await screen.findByText("Pixel 8");
 
     // Off by default; a click turns it on, through the tray's own command.
-    const pixel = screen.getByRole("switch", { name: "Remote access for Pixel 8" }) as HTMLInputElement;
+    const pixel = screen.getByRole("switch", { name: "Away from home for Pixel 8" }) as HTMLInputElement;
     expect(pixel.checked).toBe(false);
     expect(s.tray.setPhoneRemote).not.toHaveBeenCalled();
     fireEvent.click(pixel);
     await waitFor(() => expect(s.tray.setPhoneRemote).toHaveBeenCalledWith("phn_1", true));
 
-    // Lapsed after 30 days unused.
+    // Not connected for 30 days (W-11).
     expect(screen.getByText(REMOTE_WORDS.lapsed)).toBeTruthy();
     // No link key: no switch, and why.
-    expect(screen.queryByRole("switch", { name: "Remote access for Old phone" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Away from home for Old phone" })).toBeNull();
     expect(screen.getByText(REMOTE_WORDS.noKey)).toBeTruthy();
     // On and connected now; turning it off is one click.
-    const work = screen.getByRole("switch", { name: "Remote access for Work phone" }) as HTMLInputElement;
+    const work = screen.getByRole("switch", { name: "Away from home for Work phone" }) as HTMLInputElement;
     expect(work.checked).toBe(true);
     expect(screen.getByText(REMOTE_WORDS.connected)).toBeTruthy();
     fireEvent.click(work);

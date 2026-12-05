@@ -1,10 +1,12 @@
 // Phones & agents (W-03, with the agents' set-up text from W-04) and
-// Settings, grouped as desktop-app.md lists them (W-04). `Placeholder` is
-// one line for a page another package builds.
+// Settings, grouped as desktop-app.md lists them (W-04; from W-11, ADR-0060
+// item 9, exactly: Agent access, Assistant, Printers, Phones, Slicer,
+// Scanning, Updates, Data, About). `Placeholder` is one line for a page
+// another package builds.
 
 import { useEffect, useState, type ReactNode } from "react";
 import { approvalLabel } from "@refab/client";
-import { errorMessage, type InstallInfo } from "../api";
+import { errorMessage, type InstallInfo, type Upkeep } from "../api";
 import { ComputeTierCardView } from "../assistant/cards/projects";
 import type { CardProps } from "../assistant/cards/kit";
 import { AssistantSettings } from "../components/AssistantSettings";
@@ -13,14 +15,13 @@ import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
 import { ReachFromAnywhere } from "../components/RemoteLink";
 import { ScanEngine } from "../components/ScanEngine";
-import { Autostart, LogView } from "../components/Settings";
+import { LogView } from "../components/Settings";
 import { SlicerSettings } from "../components/Slicer";
 import { Status as TrayStatusCard } from "../components/Status";
 import { Updates } from "../components/Updates";
 import { useApi } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
-import { applyTheme, readThemeChoice, saveThemeChoice, type ThemeChoice } from "../theme";
 import { PageHeader, Result } from "../ui";
 
 export function Placeholder({ title, line }: { title: string; line: string }) {
@@ -51,77 +52,16 @@ export function ConnectionsPage() {
   );
 }
 
-/** Close the window: keep Refab running in the tray, or quit (asks while a printer is active). */
-function KeepRunning() {
-  const api = useApi();
-  const [on, setOn] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api.windowSettings().then(
-      (s) => setOn(s.keep_running_when_closed),
-      (e: unknown) => setError(errorMessage(e)),
-    );
-  }, [api]);
-  const change = async (wanted: boolean) => {
-    setError(null);
-    try {
-      setOn((await api.setKeepRunning(wanted)).keep_running_when_closed);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-  return (
-    <div className="row">
-      <input
-        id="keep-running"
-        type="checkbox"
-        checked={on ?? true}
-        disabled={on === null}
-        onChange={onPress((e) => void change(e.target.checked))}
-      />
-      <label htmlFor="keep-running">Keep Refab running when the window is closed</label>
-      {error && <span className="error">{error}</span>}
-    </div>
-  );
-}
-
-function ThemePicker() {
-  const [choice, setChoice] = useState<ThemeChoice>(readThemeChoice);
-  const pick = (c: ThemeChoice) => {
-    setChoice(c);
-    saveThemeChoice(c);
-    applyTheme(c);
-  };
-  return (
-    <fieldset className="segmented">
-      <legend>Appearance</legend>
-      {(
-        [
-          ["system", "Like Windows"],
-          ["light", "Light"],
-          ["dark", "Dark"],
-        ] as const
-      ).map(([value, label]) => (
-        <label key={value} className={choice === value ? "on" : undefined}>
-          <input type="radio" name="theme" value={value} checked={choice === value} onChange={() => pick(value)} />
-          {label}
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
 /** Settings' groups, in the order of the list on the left (desktop-app.md, "Settings"). */
 export const SETTINGS_GROUPS = [
-  { id: "general", label: "General" },
+  { id: "agent-access", label: "Agent access" },
   { id: "assistant", label: "Assistant" },
-  { id: "printers", label: "Printers & safety" },
-  { id: "connections", label: "Phones & agents" },
+  { id: "printers", label: "Printers" },
+  { id: "phones", label: "Phones" },
   { id: "slicer", label: "Slicer" },
   { id: "scanning", label: "Scanning" },
   { id: "updates", label: "Updates" },
   { id: "data", label: "Data" },
-  { id: "diagnostics", label: "Diagnostics" },
   { id: "about", label: "About" },
 ] as const;
 
@@ -146,20 +86,21 @@ function useOutcome() {
   return { busy, result, run };
 }
 
-/** The words of the USB auto-add switch (W-09). */
-export const AUTO_ADD_USB = "Add USB printers when they are plugged in";
+/** The words of the auto-add switch (W-09; W-11 for network printers too). */
+export const AUTO_ADD = "Add printers when they are found";
 
 /**
- * `Add USB printers when they are plugged in` (W-09; `printers.auto_add_usb`):
- * the tray's own switch, `GET`/`PUT /v1/printers/auto-add-usb` (tray only on
- * the server; the `PUT` is a press).
+ * `Add printers when they are found` (W-09, W-11; `printers.auto_add`): the
+ * tray's own switch, `GET`/`PUT /v1/printers/auto-add` (tray only on the
+ * server; the `PUT` is a press). A printer added by itself is only read:
+ * it never moves, heats or prints, and its limits wait for `Looks right`.
  */
-export function AutoAddUsb() {
+export function AutoAdd() {
   const tray = useApi();
   const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    tray.api({ method: "GET", path: "/v1/printers/auto-add-usb" }).then(
+    tray.api({ method: "GET", path: "/v1/printers/auto-add" }).then(
       (a) => {
         try {
           if (a.status === 200) setOn((JSON.parse(a.body) as { enabled: boolean }).enabled);
@@ -173,7 +114,7 @@ export function AutoAddUsb() {
   const change = async (next: boolean) => {
     setError(null);
     try {
-      const a = await tray.api({ method: "PUT", path: "/v1/printers/auto-add-usb", body: JSON.stringify({ enabled: next }) });
+      const a = await tray.api({ method: "PUT", path: "/v1/printers/auto-add", body: JSON.stringify({ enabled: next }) });
       if (a.status !== 200) throw new Error("That did not go through. Try again.");
       setOn((JSON.parse(a.body) as { enabled: boolean }).enabled);
     } catch (e) {
@@ -184,16 +125,19 @@ export function AutoAddUsb() {
     <div className="stack">
       <div className="row">
         <input
-          id="auto-add-usb"
+          id="auto-add"
           type="checkbox"
           role="switch"
           checked={on === true}
           disabled={on === null}
           onChange={onPress((e) => void change(e.target.checked))}
         />
-        <label htmlFor="auto-add-usb">{AUTO_ADD_USB}</label>
+        <label htmlFor="auto-add">{AUTO_ADD}</label>
       </div>
-      <p className="muted small">Refab adds a USB printer it finds, reading only what it is. It never moves, heats or prints without you.</p>
+      <p className="muted small">
+        Refab adds a USB printer it finds, and a network printer that needs no key, reading only what it is. It never moves, heats or prints without you, and
+        each waits for your Looks right on its limits.
+      </p>
       {error && <p className="error">{error}</p>}
     </div>
   );
@@ -205,14 +149,14 @@ function PrintersAndSafety({ onOpenPrinter }: { onOpenPrinter?: (printerId: stri
   if (items.length === 0)
     return (
       <>
-        <AutoAddUsb />
+        <AutoAdd />
         <p className="muted">No printers yet.</p>
       </>
     );
   return (
     <>
-    <AutoAddUsb />
-    <table className="table" aria-label="Printers & safety">
+    <AutoAdd />
+    <table className="table" aria-label="Printers">
       <tbody>
         {items.map((p) => (
           <tr key={p.printerId}>
@@ -233,11 +177,43 @@ function PrintersAndSafety({ onOpenPrinter }: { onOpenPrinter?: (printerId: stri
   );
 }
 
+/** `today 03:12`, `yesterday 03:12`, or the date and time. */
+export function backupWhen(at: Date, now: Date): string {
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  if (days === 0) return `today ${time}`;
+  if (days === 1) return `yesterday ${time}`;
+  return `${at.toLocaleDateString()} ${time}`;
+}
+
+/** Settings › Data's back-up line (W-11, ADR-0060 item 2). */
+export function backupLine(upkeep: Upkeep, now: Date = new Date()): string {
+  const b = upkeep.backups;
+  if (!b.auto) return b.last_at ? `Daily back-ups are off. Last: ${backupWhen(new Date(b.last_at), now)}.` : "Daily back-ups are off.";
+  if (!b.last_at) return "Backed up every day. Not backed up yet.";
+  return `Backed up every day. Last: ${backupWhen(new Date(b.last_at), now)}. The last ${b.kept} are kept in the backups folder.`;
+}
+
 function DataGroup({ info }: { info: InstallInfo | null }) {
   const tray = useApi();
   const live = useLive();
   const [asking, setAsking] = useState(false);
+  const [upkeep, setUpkeep] = useState<Upkeep | null>(null);
   const { busy, result, run } = useOutcome();
+  useEffect(() => {
+    tray.api({ method: "GET", path: "/v1/upkeep" }).then(
+      (a) => {
+        try {
+          const u = a.status === 200 ? (JSON.parse(a.body) as Partial<Upkeep>) : null;
+          setUpkeep(u?.backups ? (u as Upkeep) : null);
+        } catch {
+          setUpkeep(null);
+        }
+      },
+      () => setUpkeep(null),
+    );
+  }, [tray]);
   const anyBusy = live.rows.some((r) => !["idle", "offline", undefined].includes(r.state?.kind));
   return (
     <div className="stack">
@@ -248,21 +224,9 @@ function DataGroup({ info }: { info: InstallInfo | null }) {
           Open folder
         </button>
       </div>
+      {upkeep && <p data-testid="backup-line">{backupLine(upkeep)}</p>}
       <p className="muted small">A back-up holds the database and every file: projects, models, photos and G-code. Keys and tokens are never in it.</p>
       <div className="row">
-        <button
-          type="button"
-          className="outlined"
-          disabled={busy}
-          onClick={onPress(() =>
-            void run(async () => {
-              const bytes = await tray.backUp();
-              return bytes === null ? null : `Backed up (${(bytes / 1_048_576).toFixed(1)} MB).`;
-            }),
-          )}
-        >
-          Back up now
-        </button>
         {asking ? (
           <>
             <span>Restore a back-up? Everything here is replaced by it; the data now is kept aside in the data folder.</span>
@@ -296,6 +260,7 @@ function DataGroup({ info }: { info: InstallInfo | null }) {
   );
 }
 
+/** About's server and bridge state, `Restart server`, the support bundle and the log (the old Diagnostics group). */
 function Diagnostics() {
   const tray = useApi();
   const live = useLive();
@@ -401,7 +366,7 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
   const tray = useApi();
   const live = useLive();
   const up = live.status?.server.state === "running";
-  const [group, setGroup] = useState<SettingsGroup>(start ?? "general");
+  const [group, setGroup] = useState<SettingsGroup>(start ?? "agent-access");
   const [info, setInfo] = useState<InstallInfo | null>(null);
   useEffect(() => {
     tray.installInfo().then(setInfo, () => setInfo(null));
@@ -409,22 +374,25 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
   const needsServer = (body: ReactNode) => (up ? body : <p className="muted">This shows once the Refab server on this PC is running.</p>);
   const body = ((): ReactNode => {
     switch (group) {
-      case "general":
+      case "agent-access":
         return (
-          <>
-            <Autostart />
-            <KeepRunning />
-            <ThemePicker />
-          </>
+          <p>
+            Which agents may use Refab, and the switch for agent access, are on Phones & agents.{" "}
+            {onGo && (
+              <button type="button" className="link" onClick={() => onGo("connections")}>
+                Open Phones & agents
+              </button>
+            )}
+          </p>
         );
       case "assistant":
         return needsServer(<AssistantSettings onSetUpAgent={onGo ? () => onGo("connections") : undefined} />);
       case "printers":
         return needsServer(<PrintersAndSafety onOpenPrinter={onOpenPrinter} />);
-      case "connections":
+      case "phones":
         return (
           <p>
-            Pairing phones and agents' tokens are on their own page.{" "}
+            Pairing a phone, and each phone's Away from home, are on Phones & agents.{" "}
             {onGo && (
               <button type="button" className="link" onClick={() => onGo("connections")}>
                 Open Phones & agents
@@ -445,8 +413,6 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
         return <Updates />;
       case "data":
         return needsServer(<DataGroup info={info} />);
-      case "diagnostics":
-        return <Diagnostics />;
       case "about":
         return (
           <dl className="facts">
@@ -465,6 +431,10 @@ export function SettingsPage({ onGo, onOpenPrinter, start }: { onGo?: (page: "co
             <dt>Diagnostics</dt>
             <dd>
               <SaveDiagnostics />
+            </dd>
+            <dt>Server and bridge</dt>
+            <dd>
+              <Diagnostics />
             </dd>
           </dl>
         );

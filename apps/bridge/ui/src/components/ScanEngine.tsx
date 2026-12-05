@@ -2,8 +2,12 @@
 // window shows what Rust reports and passes the person's presses on: Rust
 // downloads the pack from this version's release, checks it against the
 // size and SHA-256 built into the app, asks the server to hold it (never
-// while a scan runs) and moves it into place. Nothing happens without a
-// click on `Add the scan engine`, `Update the scan engine` or `Remove`.
+// while a scan runs) and moves it into place.
+//
+// W-11 (ADR-0060 item 3): there is no `Add` button. The engine downloads by
+// itself the first time a scan or a design from photos needs it (Rust does
+// the same checked add then); this shows its progress. `Update the scan
+// engine` and `Remove the scan engine` stay presses.
 
 import { useEffect, useState } from "react";
 import { errorMessage, type EngineStatus } from "../api";
@@ -14,6 +18,14 @@ import { Result } from "../ui";
 /** How often the window reads the progress while an action runs. */
 export const ENGINE_POLL_MS = 1000;
 
+/** How often it looks for an add started by a need while none is installed. */
+export const ENGINE_WAIT_MS = 10_000;
+
+/** Settings › Scanning's line before the first need (W-11). */
+export function firstNeedWords(size: string | null): string {
+  return `Downloads by itself the first time you scan${size ? ` (${size})` : ""}.`;
+}
+
 /** `1.4 GB`, `312 MB` (as Windows counts them, in 1024s). */
 export function sizeWords(bytes: number): string {
   const mb = bytes / (1024 * 1024);
@@ -22,6 +34,11 @@ export function sizeWords(bytes: number): string {
 }
 
 function stepWords(s: NonNullable<EngineStatus["working"]>): string {
+  if (s.action === "add") {
+    return s.step === "downloading" && s.total > 0
+      ? `Adding the scan engine… ${sizeWords(s.done)} of ${sizeWords(s.total)}`
+      : "Adding the scan engine…";
+  }
   if (s.step === "downloading") return `Downloading… ${sizeWords(s.done)} of ${sizeWords(s.total)}`;
   if (s.step === "checking") return "Checking…";
   return s.action === "remove" ? "Removing…" : s.action === "update" ? "Updating…" : "Adding…";
@@ -45,14 +62,19 @@ export function ScanEngine() {
     };
   }, [api]);
 
-  // While an action runs, read its progress every second (a read).
+  // While an action runs, read its progress every second (a read); while
+  // none is installed, look now and then for an add a need started.
+  const waiting = status !== null && !status.installed && status.offered;
   useEffect(() => {
-    if (!working) return undefined;
-    const timer = setTimeout(() => {
-      api.scanEngine().then(setStatus, () => {});
-    }, ENGINE_POLL_MS);
+    if (!working && !waiting) return undefined;
+    const timer = setTimeout(
+      () => {
+        api.scanEngine().then(setStatus, () => {});
+      },
+      working ? ENGINE_POLL_MS : ENGINE_WAIT_MS,
+    );
     return () => clearTimeout(timer);
-  }, [api, working, status]);
+  }, [api, working, waiting, status]);
 
   const act = async (call: () => Promise<EngineStatus>) => {
     setError(null);
@@ -112,12 +134,7 @@ export function ScanEngine() {
         </>
       ) : status.offered ? (
         <>
-          <div className="card-actions">
-            <button type="button" className="primary" onClick={onPress(() => void act(api.addScanEngine))}>
-              Add the scan engine
-            </button>
-            {size && <span className="muted small">{size} download</span>}
-          </div>
+          <p>{firstNeedWords(size)}</p>
           <p className="muted small">
             It comes from this version's release on GitHub, is checked against the size and SHA-256 built into Refab, and needs no administrator.
           </p>

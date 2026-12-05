@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Grants } from "../src/components/Grants";
-import { KillSwitch, ModelApiKey } from "../src/components/Settings";
+import { ModelApiKey } from "../src/components/Settings";
 import { serverText } from "../src/components/Status";
 import type { Grant } from "../src/api";
 import { captureConsole, fakeApi, renderWith } from "./fake";
@@ -10,6 +10,12 @@ afterEach(cleanup);
 
 describe("controls", () => {
   test("kill_switch_says_plainly_it_is_not_active_yet", async () => {
+    // W-11 (ADR-0060 item 9) removed the unused `KillSwitch` card from
+    // components/Settings.tsx. The kill switch itself is unchanged: the
+    // sidebar's red `Stop everything` (window.test.tsx), and the tray's
+    // `killSwitch` still says plainly when the server cannot engage it.
+    const Settings = await import("../src/components/Settings");
+    expect("KillSwitch" in Settings).toBe(false);
     const api = fakeApi({
       killSwitch: () =>
         Promise.reject({
@@ -17,10 +23,7 @@ describe("controls", () => {
           message: "The kill switch is not active yet: it arrives with work package M1-10.",
         }),
     });
-    renderWith(api, <KillSwitch />);
-    fireEvent.click(screen.getByRole("button", { name: "Kill switch…" }));
-    fireEvent.click(screen.getByRole("button", { name: "Engage the kill switch" }));
-    await screen.findByText("The kill switch is not active yet: it arrives with work package M1-10.");
+    await expect(api.killSwitch()).rejects.toMatchObject({ message: "The kill switch is not active yet: it arrives with work package M1-10." });
   });
 
   test("grant_token_is_shown_once", async () => {
@@ -96,12 +99,12 @@ describe("controls", () => {
     const console = captureConsole();
     try {
       const key = "sk-ant-api03-not-a-real-key";
-      const api = fakeApi({ setModelApiKey: () => Promise.resolve() });
+      const api = fakeApi({ setModelApiKey: () => Promise.resolve({ saved: true as const, check: null }) });
       renderWith(api, <ModelApiKey />);
-      const field = screen.getByLabelText("Model API key") as HTMLInputElement;
+      const field = screen.getByLabelText("Anthropic API key") as HTMLInputElement;
       expect(field.type).toBe("password");
       fireEvent.change(field, { target: { value: key } });
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save key" }));
       await screen.findByText("Saved. The key is stored encrypted on this PC.");
       expect(api.setModelApiKey).toHaveBeenCalledWith(key);
       expect(field.value).toBe("");

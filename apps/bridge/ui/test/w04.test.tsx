@@ -284,15 +284,15 @@ describe("settings", () => {
     show(<SettingsPage />);
     const nav = screen.getByRole("navigation", { name: "Settings groups" });
     expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "General",
+      // W-11 (ADR-0060 item 9): exactly these.
+      "Agent access",
       "Assistant",
-      "Printers & safety",
-      "Phones & agents",
+      "Printers",
+      "Phones",
       "Slicer",
       "Scanning",
       "Updates",
       "Data",
-      "Diagnostics",
       "About",
     ]);
     fireEvent.click(within(nav).getByRole("button", { name: "Data" }));

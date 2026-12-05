@@ -1,6 +1,6 @@
 // Phones & agents' **Reach from anywhere** (ADR-0055; remote-link.md, "The
-// Windows app" and "Security requirements"), and each phone's **Remote
-// access** and **Disconnect**.
+// Windows app" and "Security requirements"), and each phone's **Away from
+// home** (W-11; called Remote access before) and **Disconnect**.
 //
 // Human-only and tray-only: every change is a person's click here, through
 // the app's own commands (`set_remote_link`, `set_phone_remote`,
@@ -21,12 +21,14 @@ export const REMOTE_POLL_MS = 10_000;
 
 export const REMOTE_WORDS = {
   what: "Your paired phones can reach this PC from any network. Nothing else can.",
-  perPhone: "Turning this on gives no phone access by itself: turn on Remote access for each phone you want to use away from home.",
+  perPhone: "Turning this on gives no phone access by itself: turn on Away from home for each phone you want to use away from home.",
   prompt: "Windows asks for administrator permission to add a firewall rule for it.",
   waiting: "Waiting for Windows' administrator prompt…",
   stopped: "Stop everything turned Reach from anywhere off. Turn it on again here when you are ready.",
   notHere: "This version of the Refab server cannot reach phones from other networks yet.",
-  lapsed: "Remote access lapsed after 30 days unused",
+  lapsed: "Not connected for 30 days: turn it on again to use it away from home.",
+  /** The per-phone switch's label (W-11, ADR-0060 item 5). */
+  away: "Away from home",
   noKey: "No remote access: pair this phone again to use it away from home.",
   connected: "Connected remotely",
 } as const;
@@ -198,10 +200,10 @@ export function PhoneRemote({ phone, onChanged }: { phone: Phone; onChanged: () 
         type="checkbox"
         role="switch"
         checked={phone.remote === true}
-        aria-label={`Remote access for ${phone.name}`}
+        aria-label={`${REMOTE_WORDS.away} for ${phone.name}`}
         onChange={onPress((e) => void change(e.target.checked))}
       />
-      <label htmlFor={id}>Remote access</label>
+      <label htmlFor={id}>{REMOTE_WORDS.away}</label>
       {phone.remote_lapsed && !phone.remote && <span className="note">{REMOTE_WORDS.lapsed}</span>}
       {phone.connected_remotely && <span className="ok">{REMOTE_WORDS.connected}</span>}
       {error && <span className="error">{error}</span>}

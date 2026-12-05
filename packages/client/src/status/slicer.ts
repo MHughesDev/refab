@@ -19,7 +19,8 @@ export const SLICER_HOW_WORDS: Readonly<Record<NonNullable<SlicerStatus['how']>,
 };
 
 /** Nothing answers. */
-export const NO_SLICER = 'No slicer found. Install OrcaSlicer or PrusaSlicer, then Find again.';
+// W-11 (ADR-0060 item 4): the slicer is found by itself at start and before each slice.
+export const NO_SLICER = 'No slicer found. Install OrcaSlicer from orcaslicer.com, then Refab finds it by itself.';
 /** The chosen program no longer answers. */
 export const CHOSEN_SLICER_SILENT = 'The program you chose does not answer.';
 
@@ -35,5 +36,5 @@ export function slicerLines(status: SlicerStatus): { title: string; detail?: str
 /** The phone's one read-only line, and what to do when there is none. */
 export function phoneSlicerLine(status: SlicerStatus): { line: string; hint?: string } {
   if (status.found) return { line: `${slicerName(status.found)} on the PC` };
-  return { line: 'No slicer found on the PC', hint: 'Choose it in the Refab app on the PC.' };
+  return { line: 'No slicer found on the PC', hint: 'Install OrcaSlicer on the PC; Refab finds it by itself.' };
 }

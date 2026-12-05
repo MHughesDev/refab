@@ -14,13 +14,15 @@ import { onPress } from "../press";
 import { addNetworkPrinter } from "../server";
 import { PageHeader, Result } from "../ui";
 import { claudeAppLine } from "./ClaudeOnThisPc";
-import { PairingQr, PhoneAccessSetup } from "./Phones";
+import { AWAY_TICK, PairingQr, PhoneAccessSetup } from "./Phones";
+import { LooksRight } from "../pages/AddPrinter";
+import { keySavedResult } from "./AssistantSettings";
 
 /** The words this screen shows. */
 export const WELCOME_WORDS = {
   title: "Welcome to Refab",
   intro: "Everything here is ready or takes one click. Nothing is required: press Done whenever you like.",
-  away: "Also let this phone reach Refab away from home",
+  away: AWAY_TICK,
   awayNote: "Your phone can reach this PC from any network. Nothing else can.",
   noNetwork:
     "This PC is not on a private network, so phones can't reach it yet. Connect it to your home Wi-Fi or router, then open Set up again.",
@@ -146,6 +148,7 @@ function AddedPrinter({ printer }: { printer: PrinterRecord }) {
           </button>
         </>
       )}
+      <LooksRight printerId={printer.printer_id} />
       <Result result={result} />
     </li>
   );
@@ -324,8 +327,8 @@ function ApiKey() {
     setValue("");
     setResult(null);
     try {
-      await api.setModelApiKey(typed);
-      setResult({ ok: true, text: "Saved." });
+      // W-11: the save checks the connection at once; its outcome shows here.
+      setResult(keySavedResult(await api.setModelApiKey(typed)));
     } catch (err) {
       setResult({ ok: false, text: errorMessage(err) });
     }
