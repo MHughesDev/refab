@@ -12,7 +12,7 @@ The tray sets the environment:
 | `REFAB_DATA_DIR` | The data folder (default `%LOCALAPPDATA%\Refab Data`, ADR-0044). |
 | `REFAB_LISTEN_ADDR` | The loopback listener, default `127.0.0.1:47100`. Its port is used on 127.0.0.1 (a loopback address in it is used as given); the local-network listener is set only by `REFAB_LAN_ADDR`. |
 | `REFAB_LAN_ADDR` | Optional. The local-network listener for phones, `<private address>:<port>` (the tray uses port 47101). Unset: there is none, and phones cannot reach the server. The tray sets it from the first time a person asks to pair a phone, and at every start after that; turning it on restarts the server, which a running print survives (`safety-policy.md`, "Server disconnect"). It must be a private-network address (IPv4 10/8, 172.16/12, 192.168/16, IPv6 fc00::/7); anything else stops the server at start. |
-| `RUST_LOG` | The log filter. |
+| `RUST_LOG` | The log filter (`refab_bridge_core::logging::filter_directives`): the chosen level, the HTTP, TLS and WebSocket libraries capped at DEBUG, and `mainline::rpc::socket` (the remote link's DHT socket) at ERROR at every level. On Windows a quiet DHT read ends in a timeout (os error 10060) that `mainline` reports as an `IO error` warning about 15 times a second; uncapped, it filled the 5 MiB log in about 15 minutes, so the log held a quarter of an hour of history and `Save diagnostics` held nothing else. The server's own default, without the variable, is the same. Test `dht_socket_timeouts_never_flood_the_log`. |
 
 ## Framing
 - One JSON object per line, UTF-8, ending in `\n`, in both directions. A line is at most 64 KiB.

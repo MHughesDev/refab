@@ -227,9 +227,14 @@ where
         .finish()
 }
 
+/// The filter without `RUST_LOG`: `info`, with the remote link's DHT socket
+/// at ERROR (its Windows read timeouts are logged as warnings about 15 times
+/// a second; supervision-channel.md, `RUST_LOG`).
+pub const DEFAULT_FILTER: &str = "info,mainline::rpc::socket=error";
+
 /// Install the subscriber for the process, writing to stderr.
 pub fn init() {
-    let filter = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into());
+    let filter = std::env::var("RUST_LOG").unwrap_or_else(|_| DEFAULT_FILTER.into());
     let _ = tracing::subscriber::set_global_default(subscriber(io::stderr, &filter));
 }
 
@@ -280,5 +285,38 @@ mod tests {
         let line =
             "settings.changed printer prn_01JD7X8K3M5N6P7Q8R9S0T1V2W version=3 tokens_used=4";
         assert_eq!(redact(line), line);
+    }
+
+    /// A writer into a shared buffer, for reading what the subscriber wrote.
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Captured {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn dht_socket_timeouts_never_flood_the_log() {
+        let out = Captured::default();
+        let writer = out.clone();
+        let sub = subscriber(move || writer.clone(), DEFAULT_FILTER);
+        tracing::subscriber::with_default(sub, || {
+            tracing::warn!(target: "mainline::rpc::socket", "IO error (os error 10060)");
+            tracing::error!(target: "mainline::rpc::socket", "socket closed");
+            tracing::warn!(target: "mainline::rpc", "kept warning");
+            tracing::info!(target: "refab_api::remote", "kept info");
+        });
+        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+        assert!(!text.contains("os error 10060"), "{text}");
+        assert!(text.contains("socket closed"), "{text}");
+        assert!(text.contains("kept warning"), "{text}");
+        assert!(text.contains("kept info"), "{text}");
     }
 }
