@@ -420,13 +420,33 @@ export function needsLooksRight(profile: PrinterProfile | null): boolean {
 }
 
 /**
+ * The catalog profile `Looks right` offers for a printer that reported no
+ * maximums: the one its reported model (`machine_type`, Marlin's `M115`)
+ * matches, with both limits in it. Only what the printer reported counts,
+ * never the name a person gave it (desktop-app.md "Looks right").
+ */
+export function looksRightCatalog(profile: PrinterProfile): CatalogProfile | undefined {
+  const model = profile.values.machine_type?.value;
+  if (typeof model !== "string" || model.length === 0) return undefined;
+  const entry = matchCatalog(MACHINE_PROFILES, [model]);
+  return entry && typeof entry.values.max_nozzle_c === "number" && typeof entry.values.max_bed_c === "number" ? entry : undefined;
+}
+
+/** `Usual for a Creality Ender 3 V2: hottest nozzle 255°, bed 100°.` */
+export function usualLimitsLine(entry: CatalogProfile): string {
+  return `Usual for a ${entry.make} ${entry.model}: hottest nozzle ${entry.values.max_nozzle_c}°, bed ${entry.values.max_bed_c}°.`;
+}
+
+/**
  * `Looks right` (W-11, ADR-0060 item 7; desktop-app.md "Looks right"), on
  * the welcome screen's printers and on the printer cards: the same action
  * as `Add printer`'s step 2 for a network printer (printers-api.md,
  * "Confirming a network printer's profile"). The hottest nozzle and bed the
  * printer reported, shown here, become the person's (one settings change
- * against the version shown, its own press). Without both reported values
- * it opens the printer's page at `This printer`. It moves, heats and starts
+ * against the version shown, its own press). Without them, the catalog
+ * profile its reported model matches is offered and saved as Add printer's
+ * step 2 saves it (`looksRightCatalog`); without a match it opens the
+ * printer's page at `This printer`. It moves, heats and starts
  * nothing; a printer added by itself waits for this before it can heat.
  */
 export function LooksRight({ printerId, onOpenPrinter }: { printerId: string; onOpenPrinter?: (printerId: string, edit?: boolean) => void }) {
@@ -448,19 +468,26 @@ export function LooksRight({ printerId, onOpenPrinter }: { printerId: string; on
   const nozzle = profile.values.max_nozzle_c;
   const bed = profile.values.max_bed_c;
   const known = typeof nozzle.value === "number" && typeof bed.value === "number";
+  // A Marlin printer reports its model but never its maximums: the catalog
+  // profile its reported model matches (never the name a person gave it).
+  const usual = known ? undefined : looksRightCatalog(profile);
   const confirm = async () => {
-    if (!known) {
+    if (!known && !usual) {
       onOpenPrinter?.(printerId, true);
       return;
     }
-    const set: Record<string, number> = {};
-    if (nozzle.source !== "person") set["machine.max_nozzle_c"] = nozzle.value as number;
-    if (bed.source !== "person") set["machine.max_bed_c"] = bed.value as number;
     setBusy(true);
     setResult(null);
     try {
       // Against the version of the profile shown (G-04).
-      if (Object.keys(set).length > 0) await server.changePrinterSettings(printerId as never, { set, base_version: profile.version });
+      if (usual) {
+        await server.changePrinterSettings(printerId as never, catalogChange(usual, MACHINE_PROFILES, profile, printerId));
+      } else {
+        const set: Record<string, number> = {};
+        if (nozzle.source !== "person") set["machine.max_nozzle_c"] = nozzle.value as number;
+        if (bed.source !== "person") set["machine.max_bed_c"] = bed.value as number;
+        if (Object.keys(set).length > 0) await server.changePrinterSettings(printerId as never, { set, base_version: profile.version });
+      }
       setProfile(await server.getPrinterProfile(printerId as never));
     } catch (err) {
       if (isVersionConflict(err)) {
@@ -482,9 +509,10 @@ export function LooksRight({ printerId, onOpenPrinter }: { printerId: string; on
       <p className="muted small">
         {LOOKS_RIGHT_LINE}
         {known ? ` The printer reports a hottest nozzle of ${nozzle.value}° and bed of ${bed.value}°.` : ""}
+        {usual ? ` ${usualLimitsLine(usual)}` : ""}
       </p>
       <div className="row">
-        <button type="button" className="outlined" disabled={busy || (!known && !onOpenPrinter)} onClick={onPress(() => void confirm())}>
+        <button type="button" className="outlined" disabled={busy || (!known && !usual && !onOpenPrinter)} onClick={onPress(() => void confirm())}>
           Looks right
         </button>
       </div>
