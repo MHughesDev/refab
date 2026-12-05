@@ -644,6 +644,133 @@ async fn stdio_launcher_proxies_and_never_opens_the_database() {
     assert!(!err.contains(&tray), "{err}");
 }
 
+/// `refab-api mcp --local-grant` (W-08): the token from the server's
+/// secret store, never from the environment, reaches `/v1/mcp` as the local
+/// grant; the token is never logged or written out.
+#[tokio::test]
+async fn local_grant_launcher_reaches_mcp_with_the_stored_token() {
+    let logs = crate::auth::test_logs::capture();
+    let m = Mcp::new().await;
+    let (status, res) = m.tray(Method::POST, "/v1/grants/local", None).await;
+    assert_eq!(status, StatusCode::CREATED, "{res}");
+    let agent = res["grant"]["agent_id"].as_str().unwrap().to_owned();
+    let token =
+        m.w.secrets
+            .get(&crate::auth::local::token_name())
+            .await
+            .unwrap()
+            .unwrap()
+            .expose()
+            .to_owned();
+    let server = RealServer::start(&m).await;
+
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let env = {
+        let asked = asked.clone();
+        let listen = server.addr.to_string();
+        move |name: &str| {
+            asked.lock().unwrap().push(name.to_owned());
+            match name {
+                // Ignored with --local-grant.
+                "REFAB_AGENT_TOKEN" => Some("rfa.agt_x.not-a-token".to_owned()),
+                "REFAB_LISTEN_ADDR" => Some(listen.clone()),
+                _ => None,
+            }
+        }
+    };
+    let launcher = Launcher::from_local_grant(&*m.w.secrets, &env)
+        .await
+        .unwrap();
+    assert!(
+        !asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n == "REFAB_AGENT_TOKEN")
+    );
+    assert!(!format!("{launcher:?}").contains(&token));
+    let lines = run_launcher(
+        launcher,
+        &[
+            initialize().to_string(),
+            tool_call(2, "list_printers", json!({})).to_string(),
+            // `control` is not one of the local grant's scopes.
+            tool_call(
+                3,
+                "set_temperature",
+                json!({"printer_id": "prn_x", "target": "nozzle", "celsius": 200}),
+            )
+            .to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    let by_id = |id: u64| lines.iter().find(|l| l["id"] == id).unwrap().clone();
+    assert_eq!(by_id(1)["result"]["serverInfo"]["name"], "refab");
+    assert_eq!(by_id(2)["result"]["isError"], false, "{lines:#?}");
+    assert_eq!(
+        by_id(3)["result"]["structuredContent"]["code"],
+        "scope_missing",
+        "{lines:#?}"
+    );
+    assert!(
+        activity(&m.w)
+            .await
+            .iter()
+            .any(|r| r.action == "tool.called" && r.actor_id.as_deref() == Some(agent.as_str()))
+    );
+    for l in &lines {
+        assert!(!l.to_string().contains(&token));
+    }
+    let secret = token.rsplit('.').next().unwrap();
+    logs.assert_none(&[&token, secret]);
+}
+
+/// No local grant (never made, or turned off): the launcher stops with
+/// the one line the person can act on, and nothing holds a token.
+#[tokio::test]
+async fn local_grant_launcher_without_a_token_is_turned_off() {
+    let m = Mcp::new().await;
+    let env = |_: &str| None;
+    let err = Launcher::from_local_grant(&*m.w.secrets, &env)
+        .await
+        .unwrap_err();
+    assert_eq!(err, super::stdio::LOCAL_GRANT_OFF);
+    assert_eq!(
+        err,
+        "Refab: Claude on this PC is turned off in the Refab app"
+    );
+    assert_eq!(super::stdio::LOCAL_GRANT_OFF_EXIT, 2);
+
+    // Made, then turned off: off again.
+    m.tray(Method::POST, "/v1/grants/local", None).await;
+    assert!(
+        Launcher::from_local_grant(&*m.w.secrets, &env)
+            .await
+            .is_ok()
+    );
+    m.tray(Method::DELETE, "/v1/grants/local", None).await;
+    let err = Launcher::from_local_grant(&*m.w.secrets, &env)
+        .await
+        .unwrap_err();
+    assert_eq!(err, super::stdio::LOCAL_GRANT_OFF);
+
+    // Something stored that is not a grant token: off, and not echoed.
+    let junk = format!("rft.{}", crate::auth::random_hex(32));
+    m.w.secrets
+        .put(
+            &crate::auth::local::token_name(),
+            &refab_protocol::Secret::new(junk.clone()),
+        )
+        .await
+        .unwrap();
+    let err = Launcher::from_local_grant(&*m.w.secrets, &env)
+        .await
+        .unwrap_err();
+    assert_eq!(err, super::stdio::LOCAL_GRANT_OFF);
+    assert!(!err.contains(&junk));
+}
+
 #[tokio::test]
 async fn no_human_only_tool_or_secret_over_mcp() {
     let logs = crate::auth::test_logs::capture();

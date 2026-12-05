@@ -97,4 +97,11 @@ pub const COMMANDS: &[&str] = &[
     "set_remote_link",
     "set_phone_remote",
     "disconnect_remote_phone",
+    // W-08, Phones & agents › Claude on this PC (ADR-0057). A read: the
+    // switch and the Claude apps found (no path to a secret, no token).
+    // Acts: `Let Claude on this PC use Refab`, the person's own switch
+    // (the local grant and Refab's entries in Claude's settings files).
+    // Never a window route.
+    "claude_on_this_pc",
+    "set_claude_on_this_pc",
 ];

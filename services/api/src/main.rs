@@ -10,6 +10,9 @@
 //! `refab-api mcp` is the stdio MCP launcher an agent on the PC starts, with
 //! its grant token in `REFAB_AGENT_TOKEN`: it forwards to the running server
 //! over 127.0.0.1 and never opens the data folder (`refab_api::mcp::stdio`).
+//! `refab-api mcp --local-grant` (ADR-0057) instead reads the install's
+//! local grant token from its one DPAPI file, as the same Windows user; with
+//! none it says Claude on this PC is turned off and exits with status 2.
 //!
 //! `refab-api firewall add | remove | check | present` adds, removes or
 //! checks the workers' Windows Firewall rules for the install this program
@@ -38,7 +41,22 @@ async fn main() -> ExitCode {
         // "The stdio launcher"): a client of the running server only.
         "mcp" => match options.as_slice() {
             [] => refab_api::mcp::stdio::main().await,
-            other => Err(format!("unknown options {other:?}; use mcp")),
+            // Claude on this PC (ADR-0057, W-08): the install's local grant
+            // token from the DPAPI store, as this Windows user.
+            ["--local-grant"] => {
+                use refab_api::mcp::stdio::{self, LocalGrantExit};
+                match stdio::main_local_grant().await {
+                    Ok(()) => Ok(()),
+                    Err(LocalGrantExit::TurnedOff) => {
+                        eprintln!("{}", stdio::LOCAL_GRANT_OFF);
+                        return ExitCode::from(stdio::LOCAL_GRANT_OFF_EXIT);
+                    }
+                    Err(LocalGrantExit::Failed(e)) => Err(e),
+                }
+            }
+            other => Err(format!(
+                "unknown options {other:?}; use mcp [--local-grant]"
+            )),
         },
         // The workers' firewall rules (worker-protocol.md, "The firewall
         // rules"), run by the installer's hooks: add | remove | check | present.

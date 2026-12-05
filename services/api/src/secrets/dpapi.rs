@@ -126,6 +126,14 @@ impl DpapiSecretStore {
         })
     }
 
+    /// A store in `dir` to read from, creating nothing (the stdio
+    /// launcher's `--local-grant`: a missing folder reads as no secret).
+    pub fn open_existing(dir: &Path) -> Self {
+        DpapiSecretStore {
+            dir: dir.to_owned(),
+        }
+    }
+
     /// The file a secret lives in.
     pub fn path(&self, name: &SecretName) -> PathBuf {
         self.dir.join(format!("{name}.dpapi"))

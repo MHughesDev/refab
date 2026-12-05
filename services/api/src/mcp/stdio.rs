@@ -9,6 +9,10 @@
 //! the database, the secret store or a listener, and it reads no setting but
 //! the token and the loopback port. Proxy settings are ignored, so the token
 //! never leaves the PC. The token is never logged.
+//!
+//! `refab-api mcp --local-grant` (ADR-0057, W-08) is the one exception to
+//! "never opens the secret store": it reads the install's local grant token
+//! from its one DPAPI file instead of `REFAB_AGENT_TOKEN`, creating nothing.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -24,6 +28,14 @@ use tokio::task::JoinSet;
 use super::{PATH, TOKEN_ENV};
 use crate::app_config::DEFAULT_PORT;
 use crate::auth::{self, Kind};
+use crate::secrets::SecretStore;
+
+/// What `refab-api mcp --local-grant` writes to standard error, and exits
+/// with [`LOCAL_GRANT_OFF_EXIT`], when there is no local grant token to read
+/// (ADR-0057, W-08).
+pub const LOCAL_GRANT_OFF: &str = "Refab: Claude on this PC is turned off in the Refab app";
+/// The exit status that goes with [`LOCAL_GRANT_OFF`].
+pub const LOCAL_GRANT_OFF_EXIT: u8 = 2;
 
 /// The JSON-RPC error for a refusal from the server.
 pub const REFUSED: i64 = -32001;
@@ -110,6 +122,31 @@ impl Launcher {
         Ok(Launcher {
             url: endpoint(lookup)?,
             token: Secret::new(token),
+            http: client()?,
+            version: Mutex::new(None),
+        })
+    }
+
+    /// The launcher for `--local-grant` (ADR-0057, W-08): the token is the
+    /// install's local grant token, read from `store` (on Windows, the
+    /// server's DPAPI store, as this Windows user), and the port from
+    /// `REFAB_LISTEN_ADDR`. `REFAB_AGENT_TOKEN` is not read. Without a token
+    /// shaped like a grant token, the error is [`LOCAL_GRANT_OFF`]; no error
+    /// ever holds the token.
+    pub async fn from_local_grant(
+        store: &dyn SecretStore,
+        lookup: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Launcher, String> {
+        let token = store
+            .get(&auth::local::token_name())
+            .await
+            .ok()
+            .flatten()
+            .filter(|t| auth::parse(t.expose()).is_some_and(|p| p.kind == Kind::Agent))
+            .ok_or_else(|| LOCAL_GRANT_OFF.to_owned())?;
+        Ok(Launcher {
+            url: endpoint(lookup)?,
+            token,
             http: client()?,
             version: Mutex::new(None),
         })
@@ -354,6 +391,43 @@ impl SseLines {
 /// and output.
 pub async fn main() -> Result<(), String> {
     let launcher = Launcher::from_lookup(&|name| std::env::var(name).ok())?;
+    serve(launcher).await
+}
+
+/// Why `refab-api mcp --local-grant` stopped.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LocalGrantExit {
+    /// No local grant token: [`LOCAL_GRANT_OFF`], exit status 2.
+    TurnedOff,
+    /// Anything else (exit status 1); never holds the token.
+    Failed(String),
+}
+
+/// `refab-api mcp --local-grant`: the launcher with the install's local
+/// grant token, read from one file in the data folder's secret store
+/// (`<data>\secrets\local-grant-token.dpapi`) with DPAPI as this Windows
+/// user. Nothing else in the data folder is opened, and nothing is created.
+pub async fn main_local_grant() -> Result<(), LocalGrantExit> {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let config =
+        crate::app_config::AppConfig::from_lookup(&lookup).map_err(LocalGrantExit::Failed)?;
+    #[cfg(windows)]
+    let store = crate::secrets::DpapiSecretStore::open_existing(&config.secrets_dir());
+    #[cfg(not(windows))]
+    let store = {
+        // No DPAPI off Windows: nothing to read, so it is off.
+        let _ = &config;
+        crate::secrets::MemorySecretStore::default()
+    };
+    let launcher = match Launcher::from_local_grant(&store, &lookup).await {
+        Ok(l) => l,
+        Err(e) if e == LOCAL_GRANT_OFF => return Err(LocalGrantExit::TurnedOff),
+        Err(e) => return Err(LocalGrantExit::Failed(e)),
+    };
+    serve(launcher).await.map_err(LocalGrantExit::Failed)
+}
+
+async fn serve(launcher: Launcher) -> Result<(), String> {
     tracing::info!(url = %launcher.url(), "refab-api mcp forwarding to the Refab server");
     launcher
         .run(

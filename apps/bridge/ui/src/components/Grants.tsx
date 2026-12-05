@@ -78,8 +78,14 @@ export function Grants() {
   const [setupFor, setSetupFor] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Claude on this PC's grant (W-08): no token to show, so no Set up or New token. */
+  const [localId, setLocalId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    api.claudeOnThisPc().then(
+      (c) => setLocalId(c.agent_id),
+      () => setLocalId(null),
+    );
     try {
       setGrants(await api.grants());
     } catch (e) {
@@ -182,14 +188,16 @@ export function Grants() {
               </span>
               {!g.revoked && (
                 <>
-                  {info && (
+                  {info && g.agent_id !== localId && (
                     <button type="button" aria-expanded={setupFor === g.agent_id} onClick={() => setSetupFor(setupFor === g.agent_id ? null : g.agent_id)}>
                       Set up
                     </button>
                   )}
-                  <button type="button" onClick={onPress(() => newToken(g.agent_id))}>
-                    New token
-                  </button>
+                  {g.agent_id !== localId && (
+                    <button type="button" onClick={onPress(() => newToken(g.agent_id))}>
+                      New token
+                    </button>
+                  )}
                   {confirmRevoke === g.agent_id ? (
                     <button
                       type="button"

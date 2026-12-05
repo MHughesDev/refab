@@ -452,6 +452,39 @@ impl TrayClient {
         Ok(a.grant)
     }
 
+    /// `GET /v1/grants/local`: the install's local grant, "Claude on this
+    /// PC" (ADR-0057, W-08), or `None`.
+    pub async fn local_grant(&self) -> Result<Option<Grant>, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            grant: Option<Grant>,
+        }
+        let a: Answer = self.json(Method::GET, "/v1/grants/local", None).await?;
+        Ok(a.grant)
+    }
+
+    /// `POST /v1/grants/local`: make the local grant, or the one there is.
+    /// The answer never holds its token; the tray never sees it.
+    pub async fn create_local_grant(&self) -> Result<Grant, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            grant: Grant,
+        }
+        let a: Answer = self.json(Method::POST, "/v1/grants/local", None).await?;
+        Ok(a.grant)
+    }
+
+    /// `DELETE /v1/grants/local`: revoke the local grant and delete its
+    /// stored token. True if there was one.
+    pub async fn delete_local_grant(&self) -> Result<bool, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            revoked: bool,
+        }
+        let a: Answer = self.json(Method::DELETE, "/v1/grants/local", None).await?;
+        Ok(a.revoked)
+    }
+
     /// `GET /v1/printers`.
     pub async fn printers(&self) -> Result<Vec<ServerPrinter>, ApiError> {
         #[derive(Deserialize)]

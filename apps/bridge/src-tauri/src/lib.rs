@@ -24,6 +24,9 @@
 //! - [`firewall`]: Refab's Windows Firewall rules as Home › This PC shows
 //!   them, and `Fix` (ADR-0048);
 //! - [`diagnostics`]: Settings › About's `Save diagnostics…` (M4-01);
+//! - [`claude`], [`claude_config`]: Claude on this PC (W-08): the
+//!   installer's choice, the switch, and Refab's entry in Claude Code's and
+//!   Claude Desktop's settings files;
 //! - [`remote_link`]: Phones & agents' **Reach from anywhere** switch
 //!   and its firewall rule (ADR-0055);
 //! - [`window`]: the window's commands, the press behind the ones that
@@ -32,6 +35,8 @@
 //! The Tauri shell (`shell`) is Windows only.
 
 pub mod channel;
+pub mod claude;
+pub mod claude_config;
 pub mod clipboard;
 pub mod commands;
 pub mod data;

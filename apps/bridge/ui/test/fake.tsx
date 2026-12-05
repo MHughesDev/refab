@@ -68,6 +68,8 @@ export function fakeApi(overrides: Partial<{ [K in keyof TrayApi]: TrayApi[K] }>
     "setRemoteLink",
     "setPhoneRemote",
     "disconnectRemotePhone",
+    "claudeOnThisPc",
+    "setClaudeOnThisPc",
     "onNotification",
     "onConfirmQuit",
   ];

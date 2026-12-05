@@ -36,7 +36,7 @@ pub struct UiError {
 }
 
 impl UiError {
-    fn new(code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &str, message: impl Into<String>) -> Self {
         UiError {
             code: code.into(),
             message: message.into(),
@@ -53,7 +53,7 @@ impl From<ApiError> for UiError {
     }
 }
 
-type UiResult<T> = Result<T, UiError>;
+pub(crate) type UiResult<T> = Result<T, UiError>;
 
 fn client(host: &Host) -> UiResult<TrayClient> {
     host.client().ok_or_else(|| {
@@ -382,7 +382,31 @@ pub async fn rotate_grant_token(host: &Host, agent_id: &str) -> UiResult<String>
 
 /// Revoke a grant.
 pub async fn revoke_grant(host: &Host, agent_id: &str) -> UiResult<Grant> {
-    Ok(client(host)?.revoke_grant(agent_id).await?)
+    let client = client(host)?;
+    // Revoking Claude on this PC's grant turns it off (W-08). A server
+    // without the route has no local grant.
+    let local = client
+        .local_grant()
+        .await
+        .ok()
+        .flatten()
+        .map(|g| g.agent_id);
+    let grant = client.revoke_grant(agent_id).await?;
+    if local.as_deref() == Some(agent_id) {
+        crate::claude::after_local_revoked(host).await;
+    }
+    Ok(grant)
+}
+
+/// Claude on this PC's switch and the Claude apps found (W-08; a read).
+pub fn claude_on_this_pc(host: &Host) -> crate::claude::ClaudeStatus {
+    crate::claude::status(host)
+}
+
+/// `Let Claude on this PC use Refab` (W-08): the person's press, checked by
+/// the shell first.
+pub async fn set_claude_on_this_pc(host: &Host, on: bool) -> UiResult<crate::claude::ClaudeStatus> {
+    crate::claude::set(host, on).await
 }
 
 /// Store the user's model API key (the Assistant's), in the server's DPAPI

@@ -137,6 +137,7 @@ pub fn router(state: AppState) -> Router {
         // The remote link's switch (R-01), tray only.
         .merge(crate::remote::http::routes())
         .merge(crate::auth::tokens::routes())
+        .merge(crate::auth::local::routes())
         // The Refab Assistant and the app socket (M1-14), for a person only.
         .merge(crate::assistant::http::routes())
         // Saved projects (P1-13, projects spec): reading with `view`; every
@@ -240,8 +241,9 @@ async fn list_grants(State(app): State<AppState>, principal: Principal) -> ApiRe
     need(&principal, GrantScope::View)?;
     let mut tx = app.db.read().await.map_err(ServiceError::from)?;
     let grants = grants::list(&mut tx).await?;
+    let local = grants::local_id(&mut tx).await?;
     tx.rollback().await.map_err(ServiceError::from)?;
-    Ok(Json(json!({ "grants": grants })))
+    Ok(Json(json!({ "grants": grants, "local_agent_id": local })))
 }
 
 async fn list_devices(State(app): State<AppState>, principal: Principal) -> ApiResult<Json<Value>> {

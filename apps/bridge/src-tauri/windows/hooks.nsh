@@ -14,6 +14,66 @@
 ; from. The rule list itself is in Rust (services/api/src/workers/firewall.rs),
 ; never here.
 
+; Claude on this PC (W-08; ADR-0057; docs/specs/desktop-app.md, "Claude on
+; this PC"). The installer's last page (MUI2's finish page, under Run Refab
+; and the desktop shortcut) gets one more checkbox, on by default:
+; "Let Claude on this PC use Refab (Claude Code and Claude Desktop)".
+; Leaving the page writes the choice, `on` or `off` and nothing else, to
+; $INSTDIR\claude-on-this-pc.choice, before Run Refab starts the app (MUI2
+; calls the page's own leave function first). The tray reads that file once
+; at its next start, deletes it and applies the choice (the grant and the
+; entries in Claude's settings files: apps/bridge/src-tauri/src/claude.rs).
+; Passive and silent installs (updates, /S) skip the finish page, so they
+; write nothing and never change the person's choice.
+;
+; Tauri's template declares the finish page with MUI_PAGE_FINISH and its own
+; PRE function, so this file wraps that macro: MUI2's MUI_PAGE_FINISH is
+; exactly MUI_PAGE_INIT then MUI_PAGEDECLARATION_FINISH (NSIS 3,
+; Contrib\Modern UI 2\Pages\Finish.nsh), and the wrapper adds the page's
+; SHOW and LEAVE functions. The functions are defined inside it, after
+; MUI_PAGE_INIT, so the interface's colours are known.
+Var RefabClaudeCheck
+Var RefabClaudeState
+!define REFAB_CLAUDE_TEXT "Let Claude on this PC use Refab (Claude Code and Claude Desktop)"
+!define REFAB_CLAUDE_CHOICE "claude-on-this-pc.choice"
+
+!macroundef MUI_PAGE_FINISH
+!macro MUI_PAGE_FINISH
+  !verbose push
+  !verbose ${MUI_VERBOSE}
+  !insertmacro MUI_PAGE_INIT
+  !ifndef REFAB_FINISH_FUNCTIONS
+    !define REFAB_FINISH_FUNCTIONS
+    Function RefabFinishShow
+      ; Under the two checkboxes Tauri's page has (Run at 82u, the desktop
+      ; shortcut at 102u), above the link area (175u).
+      ${NSD_CreateCheckbox} 120u 122u 195u 20u "${REFAB_CLAUDE_TEXT}"
+      Pop $RefabClaudeCheck
+      SetCtlColors $RefabClaudeCheck "" "${MUI_BGCOLOR}"
+      ${NSD_Check} $RefabClaudeCheck
+    FunctionEnd
+    Function RefabFinishLeave
+      Push $0
+      ${NSD_GetState} $RefabClaudeCheck $RefabClaudeState
+      ClearErrors
+      FileOpen $0 "$INSTDIR\${REFAB_CLAUDE_CHOICE}" w
+      ${IfNot} ${Errors}
+        ${If} $RefabClaudeState == ${BST_CHECKED}
+          FileWrite $0 "on"
+        ${Else}
+          FileWrite $0 "off"
+        ${EndIf}
+        FileClose $0
+      ${EndIf}
+      Pop $0
+    FunctionEnd
+  !endif
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW RefabFinishShow
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE RefabFinishLeave
+  !insertmacro MUI_PAGEDECLARATION_FINISH
+  !verbose pop
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
   nsExec::Exec '"$INSTDIR\refab-api.exe" firewall check'
@@ -42,9 +102,18 @@
 ; Reading it needs no administrator.
 !define REFAB_REMOTE_RULE "Refab remote link: refab-api.exe"
 !define REFAB_POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+;
+; Claude on this PC (W-08): Refab's own `refab` entries leave Claude Code's
+; and Claude Desktop's settings files, through the tray's own merge
+; (`refab-bridge.exe --remove-claude-entries`: it removes only an entry that
+; is Refab's and starts nothing else), never by editing text here. Not
+; during an update: the new version keeps them.
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
     Push $0
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-claude-entries'
+    Pop $0
+    Delete "$INSTDIR\${REFAB_CLAUDE_CHOICE}"
     nsExec::Exec '"$INSTDIR\refab-api.exe" firewall present'
     Pop $0
     ${If} $0 == 0

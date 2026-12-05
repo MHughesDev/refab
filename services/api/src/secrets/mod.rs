@@ -39,6 +39,11 @@ impl SecretName {
     /// The optional key for an OpenAI-compatible endpoint (ADR-0038), kept
     /// with the origin it was entered for ([`bound`]).
     pub const OPENAI_COMPATIBLE_API_KEY: &'static str = "openai-compatible-api-key";
+    /// The install's local grant's token itself, "Claude on this PC"
+    /// (ADR-0057, W-08): made by the server with the grant, read only by the
+    /// stdio launcher `refab-api mcp --local-grant` as the same Windows user.
+    /// Never returned by a route, shown or logged; never person-settable.
+    pub const LOCAL_GRANT_TOKEN: &'static str = "local-grant-token";
 
     /// Names a person may set or clear through the human-only secrets
     /// endpoint. The others are made by the server itself.

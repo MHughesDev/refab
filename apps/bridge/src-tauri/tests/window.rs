@@ -610,6 +610,10 @@ async fn phones_and_grants_tray_only() {
         ("POST", "/v1/grants"),
         ("POST", "/v1/grants/agt_1/token"),
         ("DELETE", "/v1/grants/agt_1"),
+        // Claude on this PC's local grant (W-08): the tray's own switch.
+        ("GET", "/v1/grants/local"),
+        ("POST", "/v1/grants/local"),
+        ("DELETE", "/v1/grants/local"),
         ("GET", "/v1/phones"),
         ("DELETE", "/v1/phones/phn_1"),
         ("POST", "/v1/pairing/qr"),

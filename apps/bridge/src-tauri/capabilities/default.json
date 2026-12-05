@@ -67,6 +67,8 @@
     "allow-save-diagnostics",
     "allow-set-remote-link",
     "allow-set-phone-remote",
-    "allow-disconnect-remote-phone"
+    "allow-disconnect-remote-phone",
+    "allow-claude-on-this-pc",
+    "allow-set-claude-on-this-pc"
   ]
 }

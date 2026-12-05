@@ -8,6 +8,7 @@ import { errorMessage, type InstallInfo } from "../api";
 import { ComputeTierCardView } from "../assistant/cards/projects";
 import type { CardProps } from "../assistant/cards/kit";
 import { AssistantSettings } from "../components/AssistantSettings";
+import { ClaudeOnThisPc } from "../components/ClaudeOnThisPc";
 import { Grants } from "../components/Grants";
 import { Phones } from "../components/Phones";
 import { ReachFromAnywhere } from "../components/RemoteLink";
@@ -44,6 +45,7 @@ export function ConnectionsPage() {
         <Phones access={live.status.phone_access} firewall={live.status.firewall} onChanged={live.refresh} />
       )}
       {up && <ReachFromAnywhere />}
+      {up && <ClaudeOnThisPc />}
       {up && <Grants />}
     </>
   );
