@@ -277,7 +277,8 @@ fn the_switch_is_tray_only_and_human_only() {
     // The shell checks the press before anything else.
     let shell =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/mod.rs"))
-            .unwrap();
+            .unwrap()
+            .replace("\r\n", "\n");
     let start = shell.find("async fn set_claude_on_this_pc(").unwrap();
     let body = &shell[start..start + shell[start..].find("\n}\n").unwrap()];
     let pressed = body
