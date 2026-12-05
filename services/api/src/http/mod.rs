@@ -163,6 +163,9 @@ pub fn router(state: AppState) -> Router {
         // Support diagnostics (M4-01, desktop-app spec "Save diagnostics"):
         // tray only; the document is redacted, nothing is stored or sent.
         .merge(crate::diagnostics::routes())
+        // Automatic upkeep (W-11, desktop-app spec "Automatic upkeep"):
+        // tray only.
+        .merge(crate::upkeep::routes())
         .layer(middleware::from_fn(log_requests))
         .with_state(state)
 }

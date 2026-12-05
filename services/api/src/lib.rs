@@ -51,6 +51,7 @@ pub mod state;
 pub mod supervise;
 pub mod telemetry;
 pub mod tools;
+pub mod upkeep;
 pub mod workers;
 
 use std::net::SocketAddr;
@@ -120,9 +121,17 @@ pub async fn build_server(config: &AppConfig) -> Result<(AppState, Arc<hub::Hub>
     state.relay = hub.clone();
     let jobs = jobs::Runtime::start(&state, hub.clone()).await?;
     let _ = state.jobs.set(jobs);
-    // USB printers added as they are found (W-09, ADR-0058).
+    // Printers added as they are found (W-09, ADR-0058; network ones that
+    // need no key from W-11, ADR-0060).
     fleet::auto_add::start(&state, &hub);
     start_workers(&state, config).await?;
+    // Automatic upkeep (W-11, ADR-0060): the update logged once, the daily
+    // back-up, and the slicer found at every start.
+    if let Err(e) = upkeep::note_version(&state.db).await {
+        tracing::warn!(error = %e, "the version could not be noted");
+    }
+    upkeep::start(&state);
+    slicing::find_at_start(&state);
     Ok((state, hub))
 }
 

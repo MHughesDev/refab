@@ -447,6 +447,8 @@ pub(crate) struct FakeRunner {
     modes: Mutex<VecDeque<Mode>>,
     runs: Mutex<Vec<RunSpec>>,
     started: tokio::sync::Notify,
+    /// How many times the program was asked who it is (each search).
+    identified: std::sync::atomic::AtomicUsize,
 }
 
 impl FakeRunner {
@@ -455,7 +457,12 @@ impl FakeRunner {
             modes: Mutex::new(modes.iter().copied().collect()),
             runs: Mutex::default(),
             started: tokio::sync::Notify::new(),
+            identified: Default::default(),
         })
+    }
+
+    fn identified(&self) -> usize {
+        self.identified.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn runs(&self) -> Vec<RunSpec> {
@@ -471,6 +478,8 @@ fn arg_after(args: &[String], flag: &str) -> Option<String> {
 #[async_trait]
 impl Runner for FakeRunner {
     async fn identify(&self, _program: &Path, _scratch: &Path, _t: Duration) -> Option<String> {
+        self.identified
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Some("PrusaSlicer-2.8.1+test based on Slic3r".into())
     }
 
@@ -690,6 +699,50 @@ async fn model_sliced_to_ready_job() {
     // Logged.
     assert_eq!(t.activity("slice.started").await.len(), 1);
     assert_eq!(t.activity("slice.done").await.len(), 1);
+}
+
+/// W-11 (ADR-0060): the server looks for the slicer when it starts, so the
+/// window and the phone show it at once; the search is kept for the next
+/// look.
+#[tokio::test]
+async fn slicer_found_at_start() {
+    let t = T::new().await;
+    let runner = FakeRunner::new(&[]);
+    use_runner(&t, runner.clone());
+    assert_eq!(runner.identified(), 0);
+    super::find_at_start(&t.app);
+    // However slow the machine: wait for the background search.
+    for _ in 0..600 {
+        if runner.identified() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(runner.identified(), 1, "searched once at start");
+    let found = super::status(&t.app, false).await;
+    assert_eq!(found.found.map(|f| f.name), Some("PrusaSlicer"));
+    assert_eq!(runner.identified(), 1, "the start's search is kept");
+}
+
+/// W-11 (ADR-0060): each slice looks for the slicer again, so one
+/// installed or removed since the last look is seen at once.
+#[tokio::test]
+async fn slicer_searched_again_before_each_slice() {
+    let t = T::new().await;
+    let runner = FakeRunner::new(&[]);
+    use_runner(&t, runner.clone());
+    let (_b, printer, _client) = t.setup(ender3()).await;
+    let model = upload(&t, FileKind::Mesh, "a.stl", binary_stl(20.0, 20.0, 10.0)).await;
+    super::status(&t.app, true).await;
+    let agent = t.assistant().await;
+    for n in 1..=2 {
+        let before = runner.identified();
+        let job = slice(&t.app, &agent, by_file(&printer, &model))
+            .await
+            .unwrap();
+        assert!(runner.identified() > before, "slice {n} searched again");
+        t.wait(&job.job_id, JobState::Ready).await;
+    }
 }
 
 /// Sliced G-code goes through the approval and the G-code scan like any

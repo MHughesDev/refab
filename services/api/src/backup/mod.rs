@@ -148,6 +148,14 @@ async fn schema_version(db: &sqlx::SqlitePool) -> Result<i64, sqlx::Error> {
 /// A person makes a back-up (`POST /v1/backup`). Refused while a job is
 /// `delivering`.
 pub async fn create(app: &AppState, person: &Person) -> Result<Backup, BackupError> {
+    create_as(app, ActorRef::from(person), false).await
+}
+
+/// A back-up made by `actor`: a person's, or the daily one the server makes
+/// by itself (`auto`, the actor `system`; W-11, `crate::upkeep`), logged
+/// `backup.created` with `{"auto": true}`. Refused while a job is
+/// `delivering`.
+pub async fn create_as(app: &AppState, actor: ActorRef, auto: bool) -> Result<Backup, BackupError> {
     let (delivering,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM jobs WHERE state = 'delivering'")
             .fetch_one(app.db.pool())
@@ -195,13 +203,17 @@ pub async fn create(app: &AppState, person: &Person) -> Result<Backup, BackupErr
     .map_err(|e| unavailable("backup", e))?;
     drop(snapshot);
     let (manifest, len) = made.map_err(|e| unavailable("backup", e))?;
+    let mut detail = json!({
+        "files": manifest.files,
+        "bytes": manifest.bytes,
+        "archive_bytes": len,
+    });
+    if auto {
+        detail["auto"] = json!(true);
+    }
     activity::record_alone(
         &app.db,
-        Entry::new(ActorRef::from(person), "backup.created", Outcome::Ok).detail(json!({
-            "files": manifest.files,
-            "bytes": manifest.bytes,
-            "archive_bytes": len,
-        })),
+        Entry::new(actor, "backup.created", Outcome::Ok).detail(detail),
     )
     .await?;
     tracing::info!(files = manifest.files, bytes = len, "a back-up was made");

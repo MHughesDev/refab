@@ -316,6 +316,20 @@ pub async fn status(app: &AppState, refresh: bool) -> SlicerStatus {
     view(app, &s, found).await
 }
 
+/// Look for the slicer when the server starts (W-11, ADR-0060), in the
+/// background, keeping the person's choice; the window and the phone then
+/// show it at once. Refab never downloads or bundles a slicer.
+pub fn find_at_start(app: &AppState) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        let found = status(&app, true).await;
+        match &found.found {
+            Some(f) => tracing::info!(slicer = f.name, version = %f.version, "slicer found"),
+            None => tracing::info!("no slicer found"),
+        }
+    });
+}
+
 /// `POST /v1/slicer/find` (`Find again`, a person at the PC): forget the
 /// person's choice and search again at once.
 pub async fn find_again(app: &AppState, person: &Person) -> Result<SlicerStatus, ServiceError> {
@@ -828,7 +842,9 @@ pub(crate) async fn start_checked(
     let preset = plan::quality(quality_tier);
 
     let s = of(app);
-    let Some((found, _)) = find(app, &s, false).await else {
+    // Searched again before each slice (W-11, ADR-0060): a slicer installed
+    // or removed since the last look is seen now.
+    let Some((found, _)) = find(app, &s, true).await else {
         let given = match &s.config.path {
             Some(p) => Some(p.clone()),
             None => read_choice(app).await,
