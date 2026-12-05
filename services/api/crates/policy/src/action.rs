@@ -58,6 +58,9 @@ pub enum HumanOnlyAction {
     /// Turn the remote link on or off, a phone's remote access on or off,
     /// or disconnect a phone's remote connections (tray only; ADR-0055).
     RemoteLink,
+    /// Turn on or off adding USB printers by themselves as they are found
+    /// (`printers.auto_add_usb`, tray only; W-09, ADR-0058).
+    AutoAddPrinters,
 }
 
 impl HumanOnlyAction {
@@ -74,6 +77,9 @@ impl HumanOnlyAction {
             HumanOnlyAction::RemovePhone => "removing a paired phone",
             HumanOnlyAction::ManageGrants => "creating, editing or revoking an agent grant",
             HumanOnlyAction::RemoteLink => "turning remote access on or off",
+            HumanOnlyAction::AutoAddPrinters => {
+                "turning adding USB printers by themselves on or off"
+            }
         }
     }
 
@@ -88,6 +94,7 @@ impl HumanOnlyAction {
                 | HumanOnlyAction::PairPhone
                 | HumanOnlyAction::RemovePhone
                 | HumanOnlyAction::ManageGrants
+                | HumanOnlyAction::AutoAddPrinters
         )
     }
 }
@@ -288,6 +295,7 @@ impl Action {
                 HumanOnlyAction::RemovePhone => "remove_phone",
                 HumanOnlyAction::ManageGrants => "manage_grants",
                 HumanOnlyAction::RemoteLink => "remote_link",
+                HumanOnlyAction::AutoAddPrinters => "auto_add_printers",
             },
         }
     }

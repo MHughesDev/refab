@@ -13,7 +13,9 @@
 //!
 //! A phone that sends its link key (`remote-link.md`) also gets the PC's
 //! link key and its own link secret `S` in the claim's answer, once; it is
-//! paired with its remote access off.
+//! paired with its remote access off, unless the code was made with the
+//! welcome screen's tick (`remote`, W-09, ADR-0058): then [`Claimed`] says
+//! so and the claim route turns the link and that phone's remote access on.
 
 pub mod http;
 pub mod phones;
@@ -77,6 +79,9 @@ pub enum ClaimError {
 struct Pending {
     hash: [u8; 32],
     expires_at: i64,
+    /// The person at the PC ticked "Also let this phone reach Refab away
+    /// from home" for this code.
+    remote: bool,
 }
 
 #[derive(Default)]
@@ -103,6 +108,9 @@ pub struct Claimed {
     pub credential: Secret,
     /// With a link key: the PC's link key and the phone's link secret.
     pub link: Option<([u8; 32], LinkSecret)>,
+    /// The code was made with `remote` and the phone has a link key: the
+    /// caller turns the link and this phone's remote access on.
+    pub remote: bool,
 }
 
 /// Parse the QR payload (what the phone does); `None` if it is not exactly
@@ -176,12 +184,19 @@ impl Pairing {
 
     /// A new QR code. Any unused code is cancelled.
     pub fn qr(&self) -> Result<Qr, QrError> {
+        self.qr_with(false)
+    }
+
+    /// A new QR code whose claim also gives the phone remote access when
+    /// `remote` (the welcome screen's tick). Any unused code is cancelled.
+    pub fn qr_with(&self, remote: bool) -> Result<Qr, QrError> {
         let addr = self.lan.ok_or(QrError::LanOff)?;
         let code = Secret::new(random_hex(CODE_BYTES));
         let expires_at = self.clock.now().unix_seconds() + CODE_TTL_S;
         self.lock().pending = Some(Pending {
             hash: sha256(code.expose().as_bytes()),
             expires_at,
+            remote,
         });
         let payload = Secret::new(format!(
             "refab://pair?v={PAYLOAD_VERSION}&a={addr}&c={}&f={}",
@@ -243,6 +258,7 @@ impl Pairing {
             }
         }
         let name = phones::clean_name(name).ok_or(ClaimError::BadName)?;
+        let remote_asked;
         {
             let mut state = self.lock();
             let presented = sha256(code.expose().as_bytes());
@@ -256,6 +272,7 @@ impl Pairing {
                 }
                 return Err(ClaimError::InvalidCode);
             }
+            remote_asked = state.pending.as_ref().is_some_and(|p| p.remote);
             // Single use: gone before the phone is stored.
             state.pending = None;
         }
@@ -266,10 +283,12 @@ impl Pairing {
             .add_with_link(&name, link_key)
             .await
             .map_err(ClaimError::Unavailable)?;
+        let link = pc_key.zip(secret);
         Ok(Claimed {
             phone,
             credential,
-            link: pc_key.zip(secret),
+            remote: remote_asked && link.is_some(),
+            link,
         })
     }
 }

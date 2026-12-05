@@ -9,8 +9,12 @@
 //!   or not the engine pack is installed yet.
 //! - [`server_rule`]: the server's inbound rule (`refab-api.exe`, TCP on the
 //!   listener's port, Private profile only, local subnet only).
-//! - [`install_rules`]: both, the list the installer and the tray's `Fix`
-//!   add, check and remove.
+//! - [`remote_rule`]: the remote link's inbound rule (`refab-api.exe`, UDP
+//!   on the link's default port, every profile; W-09, ADR-0058).
+//! - [`install_rules`]: all three, the list the installer and the tray's
+//!   `Fix` add, check and remove. `check` needs only the workers' and the
+//!   phones' rules ([`required_rules`]): a person may have turned the remote
+//!   link off, which removes its rule.
 //! - [`firewall_status`]: each rule in place, missing, wrong or not
 //!   checkable (`refab-api firewall status`, which the tray reads).
 //! - [`NetworkFence`]: the host's check before a run, over
@@ -68,6 +72,16 @@ pub const SERVER_RULE_NAME: &str = "Refab phone access: refab-api.exe";
 /// The server's program, in `<install>\`.
 pub const SERVER_PROGRAM: &str = "refab-api.exe";
 
+/// The remote link's inbound rule's name (the tray's own `Reach from
+/// anywhere` switch adds and removes the rule of this name too).
+pub const REMOTE_RULE_NAME: &str = "Refab remote link: refab-api.exe";
+
+/// The remote link's default port (`remote_link.port`).
+pub const REMOTE_PORT: u16 = refab_remote_link::DEFAULT_PORT;
+
+/// UDP's IP protocol number.
+pub const UDP: i32 = 17;
+
 /// What a rule does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,6 +92,10 @@ pub enum RuleGroup {
     /// inbound TCP on [`port`](FenceRule::port) only, on the Private profile
     /// only, from the local subnet only.
     Phones,
+    /// Lets paired phones reach the remote link (W-09, ADR-0058): inbound
+    /// UDP on [`port`](FenceRule::port) only, every profile, any remote
+    /// address. Nothing answers on the port while the link is off.
+    Remote,
 }
 
 /// One rule of the list.
@@ -142,12 +160,37 @@ pub fn server_rule_named(name: &str, install_dir: &Path) -> FenceRule {
     }
 }
 
-/// Every rule of the install in `install_dir`: the workers' rules, then the
-/// server's. `refab-api firewall ...` acts on this list.
+/// The remote link's inbound rule for the install in `install_dir`: the
+/// program `<install>\refab-api.exe`, UDP on the link's default port, every
+/// profile (W-09, ADR-0058; `remote-link.md`). The same rule the tray's
+/// `Reach from anywhere` switch adds.
+pub fn remote_rule(install_dir: &Path) -> FenceRule {
+    FenceRule {
+        name: REMOTE_RULE_NAME.to_owned(),
+        program: install_dir.join(SERVER_PROGRAM),
+        group: RuleGroup::Remote,
+        port: Some(REMOTE_PORT),
+    }
+}
+
+/// Every rule of the install in `install_dir`: the workers' rules, the
+/// remote link's, then the server's for phones. `refab-api firewall ...`
+/// acts on this list.
 pub fn install_rules(install_dir: &Path) -> Vec<FenceRule> {
     let mut list = rule_list(install_dir);
+    list.push(remote_rule(install_dir));
     list.push(server_rule(install_dir));
     list
+}
+
+/// The rules of `list` that `check` needs in place: every one but the
+/// remote link's (a person turning the link off removes it, and an update
+/// must not ask for the administrator prompt again for it).
+pub fn required_rules(list: &[FenceRule]) -> Vec<FenceRule> {
+    list.iter()
+        .filter(|r| r.group != RuleGroup::Remote)
+        .cloned()
+        .collect()
 }
 
 /// The firewall profiles a rule is on.
@@ -242,18 +285,38 @@ impl FirewallRule {
         }
     }
 
+    /// The remote link's rule exactly as `add` makes it, for `program` and
+    /// `port`.
+    pub fn remote_link(program: &Path, port: u16) -> FirewallRule {
+        FirewallRule {
+            program: Some(program.display().to_string()),
+            enabled: true,
+            outbound: false,
+            block: false,
+            profiles: Profiles::ALL,
+            protocol: Protocol::Other(UDP),
+            local_ports: port.to_string(),
+            remote_addresses: "*".into(),
+            edge_traversal: false,
+        }
+    }
+
     /// `expected` exactly as `add` makes it.
     pub fn expected(expected: &FenceRule) -> FirewallRule {
         match expected.group {
             RuleGroup::Workers => FirewallRule::blocking(&expected.program),
             RuleGroup::Phones => FirewallRule::phone_access(&expected.program, port_of(expected)),
+            RuleGroup::Remote => FirewallRule::remote_link(&expected.program, port_of(expected)),
         }
     }
 }
 
-/// The port a phones' rule allows.
+/// The port a phones' or the remote link's rule allows.
 fn port_of(rule: &FenceRule) -> u16 {
-    rule.port.unwrap_or(crate::listen::DEFAULT_LAN_PORT)
+    rule.port.unwrap_or(match rule.group {
+        RuleGroup::Remote => REMOTE_PORT,
+        _ => crate::listen::DEFAULT_LAN_PORT,
+    })
 }
 
 /// Reads the PC's firewall rules by name.
@@ -354,6 +417,26 @@ pub fn rule_problem(expected: &FenceRule, found: Option<&FirewallRule>) -> Optio
                     "is not for the local subnet only".into(),
                 ),
                 (!rule.edge_traversal, "allows edge traversal".into()),
+            ]
+        }
+        RuleGroup::Remote => {
+            let port = port_of(expected);
+            vec![
+                (rule.enabled, "is disabled".into()),
+                (!rule.outbound, "is not inbound".into()),
+                (!rule.block, "does not allow".into()),
+                (
+                    rule.profiles == Profiles::ALL,
+                    "is not on every profile".into(),
+                ),
+                (
+                    rule.protocol == Protocol::Other(UDP),
+                    "is not for UDP only".into(),
+                ),
+                (
+                    rule.local_ports.trim() == port.to_string(),
+                    format!("is not for port {port} only"),
+                ),
             ]
         }
     };
@@ -573,6 +656,14 @@ pub fn add_args(rule: &FenceRule) -> String {
             port_of(rule),
             rule.program.display()
         ),
+        // Every profile: the link works whatever Windows calls the network;
+        // nothing answers on the port while the link is off (ADR-0058).
+        RuleGroup::Remote => format!(
+            "advfirewall firewall add rule name=\"{}\" dir=in action=allow enable=yes profile=any protocol=UDP localport={} program=\"{}\" description=\"Phones paired with Refab reach this PC away from home; nothing answers while Reach from anywhere is off.\"",
+            rule.name,
+            port_of(rule),
+            rule.program.display()
+        ),
     }
 }
 
@@ -651,12 +742,13 @@ pub fn run_command(
     rules: &dyn FirewallRules,
     netsh: &dyn Netsh,
 ) -> Result<(), String> {
+    let required = required_rules(list);
     let report = |r: Result<(), Vec<String>>| {
         r.map_err(|problems| {
             format!(
                 "{} of {} firewall rules are not in place: {}",
                 problems.len(),
-                list.len(),
+                required.len(),
                 problems.join("; ")
             )
         })
@@ -664,10 +756,10 @@ pub fn run_command(
     match args {
         ["add"] => {
             add_rules(list, netsh)?;
-            report(check_list(list, rules))
+            report(check_list(&required, rules))
         }
         ["remove"] => remove_rules(list, netsh),
-        ["check"] => report(check_list(list, rules)),
+        ["check"] => report(check_list(&required, rules)),
         ["present"] => {
             for rule in list {
                 if rules.rule(&rule.name)?.is_some() {

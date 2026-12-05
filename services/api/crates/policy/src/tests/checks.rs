@@ -154,6 +154,7 @@ fn check_2_scopes_human_only_actions_refused_to_agents() {
         HumanOnlyAction::RemovePhone,
         HumanOnlyAction::ManageGrants,
         HumanOnlyAction::RemoteLink,
+        HumanOnlyAction::AutoAddPrinters,
     ] {
         let mut g = claude_grant();
         g.scopes.push(GrantScope::RawGcode);
@@ -176,6 +177,7 @@ fn check_2_scopes_tray_only_actions_refused_to_phones() {
         HumanOnlyAction::RemovePhone,
         HumanOnlyAction::ManageGrants,
         HumanOnlyAction::RemoteLink,
+        HumanOnlyAction::AutoAddPrinters,
     ];
     for a in tray_only {
         assert!(a.is_tray_only());

@@ -145,6 +145,7 @@ pub fn router(state: AppState) -> Router {
         .merge(projects::routes())
         // Network printers (M2-04, printers-api spec): a person only.
         .merge(fleet::network::routes())
+        .merge(fleet::auto_add::routes())
         // The printer logbook, Undo, confirming and proposals (M1-26,
         // printers-api spec): reading with `view`, writing a person's.
         .merge(logbook::routes())

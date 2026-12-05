@@ -545,10 +545,10 @@ fn server_rule_is_private_profile_local_subnet_only() {
     );
     assert!(rule_problem(&rule, Some(&FirewallRule::blocking(&rule.program))).is_some());
 
-    // The install's list is the workers' rules, then the server's; the
-    // workers' list (the fence's) does not hold it.
+    // The install's list is the workers' rules, the remote link's, then the
+    // server's; the workers' list (the fence's) holds neither.
     let all = install_rules(&install());
-    assert_eq!(all.len(), rule_list(&install()).len() + 1);
+    assert_eq!(all.len(), rule_list(&install()).len() + 2);
     assert_eq!(all.last(), Some(&rule));
     assert!(
         rule_list(&install())
@@ -681,7 +681,7 @@ fn firewall_command_covers_the_server_rule() {
         err,
         format!(
             "1 of {} firewall rules are not in place: {}: missing",
-            list.len(),
+            list.len() - 1,
             server.name
         )
     );
@@ -693,4 +693,104 @@ fn firewall_command_covers_the_server_rule() {
     assert_eq!(netsh.count(), 0);
     let calls = netsh.calls.lock().unwrap().clone();
     assert!(calls.contains(&delete_args(&server)));
+}
+
+// ------------------------------------------------------------ the remote link's rule (W-09)
+
+/// The installer adds the remote link's rule with the others (ADR-0058):
+/// `refab-api.exe` in the install folder, inbound UDP on 47102 only,
+/// allowed on every profile (the tray's own switch makes the same rule).
+#[test]
+fn install_rules_include_the_remote_link_rule() {
+    let all = install_rules(&install());
+    let remote: Vec<&FenceRule> = all
+        .iter()
+        .filter(|r| r.group == RuleGroup::Remote)
+        .collect();
+    assert_eq!(remote.len(), 1);
+    let rule = remote[0];
+    assert_eq!(*rule, remote_rule(&install()));
+    assert_eq!(rule.name, "Refab remote link: refab-api.exe");
+    assert_eq!(rule.program, install().join("refab-api.exe"));
+    assert_eq!(rule.port, Some(47102));
+    assert_eq!(
+        add_args(rule),
+        format!(
+            r#"advfirewall firewall add rule name="Refab remote link: refab-api.exe" dir=in action=allow enable=yes profile=any protocol=UDP localport=47102 program="{}" description="Phones paired with Refab reach this PC away from home; nothing answers while Reach from anywhere is off.""#,
+            install().join("refab-api.exe").display()
+        )
+    );
+    let made = FirewallRule::expected(rule);
+    assert!(!made.outbound && !made.block && made.enabled && !made.edge_traversal);
+    assert_eq!(made.profiles, Profiles::ALL);
+    assert_eq!(made.protocol, Protocol::Other(UDP));
+    assert_eq!(made.local_ports, "47102");
+    assert_eq!(rule_problem(rule, Some(&made)), None);
+    // TCP, another port or Private only is not the link's rule.
+    let mut tcp = made.clone();
+    tcp.protocol = Protocol::Tcp;
+    assert!(rule_problem(rule, Some(&tcp)).unwrap().contains("UDP"));
+    let mut port = made.clone();
+    port.local_ports = "47101".into();
+    assert!(rule_problem(rule, Some(&port)).is_some());
+    let mut private = made;
+    private.profiles = Profiles::PRIVATE;
+    assert!(rule_problem(rule, Some(&private)).is_some());
+
+    // `add` adds it with the others in the one prompt, `remove` removes it,
+    // `status` reports it as the group `remote`.
+    let netsh = FakeNetsh {
+        list: all.clone(),
+        ..FakeNetsh::default()
+    };
+    run_command(&["add"], &all, &netsh, &netsh).unwrap();
+    assert_eq!(
+        netsh.rule(&rule.name).unwrap(),
+        Some(FirewallRule::expected(rule))
+    );
+    let status = firewall_status(&all, Ok(&netsh));
+    let line = status_line(&status).unwrap();
+    assert!(line.contains(r#""group":"remote""#), "{line}");
+    run_command(&["remove"], &all, &netsh, &netsh).unwrap();
+    assert_eq!(netsh.rule(&rule.name).unwrap(), None);
+}
+
+/// `check` (the installer's decision to ask for the prompt) needs only the
+/// workers' and the phones' rules: a person who turned the link off, which
+/// removes its rule, is not asked again at an update.
+#[test]
+fn check_needs_only_the_phones_and_workers_rules() {
+    let all = install_rules(&install());
+    let netsh = FakeNetsh {
+        list: all.clone(),
+        ..FakeNetsh::default()
+    };
+    run_command(&["add"], &all, &netsh, &netsh).unwrap();
+    netsh
+        .rules
+        .lock()
+        .unwrap()
+        .retain(|(n, _)| n != REMOTE_RULE_NAME);
+    run_command(&["check"], &all, &netsh, &netsh).unwrap();
+    run_command(&["present"], &all, &netsh, &netsh).unwrap();
+    let status = firewall_status(&all, Ok(&netsh));
+    let remote = status
+        .rules
+        .iter()
+        .find(|r| r.group == RuleGroup::Remote)
+        .unwrap();
+    assert_eq!(remote.state, RuleState::Missing);
+    assert_eq!(required_rules(&all).len(), all.len() - 1);
+    // A phones' rule missing still fails the check, counted over the
+    // required rules.
+    netsh
+        .rules
+        .lock()
+        .unwrap()
+        .retain(|(n, _)| n != SERVER_RULE_NAME);
+    let err = run_command(&["check"], &all, &netsh, &netsh).unwrap_err();
+    assert!(
+        err.starts_with(&format!("1 of {} firewall rules", all.len() - 1)),
+        "{err}"
+    );
 }

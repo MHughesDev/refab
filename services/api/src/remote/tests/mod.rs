@@ -5,4 +5,5 @@
 mod gate;
 mod harness;
 mod link;
+mod pairing;
 mod units;
