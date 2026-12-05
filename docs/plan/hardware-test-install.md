@@ -35,6 +35,7 @@ Do not use the artifacts of a **Release** workflow *dry run*: they are signed wi
 1. Run `Refab_…_x64-setup.exe`.
 2. Windows SmartScreen says *"Windows protected your PC"* because the installer is not signed yet. Choose **More info**, then **Run anyway**. Only do this for the file you downloaded from the draft release or the CI run above.
 3. Finish the installer. Refab starts, opens its window the first time, and its icon appears in the system tray, by the clock. The window has the pages on the left (**Home**, **Printers**, **Jobs**, … **Settings**; **Ctrl+1** to **Ctrl+8** go to them) and red **Stop everything** at the bottom left.
+   - The installer's last page has **Let Claude on this PC use Refab (Claude Code and Claude Desktop)**, ticked. Leave it ticked to have Claude connected automatically: Refab makes the grant **Claude on this PC** (view, design, prepare, ask to print; every print still waits for your OK) and adds itself to Claude Code's and Claude Desktop's settings, with no token to copy. Restart Claude Desktop if it was open. **Phones & agents → Claude on this PC** shows what was connected and has the switch to turn it off.
    - Closing the window keeps Refab running in the tray, so printers stay watched; click the tray icon to open it again. To quit, right-click the icon and choose **Quit Refab**. While a printer is printing or heating, Refab asks first.
 
 What the installer puts in Refab's install folder (the folder it showed; it installs for your user only):
