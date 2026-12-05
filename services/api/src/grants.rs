@@ -109,7 +109,7 @@ pub struct GrantRecord {
     /// The agent's latest tool call (unix seconds), filled by [`list`];
     /// `null` when it never called one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_used_at: Option<Option<i64>>,
+    pub last_used_at: Option<Option<refab_protocol::Timestamp>>,
     /// The install's access level when this record was loaded (not a grant
     /// field, never shown with the grant).
     #[serde(skip)]
@@ -195,7 +195,7 @@ pub async fn list(tx: &mut Tx) -> Result<Vec<GrantRecord>, ServiceError> {
         .bind(r.grant.agent_id.as_str())
         .fetch_one(&mut **tx)
         .await?;
-        r.last_used_at = Some(last);
+        r.last_used_at = Some(last.map(crate::db::from_epoch));
         records.push(r);
     }
     Ok(records)

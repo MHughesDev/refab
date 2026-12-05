@@ -2263,6 +2263,21 @@ async fn every_agent_reaches_every_printer_through_tools() {
     let mut all = vec![first.as_str(), other.as_str()];
     all.sort();
     assert_eq!(ids, all);
+
+    // The agents list's `Last used` (W-10): this agent called tools; a new
+    // one has not.
+    let fresh = w.grant().await;
+    let mut tx = w.app.db.read().await.unwrap();
+    let list = crate::grants::list(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    let last = |id: &AgentId| {
+        list.iter()
+            .find(|r| &r.grant.agent_id == id)
+            .unwrap()
+            .last_used_at
+    };
+    assert!(matches!(last(&agent), Some(Some(_))));
+    assert_eq!(last(&fresh), Some(None));
 }
 
 #[tokio::test]

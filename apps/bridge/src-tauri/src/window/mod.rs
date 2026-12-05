@@ -12,15 +12,12 @@
 //! - [`assistant`]: the Assistant's app socket, held in Rust (W-06).
 //! - [`projects`]: the Projects page's files, export, import and `Show in
 //!   folder`, which do not fit the gateway's JSON text.
-//! - [`extension`]: `Add to Claude Desktop` (W-07), a grant and a `.mcpb`
-//!   file that holds no token.
 //! - [`slicer`]: Settings › Slicer's `Choose…` (G-01): the picked
 //!   program goes to `PUT /v1/slicer` from Rust.
 
 pub mod activation;
 pub mod assistant;
 pub mod desk;
-pub mod extension;
 pub mod gateway;
 pub mod lifecycle;
 pub mod projects;
@@ -46,7 +43,6 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "remove_phone",
     "rename_phone",
     "create_grant",
-    "rotate_grant_token",
     "revoke_grant",
     "set_model_api_key",
     "pair_bridge",
@@ -72,7 +68,6 @@ pub const PRESS_COMMANDS: &[&str] = &[
     "set_openai_compatible_api_key",
     "remove_model_api_key",
     "copy_secret_text",
-    "add_to_claude_desktop",
     "add_scan_engine",
     "update_scan_engine",
     "remove_scan_engine",

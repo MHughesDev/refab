@@ -107,6 +107,10 @@ export class FakePc implements PinnedTransport {
   pairingRemote: boolean | undefined = undefined;
   /** The `link_key` the phone claimed with, if any. */
   phoneLinkKey: string | undefined;
+  /** The install's agent access level (W-10; `GET`/`PUT /v1/agents/access`). */
+  agentAccess: 'limited' | 'full' = 'full';
+  /** Set to refuse a `PUT /v1/agents/access`. */
+  agentAccessError: PinnedResponse | undefined;
 
   printers: PrinterRecord[] = [
     printer('prn_ender3', 'Ender 3', {
@@ -284,6 +288,14 @@ export class FakePc implements PinnedTransport {
     if (method === 'POST' && m(/^\/v1\/jobs\/[^/]+\/(approve|deny|bed-clear|cancel)$/)) return json(200, { ok: true });
     if (method === 'POST' && m(/^\/v1\/printers\/[^/]+\/stop$/)) return json(202, { sent: 'printer.emergency_stop' });
     if (method === 'POST' && path === '/v1/kill-switch') return json(200, { engaged: true });
+    if (method === 'GET' && path === '/v1/agents/access') return json(200, { access: this.agentAccess });
+    if (method === 'PUT' && path === '/v1/agents/access') {
+      if (this.agentAccessError) return this.agentAccessError;
+      const { access } = JSON.parse(body ?? '{}') as { access?: unknown };
+      if (access !== 'limited' && access !== 'full') return json(400, { error: { code: 'bad_request', message: 'access is limited or full' } });
+      this.agentAccess = access;
+      return json(200, { access });
+    }
     if (method === 'PUT' && path === '/v1/secrets/model-api-key') return { status: 204, body: '' };
     if (method === 'PUT' && m(/^\/v1\/printers\/[^/]+\/access-code$/)) return { status: 204, body: '' };
     return json(404, { error: { code: 'not_found', message: `${method} ${path}` } });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Grants } from "../src/components/Grants";
 import { KillSwitch, ModelApiKey } from "../src/components/Settings";
 import { serverText } from "../src/components/Status";
@@ -23,73 +23,54 @@ describe("controls", () => {
     await screen.findByText("The kill switch is not active yet: it arrives with work package M1-10.");
   });
 
+  // W-10: `Connect another app` makes a grant named "Another app" and shows
+  // its token once, in the paste block; `Done` drops it.
   test("grant_token_is_shown_once", async () => {
     const token = "rfa.0123456789abcdef";
-    const grant: Grant = {
-      agent_id: "agt_1",
-      name: "Claude Desktop",
-      scopes: ["view"],
-      printers: null,
-      revoked: false,
-      suspended: false,
-      kind: "mcp",
-    };
+    const grant: Grant = { agent_id: "agt_1", name: "Another app", last_used_at: null, revoked: false, suspended: false, kind: "mcp" };
     const api = fakeApi({
       grants: () => Promise.resolve([grant]),
+      installInfo: () => Promise.resolve({ exe: "C:\\Refab\\refab-api.exe", port: 47100, data_dir: "C:\\Refab Data", version: "0.1.0" }),
       createGrant: () => Promise.resolve({ grant, token }),
     });
     renderWith(api, <Grants />);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Claude Desktop" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create agent token" }));
-    const shown = (await screen.findByLabelText("Agent token")) as HTMLInputElement;
-    expect(shown.value).toBe(token);
-    expect(api.createGrant).toHaveBeenCalledWith("Claude Desktop", ["view"], null);
-    fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
-    expect(screen.queryByLabelText("Agent token")).toBeNull();
+    const connect = (await screen.findByRole("button", { name: "Connect another app" })) as HTMLButtonElement;
+    await waitFor(() => expect(connect.disabled).toBe(false));
+    fireEvent.click(connect);
+    const shown = await screen.findByLabelText("Paste this");
+    expect(shown.textContent).toContain(token);
+    expect(api.createGrant).toHaveBeenCalledWith("Another app");
+    screen.getByText("Copy this now. It is shown once.");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByLabelText("Paste this")).toBeNull();
     expect(document.body.innerHTML).not.toContain(token);
   });
 
+  // W-10 (ADR-0059): a grant has no printers; each row is its name, when it
+  // was last used and Revoke. Every agent reaches every printer.
   test("grant_with_chosen_printers", async () => {
-    const rows = [
-      { printer_id: "prn_ender", name: "Ender 3", state: null, job_id: null },
-      { printer_id: "prn_mk4", name: "MK4", state: null, job_id: null },
-    ];
-    const limited: Grant = {
-      agent_id: "agt_2",
-      name: "Claude Code",
-      scopes: ["view", "print"],
-      printers: ["prn_mk4", "prn_gone"],
-      revoked: false,
-      suspended: false,
-      kind: "mcp",
-    };
-    const all: Grant = { ...limited, agent_id: "agt_1", name: "Claude Desktop", printers: null };
+    const used: Grant = { agent_id: "agt_2", name: "Claude Code", last_used_at: new Date().toISOString(), revoked: false, suspended: false, kind: "mcp" };
+    const fresh: Grant = { ...used, agent_id: "agt_1", name: "Another app", last_used_at: null };
+    const paused: Grant = { ...used, agent_id: "agt_3", name: "Paused app", suspended: true };
+    const gone: Grant = { ...used, agent_id: "agt_4", name: "Gone app", revoked: true };
     const api = fakeApi({
-      grants: () => Promise.resolve([all, limited]),
-      printers: () => Promise.resolve(rows as never),
-      createGrant: (_n, _s, printers) => Promise.resolve({ grant: { ...limited, printers }, token: "rfa.0123456789abcdef" }),
+      grants: () => Promise.resolve([fresh, used, paused, gone]),
+      installInfo: () => Promise.resolve({ exe: "C:\\Refab\\refab-api.exe", port: 47100, data_dir: "C:\\Refab Data", version: "0.1.0" }),
     });
     renderWith(api, <Grants />);
-    // Each grant shows its printers in words; an ID the PC no longer knows is a removed printer.
-    await waitFor(() => expect(screen.getByTestId("grant-printers-agt_2").textContent).toBe("MK4, a removed printer"));
-    expect(screen.getByTestId("grant-printers-agt_1").textContent).toBe("All printers");
-
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Claude Code" } });
-    // `All printers` is the default.
-    expect((screen.getByLabelText("All printers") as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByLabelText("Chosen printers"));
-    // Chosen with none ticked: nothing can be created.
-    const create = screen.getByRole("button", { name: "Create agent token" }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    screen.getByText("Tick at least one printer.");
-    fireEvent.click(screen.getByLabelText("MK4"));
-    expect(create.disabled).toBe(false);
-    fireEvent.click(create);
-    await screen.findByLabelText("Agent token");
-    expect(api.createGrant).toHaveBeenCalledTimes(1);
-    expect(api.createGrant).toHaveBeenCalledWith("Claude Code", ["view"], ["prn_mk4"]);
-    // The form is back to `All printers` for the next grant.
-    expect((screen.getByLabelText("All printers") as HTMLInputElement).checked).toBe(true);
+    await waitFor(() => expect(screen.getByTestId("grant-used-agt_1").textContent).toBe("Not used yet"));
+    expect(screen.getByTestId("grant-used-agt_2").textContent).toMatch(/^Last used /);
+    expect(screen.getByTestId("grant-used-agt_3").textContent).toBe("Paused by Stop everything");
+    expect(screen.queryByText("Gone app")).toBeNull();
+    for (const id of ["agt_1", "agt_2", "agt_3"]) {
+      const row = screen.getByTestId(`grant-used-${id}`).closest("li") as HTMLElement;
+      expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Revoke"]);
+    }
+    const text = document.body.textContent ?? "";
+    for (const gone of ["All printers", "Chosen printers", "Scopes", "Create agent token"]) {
+      expect(text).not.toContain(gone);
+    }
+    expect(api.printers).not.toHaveBeenCalled();
   });
 
   test("model_api_key_is_sent_once_and_cleared", async () => {

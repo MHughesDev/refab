@@ -110,9 +110,10 @@ describe("claude on this pc", () => {
     );
   });
 
+  // W-10: no grant has `Set up` or `New token` any more; each has `Revoke`.
   test("the_local_grant_has_no_set_up_or_new_token", async () => {
-    const local: Grant = { agent_id: "agt_local", name: "Claude on this PC", scopes: ["view", "design", "prepare", "print"], printers: null, revoked: false, suspended: false, kind: "mcp" };
-    const other: Grant = { ...local, agent_id: "agt_other", name: "My agent", scopes: ["view"] };
+    const local: Grant = { agent_id: "agt_local", name: "Claude on this PC", last_used_at: null, revoked: false, suspended: false, kind: "mcp" };
+    const other: Grant = { ...local, agent_id: "agt_other", name: "My agent" };
     const api = fakeApi({
       claudeOnThisPc: () => Promise.resolve(ON),
       grants: () => Promise.resolve([local, other]),
@@ -122,11 +123,11 @@ describe("claude on this pc", () => {
     renderWith(api, <Grants />);
     const mine = (await screen.findByText("Claude on this PC")).closest("li") as HTMLElement;
     const theirs = screen.getByText("My agent").closest("li") as HTMLElement;
-    await waitFor(() => expect(within(theirs).queryByRole("button", { name: "Set up" })).toBeTruthy());
-    await waitFor(() => expect(within(mine).queryByRole("button", { name: "New token" })).toBeNull());
-    expect(within(mine).queryByRole("button", { name: "Set up" })).toBeNull();
-    expect(within(mine).getByRole("button", { name: "Revoke" })).toBeTruthy();
-    expect(within(theirs).getByRole("button", { name: "New token" })).toBeTruthy();
+    for (const row of [mine, theirs]) {
+      await waitFor(() => expect(within(row).getByRole("button", { name: "Revoke" })).toBeTruthy());
+      expect(within(row).queryByRole("button", { name: "Set up" })).toBeNull();
+      expect(within(row).queryByRole("button", { name: "New token" })).toBeNull();
+    }
   });
 
   test("never_reachable_from_the_chat", () => {

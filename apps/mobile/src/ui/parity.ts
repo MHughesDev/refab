@@ -70,6 +70,8 @@ export const FRAME_ACTIONS: readonly FrameAction[] = [
 export const NOT_FROM_CHAT: readonly { named: string; controls: readonly RegExp[] }[] = [
   { named: 'releasing the kill switch', controls: [/^kill-switch:release$/] },
   { named: 'the licence notices', controls: [/^settings:licences$/, /^notices:show-packages$/] },
+  // W-10 (ADR-0059): no agent changes or proposes it.
+  { named: 'the agent access level', controls: [/^settings:agent-access:(limited|full)$/] },
   { named: 'editing or deleting a logbook entry a person or detection wrote', controls: [/^log-entry:(kind:[a-z_]+|text|save|delete)$/] },
   // Entering, replacing or removing a key: only the secure field of Settings → Assistant.
   { named: 'either model API key', controls: [/^assistant:key:(enter|control|save|remove)$/] },

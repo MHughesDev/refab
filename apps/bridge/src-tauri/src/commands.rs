@@ -364,25 +364,16 @@ pub struct GrantWithToken {
     pub token: String,
 }
 
-/// Create an agent grant. The token goes to the window once.
-pub async fn create_grant(
-    host: &Host,
-    name: &str,
-    scopes: &[String],
-    printers: Option<&[String]>,
-) -> UiResult<GrantWithToken> {
-    let (grant, token) = client(host)?.create_grant(name, scopes, printers).await?;
+/// Create an agent grant (`Connect another app`, W-10): a name only; what it
+/// may do is the install's agent access level. The token goes to the window
+/// once.
+pub async fn create_grant(host: &Host, name: &str) -> UiResult<GrantWithToken> {
+    let (grant, token) = client(host)?.create_grant(name).await?;
     tracing::info!(agent_id = %grant.agent_id, "agent grant created in the tray");
     Ok(GrantWithToken {
         grant,
         token: token.expose().to_owned(),
     })
-}
-
-/// A new token for a grant; the old one stops working. Shown once.
-pub async fn rotate_grant_token(host: &Host, agent_id: &str) -> UiResult<String> {
-    let token = client(host)?.rotate_grant_token(agent_id).await?;
-    Ok(token.expose().to_owned())
 }
 
 /// Revoke a grant.

@@ -114,6 +114,16 @@ pub const ROUTES: &[Route] = &[
         "/v1/assistant",
         (SOCKET, "`GET /v1/assistant` (a person only)"),
     ),
+    // Phones & agents › Agent access (W-10; ADR-0059): a person's own
+    // route on the server (an agent gets `403 human_only`); the change is
+    // the press of its own option.
+    read("/v1/agents/access", (DESKTOP, "`GET /v1/agents/access`")),
+    act(
+        "PUT",
+        "/v1/agents/access",
+        true,
+        (DESKTOP, "`PUT /v1/agents/access`"),
+    ),
     read(
         "/v1/assistant/conversation",
         (SOCKET, "`GET /v1/assistant/conversation?limit=N`"),

@@ -119,11 +119,15 @@ export interface RemoteSwitchAnswer extends WindowAnswer {
   note: string | null;
 }
 
+/**
+ * An agent grant: an identity only (W-10, ADR-0059). What every agent may do
+ * is the install's agent access level, not the grant.
+ */
 export interface Grant {
   agent_id: string;
   name: string;
-  scopes: string[];
-  printers: string[] | null;
+  /** Its latest tool call (RFC 3339), or `null`; absent from an older server. */
+  last_used_at?: string | null;
   revoked: boolean;
   suspended: boolean;
   kind: string;
@@ -152,11 +156,6 @@ export interface ClaudeStatus {
 export interface GrantWithToken {
   grant: Grant;
   token: string;
-}
-
-/** `Add to Claude Desktop` (W-07): the new grant, its token (shown once) and the saved file's name. */
-export interface AddedToClaudeDesktop extends GrantWithToken {
-  file: string;
 }
 
 export interface WindowSettings {
@@ -310,8 +309,8 @@ export interface TrayApi {
   removePhone(phoneId: string): Promise<void>;
   renamePhone(phoneId: string, name: string): Promise<void>;
   grants(): Promise<Grant[]>;
-  createGrant(name: string, scopes: string[], printers: string[] | null): Promise<GrantWithToken>;
-  rotateGrantToken(agentId: string): Promise<string>;
+  /** `Connect another app` (W-10): a grant with only a name; its token is shown once. */
+  createGrant(name: string): Promise<GrantWithToken>;
   revokeGrant(agentId: string): Promise<Grant>;
   setModelApiKey(value: string): Promise<void>;
   /** The kill switch: `POST /v1/kill-switch` through `api`. */
@@ -378,11 +377,6 @@ export interface TrayApi {
   removeModelApiKey(name: ModelKeyName): Promise<void>;
   /** `Copy` of text holding a token: out of clipboard history, cleared after 60 s. */
   copySecretText(text: string): Promise<void>;
-  /**
-   * `Add to Claude Desktop` (W-07): Rust's save dialog, a `.mcpb` file that
-   * holds no token, then the grant. `null` when the person cancels.
-   */
-  addToClaudeDesktop(name: string, scopes: string[], printers: string[] | null): Promise<AddedToClaudeDesktop | null>;
   /** The scan engine (P1-26): what this build offers, what is installed, the progress (a read). */
   scanEngine(): Promise<EngineStatus>;
   /** `Add the scan engine`: starts the download from this version's release. */
@@ -454,7 +448,6 @@ export const PRESS_COMMANDS = [
   "remove_phone",
   "rename_phone",
   "create_grant",
-  "rotate_grant_token",
   "revoke_grant",
   "set_model_api_key",
   "pair_bridge",
@@ -480,7 +473,6 @@ export const PRESS_COMMANDS = [
   "set_openai_compatible_api_key",
   "remove_model_api_key",
   "copy_secret_text",
-  "add_to_claude_desktop",
   "add_scan_engine",
   "update_scan_engine",
   "remove_scan_engine",
@@ -526,8 +518,7 @@ export const tauriApi: TrayApi = {
   removePhone: (phoneId) => acting("remove_phone", { phoneId }),
   renamePhone: (phoneId, name) => acting("rename_phone", { phoneId, name }),
   grants: () => invoke("grants"),
-  createGrant: (name, scopes, printers) => acting("create_grant", { name, scopes, printers }),
-  rotateGrantToken: (agentId) => acting("rotate_grant_token", { agentId }),
+  createGrant: (name) => acting("create_grant", { name }),
   revokeGrant: (agentId) => acting("revoke_grant", { agentId }),
   setModelApiKey: (value) => acting("set_model_api_key", { value }),
   killSwitch: async () => {
@@ -565,7 +556,6 @@ export const tauriApi: TrayApi = {
   setOpenAiCompatibleApiKey: (value) => acting("set_openai_compatible_api_key", { value }),
   removeModelApiKey: (name) => acting("remove_model_api_key", { name }),
   copySecretText: (text) => acting("copy_secret_text", { text }),
-  addToClaudeDesktop: (name, scopes, printers) => acting("add_to_claude_desktop", { name, scopes, printers }),
   scanEngine: () => invoke("scan_engine"),
   addScanEngine: () => acting("add_scan_engine"),
   updateScanEngine: () => acting("update_scan_engine"),

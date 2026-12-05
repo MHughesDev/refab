@@ -570,7 +570,6 @@ async fn phones_and_grants_tray_only() {
         "remove_phone",
         "rename_phone",
         "create_grant",
-        "rotate_grant_token",
         "revoke_grant",
         "copy_secret_text",
         "set_model_api_key",
@@ -584,6 +583,18 @@ async fn phones_and_grants_tray_only() {
         assert!(COMMANDS.contains(&c), "{c}");
         assert!(!PRESS_COMMANDS.contains(&c), "{c}");
     }
+    // W-10 (ADR-0059): no `Add to Claude Desktop` and no `New token`.
+    for c in ["add_to_claude_desktop", "rotate_grant_token"] {
+        assert!(!COMMANDS.contains(&c), "{c} is still a command");
+        assert!(!PRESS_COMMANDS.contains(&c), "{c}");
+    }
+    // The agent access level is a press of its own option through `api`,
+    // a human-only route (an agent gets `403 human_only`).
+    let put = refab_bridge::window::routes::find("PUT", "/v1/agents/access").unwrap();
+    assert!(put.human_only);
+    assert_eq!(put.access, refab_bridge::window::routes::Access::Press);
+    let get = refab_bridge::window::routes::find("GET", "/v1/agents/access").unwrap();
+    assert_eq!(get.access, refab_bridge::window::routes::Access::Read);
     // No window route reaches pairing, phones, grants or secrets, whatever
     // the method.
     for r in ROUTES {

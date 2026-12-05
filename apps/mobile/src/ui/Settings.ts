@@ -2,7 +2,8 @@
 // printer page's Settings for one printer), reachable even when the
 // Assistant is down: first `Assistant`, which opens Settings → Assistant
 // (the model provider, its address, model and key; ADR-0038,
-// AssistantSettings.ts); each printer's profile, approval mode and safety
+// AssistantSettings.ts), then Agent access, Limited or Full (W-10,
+// AgentAccess.ts); each printer's profile, approval mode and safety
 // limits (the Refab SettingsCard), its access code for a network printer
 // (SecureInput); from P1 the scan tier (ComputeTierCard, P1-17); the slicer
 // the PC uses, one read-only line (G-01). At the
@@ -20,6 +21,7 @@ import type { StripItem } from '../status/strip.ts';
 import { SPACE, useTheme } from '../theme/index.ts';
 import { GroupLabel, h, LinkRow, usePlatform } from './kit.ts';
 import { LocalCardView } from './local-cards.ts';
+import { AgentAccessCard } from './AgentAccess.ts';
 
 /** The privacy policy: docs/privacy.md on GitHub (the Play listing's privacy-policy URL). */
 export const PRIVACY_POLICY_URL = 'https://github.com/MHughesDev/refab/blob/main/docs/privacy.md';
@@ -137,6 +139,8 @@ export function SettingsBody({
     P.View as never,
     { testID: 'settings', style: { gap: SPACE.xxl } },
     h(LinkRow, { testID: 'settings:assistant', icon: 'chat', label: 'Assistant', detail: 'Model provider, key and limits', last: true, onPress: onAssistant }),
+    // Agent access (W-10; ADR-0059): the app's own human-only card.
+    h(AgentAccessCard, { client }),
     printers.map(p => h(PrinterSettings, { key: p.printerId, session, printer: p, network: networkPrinters.has(p.printerId), client })),
     printers.length === 0 ? h(P.Text as never, { testID: 'settings:no-printers', style: styles.secondary }, 'No printers yet.') : null,
     // The scan tier: what the PC's graphics allow, and the person's pin (photos-to-cad.md, "A pinned lower tier").
