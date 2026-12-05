@@ -384,9 +384,15 @@ fn link_closes_a_connection_that_is_too_slow_with_the_token() {
 fn link_accepts_at_most_16_connections_at_once() {
     let p = pair(None, true);
     connected(&p);
-    // 16 connections that hold their slot (waiting for the token).
+    // 16 connections that hold their slot: each sends the token and stays
+    // open (one still waiting for the token would give its slot back after
+    // TOKEN_WAIT, which a slow machine can reach before the 17th arrives).
     let held: Vec<TcpStream> = (0..MAX_LOCAL_CONNECTIONS)
-        .map(|_| TcpStream::connect(("127.0.0.1", p.link.port())).unwrap())
+        .map(|_| {
+            let mut tcp = TcpStream::connect(("127.0.0.1", p.link.port())).unwrap();
+            tcp.write_all(p.link.token().bytes()).unwrap();
+            tcp
+        })
         .collect();
     std::thread::sleep(Duration::from_millis(200));
     // The 17th is closed at once, even with the token.
