@@ -344,7 +344,7 @@ async fn usb_auto_add_never_adds_network_printers() {
         .await;
     auto.pump().await;
     assert!(printers(&s).await.is_empty());
-    // A scan's answer (a person's or an agent's) is not the watch.
+    // A probe's answer (it carries its `command_id`) is never added.
     let mut scanned = usb("COM3", None);
     scanned.command_id = Some(serde_json::from_value(json!(crate::ids::new_id("cmd"))).unwrap());
     bridge.send(BridgeBody::PrinterDiscovered(scanned)).await;

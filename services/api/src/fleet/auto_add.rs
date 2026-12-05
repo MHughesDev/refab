@@ -197,8 +197,8 @@ impl AutoAdd {
             return;
         };
         let outcome = match body {
-            // The bridge's own watch only, never a person's or an agent's
-            // scan (those answer with the scan's `command_id`).
+            // A USB port the bridge reports (its watch, or a scan); never a
+            // `discovery.probe`'s answer (`command_id`).
             BridgeBody::PrinterDiscovered(d) if d.command_id.is_none() && is_usb_port(&d) => {
                 self.consider(&device_id, d).await.map(drop)
             }

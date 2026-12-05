@@ -18,6 +18,7 @@ mod safety;
 mod settings;
 mod spy;
 mod standing;
+mod usb_watch;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
