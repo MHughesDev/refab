@@ -69,6 +69,39 @@ pub struct PortInfo {
     pub product: Option<String>,
 }
 
+/// Whether a USB serial port's vendor and product ID are a known 3D-printer
+/// board or the USB-serial chip printer boards use (W-09: only these are
+/// added by themselves; any other port, such as a phone's modem, is only
+/// listed for `Add printer`). A vendor with `None` counts for all its
+/// products: those vendors make printers or printer boards only, or the
+/// boards Marlin runs on.
+pub fn is_printer_board(vid: u16, pid: u16) -> bool {
+    const BOARDS: &[(u16, Option<u16>)] = &[
+        // WCH (QinHeng) CH340, CH341, CH343, CH9102: most Creality and Anet boards.
+        (0x1a86, Some(0x7523)),
+        (0x1a86, Some(0x5523)),
+        (0x1a86, Some(0x55d3)),
+        (0x1a86, Some(0x55d4)),
+        // Silicon Labs CP210x.
+        (0x10c4, Some(0xea60)),
+        // FTDI FT232R and FT230X.
+        (0x0403, Some(0x6001)),
+        (0x0403, Some(0x6015)),
+        // STM32 virtual COM port: BigTreeTech SKR and other 32-bit boards.
+        (0x0483, Some(0x5740)),
+        // Marlin's own ID on LPC176x boards (SKR 1.3/1.4).
+        (0x1d50, Some(0x6029)),
+        // Teensy (Printrboard and others).
+        (0x16c0, Some(0x0483)),
+        // Prusa Research.
+        (0x2c99, None),
+        // Arduino (Mega 2560 with RAMPS): arduino.cc and arduino.org.
+        (0x2341, None),
+        (0x2a03, None),
+    ];
+    BOARDS.iter().any(|&(v, p)| v == vid && p.is_none_or(|p| p == pid))
+}
+
 /// The serial ports on this machine.
 pub fn list_ports() -> Result<Vec<PortInfo>, TransportError> {
     let ports = serialport::available_ports()
@@ -322,6 +355,22 @@ impl AsyncWrite for SerialStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// W-09: only printer boards and the chips they use are added by
+    /// themselves; a phone's modem port is not (seen on the owner's PC: a
+    /// Samsung phone's `USB Serial Device`, 04E8:6860).
+    #[test]
+    fn printer_board_list() {
+        assert!(is_printer_board(0x1a86, 0x7523), "CH340 (Ender-3 V2 Neo)");
+        assert!(is_printer_board(0x10c4, 0xea60), "CP2102");
+        assert!(is_printer_board(0x0483, 0x5740), "STM32 VCP");
+        assert!(is_printer_board(0x2c99, 0x0002), "Prusa, any product");
+        assert!(is_printer_board(0x2341, 0x0042), "Arduino Mega 2560");
+        assert!(!is_printer_board(0x04e8, 0x6860), "Samsung phone modem");
+        assert!(!is_printer_board(0x18d1, 0x4ee7), "Google phone");
+        assert!(!is_printer_board(0x1a86, 0xe008), "a WCH product that is not a serial chip");
+        assert!(!is_printer_board(0x0403, 0x6010), "an FTDI part not used on printer boards");
+    }
 
     #[tokio::test]
     async fn opening_a_missing_port_is_unavailable() {

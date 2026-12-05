@@ -624,6 +624,7 @@ pub(crate) mod tests {
             source: None,
             needs_key: None,
             checked: None,
+            printer_board: None,
             command_id: None,
         }
     }
@@ -1442,6 +1443,7 @@ pub(crate) mod tests {
             source: None,
             needs_key: None,
             checked: None,
+            printer_board: None,
             command_id: None,
         }
     }

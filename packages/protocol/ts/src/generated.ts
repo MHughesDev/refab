@@ -1341,6 +1341,10 @@ export interface PrinterDiscovered {
    */
   needs_key?: boolean | null;
   /**
+   * USB only: the port's USB vendor and product ID are a known 3D-printer board or USB-serial chip.
+   */
+  printer_board?: boolean | null;
+  /**
    * M2, network only: how the bridge found it.
    */
   source?: DiscoverySource | null;

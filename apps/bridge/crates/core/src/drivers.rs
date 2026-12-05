@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use refab_driver::{PrinterDriver, TokioClock};
+use refab_driver_marlin_usb::serial::{PortInfo, is_printer_board};
 use refab_driver_marlin_usb::{MarlinConfig, MarlinDriver, SerialConfig, SerialTransport};
 use refab_driver_moonraker::{
     ApiKey as MoonrakerKey, MoonrakerConfig, MoonrakerDriver, NetConfig, UserCaps, identify_at,
@@ -269,22 +270,7 @@ impl DriverFactory for StandardDrivers {
                 return Vec::new();
             }
         };
-        ports
-            .into_iter()
-            .filter(|p| p.usb_ids.is_some())
-            .map(|p| PrinterDiscovered {
-                discovery_key: format!("usb:{}", p.name),
-                transport: TransportKind::Usb,
-                driver: DriverName::parse(MARLIN_USB).ok(),
-                name: p.product,
-                model: None,
-                address: Some(p.name),
-                source: None,
-                needs_key: None,
-                checked: None,
-                command_id: None,
-            })
-            .collect()
+        ports.into_iter().filter_map(usb_report).collect()
     }
 
     fn network_drivers(&self) -> Vec<DriverName> {
@@ -390,6 +376,27 @@ impl DriverFactory for StandardDrivers {
     }
 }
 
+/// How a serial port is reported: USB ports only, each with the USB driver
+/// (so `Add printer` lists it), and `printer_board` saying whether its USB
+/// IDs are a known printer board or chip (only those are added by
+/// themselves, W-09).
+pub fn usb_report(p: PortInfo) -> Option<PrinterDiscovered> {
+    let (vid, pid) = p.usb_ids?;
+    Some(PrinterDiscovered {
+        discovery_key: format!("usb:{}", p.name),
+        transport: TransportKind::Usb,
+        driver: DriverName::parse(MARLIN_USB).ok(),
+        name: p.product,
+        model: None,
+        address: Some(p.name),
+        source: None,
+        needs_key: None,
+        checked: None,
+        printer_board: Some(is_printer_board(vid, pid)),
+        command_id: None,
+    })
+}
+
 /// The services mDNS answers named, one per instance, at a private
 /// address, with the driver of their service type. Answers with no port or
 /// no private address are dropped.
@@ -432,6 +439,32 @@ mod tests {
 
     fn printer() -> PrinterId {
         PrinterId::parse("prn_01JD7X8K3M5N6P7Q8R9S0T1V2W").unwrap()
+    }
+
+    fn port(name: &str, usb_ids: Option<(u16, u16)>) -> PortInfo {
+        PortInfo {
+            name: name.into(),
+            usb_ids,
+            product: None,
+        }
+    }
+
+    /// W-09: a CH340 is marked a printer board; a phone's modem port is
+    /// not, and keeps its driver so `Add printer` still lists it; a port
+    /// with no USB IDs is not reported.
+    #[test]
+    fn usb_report_marks_printer_boards() {
+        let ch340 = usb_report(port("COM3", Some((0x1a86, 0x7523))));
+        let ch340 = ch340.expect("a CH340 is reported");
+        assert_eq!(ch340.printer_board, Some(true));
+        assert_eq!(ch340.driver.as_ref().map(DriverName::as_str), Some("marlin_usb"));
+        assert_eq!(ch340.address.as_deref(), Some("COM3"));
+        let phone = usb_report(port("COM4", Some((0x04e8, 0x6860))));
+        let phone = phone.expect("a phone's port is still reported");
+        assert_eq!(phone.printer_board, Some(false));
+        assert_eq!(phone.driver.as_ref().map(DriverName::as_str), Some("marlin_usb"));
+        assert_eq!(phone.discovery_key, "usb:COM4");
+        assert!(usb_report(port("COM1", None)).is_none());
     }
 
     #[tokio::test]

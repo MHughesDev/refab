@@ -57,6 +57,7 @@ impl DriverFactory for Ports {
                 source: None,
                 needs_key: None,
                 checked: None,
+                printer_board: Some(true),
                 command_id: None,
             })
             .collect()

@@ -31,6 +31,7 @@ fn usb(port: &str, product: Option<&str>) -> PrinterDiscovered {
         source: None,
         needs_key: None,
         checked: None,
+        printer_board: Some(true),
         command_id: None,
     }
 }
@@ -46,6 +47,7 @@ fn network(host: &str) -> PrinterDiscovered {
         source: None,
         needs_key: None,
         checked: None,
+        printer_board: None,
         command_id: None,
     }
 }
@@ -351,6 +353,36 @@ async fn usb_auto_add_never_adds_network_printers() {
     auto.pump().await;
     assert!(printers(&s).await.is_empty());
     assert!(s.activity("printer.added").await.is_empty());
+}
+
+/// Only a port the bridge reports as a printer board is added by itself: a
+/// phone's modem port (seen on the owner's PC: a Samsung phone's `USB Serial
+/// Device`, 04E8:6860) and a report from an older bridge without
+/// `printer_board` are not; a CH340 is.
+#[tokio::test]
+async fn usb_auto_add_adds_only_printer_boards() {
+    let s = S::new().await;
+    let mut bridge = s.bridge("Workshop PC").await;
+    let mut auto = Auto::new(&s);
+    let mut phone = usb("COM4", Some("USB Serial Device"));
+    phone.printer_board = Some(false);
+    bridge.send(BridgeBody::PrinterDiscovered(phone)).await;
+    let mut older = usb("COM5", None);
+    older.printer_board = None;
+    bridge.send(BridgeBody::PrinterDiscovered(older)).await;
+    auto.pump().await;
+    auto.add.tick().await;
+    assert!(printers(&s).await.is_empty());
+    let seen = commands(&mut bridge).await;
+    assert!(!seen.contains(&"printer.add".to_owned()), "{seen:?}");
+
+    bridge
+        .send(BridgeBody::PrinterDiscovered(usb("COM3", Some("USB Serial"))))
+        .await;
+    auto.pump().await;
+    let added = printers(&s).await;
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert_eq!(added[0]["name"], "USB Serial");
 }
 
 #[tokio::test]

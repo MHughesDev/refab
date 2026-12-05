@@ -42,6 +42,7 @@ fn found(
         source: Some(source),
         needs_key: Some(needs_key),
         checked: Some(checked),
+        printer_board: None,
         command_id: None,
     }
 }

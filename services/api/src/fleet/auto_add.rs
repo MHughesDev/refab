@@ -3,7 +3,10 @@
 //!
 //! The bridge reports its USB serial ports (`printer.discovered`, no
 //! `command_id`) when the list changes and after each connection; listing
-//! opens no port. For each USB port reported with a driver, while the
+//! opens no port. For each USB port reported with a driver and as a
+//! printer board (`printer_board: true`: its USB IDs are on the USB
+//! driver's list, so a phone's modem port or another serial device is
+//! never added by itself, only listed for `Add printer`), while the
 //! switch is on, the server adds the printer itself when no printer of the
 //! install uses the port on that bridge, the port was never added by itself
 //! before (so a printer the person removed is never added back), and no
@@ -97,7 +100,9 @@ pub async fn set_enabled(app: &AppState, person: &Person, on: bool) -> Result<()
 }
 
 /// Whether a report is a USB port this module may add: USB, with a driver
-/// and a port, not a probe's answer and not found on the network.
+/// and a port, reported as a printer board (a phone's modem port is not;
+/// a report from an older bridge, without `printer_board`, is not either),
+/// not a probe's answer and not found on the network.
 pub fn is_usb_port(d: &PrinterDiscovered) -> bool {
     d.transport == TransportKind::Usb
         && d.command_id.is_none()
@@ -106,6 +111,7 @@ pub fn is_usb_port(d: &PrinterDiscovered) -> bool {
             Some(DiscoverySource::Mdns | DiscoverySource::Typed)
         )
         && d.driver.is_some()
+        && d.printer_board == Some(true)
         && d.address.as_deref().is_some_and(|a| !a.trim().is_empty())
 }
 

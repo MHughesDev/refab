@@ -193,6 +193,9 @@ pub struct PrinterDiscovered {
     /// driver's read-only request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked: Option<bool>,
+    /// USB only: the port's USB vendor and product ID are a known 3D-printer board or USB-serial chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printer_board: Option<bool>,
     /// M2: the `discovery.probe` this answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command_id: Option<MessageId>,

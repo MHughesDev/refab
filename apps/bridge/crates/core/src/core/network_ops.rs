@@ -61,6 +61,7 @@ fn report(
         source: Some(source),
         needs_key: Some(found.is_some_and(|f| f.needs_key)),
         checked: Some(found.is_some()),
+        printer_board: None,
         command_id,
     }
 }

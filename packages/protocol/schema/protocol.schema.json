@@ -4844,6 +4844,13 @@
             "null"
           ]
         },
+        "printer_board": {
+          "description": "USB only: the port's USB vendor and product ID are a known 3D-printer board or USB-serial chip.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "source": {
           "anyOf": [
             {
