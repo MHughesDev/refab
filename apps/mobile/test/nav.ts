@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import type { Mounted } from '../testkit/render.ts';
-import { press } from '../testkit/render.ts';
+import { flush, press } from '../testkit/render.ts';
 
 /** Opens the menu (from any screen). */
 export async function openMenu(view: Mounted): Promise<void> {
@@ -59,4 +59,12 @@ export async function openAssistantSettings(view: Mounted): Promise<void> {
   await openSettings(view);
   await press(view.find('settings:assistant'));
   assert.ok(view.find('assistant-settings'), 'Settings → Assistant is open');
+}
+
+/** Opens Settings → Assistant with `Advanced` open (W-11: closed by default for Anthropic). */
+export async function openAssistantAdvanced(view: Mounted): Promise<void> {
+  await openAssistantSettings(view);
+  await flush();
+  if (!view.find('assistant:advanced:body')) await press(view.find('assistant:advanced'));
+  assert.ok(view.find('assistant:advanced:body'), 'Advanced is open');
 }

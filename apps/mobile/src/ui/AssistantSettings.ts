@@ -10,6 +10,12 @@
 // `Save key` sends it, once, to the PC's secret store; the field then
 // empties, and the screen only ever learns whether a key is set (rule 5).
 // The rules and words are @refab/client's, shared with the Windows app.
+//
+// W-11 (ADR-0060 item 8): the key comes first, alone, with the last check
+// beside it; `Save key` sends the key and then runs Check connection at
+// once, in the same tap. Everything else is under `Advanced`, closed by
+// default (open when the provider is not Anthropic). Without a key the top
+// says, calmly and not as an error, `Use Claude on this PC, or add a key`.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { userActivationFromPress } from '#a2ui';
@@ -94,6 +100,12 @@ function CheckResult({ view }: { view: CheckView }): ReturnType<typeof h> {
   );
 }
 
+/** The calm no-key state's words (W-11; app-ui.md, "Settings → Assistant"). */
+export const NO_KEY_WORDS = {
+  title: 'Use Claude on this PC, or add a key',
+  line: 'Claude Code and Claude Desktop on your PC already use Refab. Or add an Anthropic API key here to chat in Refab.',
+} as const;
+
 export function AssistantSettingsScreen({ client, onBack }: { client: RefabClient; onBack: () => void }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const { styles: s, color } = useTheme();
@@ -105,6 +117,8 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
   const [check, setCheck] = useState<{ phase: Phase; view?: CheckView; text?: string }>({ phase: 'idle' });
   const [models, setModels] = useState<{ phase: Phase; list: string[]; text?: string }>({ phase: 'idle', list: [] });
   const [key, setKey] = useState<{ editing: boolean; phase: Phase; text?: string }>({ editing: false, phase: 'idle' });
+  // `Advanced` (W-11): closed by default, open when the provider is not Anthropic.
+  const [advanced, setAdvanced] = useState<boolean | null>(null);
   // The typed key: only in this state and the secure field, until Save key.
   const [typedKey, setTypedKey] = useState('');
   const live = useRef(true);
@@ -159,6 +173,8 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
   }
 
   const saved = doc.settings;
+  const advancedOpen = advanced ?? saved.provider !== 'anthropic';
+  const noKey = saved.provider === 'anthropic' && doc.keys.model_api_key?.set !== true;
   const change = changeFrom(saved, form);
   const problem = formProblem(form);
   const openai = form.provider === 'openai_compatible';
@@ -231,6 +247,8 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
         if (!live.current) return;
         setKey({ editing: false, phase: 'done', text: 'Saved on your PC.' });
         void load(true);
+        // W-11: the same tap checks the connection at once, on the saved settings.
+        if (saved.provider !== 'none' && saved.provider === form.provider) runCheck();
       },
       (e: unknown) => {
         if (!live.current) return;
@@ -270,23 +288,71 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
       style: s.input,
     });
 
-  return h(
-    Screen,
-    {
-      testID: 'assistant-settings',
-      title: 'Assistant',
-      onBack,
-      footer: h(
-        P.View as never,
-        { style: { gap: SPACE.s } },
-        save.text
-          ? h(P.Text as never, { testID: 'assistant:save:status', style: save.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, save.text)
-          : null,
-        problem ? h(P.Text as never, { testID: 'assistant:problem', style: s.secondary }, problem) : null,
-        h(Button, { testID: 'assistant:save', label: 'Save', tone: 'primary', disabled: change === null || save.phase === 'busy', onPress: onSave }),
-      ),
-    },
+
+  // 4. The key, first (W-11); opens for typing when none is set.
+  const keySection =
+    off || !keyName
+      ? null
+      : h(
+          P.View as never,
+          { testID: 'assistant:key', style: { gap: SPACE.s } },
+          h(
+            P.View as never,
+            { style: s.inline },
+            h(GroupLabel, { text: 'API key' }),
+            openai ? h(P.Text as never, { testID: 'assistant:key:optional', style: { ...s.meta, marginTop: SPACE.s } }, 'Optional') : null,
+          ),
+          openai ? h(P.Text as never, { style: s.secondary }, KEY_OPTIONAL_LINE) : null,
+          h(P.Text as never, { testID: 'assistant:key:status', style: s.strong }, keyStatusText(state)),
+          key.editing || (noKey && key.phase !== 'busy')
+            ? h(
+                P.View as never,
+                { style: { gap: SPACE.s } },
+                h(P.TextInput as never, {
+                  testID: 'assistant:key:control',
+                  accessibilityLabel: openai ? 'API key for this address' : 'Anthropic API key',
+                  value: typedKey,
+                  onChangeText: setTypedKey,
+                  secureTextEntry: true,
+                  ...TEXT_FIELD,
+                  textContentType: 'password',
+                  style: s.input,
+                }),
+                h(Button, {
+                  testID: 'assistant:key:save',
+                  label: 'Save key',
+                  tone: 'primary',
+                  compact: true,
+                  disabled: typedKey.trim().length === 0,
+                  onPress: onSaveKey,
+                }),
+              )
+            : h(
+                P.View as never,
+                { style: { ...s.inline, flexWrap: 'wrap' } },
+                h(Button, {
+                  testID: 'assistant:key:enter',
+                  label: state.kind === 'set' ? 'Replace' : 'Enter key',
+                  tone: 'secondary',
+                  compact: true,
+                  disabled: keyWaits || key.phase === 'busy',
+                  onPress: () => {
+                    setTypedKey('');
+                    setKey({ editing: true, phase: 'idle' });
+                  },
+                }),
+                keyIsStored ? h(Button, { testID: 'assistant:key:remove', label: 'Remove', tone: 'secondary', compact: true, disabled: key.phase === 'busy', onPress: onRemoveKey }) : null,
+              ),
+          keyWaits ? h(P.Text as never, { testID: 'assistant:key:wait', style: s.secondary }, SAVE_ADDRESS_FIRST) : null,
+          key.text ? h(P.Text as never, { testID: 'assistant:key:result', style: key.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, key.text) : null,
+        );
+
+  // `Advanced` (W-11): 1–3 and 5–7.
+  const advancedBody = h(
+    P.View as never,
+    { testID: 'assistant:advanced:body', style: { gap: SPACE.m } },
     // 1. The provider.
+
     h(GroupLabel, { text: 'Model provider' }),
     h(
       P.View as never,
@@ -371,63 +437,6 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
             : null,
         ),
 
-    // 4. The key.
-    off || !keyName
-      ? null
-      : h(
-          P.View as never,
-          { testID: 'assistant:key', style: { gap: SPACE.s } },
-          h(
-            P.View as never,
-            { style: s.inline },
-            h(GroupLabel, { text: 'API key' }),
-            openai ? h(P.Text as never, { testID: 'assistant:key:optional', style: { ...s.meta, marginTop: SPACE.s } }, 'Optional') : null,
-          ),
-          openai ? h(P.Text as never, { style: s.secondary }, KEY_OPTIONAL_LINE) : null,
-          h(P.Text as never, { testID: 'assistant:key:status', style: s.strong }, keyStatusText(state)),
-          key.editing
-            ? h(
-                P.View as never,
-                { style: { gap: SPACE.s } },
-                h(P.TextInput as never, {
-                  testID: 'assistant:key:control',
-                  accessibilityLabel: openai ? 'API key for this address' : 'Anthropic API key',
-                  value: typedKey,
-                  onChangeText: setTypedKey,
-                  secureTextEntry: true,
-                  ...TEXT_FIELD,
-                  textContentType: 'password',
-                  style: s.input,
-                }),
-                h(Button, {
-                  testID: 'assistant:key:save',
-                  label: 'Save key',
-                  tone: 'primary',
-                  compact: true,
-                  disabled: typedKey.trim().length === 0,
-                  onPress: onSaveKey,
-                }),
-              )
-            : h(
-                P.View as never,
-                { style: { ...s.inline, flexWrap: 'wrap' } },
-                h(Button, {
-                  testID: 'assistant:key:enter',
-                  label: state.kind === 'set' ? 'Replace' : 'Enter key',
-                  tone: 'secondary',
-                  compact: true,
-                  disabled: keyWaits || key.phase === 'busy',
-                  onPress: () => {
-                    setTypedKey('');
-                    setKey({ editing: true, phase: 'idle' });
-                  },
-                }),
-                keyIsStored ? h(Button, { testID: 'assistant:key:remove', label: 'Remove', tone: 'secondary', compact: true, disabled: key.phase === 'busy', onPress: onRemoveKey }) : null,
-              ),
-          keyWaits ? h(P.Text as never, { testID: 'assistant:key:wait', style: s.secondary }, SAVE_ADDRESS_FIRST) : null,
-          key.text ? h(P.Text as never, { testID: 'assistant:key:result', style: key.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, key.text) : null,
-        ),
-
     // 5. Check connection, on the saved settings.
     off
       ? null
@@ -443,10 +452,6 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
               if (pressed(event)) runCheck();
             },
           }),
-          check.view && check.phase === 'done' ? h(CheckResult, { view: check.view }) : null,
-          check.text && check.phase !== 'done'
-            ? h(P.Text as never, { testID: 'assistant:check:message', style: check.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, check.text)
-            : null,
         ),
 
     // 6. The monthly limit and this month's use.
@@ -463,5 +468,49 @@ export function AssistantSettingsScreen({ client, onBack }: { client: RefabClien
       h(P.View as never, { style: { flex: 1 } }, field('assistant:retention', 'Keep chat for, in days', form.retention, v => edit({ retention: v }), { keyboardType: 'number-pad' })),
       h(P.Text as never, { style: s.body }, 'days'),
     ),
+  );
+
+  return h(
+    Screen,
+    {
+      testID: 'assistant-settings',
+      title: 'Assistant',
+      onBack,
+      footer: h(
+        P.View as never,
+        { style: { gap: SPACE.s } },
+        save.text
+          ? h(P.Text as never, { testID: 'assistant:save:status', style: save.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, save.text)
+          : null,
+        problem ? h(P.Text as never, { testID: 'assistant:problem', style: s.secondary }, problem) : null,
+        advancedOpen ? h(Button, { testID: 'assistant:save', label: 'Save', tone: 'primary', disabled: change === null || save.phase === 'busy', onPress: onSave }) : null,
+      ),
+    },
+    noKey
+      ? h(
+          P.View as never,
+          { testID: 'assistant:no-key', style: { gap: SPACE.xs } },
+          h(P.Text as never, { testID: 'assistant:no-key:title', style: s.strong }, NO_KEY_WORDS.title),
+          h(P.Text as never, { style: s.secondary }, NO_KEY_WORDS.line),
+        )
+      : null,
+    keySection,
+    check.view && check.phase === 'done' ? h(CheckResult, { view: check.view }) : null,
+    check.text && check.phase !== 'done'
+      ? h(P.Text as never, { testID: 'assistant:check:message', style: check.phase === 'failed' ? s.error : s.secondary, accessibilityLiveRegion: 'polite' }, check.text)
+      : null,
+    h(
+      P.Pressable as never,
+      {
+        testID: 'assistant:advanced',
+        role: 'button',
+        accessibilityLabel: 'Advanced',
+        accessibilityState: { expanded: advancedOpen },
+        style: pressable({ minHeight: 44, justifyContent: 'center', paddingVertical: SPACE.s }),
+        onPress: () => setAdvanced(!advancedOpen),
+      },
+      h(P.Text as never, { style: s.strong }, advancedOpen ? 'Advanced ▾' : 'Advanced ▸'),
+    ),
+    advancedOpen ? advancedBody : null,
   );
 }

@@ -8,7 +8,7 @@ import { mountApp, pairedStorage } from '../testkit/app.ts';
 import { FakePc, NOW_S, QR } from '../testkit/fake-pc.ts';
 import { fire, flush, isDisabled, press, textOf } from '../testkit/render.ts';
 import { withAssistant } from './assistant-pc.ts';
-import { backToChat, openAssistantSettings, openMenu, openPrinter } from './nav.ts';
+import { backToChat, openAssistantAdvanced, openMenu, openPrinter } from './nav.ts';
 
 test('status_strip_shows_last_seen_and_both_auto_approve_switches', async () => {
   const pc = new FakePc();
@@ -91,7 +91,7 @@ test('degraded_mode_when_assistant_unavailable: the model is down', async () => 
   // The kill switch, the settings and the key input are still reachable.
   await openMenu(view);
   assert.equal(isDisabled(view.find('kill-switch')), false);
-  await openAssistantSettings(view);
+  await openAssistantAdvanced(view);
   assert.ok(view.find('assistant:key:enter'));
   await backToChat(view);
   await view.unmount();
@@ -101,7 +101,7 @@ test('degraded_mode_when_assistant_unavailable: no API key, and no Assistant on 
   const a = await mountApp({ paired: true });
   a.pc.push({ type: 'assistant.status', available: false, reason: 'no_api_key' });
   await flush();
-  assert.match(textOf(a.view.find('degraded')), /needs your model API key/);
+  assert.match(textOf(a.view.find('degraded')), /Use Claude on this PC, or add a key/);
   await a.view.unmount();
 
   const pc = new FakePc();

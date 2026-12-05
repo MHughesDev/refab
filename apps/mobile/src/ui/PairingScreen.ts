@@ -1,6 +1,8 @@
 // The only screen an unpaired phone has (safety-policy.md "An unpaired
-// client gets nothing"): scan the QR code the tray shows, name the phone,
-// and pair. Nothing else is reachable until pairing succeeds.
+// client gets nothing"): scan the QR code the tray shows, and pair. Nothing
+// else is reachable until pairing succeeds. From W-11 (ADR-0060 item 6)
+// there is no name field: the phone pairs under its device model, which
+// the server keeps apart from the others' and the person renames on the PC.
 
 import { useRef, useState } from 'react';
 import type { PairedServer } from '../api/client.ts';
@@ -13,7 +15,6 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
   const platform = usePlatform();
   const P = platform.primitives;
   const { styles } = useTheme();
-  const [name, setName] = useState(platform.defaultPhoneName);
   const [phase, setPhase] = useState<{ kind: 'scan' } | { kind: 'pairing' } | { kind: 'failed'; message: string }>({ kind: 'scan' });
   const busy = useRef(false);
 
@@ -21,7 +22,7 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
     if (busy.current) return;
     busy.current = true;
     setPhase({ kind: 'pairing' });
-    joinByQr(data, name, { transport: platform.transport, store: new PairingStore(platform.storage), link: platform.link }).then(
+    joinByQr(data, platform.defaultPhoneName, { transport: platform.transport, store: new PairingStore(platform.storage), link: platform.link }).then(
       server => {
         busy.current = false;
         onPaired(server);
@@ -43,15 +44,6 @@ export function PairingScreen({ onPaired, notice }: { onPaired: (server: PairedS
       'Scan the code Refab shows on your PC, on its Welcome to Refab screen (later, under Phones & agents). Your phone must be on the same Wi-Fi as the PC.',
     ),
     notice ? h(Notice, { testID: 'pairing:notice', text: notice }) : null,
-    h(P.Text as never, { style: styles.secondary }, 'Name this phone (the tray lists it by this name)'),
-    h(P.TextInput as never, {
-      testID: 'pairing:name',
-      accessibilityLabel: 'Phone name',
-      value: name,
-      maxLength: 64,
-      onChangeText: setName,
-      style: styles.input,
-    }),
     phase.kind === 'pairing'
       ? h(P.Text as never, { testID: 'pairing:busy', style: styles.body, accessibilityLiveRegion: 'polite' }, 'Pairing…')
       : h(platform.QrScanner, { testID: 'pairing:scanner', onScanned }),

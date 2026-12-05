@@ -40,7 +40,10 @@ export interface Platform {
   QrScanner: ComponentType<QrScannerProps>;
   pickFile: () => Promise<PickedFile | undefined>;
   openUrl: (url: string) => void;
-  /** The name the tray lists this phone under, before the person edits it. */
+  /**
+   * The name the phone pairs under: its device model (W-11, ADR-0060 item
+   * 6; `deviceModelName`). The pairing screen has no name field.
+   */
   defaultPhoneName: string;
   /** Milliseconds since the epoch. */
   now: () => number;
