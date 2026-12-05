@@ -121,6 +121,9 @@ pub struct HostConfig {
     pub listen_addr: SocketAddr,
     /// Supervisor timings.
     pub timing: Timing,
+    /// Where the Claude apps keep their settings (W-08): from the
+    /// environment; tests point it at a folder of their own.
+    pub claude_home: crate::claude::ClaudeHome,
 }
 
 impl HostConfig {
@@ -134,6 +137,7 @@ impl HostConfig {
             server_program: server_program.into(),
             listen_addr: SocketAddr::from(([127, 0, 0, 1], 47100)),
             timing: Timing::default(),
+            claude_home: crate::claude::ClaudeHome::from_env(),
         }
     }
 }
@@ -172,6 +176,8 @@ pub(crate) struct Inner {
     pub(crate) notifier: Arc<dyn Notifier>,
     /// The firewall rules' state and `Fix` (ADR-0048).
     firewall: Arc<Firewall>,
+    /// Claude on this PC's status (W-08).
+    pub(crate) claude: crate::claude::ClaudeState,
 }
 
 /// The tray's host. Cheap to clone.
@@ -243,6 +249,11 @@ impl Host {
         )?;
 
         let settings = SettingsStore::open(config.bridge_dir.join("tray.json"));
+        // The installer's Claude on this PC choice (W-08), in the install
+        // folder beside the server program; applied once the server is up.
+        if let Some(install_dir) = config.server_program.parent() {
+            crate::claude::take_installer_choice(install_dir, &settings);
+        }
         let lan_addr = lan::resolve_saved(settings.get().lan_addr, &lan::private_addresses());
         // Refab's own listeners are never a printer (ADR-0045).
         core.set_server_listeners(own_listeners(config.listen_addr, lan_addr));
@@ -278,6 +289,7 @@ impl Host {
                 revoked: Mutex::new(false),
                 notifier,
                 firewall,
+                claude: crate::claude::ClaudeState::default(),
             }),
         };
         host.spawn_server_watch();
@@ -406,6 +418,9 @@ impl Host {
             self.set_bridge(|b| b.message = Some(format!("Bridge pairing: {e}")));
         }
         self.ensure_link(session.ready.loopback);
+        // Claude on this PC (W-08): the installer's choice, then the files.
+        let host = self.clone();
+        tokio::spawn(async move { crate::claude::sync(&host).await });
     }
 
     async fn pair_with(&self, session: &ServerSession) -> Result<(), BridgePairError> {

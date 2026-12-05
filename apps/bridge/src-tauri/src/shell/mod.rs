@@ -430,6 +430,8 @@ pub fn run() {
             set_remote_link,
             set_phone_remote,
             disconnect_remote_phone,
+            claude_on_this_pc,
+            set_claude_on_this_pc,
         ])
         .build(tauri::generate_context!())
         .expect("the tray app starts");
@@ -1296,6 +1298,27 @@ async fn disconnect_remote_phone(
 ) -> UiResult<()> {
     pressed(&guard, "disconnect_remote_phone", activation.as_ref())?;
     commands::disconnect_remote_phone(&host, &phone_id).await
+}
+
+// --- Phones & agents › Claude on this PC (W-08) ------------------------------
+
+/// The switch and the Claude apps found (a read; no token, no secret).
+#[tauri::command]
+async fn claude_on_this_pc(host: State<'_, Host>) -> UiResult<crate::claude::ClaudeStatus> {
+    Ok(commands::claude_on_this_pc(&host))
+}
+
+/// `Let Claude on this PC use Refab`: the person's own switch. Its press
+/// first; then the local grant and Refab's entries in Claude's files.
+#[tauri::command]
+async fn set_claude_on_this_pc(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    on: bool,
+    activation: Option<Activation>,
+) -> UiResult<crate::claude::ClaudeStatus> {
+    pressed(&guard, "set_claude_on_this_pc", activation.as_ref())?;
+    commands::set_claude_on_this_pc(&host, on).await
 }
 
 // --- Settings › Slicer (G-01) -------------------------------------------------

@@ -1,8 +1,9 @@
 //! The tray's own settings, in `<bridge folder>\tray.json`: the phones'
 //! listener address a person chose, whether start-with-Windows was set up,
 //! and whether closing the window keeps Refab running
-//! (`desktop-app.md`, "Running in the background"). No secret is ever
-//! stored here.
+//! (`desktop-app.md`, "Running in the background"), and Claude on this PC
+//! (W-08: on or off, the installer's choice not yet applied). No secret is
+//! ever stored here.
 
 use std::fs;
 use std::io;
@@ -26,6 +27,18 @@ pub struct TraySettings {
     /// (`keep_running_when_closed`, on by default).
     #[serde(default = "on")]
     pub keep_running_when_closed: bool,
+    /// Claude on this PC (ADR-0057, W-08): the person wants Claude Code and
+    /// Claude Desktop connected (the installer's checkbox or the switch).
+    #[serde(default)]
+    pub claude_on_this_pc: bool,
+    /// The installer's choice, read from `claude-on-this-pc.choice` and not
+    /// applied yet (it is applied once the server is ready).
+    #[serde(default)]
+    pub claude_pending: Option<bool>,
+    /// Refab's entry was written to a Claude settings file and may still be
+    /// there: while off, it is removed at start.
+    #[serde(default)]
+    pub claude_registered: bool,
 }
 
 fn on() -> bool {
@@ -38,6 +51,9 @@ impl Default for TraySettings {
             lan_addr: None,
             autostart_initialized: false,
             keep_running_when_closed: true,
+            claude_on_this_pc: false,
+            claude_pending: None,
+            claude_registered: false,
         }
     }
 }

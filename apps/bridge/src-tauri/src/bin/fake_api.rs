@@ -23,6 +23,13 @@
 //! `REFAB_LISTEN_ADDR` (default 47100; the address is always 127.0.0.1),
 //! and forwards each line of standard input to `POST /v1/mcp` with the
 //! token as the bearer, writing each answer's body as one line.
+//!
+//! W-08: with the tray credential, `GET`, `POST` and `DELETE
+//! /v1/grants/local` stand in for the local grant (kept in
+//! `<REFAB_DATA_DIR>/fake-local-grant`, so it survives a restart; each
+//! creation and deletion is a line `local-grant created` or `local-grant
+//! deleted` in `fake-starts.log`), and `PATCH /v1/grants/{agent_id}`
+//! revokes a grant (the local one too). No token is ever made or answered.
 
 use std::collections::HashSet;
 use std::fs::OpenOptions;
@@ -191,6 +198,53 @@ async fn main() {
     std::process::exit(0);
 }
 
+/// The local grant's routes (W-08), or `None` for any other request.
+fn local_grant(state: &State, method: &str, path: &str) -> Option<(&'static str, Value)> {
+    let file = state.data.join("fake-local-grant");
+    let current = std::fs::read_to_string(&file).ok();
+    let grant = |id: &str| {
+        json!({
+            "agent_id": id, "name": "Claude on this PC",
+            "scopes": ["view", "design", "prepare", "print"], "printers": null,
+            "revoked": false, "suspended": false, "kind": "mcp",
+        })
+    };
+    let log = state.data.join("fake-starts.log");
+    match (method, path) {
+        ("GET", "/v1/grants/local") => {
+            Some(("200 OK", json!({"grant": current.as_deref().map(grant)})))
+        }
+        ("POST", "/v1/grants/local") => Some(match current {
+            Some(id) => ("200 OK", json!({"grant": grant(&id), "created": false})),
+            None => {
+                let id = "agt_01JD7X8K3M5N6P7Q8R9S0LOCAL";
+                std::fs::write(&file, id).unwrap();
+                append(&log, "local-grant created");
+                ("201 Created", json!({"grant": grant(id), "created": true}))
+            }
+        }),
+        ("DELETE", "/v1/grants/local") => {
+            let revoked = current.is_some();
+            if revoked {
+                let _ = std::fs::remove_file(&file);
+                append(&log, "local-grant deleted");
+            }
+            Some(("200 OK", json!({"revoked": revoked})))
+        }
+        ("PATCH", p) if p.starts_with("/v1/grants/") => {
+            let id = p.trim_start_matches("/v1/grants/");
+            if current.as_deref() == Some(id) {
+                let _ = std::fs::remove_file(&file);
+                append(&log, "local-grant deleted");
+            }
+            let mut g = grant(id);
+            g["revoked"] = json!(true);
+            Some(("200 OK", json!({"grant": g})))
+        }
+        _ => None,
+    }
+}
+
 async fn respond(socket: &mut TcpStream, status: &str, body: &Value) {
     let body = serde_json::to_vec(body).unwrap();
     let head = format!(
@@ -237,6 +291,11 @@ async fn serve_http(mut socket: TcpStream, state: Arc<State>) {
     let mut parts = request_line.split(' ');
     let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let authorized = bearer.as_deref() == Some(state.credential.as_str());
+    if authorized && let Some(answer) = local_grant(&state, method, path) {
+        let (status, body) = answer;
+        respond(&mut socket, status, &body).await;
+        return;
+    }
     match (method, path) {
         ("GET", "/healthz") => {
             if state.hang.load(Ordering::SeqCst) {
