@@ -20,9 +20,9 @@ Repo: `MHughesDev/refab`, branch `claude/nice-newton-38iv0y` (PR 1). Read `docs/
 3. On the phone: `adb uninstall` the old Refab app (find the package with `adb shell pm list packages | findstr -i refab`).
 4. Remove any `refab` entry you or the owner added by hand to `%USERPROFILE%\.claude.json` or `%APPDATA%\Claude\claude_desktop_config.json` (back the file up first). The installer adds its own.
 
-## 2. Download the new builds (CI run 47464061375, green)
+## 2. Download the new builds (CI run 47472777254, green)
 ```
-gh run download 47464061375 -R MHughesDev/refab -n refab-tray-installer-unsigned -n refab-android-test-apk -D %USERPROFILE%\Downloads\refab-0.1.0
+gh run download 47472777254 -R MHughesDev/refab -n refab-tray-installer-unsigned -n refab-android-test-apk -D %USERPROFILE%\Downloads\refab-0.1.0
 ```
 
 ## 3. Install on the PC
