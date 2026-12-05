@@ -1,6 +1,6 @@
 # W-10 · One agent-access switch: Limited or Full
 
-**Milestone:** W · **Status:** to do · **Depends on:** ADR-0059
+**Milestone:** W · **Status:** done · **Depends on:** ADR-0059
 
 ## Goal
 Build ADR-0059 exactly. Read CLAUDE.md, ADR-0012, 0021, 0038, 0057, 0059, `docs/specs/mcp-tools.md`, `configuration.md` ("Agent grants"), `desktop-app.md` (Phones & agents), `app-ui.md` (Settings), `safety-policy.md` (agents, auto-approve). Specs first, in their own commit.
