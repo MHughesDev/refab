@@ -479,7 +479,7 @@
    "text": "list_printers, get_printer_status, get_fleet_status, list_jobs, get_job (every job on this install, with who queued it), get_activity_log, get_settings. Needs the view scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -491,7 +491,7 @@
    "text": "upload_file, create_design (description, scan or model), get_design, answer_intake, update_design, measure_model, render_preview. Needs the design scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -503,7 +503,7 @@
    "text": "slice, pick_best_printer (can split a batch), queue_job, save_calibration (agent_bounded fit values), scan_for_printers, add_printer. Needs the prepare scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -515,7 +515,7 @@
    "text": "request_print: returns awaiting_approval with the reason, queued or started, as the policy decides. Needs the print scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -527,7 +527,7 @@
    "text": "pause_job, resume_job (a fault resume always waits for a person), cancel_job, set_temperature, home. Needs the control scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -536,10 +536,10 @@
    "group": "Tool group",
    "where": "services/api › tools",
    "state": "t",
-   "text": "send_gcode: only if the user enabled raw G-code for that printer. Off by default. Needs the raw_gcode scope.",
+   "text": "No agent tool sends raw G-code (ADR-0059): the raw_gcode scope is gone, and the policy refuses raw G-code to every agent. Only a person can send it, and the bridge still scans it.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "package": "M1-13"
   },
@@ -551,7 +551,7 @@
    "text": "request_settings_change: always answers settings_change_refused for user-owned fields, pointing the user to the settings card in the app or the tray. Nothing changes. Needs the view scope.",
    "specs": [
     "specs/mcp-tools.md#Tools",
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)"
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)"
    ],
    "never": [
     "Never changes a safety setting, the approval mode, a grant or a scope."
@@ -565,7 +565,7 @@
    "state": "b",
    "text": "Finds the calling agent's grant, refuses tools outside its scopes or suspended by the kill switch, and runs the tool with the agent as actor.",
    "specs": [
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)",
     "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
@@ -859,7 +859,7 @@
    "state": "b",
    "text": "Checks the grant token the agent presents against the hashed tokens created in the tray, and finds the agent grant behind it. An unknown or revoked token gets nothing.",
    "specs": [
-    "specs/mcp-tools.md#Scopes (granted per agent connection by the user)",
+    "specs/mcp-tools.md#Scopes: one access level for every agent (ADR-0059, W-10)",
     "specs/safety-policy.md#Server policy (layer 1)"
    ],
    "decided": [
