@@ -61,3 +61,4 @@ MADR format. One decision per file. Supersede, don't edit, accepted records.
 | 0055 | [The remote link: paired phones reach the PC from any network, directly, with no relay](0055-remote-link-direct-to-paired-phones.md) | Accepted |
 | 0056 | [The phone's remote-link library is reached over plain JNI, not uniffi](0056-phone-link-library-over-plain-jni.md) | Accepted |
 | 0057 | [Claude on this PC is connected at install, with no token to copy](0057-claude-on-this-pc-connected-at-install.md) | Accepted |
+| 0058 | [One-screen first run: install, scan one code, print](0058-one-screen-first-run.md) | Accepted |
