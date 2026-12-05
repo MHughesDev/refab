@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "KeyAlgorithm": {
+      "description": "Signature algorithm of a key.",
+      "oneOf": [
+        {
+          "const": "Ed25519",
+          "description": "Ed25519.",
+          "type": "string"
+        }
+      ]
+    },
+    "KeyId": {
+      "description": "ID of an approval-token signing key.",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$",
+      "type": "string"
+    },
+    "PublicKeyHex": {
+      "description": "Ed25519 public key, 64 lower-case hex characters.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "TokenKey": {
+      "description": "One public key in the key set.",
+      "properties": {
+        "alg": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeyAlgorithm"
+            }
+          ],
+          "description": "Algorithm."
+        },
+        "kid": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeyId"
+            }
+          ],
+          "description": "Key ID, as in the token's `kid`."
+        },
+        "public_key": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PublicKeyHex"
+            }
+          ],
+          "description": "The public key."
+        }
+      },
+      "required": [
+        "kid",
+        "alg",
+        "public_key"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "The approval-token public key set, delivered at pairing and pinned by the bridge.",
+  "properties": {
+    "keys": {
+      "description": "The keys.",
+      "items": {
+        "$ref": "#/definitions/TokenKey"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "keys"
+  ],
+  "title": "TokenKeySet",
+  "type": "object"
+}

@@ -1,0 +1,666 @@
+# Refab releases (docs/specs/releases.md, ADR-0036).
+#
+# A pushed tag vX.Y.Z is a RELEASE: check, the whole CI, take the engine pack
+# and Open CASCADE's source from engine-pack.yml's artifacts (ADR-0043), build
+# the Windows installer (with the notices inside) and the Android APK and AAB,
+# sign them, write latest.json and SHA256SUMS, attest them, and create a DRAFT
+# GitHub release.
+# The AAB goes to Play internal testing (as a draft) when the Play secret is
+# set. Nothing is ever published or promoted here: the owner does that by
+# hand, after docs/release-checklist.md.
+#
+# Anything else is a DRY RUN with throwaway keys made inside the job: by hand
+# (workflow_dispatch), and on every push that changes this workflow or
+# tools/release. It builds and signs everything, checks the signatures and
+# checksums, keeps the files as the run's artifacts, and creates no release,
+# no attestation and no Play upload.
+#
+# Secrets reach a step only through that step's env, and only on a release.
+# The steps that hold a key run only the tool that needs it (tauri signer,
+# keytool, apksigner, jarsigner, openssl): the build steps never see a key.
+# Every action is pinned to a full commit SHA; tools/release checks this file
+# (`just release-check`).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    # Branch pushes only (tags ignore path filters): a dry run when the
+    # release pipeline itself changes.
+    paths:
+      - .github/workflows/release.yml
+      - tools/release/**
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  # Developer tools, never shipped. Versions pinned as in ci.yml.
+  JUST_VERSION: "1.59.0"        # rust-just on PyPI, CC0-1.0
+  UV_VERSION: "0.11.32"         # MIT OR Apache-2.0
+  CARGO_NDK_VERSION: "4.1.2"    # Apache-2.0 OR MIT; builds the phone's remote-link library
+  ANDROID_NDK_VERSION: "27.1.12297006"  # the NDK React Native 0.88 builds with
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check (versions, tag, keys)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      real: ${{ steps.check.outputs.real }}
+      has_play: ${{ steps.check.outputs.has_play }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - name: Release checks (version files, workflow pins, tools/release tests)
+        run: just release-check
+      - name: Version, tag, branch and keys
+        id: check
+        env:
+          REAL: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+          HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_PLAY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$REAL" = "true" ]; then
+            version="$(python3 tools/release/release.py check --tag "$GITHUB_REF_NAME" --release)"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::$GITHUB_REF_NAME is not on main. A release is a tag on a commit of main."
+              exit 1
+            fi
+            if [ "$HAS_UPDATER_KEY" != "true" ]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set. A release needs the updater key (owner-setup item 5); an unsigned update is never released."
+              exit 1
+            fi
+            echo "Release $version from $GITHUB_REF_NAME"
+          else
+            version="$(python3 tools/release/release.py check)"
+            echo "Dry run of $version: throwaway keys, no release"
+          fi
+          {
+            echo "version=$version"
+            echo "real=$REAL"
+            echo "has_play=$HAS_PLAY"
+          } >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: check
+    if: needs.check.outputs.real == 'true'
+    permissions:
+      contents: read
+      actions: read # ci.yml's Windows job fetches the OCP wheel artifact
+    uses: ./.github/workflows/ci.yml
+
+  # The photogrammetry engine pack as a release file (ADR-0043): the newest
+  # engine-pack.yml artifact from main, checked (Refab's build, no licence
+  # problems, only pack.toml's programs) and zipped. Its file, size and SHA-256
+  # go to the Windows build, which builds them into the tray. A release fails
+  # without a pack; a dry run warns and has none.
+  engine-pack:
+    name: Engine pack (engine-pack.yml's artifact from main)
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # engine-pack.yml's engine pack artifact (tools/release/engine_pack.py)
+    outputs:
+      file: ${{ steps.pack.outputs.file }}
+      size: ${{ steps.pack.outputs.size }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REAL: ${{ needs.check.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch, check and zip the engine pack (release.py engine-pack)
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          require=""
+          if [ "$REAL" = "true" ]; then require="--require"; fi
+          python3 tools/release/release.py engine-pack --version "$VERSION" \
+            --fetch "$RUNNER_TEMP/engine-pack" --out out --github-output "$GITHUB_OUTPUT" $require
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.pack.outputs.file != ''
+        with:
+          name: release-engine-pack
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  windows:
+    name: Build Windows (installer, update signature)
+    needs: [check, ci, engine-pack]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.engine-pack.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.check.outputs.real != 'true')) }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read # engine-pack.yml's OCP wheel and Open CASCADE source artifacts (tools/release/ocp_wheel.py)
+    outputs:
+      codesigned: ${{ steps.codesign.outputs.codesigned }}
+      occt_source: ${{ steps.occt.outputs.present }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REAL: ${{ needs.check.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      # Refab's OCP wheel (P1-19), the newest from engine-pack.yml on main, for
+      # the CAD worker in the workers folder, and Open CASCADE's exact source
+      # from the same run, checked against its pins (ADR-0043). A release fails
+      # without either, here and in package.py (REFAB_REQUIRE_OCP_WHEEL); a dry
+      # run warns.
+      - name: Refab's OCP wheel and Open CASCADE's source (engine-pack.yml's artifacts from main)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          require=""
+          if [ "$REAL" = "true" ]; then require="--require"; fi
+          uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel \
+            --source-dest target/occt-source --github-env "$GITHUB_ENV" $require
+      - name: Is Open CASCADE's source here
+        id: occt
+        run: echo "present=$([ -n "${REFAB_OCCT_SOURCE:-}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.occt.outputs.present == 'true'
+        with:
+          name: release-occt-source
+          path: ${{ env.REFAB_OCCT_SOURCE }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      # The same recipe as CI: the workers folder, THIRD-PARTY-NOTICES.txt from
+      # it (release.py install-notices: a package with no licence fails, and a
+      # release fails without the OCP wheel), then tauri build: NSIS, per-user,
+      # the server sidecar and the notices from tauri.installer.conf.json. The
+      # engine pack's file, size and SHA-256 are what the tray trusts when it
+      # adds the pack (ADR-0043). No key is in this step's environment.
+      - name: Installer (just tray-installer)
+        env:
+          REFAB_REQUIRE_OCP_WHEEL: ${{ needs.check.outputs.real == 'true' && '1' || '' }}
+          REFAB_ENGINE_PACK_FILE: ${{ needs.engine-pack.outputs.file }}
+          REFAB_ENGINE_PACK_SIZE: ${{ needs.engine-pack.outputs.size }}
+          REFAB_ENGINE_PACK_SHA256: ${{ needs.engine-pack.outputs.sha256 }}
+        run: just tray-installer
+      # The notices are inside the installer (<install>\THIRD-PARTY-NOTICES.txt,
+      # shown in Settings > About) and the same file goes on the release.
+      - name: The installer holds THIRD-PARTY-NOTICES.txt
+        run: |
+          set -euo pipefail
+          test -s target/notices/THIRD-PARTY-NOTICES.txt
+          7z l "target/release/bundle/nsis/Refab_${VERSION}_x64-setup.exe" | grep -q "THIRD-PARTY-NOTICES.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notices
+          path: target/notices/THIRD-PARTY-NOTICES.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Collect the installer
+        run: |
+          mkdir -p out
+          cp "target/release/bundle/nsis/Refab_${VERSION}_x64-setup.exe" out/
+      # Code signing comes before the update signature, which covers the final bytes.
+      - name: Code signing (RELEASE_SIGNING)
+        id: codesign
+        env:
+          RELEASE_SIGNING: ${{ vars.RELEASE_SIGNING }}
+        run: |
+          case "${RELEASE_SIGNING:-none}" in
+            none)
+              echo "::notice::Code signing is off (RELEASE_SIGNING unset or none): the installer is unsigned and SmartScreen warns."
+              echo "codesigned=false" >> "$GITHUB_OUTPUT" ;;
+            signpath|certificate)
+              echo "::error::RELEASE_SIGNING=${RELEASE_SIGNING} is not wired into release.yml yet (owner-setup item 2). Set it to none, or add the signing step first."
+              exit 1 ;;
+            *)
+              echo "::error::RELEASE_SIGNING must be none, signpath or certificate."
+              exit 1 ;;
+          esac
+      # The update signature: the same as createUpdaterArtifacts would make
+      # (tauri signer, bound to the version), in its own step so the key never
+      # reaches the build. A dry run makes a throwaway key here and keeps only
+      # its public half, to check the signature with.
+      - name: Update signature (tauri signer)
+        env:
+          RELEASE_KEY: ${{ needs.check.outputs.real == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          RELEASE_KEY_PASSWORD: ${{ needs.check.outputs.real == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          tauri() { node apps/bridge/ui/node_modules/@tauri-apps/cli/tauri.js "$@"; }
+          exe="out/Refab_${VERSION}_x64-setup.exe"
+          if [ "$REAL" = "true" ]; then
+            if [ -z "$RELEASE_KEY" ]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set."
+              exit 1
+            fi
+            TAURI_SIGNING_PRIVATE_KEY="$RELEASE_KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" \
+              tauri signer sign --app-version "$VERSION" "$exe"
+          else
+            keys="$RUNNER_TEMP/throwaway-updater"
+            mkdir -p "$keys"
+            trap 'rm -f "$keys/throwaway.key"' EXIT
+            password="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+            echo "::add-mask::$password"
+            tauri signer generate --ci -p "$password" -w "$keys/throwaway.key" > /dev/null
+            TAURI_SIGNING_PRIVATE_KEY_PATH="$keys/throwaway.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$password" \
+              tauri signer sign --app-version "$VERSION" "$exe"
+            mkdir -p dry-run
+            cp "$keys/throwaway.key.pub" dry-run/updater-throwaway.pub
+          fi
+      - name: The update signature verifies
+        run: |
+          set -euo pipefail
+          exe="out/Refab_${VERSION}_x64-setup.exe"
+          if [ "$REAL" = "true" ]; then
+            key=(--pubkey-from-config)
+          else
+            key=(--pubkey-file dry-run/updater-throwaway.pub)
+            cp dry-run/updater-throwaway.pub out/
+          fi
+          python tools/release/release.py verify-signature --version "$VERSION" \
+            --file "$exe" --sig "$exe.sig" "${key[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Build Android (APK, AAB, app signing)
+    needs: [check, ci]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.check.outputs.real != 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REAL: ${{ needs.check.outputs.real }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      # No Gradle cache: release builds start clean.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      # The remote link's native library (apps/mobile/native/refab-link; ADR-0055,
+      # ADR-0056): the Expo module refab-link's Gradle task runs cargo-ndk for
+      # arm64-v8a, armeabi-v7a and x86_64. Pinned: the toolchain
+      # (rust-toolchain.toml), cargo-ndk and the NDK.
+      - name: Rust for Android (targets, cargo-ndk, NDK)
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          if ! cargo ndk --version 2>/dev/null | grep -q " ${CARGO_NDK_VERSION}\$"; then
+            cargo install cargo-ndk --locked --version "${CARGO_NDK_VERSION}"
+          fi
+          cargo ndk --version
+          sdkmanager --install "ndk;${ANDROID_NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+      # The same recipe as CI (the release APK, signed by the build with the
+      # template's debug key), then the bundle. No key is in these steps.
+      # Retry only a repository's refusal or a dropped download (see ci.yml's Android job).
+      - name: Release APK (just mobile-apk)
+        run: |
+          # Actions runs bash with -e; turn it off so a failed attempt
+          # reaches the retry check instead of ending the step.
+          set +e -uo pipefail
+          for attempt in 1 2 3; do
+            just mobile-apk 2>&1 | tee "$RUNNER_TEMP/apk.log"
+            status=${PIPESTATUS[0]}
+            [ "$status" -eq 0 ] && exit 0
+            if ! grep -Eq "Received status code (429|5[0-9][0-9])|Could not get resource|Could not GET|Read timed out|Connection reset" "$RUNNER_TEMP/apk.log" || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
+            sleep $((attempt * 60))
+          done
+      # The same checks as CI's Android job: the release must not ship what
+      # CI would have refused (ADR-0051, docs/licensing.md).
+      - name: Pairing QR decoder tests (just mobile-qr-test)
+        run: just mobile-qr-test
+      - name: Android dependency licences (just licenses-android)
+        run: just licenses-android
+      - name: Android App Bundle
+        run: apps/mobile/android/gradlew -p apps/mobile/android bundleRelease
+      - name: Collect, without the build's debug signature on the AAB
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk out/debug-signed.apk
+          python3 tools/release/release.py strip-jar-signature \
+            apps/mobile/android/app/build/outputs/bundle/release/app-release.aab out/unsigned.aab
+      - name: The APK carries this version
+        run: |
+          set -euo pipefail
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          badging="$("$bt/aapt2" dump badging out/debug-signed.apk | sed -n 1p)"
+          echo "$badging"
+          code="$(python3 -c 'import sys; sys.path.insert(0, "tools/release"); import versions; print(versions.version_code(sys.argv[1]))' "$VERSION")"
+          grep -q "versionCode='${code}' versionName='${VERSION}'" <<<"$badging"
+      # Re-sign with the app-signing key: apksigner for the APK, jarsigner for
+      # the AAB. Only the JDK's and the SDK's own tools see the key. A dry run
+      # makes a throwaway keystore here. The keystore lives in the runner's
+      # temporary folder for this step only.
+      - name: App signing (apksigner, jarsigner)
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ needs.check.outputs.real == 'true' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ needs.check.outputs.real == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ needs.check.outputs.real == 'true' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ needs.check.outputs.real == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          apk="out/Refab_${VERSION}.apk"
+          aab="out/Refab_${VERSION}.aab"
+          dir="$RUNNER_TEMP/app-signing"
+          ks="$dir/release.p12"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          trap 'rm -rf "$dir"' EXIT
+          if [ "$REAL" != "true" ]; then
+            ANDROID_KEYSTORE_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+            echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+            ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            ANDROID_KEY_ALIAS="refab-dry-run"
+            export ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -alias "$ANDROID_KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 2 -dname "CN=Refab dry run (throwaway)" \
+              -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD
+          elif [ -n "$KEYSTORE_BASE64" ]; then
+            (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks")
+          else
+            echo "::warning::No app-signing key (ANDROID_KEYSTORE_BASE64): the APK is the debug-signed test build, no AAB goes to Play, and the release is marked incomplete."
+            mv out/debug-signed.apk "$apk"
+            rm out/unsigned.aab
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          # Each tool's output goes to a file first, so a failing tool is
+          # reported with what it said instead of stopping the step silently.
+          hex() { tr -d ': \t' | tr 'A-F' 'a-f'; }
+          run() { local name="$1"; shift; if ! "$@" > "$dir/$name.txt" 2>&1; then
+            echo "::error::$name failed:"; cat "$dir/$name.txt"; exit 1; fi; }
+          echo "Signing with $(basename "$bt") build tools and $(java -version 2>&1 | sed -n 1p)"
+          run apksigner-sign "$bt/apksigner" sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$apk" out/debug-signed.apk
+          run jarsigner jarsigner -keystore "$ks" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$aab" out/unsigned.aab "$ANDROID_KEY_ALIAS"
+          # Both carry the keystore's certificate, and nothing else.
+          run keytool-list keytool -list -v -keystore "$ks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD
+          run apksigner-verify "$bt/apksigner" verify --print-certs "$apk"
+          run keytool-printcert keytool -printcert -jarfile "$aab"
+          want="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-list.txt" | sed -n 1p | hex)"
+          # apksigner names signers "Signer #1" (older build tools) or "V3.0 Signer"
+          # (37 and later); every signer line it prints must carry this one certificate.
+          apk_certs="$(sed -n -E 's/^(Signer #[0-9]+|V[0-9.]+ Signer):? certificate SHA-256 digest: //p' "$dir/apksigner-verify.txt" | hex | sort -u)"
+          got_apk="$(printf '%s' "$apk_certs" | sed -n 1p)"
+          signers="$(printf '%s' "$apk_certs" | grep -c . || true)"
+          got_aab="$(sed -n 's/^[[:space:]]*SHA256: //p' "$dir/keytool-printcert.txt" | sed -n 1p | hex)"
+          if [ -z "$want" ] || [ "$got_apk" != "$want" ] || [ "$got_aab" != "$want" ] || [ "$signers" != "1" ]; then
+            echo "::error::The APK or AAB is not signed with the app-signing key alone (key ${want:-none}, APK ${got_apk:-none}, AAB ${got_aab:-none}, $signers APK certificate(s))."
+            grep -v -i 'password' "$dir/apksigner-verify.txt" || true
+            exit 1
+          fi
+          echo "APK and AAB signed; certificate SHA-256 $want"
+          rm out/debug-signed.apk out/unsigned.aab
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Manifest, checksums, verification
+    needs: [check, engine-pack, windows, android]
+    if: ${{ !cancelled() && needs.engine-pack.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      REAL: ${{ needs.check.outputs.real }}
+      HAS_PACK: ${{ needs.engine-pack.outputs.file != '' }}
+      HAS_OCCT_SOURCE: ${{ needs.windows.outputs.occt_source == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-windows
+          path: in/windows
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.engine-pack.outputs.file != ''
+        with:
+          name: release-engine-pack
+          path: in/engine-pack
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.windows.outputs.occt_source == 'true'
+        with:
+          name: release-occt-source
+          path: in/occt-source
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-android
+          path: in/android
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-notices
+          path: in/notices
+      - name: latest.json and SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p dist notes
+          exe="Refab_${VERSION}_x64-setup.exe"
+          cp "in/windows/$exe" "in/windows/$exe.sig" "in/android/Refab_${VERSION}.apk" \
+            in/notices/THIRD-PARTY-NOTICES.txt dist/
+          pack=()
+          if [ "$HAS_PACK" = "true" ]; then
+            cp "in/engine-pack/Refab_${VERSION}_engine-pack.zip" dist/
+            pack=(--engine-pack-json in/engine-pack/engine-pack.json)
+          fi
+          if [ "$HAS_OCCT_SOURCE" = "true" ]; then
+            cp in/occt-source/occt-*-source.tar.gz dist/
+          fi
+          if [ "$REAL" = "true" ]; then
+            python3 tools/release/release.py notes "$VERSION" --out notes/changelog.md
+          else
+            python3 tools/release/release.py notes "$VERSION" --out notes/changelog.md --dry-run
+          fi
+          python3 tools/release/release.py manifest --dir dist --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" --notes-file notes/changelog.md "${pack[@]}"
+          python3 tools/release/release.py sums --dir dist
+      - name: Verify the manifest, the signature and the checksums
+        run: |
+          set -euo pipefail
+          # A release also needs the engine pack and Open CASCADE's source (ADR-0043).
+          if [ "$REAL" = "true" ]; then
+            key=(--pubkey-from-config --release)
+          else
+            key=(--pubkey-file in/windows/updater-throwaway.pub)
+          fi
+          python3 tools/release/release.py verify --dir dist --version "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" "${key[@]}"
+          {
+            echo "### Release files ($([ "$REAL" = "true" ] && echo release || echo 'dry run, throwaway keys'))"
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: notes/changelog.md
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    name: Build provenance attestations
+    needs: [check, assemble]
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.check.outputs.real == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+  release:
+    name: Draft GitHub release
+    needs: [check, windows, android, assemble, attest]
+    if: ${{ !cancelled() && needs.check.outputs.real == 'true' && needs.assemble.result == 'success' && (needs.attest.result == 'success' || (needs.attest.result == 'skipped' && github.event.repository.private)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      CODESIGNED: ${{ needs.windows.outputs.codesigned }}
+      ANDROID_SIGNED: ${{ needs.android.outputs.signed }}
+      ATTESTED: ${{ needs.attest.result == 'success' }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-files
+          path: dist
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-notes
+          path: notes
+      - name: Create the draft (never published here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            cat notes/changelog.md
+            echo
+            echo "---"
+            if [ "$CODESIGNED" != "true" ]; then
+              echo "- The Windows installer is **not code-signed** yet. Windows SmartScreen warns; choose *More info*, then *Run anyway*."
+            fi
+            if [ "$ANDROID_SIGNED" != "true" ]; then
+              echo "- **Incomplete:** no app-signing key was set, so the APK is the debug-signed test build and nothing went to Google Play."
+            fi
+            if [ "$ATTESTED" != "true" ]; then
+              echo "- No build provenance attestations: the repository is private."
+            else
+              echo "- Check any file with \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`."
+            fi
+            echo "- Publish only after every item of docs/release-checklist.md passes."
+          } > release-notes.md
+          gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Refab ${VERSION}" --notes-file release-notes.md dist/*
+          echo "Draft release Refab ${VERSION} created. Publish it by hand after docs/release-checklist.md." >> "$GITHUB_STEP_SUMMARY"
+
+  play:
+    name: Google Play internal testing (draft)
+    needs: [check, android, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.check.outputs.has_play == 'true' && needs.android.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-android
+          path: in/android
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-notes
+          path: notes
+      # Our own script (standard library and openssl): the service account's
+      # key reaches no third-party code.
+      - name: Upload the AAB (internal track, draft)
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 tools/release/play_upload.py --package app.refab.mobile \
+            --aab "in/android/Refab_${VERSION}.aab" --version "$VERSION" --notes-file notes/changelog.md

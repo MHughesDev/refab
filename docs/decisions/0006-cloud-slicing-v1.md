@@ -1,7 +1,7 @@
 # Slice in the cloud for v1
 
 ## Status
-Accepted (2026-12-02)
+Superseded by ADR-0028 (2026-12-02: local only, no cloud, no accounts). Was: Accepted (2026-12-02)
 
 ## Context and Problem Statement
 G-code must be generated per printer profile.

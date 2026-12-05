@@ -1,0 +1,21 @@
+# npm packages allowed under a build-only licence, by name (docs/licensing.md,
+# "Policy" item 6, npm; orchestrator ruling in docs/plan/README.md "Licences,
+# npm"). These are build and tooling dependencies of Expo and React Native
+# (Metro, Babel, the Expo CLI and config plugins). They run on the developer's
+# machine or in CI. They are never in the app's JS bundle or its native
+# libraries. Every other npm package needs a licence in permissive.txt.
+#
+# Only these licences may appear here: BlueOak-1.0.0, CC-BY-4.0, 0BSD,
+# Unlicense, Python-2.0. Never GPL, LGPL or AGPL, and never a licence that is
+# not a known SPDX id.
+#
+# One package per line: <npm name>  <licence as published>  <why it is build-only>.
+# The name and the licence are read. A named package may carry its own licence
+# (or anything in permissive.txt), and nothing else. Add a package only after
+# checking that Metro does not bundle it (`pnpm --filter @refab/mobile
+# bundle-modules`).
+caniuse-lite   CC-BY-4.0       browser data for browserslist, read by Babel at build time (expo > @expo/cli > @babel/core)
+graceful-fs    BlueOak-1.0.0   Node file-system wrapper used by Metro and jest-worker while bundling (expo > @expo/cli > metro)
+minimatch      BlueOak-1.0.0   glob matching for the Expo build fingerprint (expo > @expo/fingerprint)
+sax            BlueOak-1.0.0   XML parser for the Android manifest in Expo config plugins at prebuild (expo > @expo/config-plugins > xml2js)
+jsc-safe-url   0BSD            URL helper of the Metro bundler and dev server (expo > @expo/cli > metro)

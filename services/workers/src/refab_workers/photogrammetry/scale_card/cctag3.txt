@@ -1,0 +1,42 @@
+# CCTag's three-ring marker bank (cctag3): one line per marker ID, from 0,
+# the radii of the five inner circles of a marker of radius 100, outermost first.
+# From CCTag v1.0.4 (https://github.com/alicevision/CCTag, commit
+# 3cb3b00c1e31239758fe66ed453332e4e06a45f0), markersToPrint/generators/cctag3.txt,
+# unmodified apart from these comment lines.
+#
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+# (A copy is beside this file: LICENSE-MPL2-CCTag.md.)
+90 80 70 60 50
+90 80 70 60 45
+90 80 70 55 45
+90 80 70 55 40
+90 80 65 55 45
+90 80 65 55 40
+90 80 65 50 40
+90 80 65 50 35
+90 75 65 55 45
+90 75 65 55 40
+90 75 65 50 40
+90 75 65 50 35
+90 75 60 50 40
+90 75 60 50 35
+90 75 60 45 35
+90 75 60 45 30
+85 75 65 55 45
+85 75 65 55 40
+85 75 65 50 40
+85 75 65 50 35
+85 75 60 50 40
+85 75 60 50 35
+85 75 60 45 35
+85 75 60 45 30
+85 70 60 50 40
+85 70 60 50 35
+85 70 60 45 35
+85 70 60 45 30
+85 70 55 45 35
+85 70 55 45 30
+85 70 55 40 30
+85 70 55 40 25

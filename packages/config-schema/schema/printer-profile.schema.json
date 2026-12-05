@@ -1,0 +1,616 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "BuildVolume": {
+      "description": "A build volume in millimetres.",
+      "properties": {
+        "x": {
+          "description": "X, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "CatalogRef": {
+      "description": "The catalog profile the person picked.",
+      "properties": {
+        "id": {
+          "description": "The catalog's ID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Extruder": {
+      "description": "Extruder type.",
+      "oneOf": [
+        {
+          "const": "direct",
+          "description": "Direct drive.",
+          "type": "string"
+        },
+        {
+          "const": "bowden",
+          "description": "Bowden.",
+          "type": "string"
+        }
+      ]
+    },
+    "Leveling": {
+      "description": "Bed levelling mode.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "None.",
+          "type": "string"
+        },
+        {
+          "const": "manual",
+          "description": "Manual.",
+          "type": "string"
+        },
+        {
+          "const": "abl",
+          "description": "Automatic bed levelling probe.",
+          "type": "string"
+        },
+        {
+          "const": "mesh",
+          "description": "Stored mesh.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProbeOffset": {
+      "description": "The bed probe's offset from the nozzle, mm, as the printer reported it.\nSome firmware reports only Z.",
+      "properties": {
+        "x": {
+          "description": "X, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "description": "Y, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "ProfileValues": {
+      "description": "Every value of the effective profile (spec table, \"Printer profile\").",
+      "properties": {
+        "build_volume_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced"
+            }
+          ],
+          "description": "Build volume, mm."
+        },
+        "extruder": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced4"
+            }
+          ],
+          "description": "Extruder type."
+        },
+        "firmware": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced3"
+            }
+          ],
+          "description": "Firmware (the printer only)."
+        },
+        "heated_bed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced6"
+            }
+          ],
+          "description": "Has a heated bed."
+        },
+        "leveling": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced5"
+            }
+          ],
+          "description": "Bed levelling."
+        },
+        "machine_type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced3"
+            }
+          ],
+          "description": "The machine the firmware names (Marlin's `M115` `MACHINE_TYPE`,\n`Ender-3`; the printer only). The app matches the catalog on it."
+        },
+        "max_accel_mm_s2": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced9"
+            }
+          ],
+          "description": "Max acceleration, mm/s²."
+        },
+        "max_bed_c": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced8"
+            }
+          ],
+          "description": "The printer's hottest bed temperature, °C."
+        },
+        "max_nozzle_c": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced8"
+            }
+          ],
+          "description": "The printer's hottest nozzle temperature, °C."
+        },
+        "max_speed_mm_s": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced9"
+            }
+          ],
+          "description": "Max speed, mm/s."
+        },
+        "mesh_saved": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced6"
+            }
+          ],
+          "description": "A levelling mesh is stored (the printer only)."
+        },
+        "nozzle_diameter_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced2"
+            }
+          ],
+          "description": "Nozzle diameter, mm."
+        },
+        "nozzle_material": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced3"
+            }
+          ],
+          "description": "Nozzle material."
+        },
+        "probe_offset_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Sourced7"
+            }
+          ],
+          "description": "The probe's offset from the nozzle, mm (the printer only)."
+        }
+      },
+      "required": [
+        "build_volume_mm",
+        "nozzle_diameter_mm",
+        "nozzle_material",
+        "extruder",
+        "leveling",
+        "mesh_saved",
+        "heated_bed",
+        "probe_offset_mm",
+        "max_nozzle_c",
+        "max_bed_c",
+        "max_speed_mm_s",
+        "max_accel_mm_s2",
+        "firmware",
+        "machine_type"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "description": "Where an effective value came from.",
+      "oneOf": [
+        {
+          "const": "person",
+          "description": "The person (`machine.*`).",
+          "type": "string"
+        },
+        {
+          "const": "detected",
+          "description": "The printer's report (`capabilities.*`).",
+          "type": "string"
+        },
+        {
+          "const": "catalog",
+          "description": "The catalog profile the person picked.",
+          "type": "string"
+        }
+      ]
+    },
+    "Sourced": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BuildVolume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value."
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced2": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "description": "The value.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced3": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "description": "The value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced4": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Extruder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value."
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced5": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value."
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced6": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "description": "The value.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced7": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProbeOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The value."
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced8": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "description": "The value.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Sourced9": {
+      "description": "One effective value with its source; both `null` when no source knows it.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it came from."
+        },
+        "value": {
+          "description": "The value.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "source"
+      ],
+      "type": "object"
+    },
+    "TemperatureCaps": {
+      "description": "The temperature caps the policy and the bridge enforce, °C; `null` where\nunknown (then heating is refused).",
+      "properties": {
+        "bed_c": {
+          "description": "Bed.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nozzle_c": {
+          "description": "Nozzle.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "nozzle_c",
+        "bed_c"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "A printer's effective profile (printers-api spec, \"Printer profile\"). Generated from packages/config-schema (Rust); do not edit.",
+  "properties": {
+    "catalog_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/CatalogRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The catalog profile the person picked, if any."
+    },
+    "temperature_caps": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/TemperatureCaps"
+        }
+      ],
+      "description": "The caps in force. Never from the catalog."
+    },
+    "values": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProfileValues"
+        }
+      ],
+      "description": "Each value with its source."
+    }
+  },
+  "required": [
+    "catalog_profile",
+    "values",
+    "temperature_caps"
+  ],
+  "title": "EffectiveProfile",
+  "type": "object"
+}

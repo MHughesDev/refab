@@ -1,0 +1,111 @@
+/* The Assistant page (W-06): the conversation, its cards and the composer.
+   Colours come from the shared tokens (styles.css, packages/client). */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 880px;
+}
+
+.chat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chat-me,
+.chat-assistant {
+  max-width: 72%;
+  border-radius: 16px;
+  padding: 8px 16px;
+}
+
+.chat-me {
+  align-self: flex-end;
+  background: var(--c-tile);
+}
+
+.chat-assistant {
+  align-self: flex-start;
+  background: var(--c-surface);
+  border: 1px solid var(--c-hairline);
+}
+
+.chat-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-card-row {
+  align-self: flex-start;
+  width: min(560px, 100%);
+}
+
+.chat-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.card-actions,
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.card-actions > span,
+.confirm > span {
+  flex: 1;
+}
+
+.pinned {
+  border-top: 1px solid var(--c-hairline);
+  padding-top: 8px;
+}
+
+.picker {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.picker .found-row.on {
+  outline: 2px solid var(--c-accent);
+}
+
+.facts .fact {
+  display: contents;
+}
+
+.facts-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.facts-table th,
+.facts-table td {
+  text-align: left;
+  padding: 4px 16px 4px 0;
+  font-weight: 400;
+}
+
+.composer {
+  display: flex;
+  gap: 8px;
+  max-width: 880px;
+  margin-top: 16px;
+}
+
+.composer input {
+  flex: 1;
+}

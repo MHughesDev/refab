@@ -1,7 +1,7 @@
 # Managed identity provider with OAuth 2.1 for MCP
 
 ## Status
-Accepted (2026-12-02)
+Superseded by ADR-0028 (2026-12-02: local only, no cloud, no accounts). Was: Accepted (2026-12-02)
 
 ## Context and Problem Statement
 The app needs accounts, and MCP connectors in Claude/ChatGPT need OAuth.

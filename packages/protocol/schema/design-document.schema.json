@@ -1,0 +1,1667 @@
+{
+  "$defs": {
+    "DesignAnchor": {
+      "description": "Where a box's `at` point is.",
+      "oneOf": [
+        {
+          "const": "min",
+          "description": "The lowest corner (the default).",
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "description": "The centre.",
+          "type": "string"
+        },
+        {
+          "const": "bottom_center",
+          "description": "The centre of the lowest face.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignAxis": {
+      "description": "An axis.",
+      "oneOf": [
+        {
+          "const": "X",
+          "description": "X.",
+          "type": "string"
+        },
+        {
+          "const": "Y",
+          "description": "Y.",
+          "type": "string"
+        },
+        {
+          "const": "Z",
+          "description": "Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignBooleanFeature": {
+      "additionalProperties": false,
+      "description": "`boolean`.",
+      "properties": {
+        "bodies": {
+          "$ref": "#/$defs/DesignNames",
+          "description": "The bodies, joined first."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "operation": {
+          "$ref": "#/$defs/DesignBooleanOperation",
+          "description": "How the bodies combine with the part."
+        },
+        "type": {
+          "const": "boolean",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "operation",
+        "bodies"
+      ],
+      "type": "object"
+    },
+    "DesignBooleanOperation": {
+      "description": "How a boolean applies its bodies.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Union with the part.",
+          "type": "string"
+        },
+        {
+          "const": "cut",
+          "description": "Subtract from the part.",
+          "type": "string"
+        },
+        {
+          "const": "intersect",
+          "description": "Keep only the common volume.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignBox": {
+      "additionalProperties": false,
+      "description": "An axis-aligned box.",
+      "properties": {
+        "max": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "Its highest corner."
+        },
+        "min": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "Its lowest corner."
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "type": "object"
+    },
+    "DesignBoxFeature": {
+      "additionalProperties": false,
+      "description": "`box`.",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/DesignAnchor",
+          "description": "Which point `at` is."
+        },
+        "at": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "Where it is, by `anchor`."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "size": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "Its size along X, Y and Z."
+        },
+        "type": {
+          "const": "box",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "size",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignChamferFeature": {
+      "additionalProperties": false,
+      "description": "`chamfer`.",
+      "properties": {
+        "distance": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The distance on both faces."
+        },
+        "edges": {
+          "$ref": "#/$defs/DesignEdgeSelector",
+          "description": "The edges to bevel."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "type": {
+          "const": "chamfer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "edges",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "DesignCircle": {
+      "additionalProperties": false,
+      "description": "`circle`.",
+      "properties": {
+        "center": {
+          "$ref": "#/$defs/DesignPoint2",
+          "description": "Its centre."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter."
+        },
+        "op": {
+          "$ref": "#/$defs/DesignShapeOp",
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "circle",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "diameter"
+      ],
+      "type": "object"
+    },
+    "DesignCircularPatternFeature": {
+      "additionalProperties": false,
+      "description": "`circular_pattern`.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The angle they spread over (default 360)."
+        },
+        "axis": {
+          "$ref": "#/$defs/DesignPatternAxis",
+          "description": "The axis to turn about."
+        },
+        "count": {
+          "$ref": "#/$defs/DesignCount",
+          "description": "How many, the original included."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "source": {
+          "$ref": "#/$defs/DesignNames",
+          "description": "The features to repeat."
+        },
+        "type": {
+          "const": "circular_pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "axis",
+        "count"
+      ],
+      "type": "object"
+    },
+    "DesignConeFeature": {
+      "additionalProperties": false,
+      "description": "`cone`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "The centre of its base."
+        },
+        "axis": {
+          "$ref": "#/$defs/DesignAxis",
+          "description": "The axis it grows along, positive (default Z)."
+        },
+        "bottom_diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The diameter at its base."
+        },
+        "height": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its height."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "top_diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The diameter at its top."
+        },
+        "type": {
+          "const": "cone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "bottom_diameter",
+        "top_diameter",
+        "height",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignCount": {
+      "description": "A count from 2 to 100, or a reference to a count parameter.",
+      "oneOf": [
+        {
+          "maximum": 100,
+          "minimum": 2,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/DesignParamRef"
+        }
+      ]
+    },
+    "DesignCounterbore": {
+      "additionalProperties": false,
+      "description": "A counterbore at a hole's start.",
+      "properties": {
+        "depth": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its depth."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter."
+        }
+      },
+      "required": [
+        "diameter",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "DesignCountersink": {
+      "additionalProperties": false,
+      "description": "A countersink at a hole's start.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its included angle, 60 to 120 degrees."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter at the surface."
+        }
+      },
+      "required": [
+        "diameter",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "DesignCylinderFeature": {
+      "additionalProperties": false,
+      "description": "`cylinder`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "The centre of its base."
+        },
+        "axis": {
+          "$ref": "#/$defs/DesignAxis",
+          "description": "The axis it grows along, positive (default Z)."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter."
+        },
+        "height": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its height."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "type": {
+          "const": "cylinder",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "diameter",
+        "height",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignDirection": {
+      "description": "A direction along an axis.",
+      "oneOf": [
+        {
+          "const": "+X",
+          "description": "+X.",
+          "type": "string"
+        },
+        {
+          "const": "-X",
+          "description": "−X.",
+          "type": "string"
+        },
+        {
+          "const": "+Y",
+          "description": "+Y.",
+          "type": "string"
+        },
+        {
+          "const": "-Y",
+          "description": "−Y.",
+          "type": "string"
+        },
+        {
+          "const": "+Z",
+          "description": "+Z.",
+          "type": "string"
+        },
+        {
+          "const": "-Z",
+          "description": "−Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignEdgeKind": {
+      "description": "The kind of edge a selector picks.",
+      "oneOf": [
+        {
+          "const": "line",
+          "description": "A straight edge.",
+          "type": "string"
+        },
+        {
+          "const": "circle",
+          "description": "A circle or an arc.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Any edge.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignEdgeSelector": {
+      "additionalProperties": false,
+      "description": "Picks edges of the part by geometry: at least one filter, and an edge is\npicked only if it passes every filter given.",
+      "minProperties": 1,
+      "properties": {
+        "created_by": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Only edges the named earlier feature added."
+        },
+        "extreme": {
+          "$ref": "#/$defs/DesignExtreme",
+          "description": "At the part's lowest or highest extent."
+        },
+        "kind": {
+          "$ref": "#/$defs/DesignEdgeKind",
+          "description": "The kind of edge."
+        },
+        "parallel_to": {
+          "$ref": "#/$defs/DesignAxis",
+          "description": "A straight edge parallel to this axis."
+        },
+        "within": {
+          "$ref": "#/$defs/DesignBox",
+          "description": "Inside this box."
+        }
+      },
+      "type": "object"
+    },
+    "DesignExpr": {
+      "additionalProperties": false,
+      "description": "An expression: one arithmetic operation on two values. A JSON tree,\nnever text: nothing is parsed or evaluated as code.",
+      "properties": {
+        "args": {
+          "description": "Its two operands, in order.",
+          "items": {
+            "$ref": "#/$defs/DesignValue"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "op": {
+          "$ref": "#/$defs/DesignOp",
+          "description": "The operation."
+        }
+      },
+      "required": [
+        "op",
+        "args"
+      ],
+      "type": "object"
+    },
+    "DesignExtreme": {
+      "additionalProperties": false,
+      "description": "Lying entirely at the part's lowest or highest extent along an axis.",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/DesignAxis",
+          "description": "The axis."
+        },
+        "side": {
+          "$ref": "#/$defs/DesignSide",
+          "description": "Which side."
+        }
+      },
+      "required": [
+        "axis",
+        "side"
+      ],
+      "type": "object"
+    },
+    "DesignExtrudeDirection": {
+      "description": "Which way an extrusion goes.",
+      "oneOf": [
+        {
+          "const": "normal",
+          "description": "Along the sketch plane's normal (the default).",
+          "type": "string"
+        },
+        {
+          "const": "reverse",
+          "description": "Against it.",
+          "type": "string"
+        },
+        {
+          "const": "both",
+          "description": "Half the distance each side.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignExtrudeFeature": {
+      "additionalProperties": false,
+      "description": "`extrude`.",
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/DesignExtrudeDirection",
+          "description": "Which way (default along the normal)."
+        },
+        "distance": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "How far."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "sketch": {
+          "$ref": "#/$defs/DesignName",
+          "description": "The sketch to extrude."
+        },
+        "type": {
+          "const": "extrude",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "sketch",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "DesignFaceKind": {
+      "description": "The kind of face a selector picks.",
+      "oneOf": [
+        {
+          "const": "plane",
+          "description": "A planar face.",
+          "type": "string"
+        },
+        {
+          "const": "cylinder",
+          "description": "A cylindrical face.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Any face.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignFaceSelector": {
+      "additionalProperties": false,
+      "description": "Picks faces of the part by geometry: at least one filter, and a face is\npicked only if it passes every filter given.",
+      "minProperties": 1,
+      "properties": {
+        "created_by": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Only faces the named earlier feature added."
+        },
+        "extreme": {
+          "$ref": "#/$defs/DesignExtreme",
+          "description": "At the part's lowest or highest extent."
+        },
+        "kind": {
+          "$ref": "#/$defs/DesignFaceKind",
+          "description": "The kind of face."
+        },
+        "normal": {
+          "$ref": "#/$defs/DesignDirection",
+          "description": "A planar face with this outward normal."
+        },
+        "within": {
+          "$ref": "#/$defs/DesignBox",
+          "description": "Inside this box."
+        }
+      },
+      "type": "object"
+    },
+    "DesignFeature": {
+      "description": "A feature of the feature tree, by its `type`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DesignBoxFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignCylinderFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignConeFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignSphereFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignExtrudeFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignRevolveFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignImportFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignHoleFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignFilletFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignChamferFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignShellFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignLinearPatternFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignCircularPatternFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignMirrorFeature"
+        },
+        {
+          "$ref": "#/$defs/DesignBooleanFeature"
+        }
+      ]
+    },
+    "DesignFilletFeature": {
+      "additionalProperties": false,
+      "description": "`fillet`.",
+      "properties": {
+        "edges": {
+          "$ref": "#/$defs/DesignEdgeSelector",
+          "description": "The edges to round."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "radius": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The radius."
+        },
+        "type": {
+          "const": "fillet",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "edges",
+        "radius"
+      ],
+      "type": "object"
+    },
+    "DesignHoleFeature": {
+      "additionalProperties": false,
+      "description": "`hole`.",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/DesignDirection",
+          "description": "The drilling direction."
+        },
+        "counterbore": {
+          "$ref": "#/$defs/DesignCounterbore",
+          "description": "A counterbore."
+        },
+        "countersink": {
+          "$ref": "#/$defs/DesignCountersink",
+          "description": "A countersink."
+        },
+        "depth": {
+          "description": "Its depth.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DesignValue"
+            },
+            {
+              "const": "through"
+            }
+          ]
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "positions": {
+          "description": "Where each hole starts, on or above the surface (1 to 100).",
+          "items": {
+            "$ref": "#/$defs/DesignPoint3"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        },
+        "type": {
+          "const": "hole",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "positions",
+        "axis",
+        "diameter",
+        "depth"
+      ],
+      "type": "object"
+    },
+    "DesignImportFeature": {
+      "additionalProperties": false,
+      "description": "`import`.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "reference": {
+          "$ref": "#/$defs/DesignName",
+          "description": "The reference to import."
+        },
+        "type": {
+          "const": "import",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "reference"
+      ],
+      "type": "object"
+    },
+    "DesignJoint": {
+      "additionalProperties": false,
+      "description": "The joint across each cut.",
+      "properties": {
+        "clearance": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The gap between the joining parts, 0 to 1 mm."
+        },
+        "count": {
+          "description": "Pins or dowels per cut, 1 to 8 (default 2).",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Pin or dowel diameter (default 5)."
+        },
+        "kind": {
+          "$ref": "#/$defs/DesignJointKind",
+          "description": "The kind of joint."
+        },
+        "length": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Pin or dowel length (default 8)."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "DesignJointKind": {
+      "description": "How pieces join across a cut.",
+      "oneOf": [
+        {
+          "const": "pin",
+          "description": "Pins on one face, holes on the other.",
+          "type": "string"
+        },
+        {
+          "const": "dowel",
+          "description": "Holes on both faces and separate dowels.",
+          "type": "string"
+        },
+        {
+          "const": "dovetail",
+          "description": "A dovetail key across each cut.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Flat faces, to glue.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignLinearPatternFeature": {
+      "additionalProperties": false,
+      "description": "`linear_pattern`.",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/DesignCount",
+          "description": "How many, the original included."
+        },
+        "direction": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "The direction, a point used as a vector."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "source": {
+          "$ref": "#/$defs/DesignNames",
+          "description": "The features to repeat."
+        },
+        "spacing": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The distance between copies."
+        },
+        "type": {
+          "const": "linear_pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "direction",
+        "spacing",
+        "count"
+      ],
+      "type": "object"
+    },
+    "DesignMirrorFeature": {
+      "additionalProperties": false,
+      "description": "`mirror`.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "plane": {
+          "$ref": "#/$defs/DesignPlane",
+          "description": "The mirror plane."
+        },
+        "source": {
+          "$ref": "#/$defs/DesignNames",
+          "description": "The features to mirror."
+        },
+        "type": {
+          "const": "mirror",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "source",
+        "plane"
+      ],
+      "type": "object"
+    },
+    "DesignMode": {
+      "description": "How a solid feature combines with the part.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Union with the part (the default).",
+          "type": "string"
+        },
+        {
+          "const": "cut",
+          "description": "Subtract from the part.",
+          "type": "string"
+        },
+        {
+          "const": "intersect",
+          "description": "Keep only the common volume.",
+          "type": "string"
+        },
+        {
+          "const": "body",
+          "description": "Keep aside as a named body.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignName": {
+      "description": "A name in a design document: a lower-case letter, then up to 31 lower-case letters, digits or underscores.",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "type": "string"
+    },
+    "DesignNames": {
+      "description": "1 to 20 names.",
+      "items": {
+        "$ref": "#/$defs/DesignName"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "type": "array"
+    },
+    "DesignNumber": {
+      "description": "A plain number from -10000 to 10000.",
+      "maximum": 10000,
+      "minimum": -10000,
+      "type": "number"
+    },
+    "DesignOp": {
+      "description": "One of the four arithmetic operations of an expression.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "a + b",
+          "type": "string"
+        },
+        {
+          "const": "sub",
+          "description": "a − b",
+          "type": "string"
+        },
+        {
+          "const": "mul",
+          "description": "a × b",
+          "type": "string"
+        },
+        {
+          "const": "div",
+          "description": "a ÷ b (a zero divisor is refused when evaluated).",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignParamRef": {
+      "additionalProperties": false,
+      "description": "A reference to a parameter: `{\"param\": \"thickness\"}`.",
+      "properties": {
+        "param": {
+          "$ref": "#/$defs/DesignName",
+          "description": "The parameter's name."
+        }
+      },
+      "required": [
+        "param"
+      ],
+      "type": "object"
+    },
+    "DesignParameter": {
+      "additionalProperties": false,
+      "description": "A named number.",
+      "properties": {
+        "description": {
+          "description": "For people.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "key": {
+          "description": "A key dimension, shown with the preview and renders.",
+          "type": "boolean"
+        },
+        "max": {
+          "$ref": "#/$defs/DesignNumber",
+          "description": "Upper bound for `value`."
+        },
+        "min": {
+          "$ref": "#/$defs/DesignNumber",
+          "description": "Lower bound for `value`."
+        },
+        "unit": {
+          "$ref": "#/$defs/DesignUnit",
+          "description": "What it measures."
+        },
+        "value": {
+          "$ref": "#/$defs/DesignNumber",
+          "description": "The value: a plain number, never an expression."
+        }
+      },
+      "required": [
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "DesignPatternAxis": {
+      "additionalProperties": false,
+      "description": "The axis of a circular pattern.",
+      "properties": {
+        "direction": {
+          "$ref": "#/$defs/DesignAxis",
+          "description": "Its direction."
+        },
+        "origin": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "A point on the axis."
+        }
+      },
+      "required": [
+        "origin",
+        "direction"
+      ],
+      "type": "object"
+    },
+    "DesignPlane": {
+      "additionalProperties": false,
+      "description": "A plane: a base plane moved along its normal.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/DesignPlaneBase",
+          "description": "The base plane."
+        },
+        "offset": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Distance along the normal (default 0)."
+        }
+      },
+      "required": [
+        "base"
+      ],
+      "type": "object"
+    },
+    "DesignPlaneBase": {
+      "description": "A base plane.",
+      "oneOf": [
+        {
+          "const": "XY",
+          "description": "U = +X, V = +Y, normal +Z.",
+          "type": "string"
+        },
+        {
+          "const": "XZ",
+          "description": "U = +X, V = +Z, normal −Y.",
+          "type": "string"
+        },
+        {
+          "const": "YZ",
+          "description": "U = +Y, V = +Z, normal +X.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignPoint2": {
+      "description": "A 2D point [u, v] in a sketch plane.",
+      "items": {
+        "$ref": "#/$defs/DesignValue"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "DesignPoint3": {
+      "description": "A 3D point [x, y, z], in millimetres.",
+      "items": {
+        "$ref": "#/$defs/DesignValue"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "DesignPolygon": {
+      "additionalProperties": false,
+      "description": "`polygon`: closed, straight edges, not self-intersecting.",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/DesignShapeOp",
+          "description": "Added or subtracted."
+        },
+        "points": {
+          "description": "3 to 500 corners, in order.",
+          "items": {
+            "$ref": "#/$defs/DesignPoint2"
+          },
+          "maxItems": 500,
+          "minItems": 3,
+          "type": "array"
+        },
+        "shape": {
+          "const": "polygon",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "points"
+      ],
+      "type": "object"
+    },
+    "DesignRectangle": {
+      "additionalProperties": false,
+      "description": "`rectangle`.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "$ref": "#/$defs/DesignPoint2",
+          "description": "Its centre."
+        },
+        "corner_radius": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Rounded corners."
+        },
+        "height": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Along V."
+        },
+        "op": {
+          "$ref": "#/$defs/DesignShapeOp",
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "rectangle",
+          "type": "string"
+        },
+        "width": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Along U."
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "DesignReference": {
+      "additionalProperties": false,
+      "description": "A mesh or STEP model the document imports.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "How `import` features refer to it."
+        },
+        "kind": {
+          "$ref": "#/$defs/DesignReferenceKind",
+          "description": "A mesh or a STEP solid."
+        },
+        "source": {
+          "$ref": "#/$defs/DesignReferenceSource",
+          "description": "Where it comes from."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "DesignReferenceKind": {
+      "description": "What a reference imports.",
+      "oneOf": [
+        {
+          "const": "mesh",
+          "description": "A triangle mesh (STL, 3MF, PLY).",
+          "type": "string"
+        },
+        {
+          "const": "step",
+          "description": "A STEP solid.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignReferenceSource": {
+      "description": "The design's scan, the model it started from, or a file on this install by its ID.",
+      "oneOf": [
+        {
+          "enum": [
+            "design_scan",
+            "design_model"
+          ]
+        },
+        {
+          "pattern": "^fil_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignRegularPolygon": {
+      "additionalProperties": false,
+      "description": "`regular_polygon`.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "$ref": "#/$defs/DesignPoint2",
+          "description": "Its centre."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Across corners."
+        },
+        "op": {
+          "$ref": "#/$defs/DesignShapeOp",
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "regular_polygon",
+          "type": "string"
+        },
+        "sides": {
+          "description": "3 to 64 sides.",
+          "maximum": 64,
+          "minimum": 3,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "sides",
+        "diameter"
+      ],
+      "type": "object"
+    },
+    "DesignRevolveFeature": {
+      "additionalProperties": false,
+      "description": "`revolve`.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Degrees, 0 < angle ≤ 360 (default 360)."
+        },
+        "axis": {
+          "$ref": "#/$defs/DesignSketchAxis",
+          "description": "The sketch axis to turn about."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "sketch": {
+          "$ref": "#/$defs/DesignName",
+          "description": "The sketch to turn."
+        },
+        "type": {
+          "const": "revolve",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "sketch",
+        "axis"
+      ],
+      "type": "object"
+    },
+    "DesignShape": {
+      "description": "A shape in a sketch, by its `shape`.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DesignRectangle"
+        },
+        {
+          "$ref": "#/$defs/DesignCircle"
+        },
+        {
+          "$ref": "#/$defs/DesignSlot"
+        },
+        {
+          "$ref": "#/$defs/DesignRegularPolygon"
+        },
+        {
+          "$ref": "#/$defs/DesignPolygon"
+        }
+      ]
+    },
+    "DesignShapeOp": {
+      "description": "Whether a shape is added to the profile or cut from it.",
+      "oneOf": [
+        {
+          "const": "add",
+          "description": "Added (the default).",
+          "type": "string"
+        },
+        {
+          "const": "subtract",
+          "description": "Cut from the profile.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignShellFeature": {
+      "additionalProperties": false,
+      "description": "`shell`.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "open_faces": {
+          "$ref": "#/$defs/DesignFaceSelector",
+          "description": "The faces to remove."
+        },
+        "thickness": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "The wall thickness."
+        },
+        "type": {
+          "const": "shell",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "open_faces",
+        "thickness"
+      ],
+      "type": "object"
+    },
+    "DesignSide": {
+      "description": "The lowest or highest side.",
+      "oneOf": [
+        {
+          "const": "min",
+          "description": "The part's lowest extent.",
+          "type": "string"
+        },
+        {
+          "const": "max",
+          "description": "The part's highest extent.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignSketch": {
+      "additionalProperties": false,
+      "description": "A closed 2D profile on a plane.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "plane": {
+          "$ref": "#/$defs/DesignPlane",
+          "description": "The plane it lies on."
+        },
+        "shapes": {
+          "description": "1 to 100 shapes, combined in order.",
+          "items": {
+            "$ref": "#/$defs/DesignShape"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "plane",
+        "shapes"
+      ],
+      "type": "object"
+    },
+    "DesignSketchAxis": {
+      "description": "A sketch's own axis, through its origin.",
+      "oneOf": [
+        {
+          "const": "u",
+          "description": "The U axis.",
+          "type": "string"
+        },
+        {
+          "const": "v",
+          "description": "The V axis.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignSlot": {
+      "additionalProperties": false,
+      "description": "`slot`: a stadium.",
+      "properties": {
+        "angle": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Turned counter-clockwise about its centre, degrees."
+        },
+        "center": {
+          "$ref": "#/$defs/DesignPoint2",
+          "description": "Its centre."
+        },
+        "length": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Between the end centres."
+        },
+        "op": {
+          "$ref": "#/$defs/DesignShapeOp",
+          "description": "Added or subtracted."
+        },
+        "shape": {
+          "const": "slot",
+          "type": "string"
+        },
+        "width": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Across."
+        }
+      },
+      "required": [
+        "shape",
+        "center",
+        "length",
+        "width"
+      ],
+      "type": "object"
+    },
+    "DesignSphereFeature": {
+      "additionalProperties": false,
+      "description": "`sphere`.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/DesignPoint3",
+          "description": "Its centre."
+        },
+        "diameter": {
+          "$ref": "#/$defs/DesignValue",
+          "description": "Its diameter."
+        },
+        "id": {
+          "$ref": "#/$defs/DesignName",
+          "description": "Its ID."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignMode",
+          "description": "How it combines with the part."
+        },
+        "type": {
+          "const": "sphere",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "diameter",
+        "at"
+      ],
+      "type": "object"
+    },
+    "DesignSplit": {
+      "additionalProperties": false,
+      "description": "Cut the finished part into pieces that fit the target printer. `planes`\nis given exactly when `mode` is `planes`.",
+      "else": {
+        "not": {
+          "required": [
+            "planes"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "planes"
+          }
+        }
+      },
+      "properties": {
+        "joint": {
+          "$ref": "#/$defs/DesignJoint",
+          "description": "The joint across each cut."
+        },
+        "mode": {
+          "$ref": "#/$defs/DesignSplitMode",
+          "description": "How the cuts are chosen."
+        },
+        "planes": {
+          "description": "The cut planes (1 to 8), for `planes` only.",
+          "items": {
+            "$ref": "#/$defs/DesignPlane"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "joint"
+      ],
+      "then": {
+        "required": [
+          "planes"
+        ]
+      },
+      "type": "object"
+    },
+    "DesignSplitMode": {
+      "description": "How the worker chooses the cuts.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "The worker chooses the cuts.",
+          "type": "string"
+        },
+        {
+          "const": "planes",
+          "description": "Cut at the planes given.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignUnit": {
+      "description": "What a parameter measures.",
+      "oneOf": [
+        {
+          "const": "mm",
+          "description": "Millimetres.",
+          "type": "string"
+        },
+        {
+          "const": "deg",
+          "description": "Degrees.",
+          "type": "string"
+        },
+        {
+          "const": "count",
+          "description": "A whole number of things.",
+          "type": "string"
+        },
+        {
+          "const": "ratio",
+          "description": "A ratio.",
+          "type": "string"
+        }
+      ]
+    },
+    "DesignValue": {
+      "description": "A value: a number, a parameter reference or an expression.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DesignNumber"
+        },
+        {
+          "$ref": "#/$defs/DesignParamRef"
+        },
+        {
+          "$ref": "#/$defs/DesignExpr"
+        }
+      ]
+    }
+  },
+  "$id": "https://refab.ai/schemas/design-document/v1.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A design document, schema version 1: the part the Assistant designs, as\ndata (ADR-0031). Check one with the design document parser (`parse` in\nRust, `parse_design_document` in Python), not with this type alone: the\nparser also refuses duplicate keys and oversized documents.",
+  "properties": {
+    "description": {
+      "description": "What it is for, for people.",
+      "maxLength": 2000,
+      "type": "string"
+    },
+    "features": {
+      "description": "The feature tree, run in order.",
+      "items": {
+        "$ref": "#/$defs/DesignFeature"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "type": "array"
+    },
+    "name": {
+      "description": "The part's name, for people.",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DesignParameter"
+      },
+      "description": "Named numbers the rest of the document refers to.",
+      "maxProperties": 64,
+      "propertyNames": {
+        "$ref": "#/$defs/DesignName"
+      },
+      "type": "object"
+    },
+    "references": {
+      "description": "Meshes or STEP models the document imports.",
+      "items": {
+        "$ref": "#/$defs/DesignReference"
+      },
+      "maxItems": 4,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The schema version, `1`."
+    },
+    "sketches": {
+      "description": "Named 2D profiles on a plane.",
+      "items": {
+        "$ref": "#/$defs/DesignSketch"
+      },
+      "maxItems": 50,
+      "type": "array"
+    },
+    "split": {
+      "$ref": "#/$defs/DesignSplit",
+      "description": "Cut the finished part into pieces that fit the target printer."
+    },
+    "units": {
+      "const": "mm",
+      "description": "The units, `\"mm\"`."
+    }
+  },
+  "required": [
+    "schema_version",
+    "units",
+    "name",
+    "features"
+  ],
+  "title": "Refab design document, schema version 1",
+  "type": "object"
+}

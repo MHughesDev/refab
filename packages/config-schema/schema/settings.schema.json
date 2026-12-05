@@ -1,0 +1,3543 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/ResolvedInstall"
+    },
+    {
+      "$ref": "#/definitions/ResolvedLocation"
+    },
+    {
+      "$ref": "#/definitions/ResolvedBridge"
+    },
+    {
+      "$ref": "#/definitions/ResolvedPrinter"
+    },
+    {
+      "$ref": "#/definitions/ResolvedJob"
+    },
+    {
+      "$ref": "#/definitions/LocalPrinterSettings"
+    },
+    {
+      "$ref": "#/definitions/AgentGrant"
+    },
+    {
+      "$ref": "#/definitions/AgentAccess"
+    }
+  ],
+  "definitions": {
+    "AfterPrint": {
+      "description": "What happens after a print.",
+      "properties": {
+        "cool_down": {
+          "description": "Turn the heaters off.",
+          "type": "boolean"
+        },
+        "motors_off": {
+          "description": "Turn the motors off.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cool_down",
+        "motors_off"
+      ],
+      "type": "object"
+    },
+    "AgentAccess": {
+      "description": "The install's one agent access level, `agents.access` (ADR-0059): the\nonly access choice a person makes, for every agent alike. Human-only:\nchanged by a person in the tray or on a paired phone, never by an agent.",
+      "oneOf": [
+        {
+          "const": "limited",
+          "description": "Look, design, slice and queue: `view, design, prepare`.",
+          "type": "string"
+        },
+        {
+          "const": "full",
+          "description": "Also ask to print and control printers: `view, design, prepare,\nprint, control`. Every print still goes through the approvals.",
+          "type": "string"
+        }
+      ]
+    },
+    "AgentGrant": {
+      "description": "One agent's grant on this install: its identity only. Created and\nrevoked only in the tray on the PC; its token is a secret, never a field.",
+      "properties": {
+        "agent_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentId"
+            }
+          ],
+          "description": "The agent (`agt_…`)."
+        },
+        "name": {
+          "description": "Name shown to the user.",
+          "type": "string"
+        },
+        "revoked": {
+          "description": "Revoked: no scope at all.",
+          "type": "boolean"
+        },
+        "suspended": {
+          "description": "Suspended by the kill switch: `view` only.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id",
+        "name",
+        "revoked",
+        "suspended"
+      ],
+      "type": "object"
+    },
+    "AgentId": {
+      "description": "ID of an agent grant: \"agt_\" followed by a ULID.",
+      "pattern": "^agt_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "ApprovalMode": {
+      "description": "A printer's approval mode (safety policy, ADR-0023).",
+      "oneOf": [
+        {
+          "const": "always_ask",
+          "description": "Every start needs a human tap.",
+          "type": "string"
+        },
+        {
+          "const": "auto_approve",
+          "description": "Starts from allowed agents within the limits need no tap.",
+          "type": "string"
+        }
+      ]
+    },
+    "AutoApprove": {
+      "description": "Auto-approve limits (user only, ADR-0023).",
+      "properties": {
+        "allowed_agents": {
+          "description": "Agents auto-approved on this printer.",
+          "items": {
+            "$ref": "#/definitions/AgentId"
+          },
+          "type": "array"
+        },
+        "allowed_hours": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TimeWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hours in which starts are auto-approved; `null` = any time."
+        },
+        "bed_clear_ack": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BedClearAck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The standing bed-clear acknowledgment."
+        },
+        "materials": {
+          "description": "Materials auto-approved; empty = none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_bed_c": {
+          "description": "Max bed temperature, °C; `null` = up to the cap.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_duration_s": {
+          "description": "Max print duration, s; `null` = up to `safety.max_job_duration_s`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_jobs_per_day": {
+          "default": 5,
+          "description": "Most standing starts on this printer in any 24 hours (M2,\nADR-0047): 1–100, never `null`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_nozzle_c": {
+          "description": "Max nozzle temperature, °C; `null` = up to the cap.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "allowed_agents",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "AxisLimits": {
+      "description": "Per-axis limits as the printer reported them: maximum feed rates (mm/s)\nor maximum accelerations (mm/s²).",
+      "properties": {
+        "e": {
+          "description": "The extruder, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "x": {
+          "description": "X.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "BedClearAck": {
+      "description": "The standing bed-clear acknowledgment (ADR-0023): \"I'm responsible for\nkeeping this printer's bed clear.\"",
+      "properties": {
+        "at": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            }
+          ],
+          "description": "When it was accepted."
+        },
+        "printer": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            }
+          ],
+          "description": "The printer it is for."
+        },
+        "user": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/UserId"
+            }
+          ],
+          "description": "The user who accepted it."
+        }
+      },
+      "required": [
+        "user",
+        "printer",
+        "at"
+      ],
+      "type": "object"
+    },
+    "BuildVolume": {
+      "description": "A build volume in millimetres.",
+      "properties": {
+        "x": {
+          "description": "X, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "y": {
+          "description": "Y, mm.",
+          "format": "double",
+          "type": "number"
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    },
+    "Calibration": {
+      "description": "Calibration values.",
+      "properties": {
+        "agent_range_mm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MmRange"
+            }
+          ],
+          "description": "The range within which an agent may write calibration values (user)."
+        },
+        "e_steps": {
+          "description": "Extruder steps per mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fit_clearances_mm": {
+          "additionalProperties": {
+            "$ref": "#/definitions/FitClearance"
+          },
+          "description": "Fit clearances per material (`agent_bounded`).",
+          "type": "object"
+        },
+        "flow_pct": {
+          "description": "Flow, percent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hole_compensation_mm": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "description": "Hole compensation per material, mm (`agent_bounded`).",
+          "type": "object"
+        },
+        "lessons": {
+          "description": "Lessons from test prints (system).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shrinkage_pct": {
+          "description": "Shrinkage, percent.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "fit_clearances_mm",
+        "hole_compensation_mm",
+        "agent_range_mm",
+        "lessons"
+      ],
+      "type": "object"
+    },
+    "Camera": {
+      "description": "Camera settings.",
+      "properties": {
+        "flip": {
+          "description": "Mirror the image.",
+          "type": "boolean"
+        },
+        "rotation": {
+          "description": "Rotation: 0, 90, 180 or 270.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_interval_s": {
+          "description": "Snapshot interval, s.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/CameraSource"
+            }
+          ],
+          "description": "Source."
+        },
+        "timelapse": {
+          "description": "Record timelapses.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "Stream URL, without credentials.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "rotation",
+        "flip",
+        "snapshot_interval_s",
+        "timelapse"
+      ],
+      "type": "object"
+    },
+    "CameraSource": {
+      "description": "Camera source.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No camera.",
+          "type": "string"
+        },
+        {
+          "const": "printer",
+          "description": "The printer's own camera.",
+          "type": "string"
+        },
+        {
+          "const": "usb",
+          "description": "A USB camera on the bridge PC.",
+          "type": "string"
+        },
+        {
+          "const": "url",
+          "description": "A stream URL.",
+          "type": "string"
+        }
+      ]
+    },
+    "Capabilities": {
+      "description": "What the printer reports about itself (detected).",
+      "properties": {
+        "abl": {
+          "description": "Has automatic bed levelling.",
+          "type": "boolean"
+        },
+        "auto_temp_report": {
+          "description": "Reports temperatures on its own.",
+          "type": "boolean"
+        },
+        "build_volume_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BuildVolume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Build volume."
+        },
+        "camera": {
+          "description": "Has a camera.",
+          "type": "boolean"
+        },
+        "filament_sensor": {
+          "description": "Has a filament sensor.",
+          "type": "boolean"
+        },
+        "firmware": {
+          "description": "Firmware name and version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "firmware_version": {
+          "description": "Firmware version alone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heated_bed": {
+          "description": "Has a heated bed (`true` only; silence is `null`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bed levelling in the firmware: `none`, `abl` or `mesh` (never\n`manual`, which cannot be detected)."
+        },
+        "machine_type": {
+          "description": "The machine type the firmware names.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "material_slots": {
+          "description": "Material slots.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_accel_mm_s2": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum accelerations, mm/s²."
+        },
+        "max_bed_c": {
+          "description": "Hottest bed temperature it reports, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_feedrate_mm_s": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AxisLimits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum feed rates, mm/s."
+        },
+        "max_nozzle_c": {
+          "description": "Hottest nozzle temperature it reports, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mesh_saved": {
+          "description": "A levelling mesh is stored.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "probe_offset_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProbeOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The probe's offset from the nozzle, mm."
+        },
+        "sd_upload": {
+          "description": "Can store a file on its SD card or storage.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sd_upload",
+        "auto_temp_report",
+        "filament_sensor",
+        "abl",
+        "camera",
+        "material_slots"
+      ],
+      "type": "object"
+    },
+    "CatalogProfile": {
+      "additionalProperties": false,
+      "description": "The catalog profile a person picked in the app (ADR-0033): which one,\nand the values it gave. The catalog lives in the app; this is the\nserver's record of the pick. Its values fill the effective profile only\nwhere neither the person nor the printer gives one, and never set a cap.",
+      "properties": {
+        "build_volume_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BuildVolume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Build volume."
+        },
+        "extruder": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Extruder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extruder type."
+        },
+        "heated_bed": {
+          "default": null,
+          "description": "Has a heated bed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The catalog's ID for it, e.g. `creality_ender_3`.",
+          "type": "string"
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Levelling."
+        },
+        "max_accel_mm_s2": {
+          "default": null,
+          "description": "Max acceleration, mm/s².",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bed_c": {
+          "default": null,
+          "description": "Max bed temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_nozzle_c": {
+          "default": null,
+          "description": "Max nozzle temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_speed_mm_s": {
+          "default": null,
+          "description": "Max speed, mm/s.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name as the app showed it.",
+          "type": "string"
+        },
+        "nozzle_diameter_mm": {
+          "default": null,
+          "description": "Nozzle diameter, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "nozzle_material": {
+          "default": null,
+          "description": "Nozzle material.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ClockTime": {
+      "description": "Local time of day, HH:MM (24-hour), in the install's time zone.",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+      "type": "string"
+    },
+    "Connection": {
+      "description": "How the bridge reaches the printer. The access code is a secret and is\nnever a settings field.",
+      "properties": {
+        "baud": {
+          "description": "USB: baud rate.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "driver": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DriverName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Network: driver module."
+        },
+        "host": {
+          "description": "Network: host name or address.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConnectionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "USB or network."
+        },
+        "port": {
+          "description": "Network: port.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "send_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SendMode"
+            }
+          ],
+          "description": "Stream or SD upload."
+        },
+        "serial_port": {
+          "description": "USB: the serial port, e.g. `COM3`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls": {
+          "default": false,
+          "description": "Network: `https` with a checked certificate (M2; default `false`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "send_mode"
+      ],
+      "type": "object"
+    },
+    "ConnectionKind": {
+      "description": "How the bridge reaches a printer.",
+      "oneOf": [
+        {
+          "const": "usb",
+          "description": "USB serial.",
+          "type": "string"
+        },
+        {
+          "const": "network",
+          "description": "Local network.",
+          "type": "string"
+        }
+      ]
+    },
+    "Diagnostics": {
+      "description": "Diagnostics level of the bridge's logs.",
+      "oneOf": [
+        {
+          "const": "minimal",
+          "description": "Minimal.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "Normal.",
+          "type": "string"
+        },
+        {
+          "const": "verbose",
+          "description": "Verbose.",
+          "type": "string"
+        }
+      ]
+    },
+    "Discovery": {
+      "description": "Discovery settings.",
+      "properties": {
+        "enabled": {
+          "description": "Discovery on.",
+          "type": "boolean"
+        },
+        "networks": {
+          "description": "IPv4 CIDR networks to scan; empty = the PC's local networks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "enabled",
+        "networks"
+      ],
+      "type": "object"
+    },
+    "DriverName": {
+      "description": "Printer driver module name, e.g. marlin_usb.",
+      "pattern": "^[a-z0-9_]{1,32}$",
+      "type": "string"
+    },
+    "Extruder": {
+      "description": "Extruder type.",
+      "oneOf": [
+        {
+          "const": "direct",
+          "description": "Direct drive.",
+          "type": "string"
+        },
+        {
+          "const": "bowden",
+          "description": "Bowden.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultResponse": {
+      "description": "What the bridge does on a printer error, a lost printer or a filament runout.",
+      "oneOf": [
+        {
+          "const": "pause_and_notify",
+          "description": "Pause (a fault pause) and notify.",
+          "type": "string"
+        },
+        {
+          "const": "notify",
+          "description": "Notify only.",
+          "type": "string"
+        }
+      ]
+    },
+    "FitClearance": {
+      "description": "Fit clearances for one material, mm.",
+      "properties": {
+        "press_mm": {
+          "description": "Press fit.",
+          "format": "double",
+          "type": "number"
+        },
+        "sliding_mm": {
+          "description": "Sliding fit.",
+          "format": "double",
+          "type": "number"
+        },
+        "snug_mm": {
+          "description": "Snug fit.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "press_mm",
+        "snug_mm",
+        "sliding_mm"
+      ],
+      "type": "object"
+    },
+    "Identity": {
+      "description": "Printer identity.",
+      "properties": {
+        "enabled": {
+          "description": "Enabled.",
+          "type": "boolean"
+        },
+        "location": {
+          "description": "Location ID.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "make": {
+          "description": "Make, from the template database.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "Model, from the template database.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "description": "Notes about the printer (ADR-0037): data, never an instruction.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "photo": {
+          "description": "Photo (file ID or URL).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "description": "Tags.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tags",
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "JobCache": {
+      "description": "The bridge's local job cache.",
+      "properties": {
+        "max_size_gb": {
+          "description": "Maximum size, GB.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "Folder; `null` = the app's data folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "max_size_gb"
+      ],
+      "type": "object"
+    },
+    "KeepAwake": {
+      "description": "When the bridge keeps the PC awake.",
+      "oneOf": [
+        {
+          "const": "never",
+          "description": "Never.",
+          "type": "string"
+        },
+        {
+          "const": "during_usb_prints",
+          "description": "While a USB print streams from the bridge.",
+          "type": "string"
+        },
+        {
+          "const": "always",
+          "description": "Always.",
+          "type": "string"
+        }
+      ]
+    },
+    "Leveling": {
+      "description": "Bed levelling mode.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "None.",
+          "type": "string"
+        },
+        {
+          "const": "manual",
+          "description": "Manual.",
+          "type": "string"
+        },
+        {
+          "const": "abl",
+          "description": "Automatic bed levelling probe.",
+          "type": "string"
+        },
+        {
+          "const": "mesh",
+          "description": "Stored mesh.",
+          "type": "string"
+        }
+      ]
+    },
+    "LoadedMaterial": {
+      "description": "Material loaded in one slot.",
+      "properties": {
+        "brand": {
+          "description": "Brand.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "description": "Colour.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "material": {
+          "description": "Material name, e.g. `PLA`.",
+          "type": "string"
+        },
+        "remaining_g": {
+          "description": "Remaining filament, grams.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "slot": {
+          "description": "Slot number (0 for a single-extruder printer).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slot",
+        "material"
+      ],
+      "type": "object"
+    },
+    "LocalPrinterSettings": {
+      "description": "Bridge-local settings of one printer (owner `local`, ADR-0023). Stored on\nthe bridge, set only in the tray on the PC, reported to the server\nread-only and never part of a server layer or `config.sync`.",
+      "properties": {
+        "allow_auto_approve": {
+          "description": "\"Allow auto-approve\" ticked on this PC (default off).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "allow_auto_approve"
+      ],
+      "type": "object"
+    },
+    "Machine": {
+      "description": "The machine profile (user, pre-filled from the template).",
+      "properties": {
+        "bed_surface": {
+          "description": "The bed surface, e.g. `textured PEI`, `glass` (ADR-0037).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "build_volume_mm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BuildVolume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Build volume."
+        },
+        "catalog_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/CatalogProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The catalog profile the person picked, with its values."
+        },
+        "end_gcode": {
+          "description": "End G-code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "extruder": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Extruder"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Extruder type."
+        },
+        "heated_bed": {
+          "description": "Has a heated bed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hotend": {
+          "description": "The hotend, e.g. `stock MK8`, `E3D V6` (ADR-0037).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leveling": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Leveling"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Levelling mode."
+        },
+        "max_accel_mm_s2": {
+          "description": "Max acceleration, mm/s².",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bed_c": {
+          "description": "Max bed temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_nozzle_c": {
+          "description": "Max nozzle temperature, °C.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_speed_mm_s": {
+          "description": "Max speed, mm/s.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mesh_saved": {
+          "description": "Whether a mesh is saved on the printer, as recorded (ADR-0033,\nADR-0037): a record; no set-up change sends a command.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "nozzle_diameter_mm": {
+          "description": "Nozzle diameter, mm.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "nozzle_material": {
+          "description": "Nozzle material.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "probe": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Probe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bed probe (ADR-0037)."
+        },
+        "start_gcode": {
+          "description": "Start G-code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Maintenance": {
+      "description": "Maintenance reminders and counters.",
+      "properties": {
+        "nozzle_hours": {
+          "description": "Nozzle hours (system).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nozzle_hours_reminder": {
+          "description": "Remind after N nozzle hours (user).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "prints_since_relevel": {
+          "description": "Prints since the last relevel (system).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "relevel_every_prints": {
+          "description": "Remind to relevel every N prints (user).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "prints_since_relevel",
+        "nozzle_hours"
+      ],
+      "type": "object"
+    },
+    "MmRange": {
+      "description": "A range of millimetres, inclusive.",
+      "properties": {
+        "max_mm": {
+          "description": "Highest value.",
+          "format": "double",
+          "type": "number"
+        },
+        "min_mm": {
+          "description": "Lowest value.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min_mm",
+        "max_mm"
+      ],
+      "type": "object"
+    },
+    "Notifications": {
+      "description": "Which events are shown on the PC. The app shows every event while it is\nopen; there is no push and no email (ADR-0028).",
+      "properties": {
+        "windows": {
+          "description": "Events shown as Windows notifications on the PC.",
+          "items": {
+            "$ref": "#/definitions/NotifyEvent"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows"
+      ],
+      "type": "object"
+    },
+    "NotifyEvent": {
+      "description": "An event that can be shown as a Windows notification on the PC.",
+      "oneOf": [
+        {
+          "const": "done",
+          "description": "A print finished.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "A print failed.",
+          "type": "string"
+        },
+        {
+          "const": "needs_attention",
+          "description": "A printer needs attention.",
+          "type": "string"
+        },
+        {
+          "const": "approval",
+          "description": "An approval is waiting.",
+          "type": "string"
+        }
+      ]
+    },
+    "OnServerDisconnect": {
+      "description": "What a print does when the bridge loses its connection to the server\non the PC (stopped, crashed, restarting or updating).",
+      "oneOf": [
+        {
+          "const": "continue",
+          "description": "The print continues.",
+          "type": "string"
+        },
+        {
+          "const": "pause",
+          "description": "The print pauses.",
+          "type": "string"
+        }
+      ]
+    },
+    "PrinterId": {
+      "description": "ID of a printer: \"prn_\" followed by a ULID.",
+      "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
+    "Priority": {
+      "description": "Job priority.",
+      "oneOf": [
+        {
+          "const": "low",
+          "description": "Low.",
+          "type": "string"
+        },
+        {
+          "const": "normal",
+          "description": "Normal.",
+          "type": "string"
+        },
+        {
+          "const": "high",
+          "description": "High.",
+          "type": "string"
+        }
+      ]
+    },
+    "Probe": {
+      "description": "The bed probe a printer has (ADR-0037: a set-up fact).",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No probe.",
+          "type": "string"
+        },
+        {
+          "const": "bltouch",
+          "description": "A BLTouch or a clone.",
+          "type": "string"
+        },
+        {
+          "const": "inductive",
+          "description": "An inductive probe.",
+          "type": "string"
+        },
+        {
+          "const": "strain_gauge",
+          "description": "A strain gauge in the hotend or bed.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Another probe.",
+          "type": "string"
+        }
+      ]
+    },
+    "ProbeOffset": {
+      "description": "The bed probe's offset from the nozzle, mm, as the printer reported it.\nSome firmware reports only Z.",
+      "properties": {
+        "x": {
+          "description": "X, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "y": {
+          "description": "Y, mm, if reported.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "z": {
+          "description": "Z, mm.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "z"
+      ],
+      "type": "object"
+    },
+    "Quality": {
+      "description": "Print quality tier.",
+      "oneOf": [
+        {
+          "const": "draft",
+          "description": "Draft.",
+          "type": "string"
+        },
+        {
+          "const": "standard",
+          "description": "Standard.",
+          "type": "string"
+        },
+        {
+          "const": "fine",
+          "description": "Fine.",
+          "type": "string"
+        },
+        {
+          "const": "strong",
+          "description": "Strong.",
+          "type": "string"
+        }
+      ]
+    },
+    "Queue": {
+      "description": "Queue and availability.",
+      "properties": {
+        "accept": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueueAccept"
+            }
+          ],
+          "description": "Accept queued jobs."
+        },
+        "auto_start_next": {
+          "description": "Start the next job on its own.",
+          "type": "boolean"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TimeWindow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Hours in which jobs may start; `null` = any time."
+        }
+      },
+      "required": [
+        "accept",
+        "auto_start_next"
+      ],
+      "type": "object"
+    },
+    "QueueAccept": {
+      "description": "Whether a printer accepts queued jobs.",
+      "oneOf": [
+        {
+          "const": "yes",
+          "description": "From anyone with access.",
+          "type": "string"
+        },
+        {
+          "const": "no",
+          "description": "Not at all.",
+          "type": "string"
+        },
+        {
+          "const": "only_mine",
+          "description": "Only jobs a person queued, not an agent's.",
+          "type": "string"
+        }
+      ]
+    },
+    "QuietHours": {
+      "description": "A location's quiet hours.",
+      "properties": {
+        "end": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClockTime"
+            }
+          ],
+          "description": "End."
+        },
+        "no_notifications": {
+          "description": "No notifications during quiet hours.",
+          "type": "boolean"
+        },
+        "no_starts": {
+          "description": "No print starts during quiet hours.",
+          "type": "boolean"
+        },
+        "start": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClockTime"
+            }
+          ],
+          "description": "Start."
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "no_starts",
+        "no_notifications"
+      ],
+      "type": "object"
+    },
+    "RemoteAction": {
+      "description": "A remote action the user may allow on a printer. Stop-direction\nactions (pause, cancel, emergency stop) are always allowed and raw\nG-code has its own switch, so neither is listed here.",
+      "oneOf": [
+        {
+          "const": "start",
+          "description": "Start a job.",
+          "type": "string"
+        },
+        {
+          "const": "resume",
+          "description": "Resume a paused job.",
+          "type": "string"
+        },
+        {
+          "const": "heat",
+          "description": "Set a heater target.",
+          "type": "string"
+        },
+        {
+          "const": "move",
+          "description": "Home or move axes.",
+          "type": "string"
+        },
+        {
+          "const": "camera",
+          "description": "Snapshots and streams.",
+          "type": "string"
+        }
+      ]
+    },
+    "ResolvedBridge": {
+      "description": "Resolved bridge settings (keys `bridge.*`): the `bridge` object of `config.sync`.",
+      "properties": {
+        "auto_update": {
+          "description": "Auto-update (never mid-print).",
+          "type": "boolean"
+        },
+        "connectivity": {
+          "description": "Connectivity (detected).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diagnostics": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Diagnostics"
+            }
+          ],
+          "description": "Diagnostics level."
+        },
+        "discovery": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Discovery"
+            }
+          ],
+          "description": "Discovery."
+        },
+        "job_cache": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/JobCache"
+            }
+          ],
+          "description": "Job cache."
+        },
+        "keep_awake": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/KeepAwake"
+            }
+          ],
+          "description": "Keep the PC awake."
+        },
+        "name": {
+          "description": "Name; `null` shows the PC name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "on_server_disconnect": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/OnServerDisconnect"
+            }
+          ],
+          "description": "What prints do when the bridge loses the server on the PC."
+        },
+        "os": {
+          "description": "Operating system (detected).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_with_windows": {
+          "description": "Start with Windows.",
+          "type": "boolean"
+        },
+        "update_channel": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/UpdateChannel"
+            }
+          ],
+          "description": "Update channel."
+        },
+        "version": {
+          "description": "Bridge version (detected).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "start_with_windows",
+        "keep_awake",
+        "discovery",
+        "job_cache",
+        "update_channel",
+        "auto_update",
+        "on_server_disconnect",
+        "diagnostics"
+      ],
+      "type": "object"
+    },
+    "ResolvedInstall": {
+      "description": "Resolved install settings: the settings for the whole install (ADR-0028).",
+      "properties": {
+        "default_approval_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ApprovalMode"
+            }
+          ],
+          "description": "Approval mode for new printers; only `always_ask` in v0."
+        },
+        "default_material": {
+          "description": "Default material for new jobs.",
+          "type": "string"
+        },
+        "default_quality": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Quality"
+            }
+          ],
+          "description": "Default quality for new jobs."
+        },
+        "notifications": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Notifications"
+            }
+          ],
+          "description": "Events shown on the PC."
+        },
+        "retention": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Retention"
+            }
+          ],
+          "description": "Retention."
+        },
+        "time_zone": {
+          "description": "IANA time zone. The server sets it from the PC's time zone at first\nstart and a person can change it; `null` only if the PC's zone cannot\nbe read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Units"
+            }
+          ],
+          "description": "Length units."
+        }
+      },
+      "required": [
+        "units",
+        "default_material",
+        "default_quality",
+        "default_approval_mode",
+        "notifications",
+        "retention"
+      ],
+      "type": "object"
+    },
+    "ResolvedJob": {
+      "description": "Resolved job settings (keys `job.*`). Never holds a safety field.",
+      "properties": {
+        "color": {
+          "description": "Colour.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deadline": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deadline."
+        },
+        "material": {
+          "description": "Material (inherits `default_material`).",
+          "type": "string"
+        },
+        "notify": {
+          "description": "Notify when done.",
+          "type": "boolean"
+        },
+        "priority": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Priority"
+            }
+          ],
+          "description": "Priority."
+        },
+        "quality": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Quality"
+            }
+          ],
+          "description": "Quality (inherits `default_quality`)."
+        },
+        "quantity": {
+          "description": "Copies.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PrinterId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Target printer; `null` = routing picks one."
+        },
+        "timelapse": {
+          "description": "Record a timelapse (inherits `camera.timelapse`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "material",
+        "quality",
+        "quantity",
+        "priority",
+        "timelapse",
+        "notify"
+      ],
+      "type": "object"
+    },
+    "ResolvedLocation": {
+      "description": "Resolved location settings (keys `location.*`).",
+      "properties": {
+        "icon": {
+          "description": "Icon name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ResolvedPrinter": {
+      "description": "Resolved settings of one printer: its `settings` object in `config.sync`.\nNever contains a `local` field.",
+      "properties": {
+        "approval_mode": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ApprovalMode"
+            }
+          ],
+          "description": "Approval mode (user only)."
+        },
+        "auto_approve": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AutoApprove"
+            }
+          ],
+          "description": "Auto-approve limits (user only)."
+        },
+        "calibration": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Calibration"
+            }
+          ],
+          "description": "Calibration."
+        },
+        "camera": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Camera"
+            }
+          ],
+          "description": "Camera."
+        },
+        "capabilities": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Capabilities"
+            }
+          ],
+          "description": "Capabilities (detected)."
+        },
+        "command_expiry_s": {
+          "description": "Command expiry, s (1–600; ADR-0016).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "connection": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Connection"
+            }
+          ],
+          "description": "Connection."
+        },
+        "identity": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Identity"
+            }
+          ],
+          "description": "Identity."
+        },
+        "machine": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Machine"
+            }
+          ],
+          "description": "Machine profile."
+        },
+        "maintenance": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Maintenance"
+            }
+          ],
+          "description": "Maintenance."
+        },
+        "materials_loaded": {
+          "description": "Materials loaded.",
+          "items": {
+            "$ref": "#/definitions/LoadedMaterial"
+          },
+          "type": "array"
+        },
+        "queue": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Queue"
+            }
+          ],
+          "description": "Queue and availability."
+        },
+        "quiet_hours": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/QuietHours"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Quiet hours of the printer's location."
+        },
+        "safety": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Safety"
+            }
+          ],
+          "description": "Safety (user only)."
+        }
+      },
+      "required": [
+        "identity",
+        "connection",
+        "capabilities",
+        "machine",
+        "materials_loaded",
+        "calibration",
+        "safety",
+        "command_expiry_s",
+        "approval_mode",
+        "auto_approve",
+        "camera",
+        "queue",
+        "maintenance"
+      ],
+      "type": "object"
+    },
+    "Retention": {
+      "description": "Retention in days; `null` keeps forever.",
+      "properties": {
+        "gcode_days": {
+          "description": "G-code.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "photos_days": {
+          "description": "Photos.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Safety": {
+      "description": "Safety settings (user only).",
+      "properties": {
+        "after_print": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AfterPrint"
+            }
+          ],
+          "description": "After a print."
+        },
+        "allowed_macros": {
+          "default": [],
+          "description": "Klipper extended commands and macros a job file or raw line may call\nbeyond the gate's own list, by name (G-07, ADR-0050). Their\ntemperature-like parameters are still checked against the caps.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allowed_remote_actions": {
+          "description": "Allowed remote actions (stop-direction ones are always allowed).",
+          "items": {
+            "$ref": "#/definitions/RemoteAction"
+          },
+          "type": "array"
+        },
+        "max_bed_c": {
+          "description": "Bed temperature cap, °C; `null` = the printer's max.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_job_duration_s": {
+          "description": "Longest job that may start without an explicit ask, s.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_nozzle_c": {
+          "description": "Nozzle temperature cap, °C; `null` = the printer's max.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "on_error": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FaultResponse"
+            }
+          ],
+          "description": "On a printer error or a lost printer."
+        },
+        "on_filament_runout": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/FaultResponse"
+            }
+          ],
+          "description": "On a filament runout."
+        },
+        "raw_gcode_allowed": {
+          "description": "Raw G-code allowed.",
+          "type": "boolean"
+        },
+        "require_bed_clear": {
+          "description": "A person confirms the bed is clear before a remote start.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "require_bed_clear",
+        "allowed_remote_actions",
+        "after_print",
+        "on_error",
+        "max_job_duration_s",
+        "on_filament_runout",
+        "raw_gcode_allowed"
+      ],
+      "type": "object"
+    },
+    "SendMode": {
+      "description": "How a job reaches the printer.",
+      "oneOf": [
+        {
+          "const": "stream",
+          "description": "Streamed line by line.",
+          "type": "string"
+        },
+        {
+          "const": "sd_upload",
+          "description": "Uploaded to the printer's storage first.",
+          "type": "string"
+        }
+      ]
+    },
+    "TimeWindow": {
+      "description": "A daily window of local time. `end` before `start` crosses midnight;\nequal times are refused by validation.",
+      "properties": {
+        "end": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClockTime"
+            }
+          ],
+          "description": "End."
+        },
+        "start": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ClockTime"
+            }
+          ],
+          "description": "Start."
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Timestamp": {
+      "description": "UTC instant, whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ (years 1970-9999).",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "type": "string"
+    },
+    "Units": {
+      "description": "Length units.",
+      "oneOf": [
+        {
+          "const": "mm",
+          "description": "Millimetres.",
+          "type": "string"
+        },
+        {
+          "const": "in",
+          "description": "Inches.",
+          "type": "string"
+        }
+      ]
+    },
+    "UpdateChannel": {
+      "description": "Bridge update channel.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Stable.",
+          "type": "string"
+        },
+        {
+          "const": "beta",
+          "description": "Beta.",
+          "type": "string"
+        }
+      ]
+    },
+    "UserId": {
+      "description": "ID of a user: \"usr_\" followed by a ULID.",
+      "pattern": "^usr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    }
+  },
+  "description": "Refab resolved settings v0 (configuration spec). Generated from packages/config-schema (Rust); do not edit.",
+  "title": "RefabSettings",
+  "x-refab-fields": [
+    {
+      "class": "setup",
+      "default": "mm",
+      "key": "units",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "time_zone",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "setup",
+      "default": "PLA",
+      "key": "default_material",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "setup",
+      "default": "standard",
+      "key": "default_quality",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "safety",
+      "default": "always_ask",
+      "key": "default_approval_mode",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "safety",
+      "default": [
+        "done",
+        "failed",
+        "needs_attention",
+        "approval"
+      ],
+      "key": "notifications.windows",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "safety",
+      "default": 90,
+      "key": "retention.photos_days",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "safety",
+      "default": 90,
+      "key": "retention.gcode_days",
+      "owner": "user",
+      "scopes": [
+        "install"
+      ],
+      "view": "install"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "location.name",
+      "owner": "user",
+      "scopes": [
+        "location"
+      ],
+      "view": "location"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "location.icon",
+      "owner": "user",
+      "scopes": [
+        "location"
+      ],
+      "view": "location"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "quiet_hours",
+      "owner": "user",
+      "scopes": [
+        "location"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "bridge.name",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "bridge.start_with_windows",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": "during_usb_prints",
+      "key": "bridge.keep_awake",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "bridge.discovery.enabled",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": [],
+      "key": "bridge.discovery.networks",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "bridge.job_cache.path",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": 5,
+      "key": "bridge.job_cache.max_size_gb",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": "stable",
+      "key": "bridge.update_channel",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "bridge.auto_update",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": "continue",
+      "key": "bridge.on_server_disconnect",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "safety",
+      "default": "normal",
+      "key": "bridge.diagnostics",
+      "owner": "user",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "bridge.version",
+      "owner": "detected",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "bridge.os",
+      "owner": "detected",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "bridge.connectivity",
+      "owner": "detected",
+      "scopes": [
+        "bridge"
+      ],
+      "view": "bridge"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "identity.name",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "identity.photo",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "identity.location",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "identity.notes",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "identity.make",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "identity.model",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": [],
+      "key": "identity.tags",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "identity.enabled",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.kind",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.serial_port",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.baud",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.driver",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.host",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "connection.port",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": false,
+      "key": "connection.tls",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": "stream",
+      "key": "connection.send_mode",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.firmware",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "capabilities.build_volume_mm",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "capabilities.max_nozzle_c",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "capabilities.max_bed_c",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "capabilities.sd_upload",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "capabilities.auto_temp_report",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "capabilities.filament_sensor",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "capabilities.abl",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "capabilities.camera",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": 1,
+      "key": "capabilities.material_slots",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.firmware_version",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.machine_type",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.leveling",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.mesh_saved",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "capabilities.heated_bed",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.probe_offset_mm",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.max_feedrate_mm_s",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "capabilities.max_accel_mm_s2",
+      "owner": "detected",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.build_volume_mm",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.nozzle_diameter_mm",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.nozzle_material",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.extruder",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.hotend",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.max_nozzle_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.max_bed_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.start_gcode",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.end_gcode",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.leveling",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.probe",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.mesh_saved",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.bed_surface",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.max_speed_mm_s",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "machine.max_accel_mm_s2",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.heated_bed",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "machine.catalog_profile",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": [],
+      "key": "materials_loaded",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "bounds": {
+        "kind": "user_range",
+        "range_key": "calibration.agent_range_mm"
+      },
+      "class": "setup",
+      "default": {},
+      "key": "calibration.fit_clearances_mm",
+      "owner": "agent_bounded",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "bounds": {
+        "kind": "user_range",
+        "range_key": "calibration.agent_range_mm"
+      },
+      "class": "setup",
+      "default": {},
+      "key": "calibration.hole_compensation_mm",
+      "owner": "agent_bounded",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": {
+        "max_mm": 1.0,
+        "min_mm": 0.0
+      },
+      "key": "calibration.agent_range_mm",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "calibration.flow_pct",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "calibration.e_steps",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "calibration.shrinkage_pct",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": [],
+      "key": "calibration.lessons",
+      "owner": "system",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "safety.max_nozzle_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "safety.max_bed_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "safety.require_bed_clear",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": [
+        "start",
+        "resume",
+        "heat",
+        "move",
+        "camera"
+      ],
+      "key": "safety.allowed_remote_actions",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "safety.after_print.cool_down",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": true,
+      "key": "safety.after_print.motors_off",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": "pause_and_notify",
+      "key": "safety.on_error",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": 28800,
+      "key": "safety.max_job_duration_s",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": "pause_and_notify",
+      "key": "safety.on_filament_runout",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": false,
+      "key": "safety.raw_gcode_allowed",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": [],
+      "key": "safety.allowed_macros",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": 60,
+      "key": "command_expiry_s",
+      "owner": "user",
+      "scopes": [
+        "install",
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": "always_ask",
+      "key": "approval_mode",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": [],
+      "key": "auto_approve.allowed_agents",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": [],
+      "key": "auto_approve.materials",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "auto_approve.max_nozzle_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "auto_approve.max_bed_c",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "auto_approve.max_duration_s",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "auto_approve.allowed_hours",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": 5,
+      "key": "auto_approve.max_jobs_per_day",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "auto_approve.bed_clear_ack",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": false,
+      "key": "allow_auto_approve",
+      "owner": "local",
+      "scopes": [],
+      "view": "local"
+    },
+    {
+      "class": "setup",
+      "default": "none",
+      "key": "camera.source",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "camera.url",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": 0,
+      "key": "camera.rotation",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "camera.flip",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": 30,
+      "key": "camera.snapshot_interval_s",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": false,
+      "key": "camera.timelapse",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": "yes",
+      "key": "queue.accept",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": false,
+      "key": "queue.auto_start_next",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "safety",
+      "default": null,
+      "key": "queue.schedule",
+      "owner": "user",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "maintenance.relevel_every_prints",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": null,
+      "key": "maintenance.nozzle_hours_reminder",
+      "owner": "assistant",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": 0,
+      "key": "maintenance.prints_since_relevel",
+      "owner": "system",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "class": "setup",
+      "default": 0,
+      "key": "maintenance.nozzle_hours",
+      "owner": "system",
+      "scopes": [
+        "printer"
+      ],
+      "view": "printer"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": null,
+      "key": "job.target",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": "PLA",
+      "inherits": "default_material",
+      "key": "job.material",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": null,
+      "key": "job.color",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": "standard",
+      "inherits": "default_quality",
+      "key": "job.quality",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": 1,
+      "key": "job.quantity",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": "normal",
+      "key": "job.priority",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": null,
+      "key": "job.deadline",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": false,
+      "inherits": "camera.timelapse",
+      "key": "job.timelapse",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "bounds": {
+        "kind": "any_valid"
+      },
+      "class": "setup",
+      "default": true,
+      "key": "job.notify",
+      "owner": "agent_bounded",
+      "scopes": [
+        "job"
+      ],
+      "view": "job"
+    },
+    {
+      "class": "safety",
+      "key": "name",
+      "owner": "user",
+      "scopes": [],
+      "view": "grant"
+    },
+    {
+      "class": "safety",
+      "key": "revoked",
+      "owner": "user",
+      "scopes": [],
+      "view": "grant"
+    },
+    {
+      "class": "safety",
+      "key": "suspended",
+      "owner": "user",
+      "scopes": [],
+      "view": "grant"
+    }
+  ]
+}

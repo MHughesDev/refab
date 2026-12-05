@@ -1,0 +1,43 @@
+{
+  "result": {
+    "eventtime": 31570.183274,
+    "status": {
+      "configfile": {
+        "settings": {
+          "mcu": {"serial": "/dev/serial/by-id/usb-Klipper_stm32f446xx_0", "restart_method": "command"},
+          "printer": {
+            "kinematics": "corexy",
+            "max_velocity": 300.0,
+            "max_accel": 4000.0,
+            "max_z_velocity": 15.0,
+            "max_z_accel": 350.0,
+            "square_corner_velocity": 5.0
+          },
+          "stepper_x": {"step_pin": "PF13", "rotation_distance": 40.0, "position_min": 0.0, "position_endstop": 350.0, "position_max": 350.0, "homing_speed": 25.0},
+          "stepper_y": {"step_pin": "PG0", "rotation_distance": 40.0, "position_min": 0.0, "position_endstop": 350.0, "position_max": 350.0, "homing_speed": 25.0},
+          "stepper_z": {"step_pin": "PF11", "rotation_distance": 40.0, "position_min": -5.0, "position_endstop": -0.5, "position_max": 340.0, "homing_speed": 8.0},
+          "extruder": {
+            "max_temp": 290.0,
+            "min_temp": 10.0,
+            "min_extrude_temp": 170.0,
+            "nozzle_diameter": 0.4,
+            "filament_diameter": 1.75,
+            "max_extrude_only_velocity": 120.0,
+            "max_extrude_only_accel": 1500.0,
+            "control": "pid"
+          },
+          "heater_bed": {"max_temp": 120.0, "min_temp": 0.0, "control": "pid", "heater_pin": "PA1"},
+          "heater_generic chamber_heater": {"max_temp": 70.0, "min_temp": 0.0, "control": "watermark", "heater_pin": "PB10"},
+          "probe": {"pin": "^PG15", "x_offset": 0.0, "y_offset": 25.0, "z_offset": 1.95, "speed": 8.0, "samples": 3},
+          "bed_mesh": {"speed": 300.0, "horizontal_move_z": 10.0, "mesh_min": [40.0, 40.0], "mesh_max": [310.0, 310.0], "probe_count": [5, 5]},
+          "quad_gantry_level": {"speed": 100.0, "horizontal_move_z": 10.0},
+          "filament_switch_sensor runout": {"pause_on_runout": true, "switch_pin": "^PG12", "runout_gcode": "M117 Filament runout"},
+          "virtual_sdcard": {"path": "/home/pi/printer_data/gcodes"},
+          "pause_resume": {"recover_velocity": 50.0},
+          "display_status": {},
+          "idle_timeout": {"timeout": 1800.0}
+        }
+      }
+    }
+  }
+}

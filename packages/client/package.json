@@ -1,0 +1,23 @@
+{
+  "name": "@refab/client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "What the Refab phone app and Windows window share: the typed API client over an injected transport, the status words and the design tokens. No platform imports.",
+  "license": "MIT",
+  "type": "module",
+  "//": "No runtime dependencies: src imports only types from @refab/protocol (a dev dependency, for the type check) and nothing platform-specific (tools/check_boundaries.py, B7).",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && node --test \"test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@refab/protocol": "workspace:*",
+    "@types/node": "26.6.11",
+    "typescript": "5.9.3"
+  }
+}

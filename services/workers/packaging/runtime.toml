@@ -1,0 +1,23 @@
+# The workers' Python runtime in the Windows install (ADR-0032, ADR-0026):
+# the Windows embeddable CPython from python.org, pinned, PSF-2.0. It ships as
+# <install>\workers\python\ (docs/specs/worker-protocol.md, "The worker
+# process"); package.py downloads it, checks it and adds the pinned wheels.
+#
+# Checking the download: `sha256` when it is set. Until it is set, the
+# download must pass Sigstore verification against the 3.13 release manager's
+# identity (python.org publishes a .sigstore bundle next to each file; the
+# identities are on python.org's "Sigstore" page), and package.py prints the
+# SHA-256 to pin here. Raising `version` means clearing `sha256` and pinning
+# the new one the same way.
+
+[python]
+version = "3.13.17"
+url = "https://www.python.org/ftp/python/{version}/python-{version}-embed-amd64.zip"
+sha256 = ""
+
+[sigstore]
+# python.org, "Sigstore information": Python 3.12 and 3.13, Thomas Wouters.
+identity = "thomas@python.org"
+issuer = "https://accounts.google.com"
+# The verifier (a build tool, run with uvx in CI, never shipped). Apache-2.0.
+tool = "sigstore==4.5.1"

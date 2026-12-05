@@ -1,0 +1,121 @@
+[package]
+name = "refab-bridge"
+description = "Refab tray app: hosts the bridge core, supervises the refab-api server, pairs the bridge and phones (ADR-0019, ADR-0028)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "refab-bridge"
+
+[lints]
+workspace = true
+
+# The library holds everything that is not Tauri: the server supervisor, the
+# supervision channel, bridge pairing, the tray's HTTP client, the tray's Stop
+# Printer, phone access and the commands the UI calls. It builds and is tested
+# on every platform. The Tauri shell (`src/shell`) is Windows only: Tauri
+# needs WebView2 there and webkit2gtk on Linux, and the tray app ships for
+# Windows only in v1, so the Linux workspace build never compiles Tauri
+# (apps/bridge/README.md, "Building").
+[lib]
+name = "refab_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "refab-bridge"
+path = "src/main.rs"
+
+# Test-only: a stand-in for `refab-api serve --supervised` that speaks the
+# supervision channel and the few HTTP routes the tests need. Never bundled:
+# the installer holds `refab-bridge` and the `refab-api` sidecar only.
+[[bin]]
+name = "refab-fake-api"
+path = "src/bin/fake_api.rs"
+test = false
+doc = false
+
+# ADR-0018: refab-bridge depends on refab-bridge-core only; the protocol
+# types, the link and the driver trait come through its re-exports. The
+# bridge is distributed, so every dependency is on the permissive allow-list
+# (docs/licensing.md); exact versions are pinned in Cargo.lock.
+# Licences: getrandom, serde, serde_json, reqwest, zeroize, qrcode: MIT OR
+# Apache-2.0; tokio, tracing, tracing-subscriber: MIT; if-addrs: MIT OR
+# BSD-3-Clause.
+[dependencies]
+refab-bridge-core = { path = "../crates/core" }
+getrandom = "0.4.3"
+if-addrs = "0.15.0"
+# SVG output only (no `image`): the phone-pairing QR code.
+qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
+# Plain HTTP to 127.0.0.1 for the server; the one HTTPS request out is the
+# scan engine's download from this version's GitHub release (P1-26,
+# `src/engine_pack`: github.com and its release-asset hosts only, on a
+# person's press). The TLS set-up is the link's (rustls with `ring` and
+# Windows' certificate store), as in the bridge core.
+# `stream` sends a project's `.refab` file to the server without holding it
+# in memory (P1-16).
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider", "stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt", "std"] }
+zeroize = "1.9.2"
+# The Assistant's app socket (W-06), plain `ws://` to 127.0.0.1 only: no TLS
+# feature. The same versions the bridge's link already uses (tokio-tungstenite
+# MIT, futures-util MIT OR Apache-2.0); `log` stays capped at DEBUG through
+# the link's `max_level_debug`, so tungstenite never logs the upgrade request
+# that carries the tray credential.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# The updater's own check of every update signature (minisign, as Tauri
+# signs it), built on every platform so it is tested everywhere; the same
+# crate tauri-plugin-updater verifies with. Licence: MIT.
+minisign-verify = "=0.3.0"
+# The support bundle (W-04, Settings › Diagnostics): the same zip the server
+# uses for back-ups, deflate only (zip MIT; flate2 MIT OR Apache-2.0;
+# miniz_oxide MIT OR Zlib OR Apache-2.0).
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+# Tauri writes the updater public key and each signature as base64 of the
+# minisign text. Licence: MIT OR Apache-2.0.
+base64 = "0.22.1"
+# The scan engine's download (P1-26): its SHA-256 while it streams, against
+# the value built into the app. The version the server already uses.
+# Licence: MIT OR Apache-2.0.
+sha2 = "=0.11.3"
+
+# The Tauri shell (Windows). Tauri 2 (ADR-0019) and four official plugins,
+# all MIT OR Apache-2.0, pinned exactly so they move together.
+[target.'cfg(windows)'.dependencies]
+tauri = { version = "=2.12.6", features = ["tray-icon"] }
+tauri-plugin-autostart = "=2.7.0"
+tauri-plugin-notification = "=2.8.1"
+tauri-plugin-single-instance = "=2.5.5"
+# Windows' save and open dialogs for a project's `.refab` file (P1-16),
+# used from Rust only: the window is granted none of its commands.
+# Licence: MIT OR Apache-2.0 (and rfd: MIT).
+tauri-plugin-dialog = "=2.8.4"
+# `Copy` of an agent's set-up text (W-04): the Win32 clipboard, with the
+# formats that keep it out of clipboard history and cloud clipboard. The
+# version Tauri already uses. Licence: MIT OR Apache-2.0.
+# G-03's `Fix` (`src/firewall.rs`): `ShellExecuteExW` with `runas` (Windows'
+# administrator prompt) and the wait for it (UI_Shell needs System_Registry
+# for its struct).
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Updates (releases.md, "Updates"): reads latest.json from the latest GitHub
+# release (HTTPS out to github.com only; nothing listens), downloads and
+# checks the signed installer, runs it passively. No default features: no
+# system proxy, no zip or tar (the installer is served as it is); TLS is
+# rustls, with the `ring` provider the link installs.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"] }
+
+# Runs only when the target is Windows (build.rs checks the target, so a
+# Linux build never needs a WebView). Licence: MIT OR Apache-2.0.
+[build-dependencies]
+tauri-build = { version = "=2.7.5", features = [] }
+
+# Test-only. Licence: tempfile: MIT OR Apache-2.0.
+[dev-dependencies]
+tempfile = "3.27.0"

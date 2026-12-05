@@ -1,0 +1,8 @@
+# Expo prebuild output: generated from app.json and the config plugins
+/android/
+/ios/
+.expo/
+dist/
+modules/*/jvm-test/build/
+modules/*/jvm-test/.gradle/
+modules/*/jvm-test/.kotlin/

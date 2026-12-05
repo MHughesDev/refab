@@ -1,7 +1,7 @@
 # Dependency licensing policy for a subscription product
 
 ## Status
-Accepted (2026-12-02)
+Accepted (2026-12-02). Amended by ADR-0028 (everything shipped is distributed), ADR-0030 (MIT) and ADR-0032 (Open CASCADE, the one LGPL library allowed to ship) and ADR-0034 (licences allowed in shipped native code).
 
 ## Context and Problem Statement
 The product is sold as a subscription; the bridge and app are distributed, the cloud is not. Several useful tools are GPL/AGPL.

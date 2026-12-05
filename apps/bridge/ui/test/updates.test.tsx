@@ -1,0 +1,67 @@
+// Settings → Updates and the PC panel's update line (releases.md,
+// "Updates"). Rust holds every rule (the signature, waiting until every
+// printer is idle, no job waits and no approval is pending); from W-11
+// (ADR-0060 item 1) the window shows one status line and `Check now`.
+
+import { afterEach, describe, expect, test } from "vitest";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import type { UpdateRelease, UpdateStatus } from "../src/api";
+import { resetUpdateState, updateLine, Updates } from "../src/components/Updates";
+import { fakeApi, renderWith } from "./fake";
+
+afterEach(() => {
+  cleanup();
+  resetUpdateState();
+});
+
+const release: UpdateRelease = { version: "0.2.0", notes: "Faster slicing.\nFixes the bed check.", pub_date: null };
+
+function status(state: Partial<UpdateStatus> & Pick<UpdateStatus, "state">): UpdateStatus {
+  return { version: "0.1.0", check_daily: true, auto_update: true, last_checked_ms: null, ...state } as UpdateStatus;
+}
+
+describe("updates", () => {
+  test("pc_panel_line", () => {
+    expect(updateLine(null, "0.1.0")).toBe("v0.1.0");
+    expect(updateLine(status({ state: "not_checked" }))).toBe("v0.1.0");
+    expect(updateLine(status({ state: "not_set_up" }))).toBe("v0.1.0");
+    expect(updateLine(status({ state: "up_to_date" }))).toBe("v0.1.0 · Up to date");
+    expect(updateLine(status({ state: "waiting_for_idle", release, reason: null }))).toBe("Updating to 0.2.0 when the printers are idle");
+    expect(updateLine(status({ state: "available", release, auto_update: false }))).toBe("v0.1.0 · Updates are off");
+    expect(updateLine(status({ state: "installing", release }))).toBe("Installing 0.2.0…");
+    expect(updateLine(status({ state: "could_not_check", message: "x" }))).toBe("Update could not be checked");
+  });
+
+  test("a_waiting_update_says_why_and_offers_no_install", async () => {
+    const api = fakeApi({
+      updateStatus: () => Promise.resolve(status({ state: "waiting_for_idle", release, reason: "A print is waiting for your OK." })),
+    });
+    renderWith(api, <Updates />);
+    await screen.findByText("Updating to 0.2.0 when the printers are idle");
+    expect(screen.getByText("A print is waiting for your OK.")).toBeTruthy();
+    for (const gone of ["Install", "Install when idle", "Don't wait"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();
+    expect(screen.queryByLabelText("Check for updates daily")).toBeNull();
+  });
+
+  test("nothing_is_offered_without_an_update", async () => {
+    const api = fakeApi({
+      updateStatus: () => Promise.resolve(status({ state: "could_not_check", message: "Version 0.2.0 was ignored: it was not signed with Refab's update key." })),
+      checkForUpdates: () => Promise.resolve(status({ state: "up_to_date" })),
+    });
+    renderWith(api, <Updates />);
+    await screen.findByText("Update could not be checked");
+    expect(screen.getByText("Version 0.2.0 was ignored: it was not signed with Refab's update key.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
+    expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
+    await screen.findByText("Refab 0.1.0 · Up to date");
+  });
+
+  test("not_set_up_checks_nothing", async () => {
+    const api = fakeApi({ updateStatus: () => Promise.resolve(status({ state: "not_set_up" })) });
+    renderWith(api, <Updates />);
+    await screen.findByText("Updates are not set up in this build.");
+    expect((screen.getByRole("button", { name: "Check now" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

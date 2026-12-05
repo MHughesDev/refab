@@ -1,0 +1,32 @@
+[project]
+name = "refab-workers"
+version = "0.0.0"
+description = "Refab Python workers: photogrammetry, mesh cleanup, CAD generation, slicing, renders"
+requires-python = ">=3.13"
+license = "MIT"
+dependencies = [
+    "pydantic>=2.14.4,<3",
+    # The mesh worker (P1-07; ADR-0032): permissive only, pinned.
+    "numpy==2.5.5",
+    "trimesh==5.2.2",
+    "manifold3d==3.5.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4",
+    "jsonschema==4.26.0",
+    # The CAD worker (P1-08; ADR-0032, ADR-0034): build123d on Open CASCADE.
+    # Development and tests only for now: the Windows pack ships our own OCP
+    # wheel (tools/ocp-wheel, P1-15), never the PyPI one, which bundles
+    # FreeImage and LibRaw. `uv export --no-dev` leaves both out of the pack.
+    "build123d==0.13.0",
+    "cadquery-ocp-novtk==8.0.1.1.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

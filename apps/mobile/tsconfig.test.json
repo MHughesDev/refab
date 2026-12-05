@@ -1,0 +1,19 @@
+{
+  "//": "The tests' type check: the app's settings plus Node's types, for test/, testkit/ and the A2UI renderer's own tests (src/a2ui/tests, G-09).",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "test/**/*.ts",
+    "testkit/**/*.ts",
+    "src/a2ui/tests/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "android",
+    "ios"
+  ]
+}

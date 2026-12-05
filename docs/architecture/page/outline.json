@@ -1,0 +1,249 @@
+{
+ "pinned": "safety",
+ "seam": "driver-iface",
+ "seamSays": "Bridge above, drivers below",
+ "says": "Two ways in, the Refab Assistant in the app and agents on the PC through MCP, over one tool layer. A print travels one line to a printer on the user's desk, and every physical action is checked by the server's policy, again by the bridge's gate, and by the printer's firmware. Approve, Cancel, Stop, the kill switch, settings and secrets are for a person only.",
+ "stations": [
+  {
+   "id": "people",
+   "name": "Phone and Agents",
+   "short": "Who asks",
+   "text": "The user chats with the Refab Assistant in the Android app, paired with the PC by a QR code, or uses their own agent on the PC. Neither touches a printer. Approve, Cancel, Stop, the kill switch, settings and secrets are plain cards that only a person can press.",
+   "passes": "a chat message, a tool call, or a person's tap",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "user",
+      "mobile-app",
+      "ai-agent"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cloud",
+   "name": "Server on the PC",
+   "short": "Decides and records",
+   "text": "The refab-api server, a child process the tray app supervises. Two ways in for agents, the Refab Assistant and the MCP server, over one shared tool layer, and a plain API for what only a person does, open only to paired phones on the private local network. Every physical action is checked by the policy engine before it goes further.",
+   "passes": "a job ready to start, with a signed approval token",
+   "groups": [
+    {
+     "title": "Two Ways In",
+     "ids": [
+      "assistant",
+      "mcp-server"
+     ]
+    },
+    {
+     "title": "Shared Doors",
+     "ids": [
+      "tools",
+      "rest-api"
+     ]
+    },
+    {
+     "title": "Application Services",
+     "ids": [
+      "accounts",
+      "fleet",
+      "printer-profile",
+      "jobs",
+      "files",
+      "projects",
+      "notifications",
+      "activity-log"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hub",
+   "name": "Device Hub",
+   "short": "Holds every bridge's line",
+   "text": "The server's end of the bridge's WebSocket, on 127.0.0.1. It sends each command once, with an ID and an expiry, and takes events back.",
+   "passes": "a command {id, expires_at}, sent once",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "pairing",
+      "sessions",
+      "dispatcher",
+      "ingest",
+      "heartbeat",
+      "fanout"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "bridge",
+   "name": "Windows Bridge",
+   "short": "Next to the printers",
+   "text": "A Rust core inside the Tauri tray app on the user's PC, in its own process. It connects out to the server on 127.0.0.1, checks every command again at its local gate, holds the local half of auto-approve, and drives printers through one interface.",
+   "passes": "a trait call: prepare, start, pause, cancel, stop",
+   "groups": [
+    {
+     "title": "Server Side",
+     "ids": [
+      "cloud-link",
+      "config-cache"
+     ]
+    },
+    {
+     "title": "Printer Side",
+     "ids": [
+      "printer-manager",
+      "job-runner",
+      "discovery",
+      "driver-iface"
+     ]
+    },
+    {
+     "title": "On the PC",
+     "ids": [
+      "keep-awake",
+      "tray-ui",
+      "updater",
+      "webcam"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "drivers",
+   "name": "Printer Drivers",
+   "short": "One per printer family",
+   "text": "The only code that knows a brand. Each driver implements the PrinterDriver interface and ships with a simulator. marlin_usb, moonraker, octoprint, prusalink and bambu_lan are v1; the last four come later.",
+   "passes": "what that printer speaks: G-code lines, HTTP, MQTT",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "marlin-usb",
+      "moonraker",
+      "octoprint",
+      "prusalink",
+      "bambu-lan",
+      "elegoo-sdcp",
+      "flashforge",
+      "anycubic",
+      "creality"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "printers",
+   "name": "Printers",
+   "short": "Machines the user owns",
+   "text": "On the user's desk or home network, never exposed to the internet. Only the driver beside each one talks to it.",
+   "passes": "",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "p-ender3",
+      "p-klipper",
+      "p-octoprint",
+      "p-prusa",
+      "p-bambu",
+      "p-elegoo",
+      "p-flashforge",
+      "p-anycubic",
+      "p-creality"
+     ]
+    }
+   ]
+  }
+ ],
+ "shelves": [
+  {
+   "id": "safety",
+   "name": "Safety Layers",
+   "short": "Three layers, every one checked",
+   "text": "A physical action must pass all three: the server's policy, the bridge's local gate in a separate process, and the printer's own firmware. Approval tokens join the first two, human or standing; auto-approve needs the approval mode, set by a person, and a tick in the tray; the kill switch stops everything and turns auto-approve off.",
+   "groups": [
+    {
+     "title": "Three Layers",
+     "ids": [
+      "policy-engine",
+      "bridge-gate",
+      "firmware"
+     ]
+    },
+    {
+     "title": "What Joins and Stops Them",
+     "ids": [
+      "approvals",
+      "kill-switch"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "workers",
+   "name": "Workers",
+   "short": "Slicing now, Photos → CAD later",
+   "text": "Slicing uses the slicer the user installed, through its command line. The Python steps for Photos → CAD (photos to mesh, cleanup, CAD and renders) come later, not in v1 (ADR-0028). The model API serves the Assistant with the user's own key.",
+   "groups": [
+    {
+     "title": "Steps",
+     "ids": [
+      "worker-runner",
+      "photo-mesh",
+      "mesh-clean",
+      "cad-agent",
+      "slicer",
+      "renders"
+     ]
+    },
+    {
+     "title": "Outside Services",
+     "ids": [
+      "llm"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "config",
+   "name": "Configuration and Shared Types",
+   "short": "One definition, used everywhere",
+   "text": "Layered settings with owners and versions, and the shared Rust packages for settings and messages that the server, the bridge, the app and the workers all use.",
+   "groups": [
+    {
+     "title": "",
+     "ids": [
+      "config-resolver",
+      "config-schema",
+      "protocol"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "data",
+   "name": "Data and Identity",
+   "short": "Where things are kept",
+   "text": "One SQLite database and a files folder in the app's data folder on the PC, phone pairing instead of accounts, and every secret held with Windows DPAPI.",
+   "groups": [
+    {
+     "title": "Records and Files",
+     "ids": [
+      "postgres",
+      "object-store"
+     ]
+    },
+    {
+     "title": "Identity and Secrets",
+     "ids": [
+      "pairing-phones",
+      "dpapi"
+     ]
+    }
+   ]
+  }
+ ]
+}

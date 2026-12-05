@@ -1,0 +1,307 @@
+# The AliceVision engine pack and the OCP wheel (P1-15, ADR-0031, ADR-0032, ADR-0034).
+#
+# Long native builds on Windows, so never on every push: only when their own
+# files change, by hand, and once a week (to catch a moved download early).
+# Every version is pinned below; third-party actions are pinned to a commit SHA.
+# Each artefact gets a licence list (tools/engine-pack/licences.py) that fails
+# the job on GPL, AGPL, LGPL (other than Open CASCADE in the wheel) or an
+# unknown licence. The scripts the jobs run are in tools/engine-pack and
+# tools/ocp-wheel; their unit tests also run in `just check`.
+name: Engine pack and OCP wheel
+
+on:
+  push:
+    paths:
+      - "tools/engine-pack/**"
+      - "tools/ocp-wheel/**"
+      - ".github/workflows/engine-pack.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 0" # Sundays 03:17 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-pack-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Developer tools, never shipped (docs/licensing.md item 6).
+  JUST_VERSION: "1.59.0"   # rust-just on PyPI, CC0-1.0
+  UV_VERSION: "0.11.32"    # MIT OR Apache-2.0
+  # The engine pack.
+  VCPKG_COMMIT: "f6735d5aa1537081e8d425372ea7e585b0ad65e8"        # microsoft/vcpkg, the baseline AliceVision v3.3.7 pins (MIT)
+  ALICEVISION_TAG: "v3.3.7"                                        # MPL-2.0
+  ALICEVISION_COMMIT: "859f26de1a17610b75a1327c3ccb193a8cdebe0a"   # what v3.3.7 must point at
+  CUDA_VERSION: "12.9.1"                                           # NVIDIA CUDA EULA; Attachment A DLLs only
+  # liblemon's source: the changeset AliceVision's port pins, cloned with Mercurial
+  # and archived reproducibly (tools/engine-pack/lemon_source.py), since the web
+  # archive's bytes change on each request.
+  LEMON_CHANGESET: "ed2c21cbd6ef"                                  # LEMON, BSL-1.0
+  MERCURIAL_VERSION: "7.2.6"                                       # GPL-2.0-or-later; a CI tool, never shipped
+  # The OCP wheel.
+  OCCT_VERSION: "8.0.1"   # LGPL-2.1-only WITH OCCT-exception-1.0 (ADR-0032)
+  OCCT_TAG: "V8_0_1"
+  OCCT_COMMIT: "b8f597c677811d1f9f4d8a97f5ae2825c0353a42"   # what V8_0_1 must point at
+  # The exact source Refab publishes beside each installer (ADR-0043): the SHA-256
+  # of the uncompressed tar tools/ocp-wheel/occt_source.py makes from OCCT_COMMIT.
+  OCCT_SRC_TAR_SHA256: "fcd13ebea1f74d2c3a0906b20417a1bb92ebaa0439df251e369a58f1ef5a1fcc"
+  OCP_VERSION: "8.0.1.1"  # CadQuery/OCP, Apache-2.0: release asset OCP_src_stubs_Windows.zip
+  OCP_SRC_SHA256: "8dffbda32e5c99478360867c1278b20f51931a1075ae3145d7c0db8dbf9200db"
+  PYBIND11_VERSION: "2.13.6"  # BSD-3-Clause, build only
+  PYTHON_VERSION: "3.13"      # .python-version
+  WHEEL_VERSION: "8.0.1.1.0+refab.1"
+  BUILD123D_VERSION: "0.13.0" # Apache-2.0, test only
+
+jobs:
+  selftest:
+    name: Build-tool unit tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just engine-pack-selftest
+
+  engine-deps:
+    # vcpkg builds every dependency once and keeps the binaries in the cache, so a
+    # run cut off by the 6-hour limit continues where it stopped.
+    name: Engine pack dependencies (vcpkg)
+    needs: selftest
+    # nvcc from CUDA 12.9 refuses Visual Studio 18, which windows-latest now has;
+    # windows-2022 has Visual Studio 2022. vcpkg's ABI hash includes the compiler,
+    # so nothing built with Visual Studio 18 is reused from the cache.
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_CACHE: C:\vc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: CUDA toolkit
+        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: ${{ env.CUDA_VERSION }}
+          method: network
+          use-github-cache: false
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cusparse", "cusparse_dev", "npp", "npp_dev", "cufft", "cufft_dev", "curand", "curand_dev", "visual_studio_integration"]'
+      - name: Restore the vcpkg binary cache
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\vc
+          key: ep-vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('tools/engine-pack/vcpkg*.json', 'tools/engine-pack/triplets/**', 'tools/engine-pack/overlay-ports/**', 'tools/engine-pack/prepare_overlays.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ep-vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('tools/engine-pack/vcpkg*.json', 'tools/engine-pack/triplets/**', 'tools/engine-pack/overlay-ports/**', 'tools/engine-pack/prepare_overlays.py') }}-
+            ep-vcpkg-${{ env.VCPKG_COMMIT }}-
+      - name: Build the dependencies
+        run: tools/engine-pack/build-deps.ps1 -Work C:\ep
+      - name: Save the vcpkg binary cache (also after a failure or timeout)
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\vc
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+      - name: Keep vcpkg's logs of a failed port
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-deps-logs
+          path: C:\ep\bt\**\*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  engine-pack:
+    name: Engine pack (AliceVision, assembly, licence list, smoke test)
+    needs: engine-deps
+    runs-on: windows-2022 # the same compiler as engine-deps (CUDA 12.9 and VS 2022)
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_CACHE: C:\vc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: CUDA toolkit
+        uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: ${{ env.CUDA_VERSION }}
+          method: network
+          use-github-cache: false
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "cusparse", "cusparse_dev", "npp", "npp_dev", "cufft", "cufft_dev", "curand", "curand_dev", "visual_studio_integration"]'
+      - name: Restore the vcpkg binary cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: C:\vc
+          key: ep-vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('tools/engine-pack/vcpkg*.json', 'tools/engine-pack/triplets/**', 'tools/engine-pack/overlay-ports/**', 'tools/engine-pack/prepare_overlays.py') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ep-vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('tools/engine-pack/vcpkg*.json', 'tools/engine-pack/triplets/**', 'tools/engine-pack/overlay-ports/**', 'tools/engine-pack/prepare_overlays.py') }}-
+      - name: Install the dependencies (from the cache)
+        run: tools/engine-pack/build-deps.ps1 -Work C:\ep
+      - name: Build AliceVision
+        run: tools/engine-pack/build-alicevision.ps1 -Work C:\ep
+      # The network install of only the sub-packages above has no EULA.txt, which
+      # the pack's notices need when a CUDA DLL ships (assemble.py). NVIDIA's
+      # redistributable archive of cudart carries the CUDA EULA as LICENSE:
+      # fetched for this CUDA version, its SHA-256 checked against NVIDIA's
+      # manifest, and copied in as EULA.txt.
+      - name: CUDA EULA for the pack's notices
+        run: |
+          $eula = Join-Path $env:CUDA_PATH 'EULA.txt'
+          if (Test-Path $eula) { Write-Host "EULA.txt is installed"; exit 0 }
+          $base = 'https://developer.download.nvidia.com/compute/cuda/redist/'
+          $manifest = Invoke-RestMethod "${base}redistrib_$($env:CUDA_VERSION).json"
+          $cudart = $manifest.cuda_cudart.'windows-x86_64'
+          if (-not $cudart.relative_path -or -not $cudart.sha256) { throw "no cuda_cudart for windows-x86_64 in the $($env:CUDA_VERSION) manifest" }
+          $zip = Join-Path $env:RUNNER_TEMP 'cuda_cudart.zip'
+          Invoke-WebRequest "$base$($cudart.relative_path)" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $cudart.sha256) { throw "cuda_cudart archive: SHA-256 $hash, manifest $($cudart.sha256)" }
+          $dir = Join-Path $env:RUNNER_TEMP 'cuda_cudart'
+          Expand-Archive $zip -DestinationPath $dir
+          $licence = Get-ChildItem $dir -Recurse -File | Where-Object { $_.Name -match '^(?i)licen[cs]e(\.txt)?$' } | Select-Object -First 1
+          if (-not $licence) {
+            Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($dir.Length) }
+            throw 'the cuda_cudart archive has no LICENSE file (its files are listed above)'
+          }
+          $text = Get-Content $licence.FullName -Raw
+          if ($text -notmatch 'NVIDIA' -or $text -notmatch 'License Agreement') { throw "$($licence.FullName) is not NVIDIA's licence agreement" }
+          Copy-Item $licence.FullName $eula
+          Write-Host "EULA.txt from $($cudart.relative_path)"
+      - name: Assemble the pack
+        run: >
+          python tools/engine-pack/assemble.py --pack-spec tools/engine-pack/pack.toml
+          --alicevision C:\ep\av-install --alicevision-src C:\ep\alicevision
+          --vcpkg-installed C:\ep\installed --triplet x64-windows-refab
+          --cuda "$env:CUDA_PATH" --system-dir "$env:SystemRoot\System32" --out C:\ep\pack
+          --meta "alicevision=$env:ALICEVISION_TAG" --meta "alicevision_commit=$env:ALICEVISION_COMMIT"
+          --meta "vcpkg_commit=$env:VCPKG_COMMIT" --meta "cuda=$env:CUDA_VERSION"
+          --meta "built_by=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - name: Licence list (fails on GPL, LGPL, AGPL or unknown)
+        run: >
+          python tools/engine-pack/licences.py --kind engine-pack
+          --reviewed tools/engine-pack/reviewed-licences.toml --root C:\ep\pack
+          --vcpkg-installed C:\ep\installed --triplet x64-windows-refab
+          --out C:\ep\pack\licences.md --json C:\ep\pack\licences.json
+      - name: Run the programs from the pack (aliceVision_hardwareResources must exit 0)
+        run: python tools/engine-pack/smoke.py C:\ep\pack
+      - name: Upload the engine pack
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-engine-pack-alicevision-${{ env.ALICEVISION_TAG }}-cuda-${{ env.CUDA_VERSION }}
+          path: C:\ep\pack
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep the licence list and logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-pack-failure
+          path: |
+            C:\ep\pack\licences.md
+            C:\ep\pack\manifest.json
+            C:\ep\av-build\CMakeCache.txt
+            C:\ep\av-build\CMakeFiles\CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ocp-wheel:
+    name: OCP wheel (Open CASCADE without FreeImage)
+    needs: selftest
+    runs-on: windows-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VCPKG_CACHE: C:\vco
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Python ${{ env.PYTHON_VERSION }}
+        run: uv python install $env:PYTHON_VERSION
+      - name: Restore vcpkg's binaries and the Open CASCADE build
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            C:\vco
+            C:\ow\occt-install
+          key: ocp-${{ env.VCPKG_COMMIT }}-${{ env.OCCT_TAG }}-${{ hashFiles('tools/ocp-wheel/vcpkg*.json', 'tools/ocp-wheel/build-ocp.ps1', 'tools/engine-pack/triplets/**') }}
+      - name: Build Open CASCADE, OCP and the wheel
+        run: tools/ocp-wheel/build-ocp.ps1 -Work C:\ow
+      - name: Save vcpkg's binaries and the Open CASCADE build
+        if: always() && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            C:\vco
+            C:\ow\occt-install
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+      - name: Licence list (fails on GPL, AGPL, unknown, or LGPL other than Open CASCADE in OCP/occt)
+        run: >
+          python tools/engine-pack/licences.py --kind ocp-wheel
+          --reviewed tools/ocp-wheel/reviewed-licences.toml --root C:\ow\stage --notices OCP/licenses
+          --vcpkg-installed C:\ow\installed --triplet x64-windows-refab
+          --out C:\ow\dist\licences.md --json C:\ow\dist\licences.json
+      - name: Install the wheel with build123d in a clean environment
+        run: |
+          $wheel = (Get-ChildItem C:\ow\dist -Filter *.whl | Select-Object -First 1).FullName
+          uv venv --python $env:PYTHON_VERSION C:\ow\test
+          uv pip install --python C:\ow\test\Scripts\python.exe $wheel "build123d==$env:BUILD123D_VERSION"
+          $list = uv pip list --python C:\ow\test\Scripts\python.exe
+          $list
+          # Only our OCP: no upstream cadquery-ocp (with VTK) next to it.
+          if ($list -match '^cadquery-ocp\s') { throw 'the upstream cadquery-ocp wheel was installed too' }
+          if (-not ($list -match '^cadquery-ocp-novtk\s+8\.0\.1\.1\.0\+refab')) { throw 'our wheel is not the installed cadquery-ocp-novtk' }
+      - name: import OCP loads no FreeImage or LibRaw, and OCCT under its real names
+        run: C:\ow\test\Scripts\python.exe tools/ocp-wheel/check_import.py ocp
+      - name: build123d makes a box
+        run: C:\ow\test\Scripts\python.exe tools/ocp-wheel/check_import.py box
+      # The workers folder's packages as the install ships them, with this wheel
+      # and build123d (services/workers/packaging/package.py, P1-18), and the
+      # native licence check on them, blocking: SciPy's modules pass by
+      # ADR-0041, and package.py leaves Pillow's _avif out (P1-19).
+      - name: Workers packages with this wheel, and their native licences
+        run: |
+          $wheel = (Get-ChildItem C:\ow\dist -Filter *.whl | Select-Object -First 1).FullName
+          uv run --no-project --python $env:PYTHON_VERSION python services/workers/packaging/package.py --wheels-only --out C:\ow\workers --ocp-wheel $wheel --require-ocp-wheel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/license-allowlists/check_licenses.py native C:\ow\workers
+      # Open CASCADE's exact source, made by build-ocp.ps1 from the pinned commit
+      # (ADR-0043). Uploaded before the wheel, so a run with a wheel has its
+      # source; the release takes both from the same run (tools/release/ocp_wheel.py).
+      - name: Upload Open CASCADE's source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-occt-source-${{ env.OCCT_VERSION }}
+          path: C:\ow\occt-source
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Upload the wheel and its licence list
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-ocp-wheel-${{ env.OCP_VERSION }}-cp313-win_amd64
+          path: C:\ow\dist
+          if-no-files-found: error
+          retention-days: 30

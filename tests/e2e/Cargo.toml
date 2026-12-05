@@ -1,0 +1,49 @@
+[package]
+name = "refab-e2e"
+description = "End-to-end tests of the M1 slice: the real server, SQLite, hub and bridge core against the fake Marlin device (test only, never shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Never shipped, bundled or depended on (docs/plan/README.md, "Rulings",
+# M1-12; tools/check_boundaries.py). The library is the test harness: the
+# server process, the bridge core with its link, a pinned-HTTPS phone, a
+# scripted model and a loopback proxy between the bridge and the server.
+#
+# Every crate below is already in the workspace's lockfile at the version
+# pinned there; nothing new is downloaded. Licences: async-trait,
+# futures-util, reqwest, serde_json, sha2, sqlx (SQLite bundled; SQLite
+# itself is public domain): MIT OR Apache-2.0; rustls:
+# Apache-2.0 OR ISC OR MIT; tokio-rustls: MIT OR Apache-2.0; tokio,
+# tokio-tungstenite, tracing, tracing-subscriber, tracing-log: MIT.
+[dependencies]
+refab-api = { path = "../../services/api", features = ["test-support"] }
+refab-bridge-core = { path = "../../apps/bridge/crates/core" }
+refab-driver.workspace = true
+refab-driver-marlin-usb.workspace = true
+refab-driver-moonraker.workspace = true
+refab-driver-octoprint.workspace = true
+refab-link.workspace = true
+# The phone's own remote-link library, as the Android app loads it, against
+# the real server (interop of the two halves, ADR-0055, ADR-0056).
+refab-link-mobile = { path = "../../apps/mobile/native/refab-link" }
+refab-remote-link.workspace = true
+refab-protocol.workspace = true
+async-trait = "0.1.89"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "json"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+tracing = "0.1.44"
+tracing-log = "0.2.0"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt"] }

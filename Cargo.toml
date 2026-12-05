@@ -1,0 +1,53 @@
+# Cargo workspace for every Rust crate (ADR-0017). Crate names, paths and the
+# dependencies allowed between them follow ADR-0018 exactly.
+[workspace]
+resolver = "3"
+members = [
+    # Shared packages
+    "packages/protocol",
+    "packages/config-schema",
+    "packages/link",
+    # Cloud
+    "services/api",
+    "services/api/crates/policy",
+    # Bridge
+    "apps/bridge/crates/gate",
+    "apps/bridge/crates/driver",
+    "apps/bridge/crates/drivers/marlin_usb",
+    "apps/bridge/crates/drivers/moonraker",
+    "apps/bridge/crates/drivers/octoprint",
+    "apps/bridge/crates/link",
+    "apps/bridge/crates/core",
+    "apps/bridge/src-tauri",
+    # Phone: the remote link's native library (ADR-0055), built by cargo-ndk
+    "apps/mobile/native/refab-link",
+    # End-to-end tests (test only, never shipped; M1-12)
+    "tests/e2e",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Our crates. Each crate's manifest names only the edges ADR-0018 allows.
+refab-protocol = { path = "packages/protocol" }
+refab-config = { path = "packages/config-schema" }
+# The remote link's formats (ADR-0055). Not `refab-link`: that is the
+# bridge's cloud link below.
+refab-remote-link = { path = "packages/link" }
+refab-policy = { path = "services/api/crates/policy" }
+refab-gate = { path = "apps/bridge/crates/gate" }
+refab-driver = { path = "apps/bridge/crates/driver" }
+refab-driver-marlin-usb = { path = "apps/bridge/crates/drivers/marlin_usb" }
+refab-driver-moonraker = { path = "apps/bridge/crates/drivers/moonraker" }
+refab-driver-octoprint = { path = "apps/bridge/crates/drivers/octoprint" }
+refab-link = { path = "apps/bridge/crates/link" }
+
+[workspace.lints.rust]
+# Denied everywhere by default. A crate that needs unsafe later opts out
+# explicitly in its own manifest (and says why).
+unsafe_code = "deny"

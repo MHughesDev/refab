@@ -1,0 +1,388 @@
+# Refab CI (M0-02). Every job runs `just` recipes, so each one can be run
+# locally with the same command (ADR-0017). Toolchains come from the repo's own
+# pins: rust-toolchain.toml, package.json "packageManager", .nvmrc,
+# .python-version. Third-party actions are pinned to a full commit SHA.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  # release.yml runs the whole CI on the tagged commit (docs/specs/releases.md).
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Developer tools, never shipped. Versions pinned; licences in docs/licensing.md item 6.
+  JUST_VERSION: "1.59.0"        # rust-just on PyPI, CC0-1.0
+  UV_VERSION: "0.11.32"         # MIT OR Apache-2.0
+  CARGO_DENY_VERSION: "0.22.2"  # MIT OR Apache-2.0
+  CARGO_FUZZ_VERSION: "0.13.2"  # MIT OR Apache-2.0
+  CARGO_NDK_VERSION: "4.1.2"    # Apache-2.0 OR MIT; builds the phone's remote-link library
+  ANDROID_NDK_VERSION: "27.1.12297006"  # the NDK React Native 0.88 builds with
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests, crate boundaries)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just lint
+      # The real-worker tests (refab-api and the P1 end-to-end tests) skip
+      # without the workers' environment; make it so they run.
+      - name: Workers' Python environment
+        run: uv sync --locked --all-packages
+      - run: just test-rust
+      - run: just deps
+
+  bridge-windows:
+    name: Bridge crates on Windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read # engine-pack.yml's OCP wheel artifact (tools/release/ocp_wheel.py)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-bridge
+      # The real-worker tests of refab-api (the job object's memory limit
+      # with the real worker, P1-22) skip without the workers' environment;
+      # make it so they run.
+      - name: Workers' Python environment
+        run: uv sync --locked --all-packages
+      # The server's Windows-only parts (M1-07): the DPAPI secret store; the
+      # worker host's job object and its memory limit, and the workers'
+      # firewall rules against the real Windows Firewall (P1-22; the runner
+      # is an administrator).
+      - name: Server tests on Windows
+        run: cargo test --locked -p refab-api
+      # The tray app (M1-06): the Tauri shell builds only here, and the
+      # unsigned NSIS installer carries the refab-api server as its sidecar.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - name: Tray window (vite build)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @refab/bridge-ui build
+      # The workers folder (P1-05): the embeddable CPython and the locked
+      # win_amd64 wheels, checked (runtime pin or Sigstore; native-file
+      # licences, ADR-0034). tauri.conf.json bundles it, and Tauri's build
+      # step needs it to exist, so it comes before the tray app's build.
+      # With Refab's OCP wheel (P1-19), the newest from engine-pack.yml on
+      # main, it holds the CAD worker's packages too. Without one yet, CI warns
+      # and builds without them; a release fails instead (release.yml).
+      - name: Refab's OCP wheel (engine-pack.yml's artifact from main)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python tools/release/ocp_wheel.py fetch --dest target/ocp-wheel --github-env "$GITHUB_ENV"
+      - name: Workers folder (embeddable CPython, pinned wheels, native licences)
+        run: just workers-package
+      - name: Smoke run of the no-op worker on the packaged runtime
+        run: just workers-smoke
+      - name: Tray app clippy and tests on Windows
+        run: |
+          cargo clippy --locked -p refab-bridge --all-targets -- -D warnings
+          cargo test --locked -p refab-bridge
+      - name: Unsigned installer (NSIS) with the server sidecar
+        run: just tray-installer
+      - name: The installer holds the tray app, the server and the workers
+        run: |
+          installer="$(ls target/release/bundle/nsis/*-setup.exe)"
+          7z l "$installer" > contents.txt
+          grep -i "refab-bridge.exe" contents.txt
+          grep -i "refab-api.exe" contents.txt
+          grep -iE 'workers[\\/]python[\\/]python\.exe' contents.txt
+          grep -iE 'workers[\\/]python[\\/]python3[0-9]+\._pth' contents.txt
+          grep -iE 'site-packages[\\/]refab_workers[\\/]__main__\.py' contents.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-workers-native-licences
+          path: target/workers/licences-native.md
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-tray-installer-unsigned
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  typescript:
+    name: TypeScript (apps/mobile, apps/bridge/ui, packages/protocol/ts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-ts
+
+  python:
+    name: Python (services/workers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just test-py
+
+  licenses:
+    name: Licences (cargo-deny, npm, pip-licenses)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install cargo-deny
+        run: |
+          if ! cargo deny --version 2>/dev/null | grep -qx "cargo-deny ${CARGO_DENY_VERSION}"; then
+            cargo install cargo-deny --locked --version "${CARGO_DENY_VERSION}"
+          fi
+          cargo deny --version
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just licenses
+
+  fuzz-link:
+    name: Fuzz the remote link's parsers (short run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cargo-fuzz needs nightly (sanitizer flags); only for this test tool.
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo install cargo-fuzz --locked --version "${CARGO_FUZZ_VERSION}"
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just fuzz-link 60
+
+  drift:
+    name: Protocol schema drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just schema
+      - name: Generated files match the committed ones
+        run: |
+          git add --intent-to-add .
+          git diff --exit-code
+
+  page:
+    name: Architecture page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just page-check
+
+  # The release pipeline's own checks (W-01): the version files agree, every
+  # workflow's actions are pinned and its permissions minimal, and the
+  # tools/release tests pass. The full dry run of release.yml runs from that
+  # workflow itself, on every push that changes it or tools/release.
+  release-check:
+    name: Release checks (versions, workflow pins, tools/release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: just release-check
+
+  android-apk:
+    name: Android test APK (apps/mobile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          standalone: true
+      - name: Node from .nvmrc
+        run: |
+          pnpm env use --global "$(cat .nvmrc)"
+          node --version | grep "^v$(cat .nvmrc)\."
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          # Keep Gradle's downloads between runs: fewer requests to Maven
+          # Central, which rate-limits (429) busy CI runners.
+          cache: gradle
+          # Only the files that pick Gradle's dependencies, so an unrelated
+          # lockfile change does not throw the cache away.
+          cache-dependency-path: |
+            apps/mobile/modules/refab-pinned-http/**/*.gradle*
+            apps/mobile/modules/refab-qr-scan/**/*.gradle*
+            apps/mobile/modules/refab-link/**/*.gradle*
+            apps/mobile/package.json
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Install just
+        run: |
+          uv tool install "rust-just==${JUST_VERSION}"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      # The remote link's native library (apps/mobile/native/refab-link; ADR-0055,
+      # ADR-0056): the Expo module refab-link's Gradle task runs cargo-ndk for
+      # arm64-v8a, armeabi-v7a and x86_64. Pinned: the toolchain
+      # (rust-toolchain.toml), cargo-ndk and the NDK.
+      - name: Rust for Android (targets, cargo-ndk, NDK)
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          if ! cargo ndk --version 2>/dev/null | grep -q " ${CARGO_NDK_VERSION}\$"; then
+            cargo install cargo-ndk --locked --version "${CARGO_NDK_VERSION}"
+          fi
+          cargo ndk --version
+          sdkmanager --install "ndk;${ANDROID_NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+      # Maven Central and the Gradle plugin portal answer busy CI runners with
+      # 429 or 5xx, or drop the download, while Gradle resolves plugins. Retry
+      # only those failures, after a pause; any other failure stops the job.
+      - name: Android test APK (just mobile-apk)
+        run: |
+          # Actions runs bash with -e; turn it off so a failed attempt
+          # reaches the retry check instead of ending the step.
+          set +e -uo pipefail
+          for attempt in 1 2 3; do
+            just mobile-apk 2>&1 | tee "$RUNNER_TEMP/apk.log"
+            status=${PIPESTATUS[0]}
+            [ "$status" -eq 0 ] && exit 0
+            if ! grep -Eq "Received status code (429|5[0-9][0-9])|Could not get resource|Could not GET|Read timed out|Connection reset" "$RUNNER_TEMP/apk.log" || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "::warning::A Maven or Gradle repository refused or dropped a download; retrying in $((attempt * 60)) s."
+            sleep $((attempt * 60))
+          done
+      # The pairing QR decoder (ADR-0051): pairing_scan_decodes_a_refab_qr and
+      # the other ZXing tests, on the JVM, with the wrapper the APK build made.
+      - name: Pairing QR decoder tests (just mobile-qr-test)
+        run: just mobile-qr-test
+      # The APK's Java and Kotlin dependencies, from their POMs (docs/licensing.md
+      # item 6): GPL, LGPL, AGPL or an unknown licence fails the job.
+      - name: Android dependency licences (just licenses-android)
+        run: just licenses-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refab-android-test-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A project</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2457D6}a:hover{color:#1A43AA}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; display: flex; flex-direction: column; background: #FFFFFF; font-family: Inter, system-ui, sans-serif; color: #16181B;">
+  <header style="display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px;">
+    <button aria-label="Back" style="width: 44px; height: 44px; border: 0; background: transparent; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #16181B;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>
+    </button>
+    <h1 style="margin: 0; flex-grow: 1; font-size: 20px; font-weight: 600;">Dryer knob</h1>
+    <button aria-label="Export project" style="width: 44px; height: 44px; border: 0; background: transparent; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: #16181B;">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5"></path><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"></path></svg>
+    </button>
+  </header>
+
+  <div style="margin: 4px 16px 0; height: 200px; border-radius: 20px; background: #F2F2EE; display: flex; align-items: center; justify-content: center; position: relative;">
+    <svg width="140" height="140" viewBox="0 0 72 72" fill="none" stroke="#5E636B" stroke-width="1.5" aria-hidden="true"><circle cx="36" cy="36" r="24"></circle><circle cx="36" cy="36" r="17"></circle><path d="M33 33h6v6h-6z"></path><path d="M36 12v4M36 56v4M12 36h4M56 36h4M19 19l3 3M50 50l3 3M19 53l3-3M50 22l3-3"></path></svg>
+    <span style="position: absolute; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 12px; background: #FFFFFF; font-size: 13px; font-weight: 600;">Version 2 · 48 × 48 × 22 mm</span>
+  </div>
+
+  <div style="padding: 16px 16px 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;">
+    <button style="min-height: 72px; border: 1px solid #E6E6E1; border-radius: 14px; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #16181B;"><span style="font-size: 18px; font-weight: 600;">24</span><span style="font-size: 13px; color: #5E636B;">Photos</span></button>
+    <button style="min-height: 72px; border: 1px solid #E6E6E1; border-radius: 14px; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #16181B;"><span style="font-size: 18px; font-weight: 600;">2</span><span style="font-size: 13px; color: #5E636B;">Designs</span></button>
+    <button style="min-height: 72px; border: 1px solid #E6E6E1; border-radius: 14px; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #16181B;"><span style="font-size: 18px; font-weight: 600;">5</span><span style="font-size: 13px; color: #5E636B;">Files</span></button>
+    <button style="min-height: 72px; border: 1px solid #E6E6E1; border-radius: 14px; background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: #16181B;"><span style="font-size: 18px; font-weight: 600;">2</span><span style="font-size: 13px; color: #5E636B;">Prints</span></button>
+  </div>
+
+  <section style="padding: 20px 16px 0; display: flex; flex-direction: column; gap: 4px;">
+    <h2 style="margin: 0 0 4px; font-size: 14px; font-weight: 600; color: #5E636B;">Notes</h2>
+    <div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid #EEEEEA;">
+      <span style="width: 8px; height: 8px; margin-top: 7px; border-radius: 4px; background: #2457D6; flex-shrink: 0;"></span>
+      <span style="flex-grow: 1; font-size: 15px; line-height: 21px;">Shaft hole is 6 mm, D-shaped.</span>
+    </div>
+    <div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 0;">
+      <span style="width: 8px; height: 8px; margin-top: 7px; border-radius: 4px; background: #2457D6; flex-shrink: 0;"></span>
+      <span style="flex-grow: 1; font-size: 15px; line-height: 21px;">First print was 0.2 mm tight. Version 2 adds clearance.</span>
+    </div>
+  </section>
+
+  <div style="margin-top: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px;">
+    <button style="height: 52px; border: 1px solid #DCDCD6; border-radius: 26px; background: #FFFFFF; color: #16181B; font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg>
+      Continue in chat
+    </button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

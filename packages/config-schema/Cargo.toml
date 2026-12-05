@@ -1,0 +1,25 @@
+[package]
+name = "refab-config"
+description = "Settings fields, owners, defaults and the resolver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Pure library (ADR-0018): no I/O, no clock, no async. The only file I/O is
+# the `refab-config-schema` binary that `just schema` runs.
+# Versions as in packages/protocol; exact versions are pinned in Cargo.lock.
+# Licences (docs/licensing.md): serde, serde_json, proptest: MIT OR
+# Apache-2.0; schemars: MIT.
+[dependencies]
+refab-protocol.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+schemars = "1.2.3"
+
+[dev-dependencies]
+proptest = "1.12.0"

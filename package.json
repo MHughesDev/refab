@@ -1,0 +1,13 @@
+{
+  "name": "refab",
+  "private": true,
+  "description": "Refab monorepo: pnpm workspace root for the TypeScript packages (ADR-0017)",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "test": "pnpm -r test"
+  }
+}

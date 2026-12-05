@@ -1,0 +1,307 @@
+# The workers' reviewed licences (P1-05, ADR-0034, docs/licensing.md item 6),
+# read by .github/license-allowlists/check_licenses.py.
+#
+# [[file]]: every native file (DLL, .pyd, EXE, shared object) in the workers
+# folder (target/workers, shipped as <install>\workers), with the licence a
+# person read for it. First matching pattern wins (a glob on the path relative
+# to the workers folder, case-insensitive; `*` stays within a folder, `**/` is
+# any number of folders). An unmatched
+# native file fails. A file a wheel installed needs `package` and `version`,
+# so an upgrade fails until the new version is reviewed. Licences are SPDX
+# expressions: permissive.txt, plus what ADR-0034 allows in native code
+# (notice-only licences, EPL-1.0, public domain) and ADR-0041 in the workers
+# (Qhull, BSD-3-Clause-LBNL, Apache-2.0 WITH LLVM-exception), plus by file name only
+# Open CASCADE's LGPL, the GCC runtime in OpenBLAS and the Microsoft C++ runtime.
+#
+# [python.<package>]: a package whose metadata says UNKNOWN, with the licence a
+# person read in its files (`file`), for one exact version.
+#
+# Changing a licence here needs a reason in the same commit; a licence outside
+# docs/licensing.md and ADR-0034 needs an ADR.
+
+# --- The Windows embeddable CPython (runtime.toml; PSF-2.0, ADR-0026) -------------
+# Versions of the libraries CPython 3.13 builds in on Windows: its
+# PCbuild/get_externals.bat (bzip2 1.0.8, xz 5.2.5, zlib 1.3.1, mpdecimal 4.0,
+# libffi 3.4, OpenSSL 3.0, SQLite 3.45+). Their notices are in the runtime's
+# LICENSE.txt, which ships next to python.exe.
+
+[[file]]
+pattern = "python/python.exe"
+licence = "PSF-2.0"
+source = "CPython (Windows embeddable package)"
+
+[[file]]
+pattern = "python/python3.dll"
+licence = "PSF-2.0"
+source = "CPython (Windows embeddable package)"
+
+[[file]]
+pattern = "python/python3[0-9][0-9].dll"
+licence = "PSF-2.0 AND Zlib AND MIT"
+source = "CPython (Windows embeddable package)"
+note = "zlib built in (Zlib); HACL* hashes (MIT)"
+
+[[file]]
+pattern = "python/vcruntime140*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft Visual C++ runtime, as CPython ships it"
+note = "redistributable under Visual Studio's terms (ADR-0034)"
+
+[[file]]
+pattern = "python/libcrypto-3*.dll"
+licence = "Apache-2.0"
+source = "OpenSSL 3, as CPython ships it"
+
+[[file]]
+pattern = "python/libssl-3*.dll"
+licence = "Apache-2.0"
+source = "OpenSSL 3, as CPython ships it"
+
+[[file]]
+pattern = "python/libffi-*.dll"
+licence = "MIT"
+source = "libffi, as CPython ships it"
+
+[[file]]
+pattern = "python/sqlite3.dll"
+licence = "LicenseRef-Public-Domain"
+source = "SQLite, as CPython ships it"
+
+[[file]]
+pattern = "python/_bz2.pyd"
+licence = "PSF-2.0 AND bzip2-1.0.6"
+source = "CPython; bzip2 built in"
+
+[[file]]
+pattern = "python/_lzma.pyd"
+licence = "PSF-2.0 AND LicenseRef-Public-Domain"
+source = "CPython; liblzma (xz 5.2.5, public domain) built in"
+
+[[file]]
+pattern = "python/_decimal.pyd"
+licence = "PSF-2.0 AND BSD-2-Clause"
+source = "CPython; mpdecimal built in"
+
+[[file]]
+pattern = "python/pyexpat.pyd"
+licence = "PSF-2.0 AND MIT"
+source = "CPython; expat built in"
+
+[[file]]
+pattern = "python/_elementtree.pyd"
+licence = "PSF-2.0 AND MIT"
+source = "CPython; expat built in"
+
+[[file]]
+pattern = "python/*.pyd"
+licence = "PSF-2.0"
+source = "CPython's own extension modules"
+note = "_ssl, _hashlib, _ctypes and _sqlite3 load the DLLs above; they do not build them in"
+
+# --- Wheels from uv.lock (refab-workers' dependencies, win_amd64) ----------------
+
+[[file]]
+pattern = "**/pydantic_core/_pydantic_core.*"
+licence = "MIT"
+source = "pydantic-core (PyPI wheel, win_amd64)"
+package = "pydantic-core"
+version = "2.50.5"
+note = "Rust; the crates it compiles in are MIT or Apache-2.0 (and Unicode-3.0 tables), to confirm from its Cargo.lock at each upgrade"
+
+# --- The mesh worker's wheels (P1-07; ADR-0032, ADR-0034, ADR-0039) --------------
+# Read from each win_amd64 wheel's dist-info/licenses (NumPy's LICENSE.txt lists
+# what its binary bundles) and DELVEWHEEL. trimesh is pure Python (MIT).
+
+[[file]]
+pattern = "**/numpy.libs/libscipy_openblas*.dll"
+licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1"
+source = "OpenBLAS with netlib LAPACK and the GCC (libgfortran) runtime, bundled by NumPy's wheel"
+package = "numpy"
+version = "2.5.5"
+note = "NumPy's LICENSE.txt: OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, GCC runtime under the GCC Runtime Library Exception (ADR-0034, docs/licensing.md)"
+
+[[file]]
+pattern = "**/numpy.libs/msvcp140-*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, renamed by delvewheel in NumPy's wheel"
+package = "numpy"
+version = "2.5.5"
+
+[[file]]
+pattern = "**/numpy/**/*.pyd"
+licence = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND (Apache-2.0 OR BSD-3-Clause)"
+source = "NumPy (PyPI wheel, win_amd64)"
+package = "numpy"
+version = "2.5.5"
+note = "NumPy's declared License-Expression (ADR-0039), plus Highway (Apache-2.0 OR BSD-3-Clause) compiled in"
+
+[[file]]
+pattern = "python/Lib/site-packages/manifold3d.*.pyd"
+licence = "Apache-2.0 AND BSL-1.0 AND BSD-3-Clause"
+source = "manifold3d (PyPI wheel, win_amd64)"
+package = "manifold3d"
+version = "3.5.5"
+note = "Manifold (Apache-2.0) with oneTBB (Apache-2.0), Clipper2 (BSL-1.0, ADR-0034) and nanobind (BSD-3-Clause) compiled in"
+
+[[file]]
+pattern = "python/Lib/site-packages/msvcp140-*.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, renamed by delvewheel in manifold3d's wheel"
+package = "manifold3d"
+version = "3.5.5"
+
+# --- The CAD worker's Python packages (P1-08) -------------------------------------
+# build123d's dependency ocpsvg declares no licence in its metadata (UNKNOWN);
+# its wheel's dist-info/licenses/LICENSE is the Apache License 2.0 text.
+
+[python.ocpsvg]
+version = "0.7.0"
+licence = "Apache-2.0"
+file = "ocpsvg-0.7.0.dist-info/licenses/LICENSE"
+
+# --- Refab's OCP wheel (P1-15, P1-19; ADR-0032, ADR-0034) -------------------------
+# Built by engine-pack.yml (job "OCP wheel") and checked there file by file
+# against tools/ocp-wheel/reviewed-licences.toml; the same licences here, for
+# the workers folder it goes into. Any other DLL in it fails until reviewed.
+
+[[file]]
+pattern = "**/OCP/occt/TK*.dll"
+licence = "LGPL-2.1-only WITH OCCT-exception-1.0"
+source = "Open CASCADE Technology 8.0.1 (tag V8_0_1), unmodified, in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+note = "replaceable DLLs, real names, own folder (ADR-0032); licence, exception and source in OCP/licenses"
+
+[[file]]
+pattern = "**/OCP/OCP.*.pyd"
+licence = "Apache-2.0 AND BSD-3-Clause AND MIT"
+source = "CadQuery/OCP 8.0.1.1 bindings, built with pybind11 (BSD-3-Clause) and fmt (MIT), in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+
+[[file]]
+pattern = "**/OCP/libs/freetype*.dll"
+licence = "FTL OR GPL-2.0-or-later"
+source = "FreeType 2.13.3 from vcpkg, without its optional compressors, in Refab's OCP wheel"
+package = "cadquery-ocp-novtk"
+version = "8.0.1.1.0+refab.1"
+note = "taken as FTL, whose credit is in OCP/licenses"
+
+# --- The CAD worker's native files (P1-18) ----------------------------------------
+# build123d and what it needs ship only with Refab's OCP wheel (package.py
+# --ocp-wheel). Read from each win_amd64 wheel's dist-info licence files.
+# Pillow's _avif, whose wheel names libavif but not the AV1 codecs built into
+# it, never ships: package.py deletes it (docs/licensing.md, "The CAD worker's
+# packages"), so it has no rule and would fail here if it came back.
+
+[[file]]
+pattern = "**/PIL/_[iw]*.pyd"
+licence = "MIT-CMU AND MIT AND FTL AND IJG AND BSD-3-Clause AND BSD-2-Clause AND Zlib AND libtiff AND libpng-2.0 AND 0BSD"
+source = "Pillow (PyPI wheel, win_amd64) with the libraries its LICENSE lists"
+package = "pillow"
+version = "13.0.0"
+note = "Pillow MIT-CMU; brotli, harfbuzz, lcms2 MIT; FreeType 2.14.3 FTL (chosen from FTL OR GPL-2.0-or-later); libjpeg-turbo IJG AND BSD-3-Clause AND Zlib; libpng libpng-2.0; libwebp BSD-3-Clause; openjpeg BSD-2-Clause; libtiff; zlib-ng Zlib; liblzma (xz 5.8.4) 0BSD, without xz's LGPL getopt, which is only in its command-line tools"
+
+[[file]]
+pattern = "**/charset_normalizer/*.pyd"
+licence = "MIT"
+source = "charset-normalizer (PyPI wheel, win_amd64)"
+package = "charset-normalizer"
+version = "3.5.3"
+
+[[file]]
+pattern = "**/ezdxf/acc/*.pyd"
+licence = "MIT"
+source = "ezdxf (PyPI wheel, win_amd64), Cython accelerators"
+package = "ezdxf"
+version = "1.4.5"
+note = "mapbox_earcut is ezdxf's port of mapbox/earcut (ISC), under ezdxf's MIT licence"
+
+[[file]]
+pattern = "**/fontTools/**/*.pyd"
+licence = "MIT"
+source = "fonttools (PyPI wheel, win_amd64), Cython modules"
+package = "fonttools"
+version = "4.69.1"
+note = "LICENSE.external covers fonts in its tests and data (OFL), none of them compiled in"
+
+[[file]]
+pattern = "**/lib3mf/lib3mf.dll"
+licence = "BSD-3-Clause"
+source = "lib3mf (PyPI wheel, win_amd64)"
+package = "lib3mf"
+version = "2.5.0"
+
+[[file]]
+pattern = "**/psutil/*.pyd"
+licence = "BSD-3-Clause"
+source = "psutil (PyPI wheel, win_amd64)"
+package = "psutil"
+version = "7.2.2"
+
+[[file]]
+pattern = "**/wcwidth/*.pyd"
+licence = "MIT"
+source = "wcwidth (PyPI wheel, win_amd64)"
+package = "wcwidth"
+version = "0.9.5"
+
+[[file]]
+pattern = "**/wrapt/*.pyd"
+licence = "BSD-2-Clause"
+source = "wrapt (PyPI wheel, win_amd64)"
+package = "wrapt"
+version = "2.5.2"
+
+[[file]]
+pattern = "**/scipy.libs/libscipy_openblas*.dll"
+licence = "BSD-3-Clause AND BSD-3-Clause-Open-MPI AND GPL-3.0-or-later WITH GCC-exception-3.1"
+source = "OpenBLAS with netlib LAPACK and the GCC (libgfortran) runtime, bundled by SciPy's wheel"
+package = "scipy"
+version = "1.18.1"
+note = "SciPy's LICENSE.txt: OpenBLAS BSD-3-Clause, LAPACK BSD-3-Clause-Open-MPI, GCC runtime under the GCC Runtime Library Exception"
+
+# SciPy's own extension modules (ADR-0041). The wheel's LICENSE.txt is SciPy's
+# BSD-3-Clause and the OpenBLAS section only; what its modules build in is
+# listed in the source's LICENSES_bundled.txt and subprojects/xsf/LICENSE and
+# LICENSES_bundled.txt (scipy-1.18.1.tar.gz, SHA-256 as in uv.lock), copied to
+# packaging/notices/scipy-1.18.1 and shipped in licenses/scipy. One expression
+# for every module, the union of the compiled-in entries there: SciPy, SuperLU,
+# ARPACK, L-BFGS-B, LAPJVsp, UNU.RAN, Biasedurn, pybind11, ducc0 ("3-Clause
+# BSD") BSD-3-Clause; fast_matrix_market, getLebedevSphere BSD-2-Clause;
+# fast_float, HiGHS MIT; ryu, Boost.Math BSL-1.0 (ADR-0034); Qhull "Qhull"
+# (scipy/spatial; its COPYING_QHULL.txt is in the wheel, and package.py copies
+# it to licenses/qhull with Qhull's source location); xsf (scipy/special)
+# "BSD-3-Clause AND MIT AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception"
+# (Cephes BSD-3-Clause, Faddeeva MIT, qd BSD-3-Clause-LBNL, kokkos mdspan
+# Apache-2.0 WITH LLVM-exception). Qhull, BSD-3-Clause-LBNL and the LLVM
+# exception are allowed for the workers' native files by ADR-0041.
+
+[[file]]
+pattern = "**/scipy/**/*.pyd"
+licence = "BSD-3-Clause AND BSD-2-Clause AND MIT AND BSL-1.0 AND Qhull AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception"
+source = "SciPy (PyPI wheel, win_amd64) with the libraries its LICENSES_bundled.txt lists"
+package = "scipy"
+version = "1.18.1"
+note = "Qhull in scipy/spatial, xsf in scipy/special; the union for every module (ADR-0041)"
+
+[[file]]
+pattern = "**/sklearn/.libs/msvcp140.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft C++ runtime, bundled by scikit-learn's wheel (its COPYING)"
+package = "scikit-learn"
+version = "1.9.1"
+
+[[file]]
+pattern = "**/sklearn/.libs/vcomp140.dll"
+licence = "LicenseRef-MSVC-Redist"
+source = "Microsoft OpenMP runtime, bundled by scikit-learn's wheel (its COPYING)"
+package = "scikit-learn"
+version = "1.9.1"
+
+[[file]]
+pattern = "**/sklearn/**/*.pyd"
+licence = "BSD-3-Clause"
+source = "scikit-learn (PyPI wheel, win_amd64)"
+package = "scikit-learn"
+version = "1.9.1"
