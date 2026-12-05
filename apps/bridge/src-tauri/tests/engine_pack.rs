@@ -158,6 +158,10 @@ async fn http_server(serve: Serve) -> (SocketAddr, Arc<AtomicUsize>) {
 struct FakeServer {
     calls: Mutex<Vec<&'static str>>,
     scan_running: bool,
+    /// W-11: a need wants the engine (the end of a download clears it).
+    wanted: Mutex<bool>,
+    /// W-11: the progress reported, in order.
+    reports: Mutex<Vec<serde_json::Value>>,
     /// What `alicevision\engine.json` held at each reload.
     seen: Mutex<Vec<Option<String>>>,
     engines: Option<PathBuf>,
@@ -197,6 +201,18 @@ impl EngineServer for FakeServer {
                 .unwrap()
                 .push(std::fs::read_to_string(engines.join("alicevision/engine.json")).ok());
         }
+        Ok(())
+    }
+
+    async fn wanted(&self) -> Result<bool, ApiError> {
+        Ok(*self.wanted.lock().unwrap())
+    }
+
+    async fn progress(&self, report: serde_json::Value) -> Result<(), ApiError> {
+        if matches!(report["step"].as_str(), Some("done" | "failed")) {
+            *self.wanted.lock().unwrap() = false;
+        }
+        self.reports.lock().unwrap().push(report);
         Ok(())
     }
 }
@@ -877,14 +893,13 @@ fn now_ms() -> u64 {
 
 #[tokio::test]
 async fn add_remove_and_update_need_a_press() {
-    for c in [
-        "add_scan_engine",
-        "update_scan_engine",
-        "remove_scan_engine",
-    ] {
+    for c in ["update_scan_engine", "remove_scan_engine"] {
         assert!(COMMANDS.contains(&c), "{c}");
         assert!(PRESS_COMMANDS.contains(&c), "{c} acts without a press");
     }
+    // W-11: no `Add` button; the add starts on a need only
+    // (`engine_downloads_on_first_need_only`).
+    assert!(!COMMANDS.contains(&"add_scan_engine"));
     assert!(COMMANDS.contains(&"scan_engine"));
     assert!(
         !PRESS_COMMANDS.contains(&"scan_engine"),
@@ -895,7 +910,6 @@ async fn add_remove_and_update_need_a_press() {
     // with the running server's client; nothing else calls an action.
     let shell = read(&manifest_dir().join("src/shell/mod.rs"));
     for (c, action) in [
-        ("add_scan_engine", "Action::Add"),
         ("update_scan_engine", "Action::Update"),
         ("remove_scan_engine", "Action::Remove"),
     ] {
@@ -911,7 +925,14 @@ async fn add_remove_and_update_need_a_press() {
         assert!(body.contains(action), "{c} starts another action");
         assert_eq!(shell.matches(action).count(), 1, "{action} elsewhere");
     }
-    assert_eq!(shell.matches(".start(Action::").count(), 3);
+    assert_eq!(shell.matches(".start(Action::").count(), 2);
+    assert!(
+        !shell.contains("Action::Add"),
+        "the shell never adds by itself"
+    );
+    // The one add without a press is the need's, in the engine module.
+    let module = read(&manifest_dir().join("src/engine_pack/mod.rs"));
+    assert_eq!(module.matches("self.run(Action::Add").count(), 1);
 
     // No window route reaches the server's hold or reload, whatever the
     // method, even with a press; they are not in the gateway's list.
@@ -1033,4 +1054,67 @@ fn uninstall_removes_the_engines_folder_but_not_on_update() {
     assert!(guard < remove && remove < end_if, "{body}");
     // The data folder is never named in a removal.
     assert!(!hooks.contains("RMDir /r \"$LOCALAPPDATA"));
+}
+
+/// W-11 (ADR-0060 item 3): the engine downloads by itself on a need only
+/// (reading the status starts nothing), once per want, with its progress
+/// and end reported for whoever asked; never when installed or when the
+/// build offers none.
+#[tokio::test]
+async fn engine_downloads_on_first_need_only() {
+    let install = Install::new();
+    let pack = good_pack("3.3.7");
+    let (addr, hits) = http_server(Serve::ok(&pack)).await;
+    let engine = install.scan_engine(Some(built_in_for(&pack)), Some(addr));
+    let server = FakeServer::for_engines(&install.engines());
+
+    // No need: nothing.
+    for _ in 0..3 {
+        assert!(engine.add_if_wanted(&server).await.is_none());
+        engine.status();
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert!(server.calls().is_empty());
+
+    // A need: added, the same checked add as the press.
+    *server.wanted.lock().unwrap() = true;
+    let outcome = engine.add_if_wanted(&server).await.expect("started");
+    assert_eq!(outcome.unwrap(), "The scan engine is added.");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(server.calls(), vec!["hold", "reload"]);
+    assert!(install.engine_json().unwrap().contains("3.3.7"));
+    let reports = server.reports.lock().unwrap().clone();
+    assert_eq!(reports.last().unwrap()["step"], "done", "{reports:?}");
+    assert!(!*server.wanted.lock().unwrap(), "the end clears the want");
+
+    // Installed: a new want downloads nothing.
+    *server.wanted.lock().unwrap() = true;
+    assert!(engine.add_if_wanted(&server).await.is_none());
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // A failed download is reported and waits for the next need.
+    let install = Install::new();
+    let (addr, _) = http_server(Serve {
+        cut_after: Some(10),
+        ..Serve::ok(&pack)
+    })
+    .await;
+    let engine = install.scan_engine(Some(built_in_for(&pack)), Some(addr));
+    let server = FakeServer::for_engines(&install.engines());
+    *server.wanted.lock().unwrap() = true;
+    assert!(engine.add_if_wanted(&server).await.unwrap().is_err());
+    let reports = server.reports.lock().unwrap().clone();
+    assert_eq!(reports.last().unwrap()["step"], "failed", "{reports:?}");
+    assert!(
+        engine.add_if_wanted(&server).await.is_none(),
+        "once per want"
+    );
+    assert!(install.listing().is_empty());
+
+    // A development build offers none: never.
+    let install = Install::new();
+    let engine = install.scan_engine(None, None);
+    let server = FakeServer::default();
+    *server.wanted.lock().unwrap() = true;
+    assert!(engine.add_if_wanted(&server).await.is_none());
 }

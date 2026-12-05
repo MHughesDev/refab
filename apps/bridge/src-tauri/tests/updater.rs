@@ -1,5 +1,6 @@
 //! The Windows app's updater (W-05; `releases.md`, "Updates"): signed
-//! updates, never mid-print. The signatures are the release tools' own
+//! updates, never mid-print; from W-11 (ADR-0060 item 1) installed by
+//! themselves once nothing is active and no job is waiting. The signatures are the release tools' own
 //! fixtures, made by `tauri signer` (`tools/release/tests/fixtures`).
 
 mod support;
@@ -138,6 +139,8 @@ impl Source for FakeSource {
 
 struct FakeMachine {
     busy: Mutex<Result<Option<String>, String>>,
+    /// `bridge.auto_update` as the server answers it (W-11).
+    auto: Mutex<Result<bool, String>>,
     events: Events,
 }
 
@@ -145,8 +148,13 @@ impl FakeMachine {
     fn new(busy: Option<&str>, events: &Events) -> Arc<FakeMachine> {
         Arc::new(FakeMachine {
             busy: Mutex::new(Ok(busy.map(str::to_owned))),
+            auto: Mutex::new(Ok(true)),
             events: events.clone(),
         })
+    }
+
+    fn set_auto(&self, auto: Result<bool, String>) {
+        *self.auto.lock().unwrap() = auto;
     }
 
     fn set_busy(&self, busy: Option<&str>) {
@@ -167,6 +175,11 @@ impl Machine for FakeMachine {
     fn busy(&self) -> BoxFut<'_, Result<Option<String>, String>> {
         let b = self.busy.lock().unwrap().clone();
         Box::pin(async move { b })
+    }
+
+    fn auto_update(&self) -> BoxFut<'_, Result<bool, String>> {
+        let a = self.auto.lock().unwrap().clone();
+        Box::pin(async move { a })
     }
 
     fn shut_down(&self) -> BoxFut<'_, ()> {
@@ -221,10 +234,12 @@ fn could_not_check(state: &UpdateState) -> String {
 
 #[tokio::test]
 async fn bad_signature_manifest_ignored() {
-    // The fixture verifies with its own key: offered.
+    // The fixture verifies with its own key: offered (with updates off,
+    // offered only).
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
     let machine = FakeMachine::new(None, &events);
+    machine.set_auto(Ok(false));
     let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
     assert!(matches!(
         u.check_now().await.state,
@@ -243,8 +258,7 @@ async fn bad_signature_manifest_ignored() {
     let status = u.check_now().await;
     assert!(could_not_check(&status.state).contains("not signed with Refab's update key"));
     assert!(status.last_checked_ms.is_some());
-    assert_eq!(u.install().await.unwrap_err().code, "no_update");
-    assert_eq!(u.install_when_idle().await.unwrap_err().code, "no_update");
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
     assert!(events.lock().unwrap().is_empty());
 
@@ -282,21 +296,20 @@ async fn bad_signature_manifest_ignored() {
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
     let machine = FakeMachine::new(None, &events);
-    let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
-    assert!(matches!(
-        u.check_now().await.state,
-        UpdateState::Available { .. }
-    ));
     let mut tampered = installer();
     tampered[0] ^= 1;
     *source.bytes.lock().unwrap() = tampered;
-    let refused = u.install().await.unwrap_err();
-    assert_eq!(refused.code, "bad_signature");
+    let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
+    u.check_now().await;
+    eventually("the download is ignored", || {
+        matches!(u.status().state, UpdateState::CouldNotCheck { .. })
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(source.downloads.load(Ordering::SeqCst), 1);
     assert_eq!(source.installs(), 0);
     assert_eq!(machine.shutdowns(), 0);
-    could_not_check(&u.status().state);
-    assert_eq!(u.install().await.unwrap_err().code, "no_update");
+    assert!(could_not_check(&u.status().state).contains("was ignored"));
 
     // 5. No key in this build (the placeholder): nothing is ever checked.
     let source = FakeSource::new(Some(release("0.1.0")), &events);
@@ -381,44 +394,52 @@ async fn update_refused_while_printer_active() {
         Some("Ender 3 is getting a print ready.")
     );
 
-    // `Install` while a printer is active: refused with the line, nothing
-    // downloaded, nothing stopped, still offered.
+    // While a printer is active the update waits by itself, with the line:
+    // nothing downloaded, nothing stopped.
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
     let machine = FakeMachine::new(Some("Ender 3 is in use."), &events);
     let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
-    u.check_now().await;
-    let refused = u.install().await.unwrap_err();
-    assert_eq!(refused.code, "printer_active");
-    assert!(
-        refused.message.starts_with("Ender 3 is in use."),
-        "{}",
-        refused.message
-    );
-    assert!(refused.message.contains("Install when idle"));
+    match u.check_now().await.state {
+        UpdateState::WaitingForIdle { reason, .. } => {
+            assert_eq!(reason.as_deref(), Some("Ender 3 is in use."));
+        }
+        other => panic!("{other:?}"),
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
     assert!(events.lock().unwrap().is_empty());
-    assert!(matches!(u.status().state, UpdateState::Available { .. }));
 
-    // A print that starts during the download: refused before anything
-    // stops.
+    // A print that starts during the download: not installed, nothing
+    // stopped; it waits again.
     let m = machine.clone();
-    machine.set_busy(None);
     *source.on_download.lock().unwrap() =
         Some(Box::new(move || m.set_busy(Some("Ender 3 is in use."))));
-    assert_eq!(u.install().await.unwrap_err().code, "printer_active");
-    assert_eq!(source.downloads.load(Ordering::SeqCst), 1);
+    machine.set_busy(None);
+    eventually("downloaded once", || {
+        source.downloads.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(machine.shutdowns(), 0);
     assert_eq!(source.installs(), 0);
-    assert!(matches!(u.status().state, UpdateState::Available { .. }));
+    assert!(matches!(
+        u.status().state,
+        UpdateState::WaitingForIdle { .. }
+    ));
 
     // When the jobs cannot be read, nothing is installed either.
     *source.on_download.lock().unwrap() = None;
     *machine.busy.lock().unwrap() = Err("Refab could not read the jobs to check.".into());
-    let refused = u.install().await.unwrap_err();
-    assert_eq!(refused.code, "printer_active");
-    assert!(refused.message.contains("could not read the jobs"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    match u.status().state {
+        UpdateState::WaitingForIdle { reason, .. } => {
+            assert!(reason.unwrap().contains("could not read the jobs"));
+        }
+        other => panic!("{other:?}"),
+    }
     assert_eq!(machine.shutdowns(), 0);
+    assert_eq!(source.installs(), 0);
 
     // The host's own answer, against a running server that cannot list
     // jobs (the fake has no `/v1/jobs`): it cannot tell, so it refuses.
@@ -429,36 +450,62 @@ async fn update_refused_while_printer_active() {
     host.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn install_when_idle_waits_then_runs_once() {
+/// W-11: the reasons a waiting update gives, from the server's jobs: a
+/// print under way, a print waiting for a person's OK (an approval or the
+/// bed-clear confirmation), a print waiting to start.
+#[test]
+fn waiting_jobs_hold_the_update_back() {
+    let empty = StateSnapshot { printers: vec![] };
+    let none = |_: &str| None;
+    let job = |state: &str| serde_json::json!({"state": state, "printer_name": "Ender 3"});
+    for (state, line) in [
+        ("printing", "Ender 3 is in use."),
+        ("paused", "Ender 3 is in use."),
+        ("delivering", "Ender 3 is getting a print ready."),
+        ("starting", "Ender 3 is getting a print ready."),
+        ("awaiting_approval", "A print is waiting for your OK."),
+        ("awaiting_bed_clear", "A print is waiting for your OK."),
+        ("queued", "A print is waiting to start."),
+        ("slicing", "A print is waiting to start."),
+    ] {
+        assert_eq!(
+            busy_reason(&empty, &none, Some(&[job(state)])).as_deref(),
+            Some(line),
+            "{state}"
+        );
+    }
+    for state in ["draft", "ready", "completed", "failed", "cancelled"] {
+        assert_eq!(
+            busy_reason(&empty, &none, Some(&[job(state)])),
+            None,
+            "{state}"
+        );
+    }
+}
+
+/// Waits while `busy`, then installs once when it clears.
+async fn waits_then_installs(busy: &str) {
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
-    let machine = FakeMachine::new(Some("Ender 3 is in use."), &events);
+    let machine = FakeMachine::new(Some(busy), &events);
     let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
-    u.check_now().await;
-
-    let status = u.install_when_idle().await.unwrap();
-    match &status.state {
+    match &u.check_now().await.state {
         UpdateState::WaitingForIdle { release, reason } => {
             assert_eq!(release.version, "0.1.0");
-            assert_eq!(reason.as_deref(), Some("Ender 3 is in use."));
+            assert_eq!(reason.as_deref(), Some(busy));
         }
         other => panic!("{other:?}"),
     }
-    // Asked twice: still one wait.
-    u.install_when_idle().await.unwrap();
     // A check meanwhile changes nothing.
     assert!(matches!(
         u.check_now().await.state,
         UpdateState::WaitingForIdle { .. }
     ));
-
-    // Many looks while the printer is in use: nothing happens.
+    // Many looks while busy: nothing happens.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
     assert!(events.lock().unwrap().is_empty());
-
-    // The print ends: installed, once, after the server and bridge stopped.
+    // It clears: installed once, after the server and the bridge stopped.
     machine.set_busy(None);
     eventually("the update installs", || source.installs() == 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -468,26 +515,99 @@ async fn install_when_idle_waits_then_runs_once() {
     );
     assert_eq!(source.downloads.load(Ordering::SeqCst), 1);
     assert!(matches!(u.status().state, UpdateState::Installing { .. }));
-    // Nothing more can be installed or checked.
-    assert_eq!(u.install().await.unwrap_err().code, "update_in_progress");
+    // Nothing more is checked.
     let checks = source.checks.load(Ordering::SeqCst);
     u.check_now().await;
     assert_eq!(source.checks.load(Ordering::SeqCst), checks);
+}
 
-    // `Don't wait` goes back to offering it, and nothing runs later.
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_update_waits_while_a_printer_prints() {
+    waits_then_installs("Ender 3 is in use.").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_update_waits_for_a_waiting_job() {
+    waits_then_installs("A print is waiting to start.").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_update_waits_for_a_pending_approval() {
+    waits_then_installs("A print is waiting for your OK.").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_update_installs_when_idle() {
+    let events = Events::default();
+    let source = FakeSource::new(Some(release("0.1.0")), &events);
+    let machine = FakeMachine::new(None, &events);
+    let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
+    u.check_now().await;
+    eventually("the update installs", || source.installs() == 1).await;
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["shut_down".to_owned(), "install 0.1.0".to_owned()]
+    );
+    assert!(u.status().auto_update);
+
+    // When the server's setting cannot be read, nothing is installed until
+    // it can.
+    let events = Events::default();
+    let source = FakeSource::new(Some(release("0.1.0")), &events);
+    let machine = FakeMachine::new(None, &events);
+    machine.set_auto(Err("Refab could not read whether updates are on.".into()));
+    let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
+    u.check_now().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
+    assert!(events.lock().unwrap().is_empty());
+    match u.status().state {
+        UpdateState::WaitingForIdle { reason, .. } => {
+            assert!(
+                reason
+                    .unwrap()
+                    .contains("could not read whether updates are on")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    machine.set_auto(Ok(true));
+    eventually("installs once it can tell", || source.installs() == 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_update_off_installs_nothing() {
+    let events = Events::default();
+    let source = FakeSource::new(Some(release("0.1.0")), &events);
+    let machine = FakeMachine::new(None, &events);
+    machine.set_auto(Ok(false));
+    let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
+    let status = u.check_now().await;
+    assert!(matches!(status.state, UpdateState::Available { .. }));
+    assert!(!status.auto_update, "the status says Updates are off");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
+    assert!(events.lock().unwrap().is_empty());
+
+    // Turned off while it waits: it stops waiting and installs nothing.
     let events = Events::default();
     let source = FakeSource::new(Some(release("0.1.0")), &events);
     let machine = FakeMachine::new(Some("Ender 3 is in use."), &events);
     let u = updater(Some(test_key()), source.clone(), machine.clone(), true);
-    u.check_now().await;
-    u.install_when_idle().await.unwrap();
     assert!(matches!(
-        u.cancel_wait().await.state,
-        UpdateState::Available { .. }
+        u.check_now().await.state,
+        UpdateState::WaitingForIdle { .. }
     ));
+    machine.set_auto(Ok(false));
+    eventually("stops waiting", || {
+        matches!(u.status().state, UpdateState::Available { .. })
+    })
+    .await;
     machine.set_busy(None);
     tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
     assert!(events.lock().unwrap().is_empty());
+    assert!(!u.status().auto_update);
 }
 
 // --- When it checks ---------------------------------------------------------------
@@ -513,23 +633,24 @@ async fn no_check_when_daily_check_off() {
     // `Check now` still checks.
     assert_eq!(u.check_now().await.state, UpdateState::UpToDate);
     assert_eq!(source.checks.load(Ordering::SeqCst), 1);
-
-    // On: it checks after the first wait, then again each period.
-    assert!(u.set_check_daily(true).unwrap().check_daily);
-    eventually("checks resume", || {
-        source.checks.load(Ordering::SeqCst) >= 3
-    })
-    .await;
-
-    // Off again: no more.
-    u.set_check_daily(false).unwrap();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let n = source.checks.load(Ordering::SeqCst);
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(source.checks.load(Ordering::SeqCst), n);
-    // A check never downloads or installs.
+    assert_eq!(source.checks.load(Ordering::SeqCst), 1);
+    // A check of nothing newer never downloads or installs.
     assert_eq!(source.downloads.load(Ordering::SeqCst), 0);
     assert!(events.lock().unwrap().is_empty());
+    schedule.abort();
+
+    // On (the default since W-11 hides the setting): it checks after the
+    // first wait, then again each period.
+    let source = FakeSource::new(None, &events);
+    let u = updater(
+        Some(test_key()),
+        source.clone(),
+        FakeMachine::new(None, &events),
+        true,
+    );
+    let schedule = u.spawn_schedule().unwrap();
+    eventually("checks run", || source.checks.load(Ordering::SeqCst) >= 3).await;
     schedule.abort();
 }
 
@@ -556,6 +677,10 @@ struct IdleHost {
 impl Machine for IdleHost {
     fn busy(&self) -> BoxFut<'_, Result<Option<String>, String>> {
         Box::pin(async { Ok(None) })
+    }
+
+    fn auto_update(&self) -> BoxFut<'_, Result<bool, String>> {
+        Box::pin(async { Ok(true) })
     }
 
     fn shut_down(&self) -> BoxFut<'_, ()> {
@@ -599,7 +724,7 @@ async fn server_stopped_cleanly_before_install() {
     });
     let u = updater(Some(test_key()), source.clone(), machine, true);
     u.check_now().await;
-    u.install().await.unwrap();
+    eventually("installed by itself", || source.installs() == 1).await;
 
     let (state, last, session, client) = seen.lock().unwrap().clone().expect("installed");
     // The server got `shutdown` over the channel and exited by itself (not

@@ -416,11 +416,32 @@ pub async fn set_claude_on_this_pc(host: &Host, on: bool) -> UiResult<crate::cla
 
 /// Store the user's model API key (the Assistant's), in the server's DPAPI
 /// store.
-pub async fn set_model_api_key(host: &Host, value: Secret) -> UiResult<()> {
+pub async fn set_model_api_key(host: &Host, value: Secret) -> UiResult<serde_json::Value> {
     if value.expose().trim().is_empty() {
         return Err(UiError::new("bad_request", "the key is empty"));
     }
-    Ok(client(host)?.put_secret("model-api-key", &value).await?)
+    let client = client(host)?;
+    client.put_secret("model-api-key", &value).await?;
+    drop(value);
+    // W-11 (ADR-0060 item 8): the same press checks the connection at once,
+    // from Rust with the tray credential; the key never comes back. A failed
+    // check does not undo the save: its outcome is answered.
+    let check = match client
+        .raw(reqwest::Method::POST, "/v1/assistant/check", None)
+        .await
+    {
+        Ok((200, body)) => serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
+        Ok((_, body)) => {
+            let error = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .map(|v| v["error"].clone())
+                .filter(|e| e.is_object())
+                .unwrap_or_else(|| serde_json::json!({"code": "check_failed", "message": "The connection could not be checked."}));
+            serde_json::json!({ "error": error })
+        }
+        Err(e) => serde_json::json!({"error": {"code": e.code, "message": e.message}}),
+    };
+    Ok(serde_json::json!({ "saved": true, "check": check }))
 }
 
 /// The kill switch. Until M1-10 the server answers `501`; say so plainly.
@@ -473,15 +494,6 @@ pub fn finish_first_run(host: &Host) -> UiResult<()> {
         .settings
         .update(|s| s.first_run_done = true)
         .map_err(|e| UiError::new("not_saved", e.to_string()))
-}
-
-/// `Keep running when closed`.
-pub fn set_keep_running(host: &Host, on: bool) -> UiResult<WindowSettings> {
-    host.inner
-        .settings
-        .update(|s| s.keep_running_when_closed = on)
-        .map_err(|e| UiError::new("not_saved", e.to_string()))?;
-    Ok(window_settings(host))
 }
 
 /// `Fix` in Home › This PC (ADR-0048): Refab's firewall rules added again

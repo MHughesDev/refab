@@ -101,12 +101,15 @@ pub const ROUTES: &[Route] = &[
         "/v1/remote-link",
         (REMOTE, "`GET /v1/remote-link` (tray only)"),
     ),
-    // Settings › Printers & safety: `Add USB printers when they are plugged
-    // in` (W-09; tray only on the server).
+    // Settings › Printers: `Add printers when they are found` (W-09,
+    // renamed in W-11; tray only on the server).
     read(
-        "/v1/printers/auto-add-usb",
-        (DESKTOP, "`GET /v1/printers/auto-add-usb`"),
+        "/v1/printers/auto-add",
+        (DESKTOP, "`GET /v1/printers/auto-add`"),
     ),
+    // Settings › Data and Updates (W-11): the daily back-up and
+    // `bridge.auto_update` (tray only on the server).
+    read("/v1/upkeep", (DESKTOP, "`GET /v1/upkeep`")),
     read("/v1/notifications", (JOBS, "`GET /v1/notifications?")),
     read("/v1/activity", (DESKTOP, "`GET /v1/activity?limit=`")),
     // The Assistant page (W-06): its status and the conversation so far.
@@ -172,9 +175,9 @@ pub const ROUTES: &[Route] = &[
     ),
     act(
         "PUT",
-        "/v1/printers/auto-add-usb",
+        "/v1/printers/auto-add",
         true,
-        (DESKTOP, "`PUT /v1/printers/auto-add-usb`"),
+        (DESKTOP, "`PUT /v1/printers/auto-add`"),
     ),
     // Settings › Slicer's `Find again` (G-01).
     act(

@@ -8,14 +8,18 @@
 //!   whose signature is not this key's, or names another version, is
 //!   ignored, and a downloaded installer that does not verify is never run
 //!   ([`signature`]). With the placeholder key, nothing is checked.
-//! - **When it checks:** 10 minutes after start-up, then once a day, while
-//!   `Check for updates daily` is on ([`settings`]); and on `Check now`.
-//! - **What the person sees:** the state ([`UpdateStatus`]), in the PC panel
-//!   and Settings → Updates. Nothing is downloaded or installed without
-//!   `Install` or `Install when idle`, each a press in the window.
-//! - **When it installs:** only while nothing is active ([`machine`]).
-//!   `Install` while a printer is active is refused, with one line naming
-//!   it; `Install when idle` waits for that, then installs once.
+//! - **When it checks:** 10 minutes after start-up, then once a day (a
+//!   stored `check_daily: false` from before W-11 is honoured,
+//!   [`settings`]); and on `Check now`.
+//! - **What the person sees:** one status line ([`UpdateStatus`]), in the
+//!   PC panel and Settings → Updates.
+//! - **When it installs (W-11, ADR-0060):** by itself, when
+//!   `bridge.auto_update` is on ([`Machine::auto_update`], the server's
+//!   `GET /v1/upkeep`): a signed newer version waits until nothing is active
+//!   and no job is waiting or under way ([`machine`]: never mid-print, never
+//!   while an approval or a bed-clear confirmation is pending), then
+//!   installs once. When either cannot be read, nothing is installed and it
+//!   looks again. With `bridge.auto_update` off nothing installs by itself.
 //! - **How:** download, verify, check again that nothing is active, ask the
 //!   server to shut down cleanly and stop the bridge ([`Machine::shut_down`]),
 //!   then run the installer passively ([`Source::install`]); the new
@@ -76,6 +80,10 @@ pub trait Machine: Send + Sync + 'static {
     /// nothing is installed).
     fn busy(&self) -> BoxFut<'_, Result<Option<String>, String>>;
 
+    /// `bridge.auto_update` (W-11): whether updates install by themselves,
+    /// or an error when it cannot be read (then nothing is installed).
+    fn auto_update(&self) -> BoxFut<'_, Result<bool, String>>;
+
     /// Ask the server to shut down cleanly (it finishes its writes and
     /// exits) and stop the bridge (it disconnects the printers without
     /// sending anything). Returns once both have stopped.
@@ -85,11 +93,11 @@ pub trait Machine: Send + Sync + 'static {
 /// When checks run and how often a waiting install looks again.
 #[derive(Clone, Debug)]
 pub struct UpdateTiming {
-    /// After start-up (or after `Check for updates daily` is turned on).
+    /// After start-up.
     pub first_check: Duration,
     /// Then this often.
     pub every: Duration,
-    /// How often `Install when idle` looks at the printers.
+    /// How often a waiting update looks at the printers and the jobs.
     pub idle_poll: Duration,
 }
 
@@ -137,12 +145,14 @@ pub enum UpdateState {
     Checking,
     /// No newer version.
     UpToDate,
-    /// A newer version, offered with `Install` and `Install when idle`.
+    /// A newer version, not installing by itself: `bridge.auto_update` is
+    /// off, or the last try ended (a failed download waits for the next
+    /// check).
     Available {
         /// The release.
         release: Release,
     },
-    /// `Install when idle`: waiting until nothing is active.
+    /// Installing by itself once nothing is active and no job waits.
     WaitingForIdle {
         /// The release.
         release: Release,
@@ -179,8 +189,11 @@ pub struct UpdateStatus {
     /// The state.
     #[serde(flatten)]
     pub state: UpdateState,
-    /// `Check for updates daily`.
+    /// `Check for updates daily` as stored (no longer shown; W-11).
     pub check_daily: bool,
+    /// `bridge.auto_update` as last read (W-11): `false` shows `Updates
+    /// are off`.
+    pub auto_update: bool,
     /// When the last check finished, Unix milliseconds.
     pub last_checked_ms: Option<u64>,
 }
@@ -213,6 +226,8 @@ struct Inner {
     /// Set once the server and the bridge were stopped for an install:
     /// nothing else is checked or installed after it.
     started: AtomicBool,
+    /// `bridge.auto_update` as last read.
+    auto: AtomicBool,
 }
 
 /// The updater. Cheap to clone.
@@ -254,6 +269,7 @@ impl Updater {
                 daily,
                 waiter: Mutex::new(None),
                 started: AtomicBool::new(false),
+                auto: AtomicBool::new(true),
             }),
         }
     }
@@ -276,22 +292,13 @@ impl Updater {
             version: self.inner.config.current_version.clone(),
             state: self.state(),
             check_daily: self.inner.settings.get().check_daily,
+            auto_update: self.inner.auto.load(Ordering::SeqCst),
             last_checked_ms: *self
                 .inner
                 .last_checked
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()),
         }
-    }
-
-    /// `Check for updates daily`, on or off (a press in the window).
-    pub fn set_check_daily(&self, on: bool) -> Result<UpdateStatus, UiError> {
-        self.inner
-            .settings
-            .update(|s| s.check_daily = on)
-            .map_err(|e| refused("not_saved", format!("The setting could not be saved: {e}")))?;
-        self.inner.daily.send_replace(on);
-        Ok(self.status())
     }
 
     /// Read `latest.json` now (`Check now`, or the schedule). A check never
@@ -330,7 +337,17 @@ impl Updater {
             Ok(Some(release)) => match key.check_release(&release.signature, &release.version) {
                 Ok(()) => {
                     tracing::info!(version = %release.version, "an update is available");
-                    UpdateState::Available { release }
+                    self.set(UpdateState::Available {
+                        release: release.clone(),
+                    });
+                    *self
+                        .inner
+                        .last_checked
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = Some(now_ms());
+                    // W-11: it installs by itself once nothing is active.
+                    self.begin_wait(release).await;
+                    return self.status();
                 }
                 Err(e) => {
                     tracing::warn!(version = %release.version, error = %e, "an update's manifest was ignored");
@@ -349,95 +366,79 @@ impl Updater {
         self.status()
     }
 
-    fn offered(&self) -> Result<Release, UiError> {
-        match self.state() {
-            UpdateState::Available { release } | UpdateState::WaitingForIdle { release, .. } => {
-                Ok(release)
+    /// A signed newer version was found (the operation lock held): with
+    /// `bridge.auto_update` on, wait until nothing is active, then install
+    /// once; off, offer it only. When the setting cannot be read, it waits
+    /// and reads it again.
+    async fn begin_wait(&self, release: Release) {
+        let reason = match self.inner.machine.auto_update().await {
+            Ok(false) => {
+                self.inner.auto.store(false, Ordering::SeqCst);
+                tracing::info!(version = %release.version, "an update is available; updates are off");
+                return;
             }
-            UpdateState::Downloading { .. } | UpdateState::Installing { .. } => Err(refused(
-                "update_in_progress",
-                "The update is already being installed.",
-            )),
-            _ => Err(refused("no_update", "There is no update to install.")),
-        }
-    }
-
-    fn stop_waiting(&self) {
-        if let Some(task) = self
+            Ok(true) => {
+                self.inner.auto.store(true, Ordering::SeqCst);
+                self.inner.machine.busy().await.unwrap_or_else(Some)
+            }
+            Err(why) => Some(why),
+        };
+        self.set(UpdateState::WaitingForIdle {
+            release: release.clone(),
+            reason,
+        });
+        tracing::info!(version = %release.version, "the update installs by itself when no printer is in use");
+        if let Some(old) = self
             .inner
             .waiter
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
         {
-            task.abort();
+            old.abort();
         }
-    }
-
-    /// `Install`: now, unless a printer is active (then refused with one
-    /// line naming it, and nothing is downloaded or stopped).
-    pub async fn install(&self) -> Result<UpdateStatus, UiError> {
-        self.offered()?;
-        let _op = self.inner.op.lock().await;
-        // Read again under the lock: a waiting install may have run. With
-        // the lock held, a waiting install is asleep or queued for the
-        // lock, never part-way through, so stopping it is safe.
-        let release = self.offered()?;
-        self.stop_waiting();
-        self.install_locked(release).await
-    }
-
-    /// `Install when idle`: waits until nothing is active, then installs
-    /// once.
-    pub async fn install_when_idle(&self) -> Result<UpdateStatus, UiError> {
-        let release = self.offered()?;
-        let _op = self.inner.op.lock().await;
-        if matches!(self.state(), UpdateState::WaitingForIdle { .. }) {
-            return Ok(self.status());
-        }
-        let reason = self.inner.machine.busy().await.unwrap_or_else(Some);
-        self.set(UpdateState::WaitingForIdle {
-            release: release.clone(),
-            reason,
-        });
-        tracing::info!(version = %release.version, "the update installs when no printer is in use");
         let me = self.clone();
         let task = tokio::spawn(async move { me.wait_then_install(release).await });
         *self.inner.waiter.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
-        Ok(self.status())
-    }
-
-    /// `Don't wait`: back to offering the update.
-    pub async fn cancel_wait(&self) -> UpdateStatus {
-        let _op = self.inner.op.lock().await;
-        self.stop_waiting();
-        if let UpdateState::WaitingForIdle { release, .. } = self.state() {
-            self.set(UpdateState::Available { release });
-        }
-        self.status()
     }
 
     async fn wait_then_install(&self, release: Release) {
+        let waiting = |reason: Option<String>| UpdateState::WaitingForIdle {
+            release: release.clone(),
+            reason,
+        };
         loop {
             tokio::time::sleep(self.inner.config.timing.idle_poll).await;
             let _op = self.inner.op.lock().await;
             if !matches!(self.state(), UpdateState::WaitingForIdle { .. }) {
                 return;
             }
-            match self.inner.machine.busy().await {
-                Ok(None) => {
-                    // Once: whatever the outcome, the wait is over.
-                    let _ = self.install_locked(release).await;
+            match self.inner.machine.auto_update().await {
+                Ok(true) => self.inner.auto.store(true, Ordering::SeqCst),
+                Ok(false) => {
+                    // Turned off while it waited: offered only.
+                    self.inner.auto.store(false, Ordering::SeqCst);
+                    self.set(UpdateState::Available {
+                        release: release.clone(),
+                    });
                     return;
                 }
-                Ok(Some(reason)) => self.set(UpdateState::WaitingForIdle {
-                    release: release.clone(),
-                    reason: Some(reason),
-                }),
-                Err(why) => self.set(UpdateState::WaitingForIdle {
-                    release: release.clone(),
-                    reason: Some(why),
-                }),
+                Err(why) => {
+                    self.set(waiting(Some(why)));
+                    continue;
+                }
+            }
+            match self.inner.machine.busy().await {
+                Ok(None) => match self.install_locked(release.clone()).await {
+                    Ok(_) => return,
+                    // Something became active (a print during the
+                    // download): wait again.
+                    Err(e) if e.code == "printer_active" => self.set(waiting(Some(e.message))),
+                    // Any other end: the wait is over (the state says why).
+                    Err(_) => return,
+                },
+                Ok(Some(reason)) => self.set(waiting(Some(reason))),
+                Err(why) => self.set(waiting(Some(why))),
             }
         }
     }
@@ -520,20 +521,19 @@ impl Updater {
         }
     }
 
-    /// The refusal line when something is active (or cannot be told).
+    /// Why it must wait (something active, a job waiting, or it cannot be
+    /// told).
     async fn busy_line(&self) -> Option<String> {
         match self.inner.machine.busy().await {
             Ok(None) => None,
-            Ok(Some(reason)) => Some(format!(
-                "{reason} The update installs only while no printer is in use: choose Install when idle."
-            )),
-            Err(why) => Some(format!("{why} The update was not installed.")),
+            Ok(Some(reason)) => Some(reason),
+            Err(why) => Some(why),
         }
     }
 
-    /// The automatic checks: `first_check` after start-up (or after the
-    /// setting is turned on), then every `every`, only while `Check for
-    /// updates daily` is on. Without a key nothing is scheduled.
+    /// The automatic checks: `first_check` after start-up, then every
+    /// `every`, unless a stored `check_daily: false` from before W-11 says
+    /// not to. Without a key nothing is scheduled.
     pub fn spawn_schedule(&self) -> Option<JoinHandle<()>> {
         self.inner.config.key.as_ref()?;
         let me = self.clone();
@@ -592,6 +592,7 @@ mod tests {
             version: "0.1.0".into(),
             state: UpdateState::Available { release },
             check_daily: true,
+            auto_update: true,
             last_checked_ms: Some(5),
         };
         let v = serde_json::to_value(&status).unwrap();

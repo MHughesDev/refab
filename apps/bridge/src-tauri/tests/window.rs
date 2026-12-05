@@ -932,3 +932,62 @@ fn quit_asks_while_a_printer_is_active() {
     // The answer is the person's own click: `quit_app` needs a press.
     assert!(PRESS_COMMANDS.contains(&"quit_app"));
 }
+
+/// W-11 (ADR-0060 items 1, 2, 3 and 9): upkeep happens by itself, so the
+/// commands of the controls it replaced are gone from every list (the
+/// build's, the press list, the capability file and the shell), and the
+/// window reads the upkeep status and the auto-add switch through `api`.
+#[test]
+fn upkeep_commands_removed() {
+    let capabilities = read(&manifest_dir().join("capabilities/default.json"));
+    let shell = read(&manifest_dir().join("src/shell/mod.rs"));
+    for c in [
+        "set_autostart",
+        "set_keep_running",
+        "set_update_check_daily",
+        "install_update",
+        "install_update_when_idle",
+        "cancel_update_wait",
+        "back_up",
+        "add_scan_engine",
+    ] {
+        assert!(!COMMANDS.contains(&c), "{c} is still a command");
+        assert!(!PRESS_COMMANDS.contains(&c), "{c} is still a press");
+        let permission = format!("\"allow-{}\"", c.replace('_', "-"));
+        assert!(!capabilities.contains(&permission), "{permission}");
+        assert!(
+            !shell.contains(&format!("async fn {c}(")),
+            "{c} in the shell"
+        );
+    }
+    // Kept: `Check now`, the scan engine's update and removal, restore.
+    for c in [
+        "check_for_updates",
+        "update_scan_engine",
+        "remove_scan_engine",
+        "restore_backup",
+    ] {
+        assert!(COMMANDS.contains(&c) && PRESS_COMMANDS.contains(&c), "{c}");
+    }
+    let read_of = |path: &str| {
+        ROUTES
+            .iter()
+            .find(|r| r.pattern == path && r.method == "GET")
+            .unwrap_or_else(|| panic!("GET {path} is not a window route"))
+    };
+    assert_eq!(read_of("/v1/upkeep").access, Access::Read);
+    assert_eq!(read_of("/v1/printers/auto-add").access, Access::Read);
+    assert!(ROUTES.iter().any(|r| r.pattern == "/v1/printers/auto-add"
+        && r.method == "PUT"
+        && r.access == Access::Press));
+    for r in ROUTES {
+        assert!(!r.pattern.contains("auto-add-usb"), "{}", r.pattern);
+        // The stored switch and the engine's progress stay out of `api`.
+        assert!(
+            r.pattern != "/v1/backups/auto" && r.pattern != "/v1/compute/engine/progress",
+            "{} {}",
+            r.method,
+            r.pattern
+        );
+    }
+}

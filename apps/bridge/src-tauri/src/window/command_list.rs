@@ -38,18 +38,12 @@ pub const COMMANDS: &[&str] = &[
     "revoke_grant",
     "set_model_api_key",
     "pair_bridge",
-    "set_autostart",
-    "set_keep_running",
     "quit_app",
     // Projects (P1-16): the save and open dialogs, and Explorer.
     "export_project",
     "import_project",
     "show_in_folder",
     "check_for_updates",
-    "set_update_check_daily",
-    "install_update",
-    "install_update_when_idle",
-    "cancel_update_wait",
     // W-04. A read: this install's folder, version, server path and port
     // (Settings, and the agents' set-up text). No secret.
     "install_info",
@@ -63,7 +57,6 @@ pub const COMMANDS: &[&str] = &[
     "print_file",
     "print_again",
     "export_activity",
-    "back_up",
     "restore_backup",
     "open_data_folder",
     "restart_server",
@@ -78,7 +71,6 @@ pub const COMMANDS: &[&str] = &[
     // installed and the progress (no path, no secret). Then the three
     // actions, each with its own press.
     "scan_engine",
-    "add_scan_engine",
     "update_scan_engine",
     "remove_scan_engine",
     // G-03, Home > This PC. Acts: `Fix` runs Refab's firewall rules' `add`
