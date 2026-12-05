@@ -130,6 +130,10 @@ pub async fn change_grant(
         forget(&*app.secrets, &agent)
             .await
             .map_err(super::store_unavailable)?;
+        // The local grant's stored token goes with it (W-08).
+        super::local::forget_token_of(&*app.secrets, &agent)
+            .await
+            .map_err(super::store_unavailable)?;
     }
     Ok(Json(json!({ "grant": record })))
 }
@@ -158,6 +162,16 @@ pub async fn rotate_token(
             StatusCode::CONFLICT,
             "assistant_has_no_token",
             "the Refab Assistant runs inside the server and has no token",
+        ));
+    }
+    let mut tx = app.db.read().await.map_err(ServiceError::from)?;
+    let local = grants::local_id(&mut tx).await?;
+    tx.rollback().await.map_err(ServiceError::from)?;
+    if local.as_ref() == Some(&agent) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "local_grant_has_no_token",
+            "Claude on this PC reads its token itself and it is never shown; turn it off and on again for a new one",
         ));
     }
     if record.grant.revoked {

@@ -147,9 +147,9 @@ pub struct NewGrant {
     pub printers: Option<Vec<PrinterId>>,
 }
 
-/// Create an outside agent's grant (human-only). Its token is issued by
-/// the credential side (M1-16), not here.
-pub async fn create(db: &Db, person: &Person, req: NewGrant) -> Result<GrantRecord, ServiceError> {
+/// A grant built from a person's request, each field through
+/// [`AgentGrant::change`]; a refusal is logged and returned.
+async fn build(db: &Db, person: &Person, req: NewGrant) -> Result<AgentGrant, ServiceError> {
     let actor = person.actor();
     let mut grant = AgentGrant {
         agent_id: ids::agent(),
@@ -183,6 +183,13 @@ pub async fn create(db: &Db, person: &Person, req: NewGrant) -> Result<GrantReco
             }
         };
     }
+    Ok(grant)
+}
+
+/// Create an outside agent's grant (human-only). Its token is issued by
+/// the credential side (M1-16), not here.
+pub async fn create(db: &Db, person: &Person, req: NewGrant) -> Result<GrantRecord, ServiceError> {
+    let grant = build(db, person, req).await?;
     let mut tx = db.write().await?;
     insert(&mut tx, &grant, AgentKind::Mcp).await?;
     activity::record(
@@ -194,6 +201,75 @@ pub async fn create(db: &Db, person: &Person, req: NewGrant) -> Result<GrantReco
     .await?;
     tx.commit().await?;
     Ok(GrantRecord { grant, kind: "mcp" })
+}
+
+// --- The install's local grant, "Claude on this PC" (ADR-0057, W-08) ---------
+
+/// The local grant's name.
+pub const LOCAL_NAME: &str = "Claude on this PC";
+
+/// The local grant's scopes, exactly: never `control` or `raw_gcode`.
+pub const LOCAL_SCOPES: [GrantScope; 4] = [
+    GrantScope::View,
+    GrantScope::Design,
+    GrantScope::Prepare,
+    GrantScope::Print,
+];
+
+/// The local grant's ID, if there is one.
+pub async fn local_id(tx: &mut Tx) -> Result<Option<AgentId>, ServiceError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT agent_id FROM local_grant WHERE id = 1")
+        .fetch_optional(&mut **tx)
+        .await?;
+    row.map(|(id,)| AgentId::parse(&id).map_err(ServiceError::internal))
+        .transpose()
+}
+
+/// The local grant, unless there is none or it is revoked.
+pub async fn local(tx: &mut Tx) -> Result<Option<GrantRecord>, ServiceError> {
+    let Some(id) = local_id(tx).await? else {
+        return Ok(None);
+    };
+    Ok(get(tx, &id).await?.filter(|r| !r.grant.revoked))
+}
+
+/// Create the local grant (human-only, tray only), or return the one there
+/// is: `(grant, created)`. One at most: the check and the insert are in one
+/// write transaction. Its token is issued by the caller.
+pub async fn create_local(db: &Db, person: &Person) -> Result<(GrantRecord, bool), ServiceError> {
+    let grant = build(
+        db,
+        person,
+        NewGrant {
+            name: LOCAL_NAME.into(),
+            scopes: LOCAL_SCOPES.to_vec(),
+            printers: None,
+        },
+    )
+    .await?;
+    let mut tx = db.write().await?;
+    if let Some(existing) = local(&mut tx).await? {
+        tx.rollback().await?;
+        return Ok((existing, false));
+    }
+    // A revoked local grant leaves no row; be sure there is none.
+    sqlx::query("DELETE FROM local_grant WHERE id = 1")
+        .execute(&mut *tx)
+        .await?;
+    insert(&mut tx, &grant, AgentKind::Mcp).await?;
+    sqlx::query("INSERT INTO local_grant (id, agent_id, created_at) VALUES (1, ?, unixepoch())")
+        .bind(grant.agent_id.as_str())
+        .execute(&mut *tx)
+        .await?;
+    activity::record(
+        &mut tx,
+        Entry::new(ActorRef::from(person), "grant.created", Outcome::Ok)
+            .subject(grant.agent_id.as_str())
+            .detail(json!({"kind": "mcp", "scopes": grant.scopes, "local": true})),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok((GrantRecord { grant, kind: "mcp" }, true))
 }
 
 /// Change grant fields (human-only); each goes through
@@ -244,6 +320,13 @@ pub async fn change(
     .bind(agent.as_str())
     .execute(&mut *tx)
     .await?;
+    if grant.revoked {
+        // A revoked local grant is no longer the local grant.
+        sqlx::query("DELETE FROM local_grant WHERE agent_id = ?")
+            .bind(agent.as_str())
+            .execute(&mut *tx)
+            .await?;
+    }
     activity::record(
         &mut tx,
         Entry::new(ActorRef::from(person), "grant.changed", Outcome::Ok)
