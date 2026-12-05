@@ -145,6 +145,8 @@ export interface ClaudeStatus {
   /** The local grant, while there is one. */
   agent_id: string | null;
   apps: ClaudeAppStatus[];
+  /** Whether the start-up sync with Claude's settings files has run; until then `on` and `apps` are not known (say "checking", not "off"). */
+  synced: boolean;
 }
 
 export interface GrantWithToken {

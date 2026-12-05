@@ -15,7 +15,11 @@ export const CLAUDE_WORDS = {
   switch: "Let Claude on this PC use Refab",
   scopes: "Claude can view, design, prepare and ask to print. Every print still waits for your OK.",
   off: "Off. Claude Code and Claude Desktop do not use Refab unless you set them up below.",
+  checking: "Checking Claude Code and Claude Desktop on this PC…",
 } as const;
+
+/** How often the status is read again until Refab's start-up sync has run. */
+export const CLAUDE_CHECK_EVERY_MS = 1000;
 
 function appName(app: ClaudeAppStatus["app"]): string {
   return app === "claude_code" ? "Claude Code" : "Claude Desktop";
@@ -52,6 +56,14 @@ export function ClaudeOnThisPc() {
     api.claudeOnThisPc().then(setStatus, (e: unknown) => setError(errorMessage(e)));
   }, [api]);
   useEffect(load, [load]);
+  // Until Refab's start-up sync has run, the status is not known yet: read
+  // it again until it is, with the switch held (no press on a guess).
+  const synced = status?.synced === true;
+  useEffect(() => {
+    if (synced) return;
+    const again = setInterval(load, CLAUDE_CHECK_EVERY_MS);
+    return () => clearInterval(again);
+  }, [synced, load]);
 
   const change = async (e: ChangeEvent<HTMLInputElement>) => {
     const on = e.target.checked;
@@ -67,6 +79,7 @@ export function ClaudeOnThisPc() {
   };
 
   const on = status?.on === true;
+  const note = !synced ? CLAUDE_WORDS.checking : on ? CLAUDE_WORDS.scopes : CLAUDE_WORDS.off;
   return (
     <section className="card" aria-label={CLAUDE_WORDS.title}>
       <h2>{CLAUDE_WORDS.title}</h2>
@@ -76,12 +89,12 @@ export function ClaudeOnThisPc() {
           type="checkbox"
           role="switch"
           checked={on}
-          disabled={status === null || working}
+          disabled={!synced || working}
           onChange={onPress((e) => void change(e))}
         />
         <label htmlFor="claude-on-this-pc">{CLAUDE_WORDS.switch}</label>
       </div>
-      <p className="note">{on ? CLAUDE_WORDS.scopes : CLAUDE_WORDS.off}</p>
+      <p className="note">{note}</p>
       {status && status.apps.length > 0 && (
         <ul className="list" aria-label="Claude apps">
           {status.apps.map((a, i) => (

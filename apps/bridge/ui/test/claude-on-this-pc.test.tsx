@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ClaudeStatus, Grant } from "../src/api";
-import { CLAUDE_WORDS, ClaudeOnThisPc, claudeAppLine } from "../src/components/ClaudeOnThisPc";
+import { CLAUDE_CHECK_EVERY_MS, CLAUDE_WORDS, ClaudeOnThisPc, claudeAppLine } from "../src/components/ClaudeOnThisPc";
 import { Grants } from "../src/components/Grants";
 import { fakeApi, renderWith } from "./fake";
 
@@ -16,6 +16,7 @@ afterEach(cleanup);
 const OFF: ClaudeStatus = {
   on: false,
   agent_id: null,
+  synced: true,
   apps: [
     { app: "claude_code", file: "C:\\Users\\ada\\.claude.json", outcome: "off", reason: null },
     { app: "claude_desktop", file: null, outcome: "not_found", reason: null },
@@ -24,6 +25,7 @@ const OFF: ClaudeStatus = {
 const ON: ClaudeStatus = {
   on: true,
   agent_id: "agt_local",
+  synced: true,
   apps: [
     { app: "claude_code", file: "C:\\Users\\ada\\.claude.json", outcome: "connected", reason: null },
     { app: "claude_desktop", file: "C:\\Users\\ada\\AppData\\Roaming\\Claude\\claude_desktop_config.json", outcome: "connected", reason: null },
@@ -60,6 +62,30 @@ describe("claude on this pc", () => {
     // Nothing on this card holds a token.
     expect(card.innerHTML).not.toMatch(/rfa\./);
   });
+
+  // Seen on the first run: the window opened before Refab's start-up sync
+  // connected Claude. Until the sync has run the card says it is checking,
+  // holds the switch, and reads again; it never says "off" on a guess.
+  test("switch_waits_for_the_first_sync", async () => {
+    let now: ClaudeStatus = { on: false, agent_id: null, apps: [], synced: false };
+    const api = fakeApi({ claudeOnThisPc: () => Promise.resolve(now) });
+    renderWith(api, <ClaudeOnThisPc />);
+    const card = await screen.findByLabelText(CLAUDE_WORDS.title, { selector: "section" });
+    const toggle = () => within(card).getByRole("switch", { name: CLAUDE_WORDS.switch }) as HTMLInputElement;
+    await waitFor(() => expect(card.textContent).toContain(CLAUDE_WORDS.checking));
+    expect(toggle().disabled).toBe(true);
+    expect(card.textContent).not.toContain(CLAUDE_WORDS.off);
+
+    now = ON;
+    await waitFor(() => expect(toggle().checked).toBe(true), { timeout: CLAUDE_CHECK_EVERY_MS * 3 });
+    expect(toggle().disabled).toBe(false);
+    expect(card.textContent).toContain(CLAUDE_WORDS.scopes);
+    expect(card.textContent).toContain("Claude Code: connected");
+    // Once synced it stops asking.
+    const calls = api.claudeOnThisPc.mock.calls.length;
+    await new Promise((r) => setTimeout(r, CLAUDE_CHECK_EVERY_MS * 1.5));
+    expect(api.claudeOnThisPc.mock.calls.length).toBe(calls);
+  }, 10_000);
 
   test("a_refusal_is_shown_and_the_switch_stays", async () => {
     const api = fakeApi({

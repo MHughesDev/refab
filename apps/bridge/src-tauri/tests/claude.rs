@@ -118,6 +118,15 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Until the start-up sync has run, the status says so (`synced: false`),
+/// so the window shows "checking", never "off" (seen on the first run).
+#[test]
+fn status_is_not_synced_before_the_first_sync() {
+    let status = ClaudeStatus::default();
+    assert!(!status.synced);
+    assert!(!status.on);
+}
+
 /// The installer's choice is read once, kept as pending and deleted.
 #[test]
 fn installer_choice_is_read_once_and_deleted() {
@@ -155,7 +164,7 @@ async fn installer_choice_creates_the_grant_once_and_registers() {
     let host = start(data.path(), &h.home).await;
     generation(host.supervisor(), 1).await;
     let status = wait_for(&host, |s| {
-        s.on && s.apps.iter().all(|a| a.outcome == "connected")
+        s.synced && s.on && s.apps.iter().all(|a| a.outcome == "connected")
     })
     .await;
     assert_eq!(status.apps.len(), 2, "{status:?}");
@@ -245,8 +254,9 @@ async fn off_touches_nothing() {
     std::fs::remove_dir(h.desktop.parent().unwrap()).unwrap();
     let host = start(data.path(), &h.home).await;
     generation(host.supervisor(), 1).await;
-    let status = wait_for(&host, |s| !s.apps.is_empty()).await;
+    let status = wait_for(&host, |s| s.synced).await;
     assert!(!status.on);
+    assert!(!status.apps.is_empty(), "{status:?}");
     let desktop = status
         .apps
         .iter()

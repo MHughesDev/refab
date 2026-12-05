@@ -12,7 +12,7 @@ import type { ClaudeStatus, PhoneAccess, QrView, TrayStatus, WindowAnswer, Windo
 import { ApiContext, ServerContext } from "../src/context";
 import { EMPTY_LIVE, LiveContext, type Live } from "../src/live";
 import { windowApi } from "../src/server";
-import { WELCOME_WORDS, Welcome } from "../src/components/Welcome";
+import { CLAUDE_EVERY_MS, WELCOME_WORDS, Welcome } from "../src/components/Welcome";
 import { Home } from "../src/pages/Home";
 import { AUTO_ADD_USB, AutoAddUsb } from "../src/pages/Other";
 import { fakeApi, type FakeApi } from "./fake";
@@ -70,6 +70,7 @@ function status(phone: PhoneAccess): TrayStatus {
 const CLAUDE: ClaudeStatus = {
   on: true,
   agent_id: "agt_local",
+  synced: true,
   apps: [
     { app: "claude_code", file: "C:\\Users\\ada\\.claude.json", outcome: "connected", reason: null },
     { app: "claude_desktop", file: null, outcome: "not_found", reason: null },
@@ -234,10 +235,24 @@ describe("welcome", () => {
     expect(await screen.findByText("Claude Code: connected")).toBeTruthy();
     expect(screen.getByText("Claude Desktop: not found on this PC")).toBeTruthy();
     cleanup();
-    const off = setUp({ claude: { on: false, agent_id: null, apps: [] } });
+    const off = setUp({ claude: { on: false, agent_id: null, apps: [], synced: true } });
     off.show(<Welcome onDone={() => {}} />);
     expect(await screen.findByText(WELCOME_WORDS.claudeOff)).toBeTruthy();
   });
+
+  // Seen on the first run: this screen opened before Refab's start-up sync
+  // connected Claude, read the status once and said "off" for good.
+  test("claude_status_is_read_again_until_synced", async () => {
+    let now: ClaudeStatus = { on: false, agent_id: null, apps: [], synced: false };
+    const { tray, show } = setUp({ overrides: { claudeOnThisPc: () => Promise.resolve(now) } });
+    show(<Welcome onDone={() => {}} />);
+    await screenOf(tray);
+    expect(await screen.findByText(WELCOME_WORDS.claudeChecking)).toBeTruthy();
+    expect(screen.queryByText(WELCOME_WORDS.claudeOff)).toBeNull();
+    now = CLAUDE;
+    expect(await screen.findByText("Claude Code: connected", {}, { timeout: CLAUDE_EVERY_MS * 2 })).toBeTruthy();
+    expect(screen.queryByText(WELCOME_WORDS.claudeChecking)).toBeNull();
+  }, 10_000);
 
   test("api_key_is_optional", async () => {
     const { tray, show } = setUp();

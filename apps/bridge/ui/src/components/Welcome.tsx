@@ -27,6 +27,7 @@ export const WELCOME_WORDS = {
   wrongNetwork: "Wrong network?",
   plugIn: "Plug a USB printer into this PC and switch it on: it appears here by itself.",
   lookForNetwork: "Look for network printers",
+  claudeChecking: "Checking Claude on this PC…",
   claudeOff: "Claude on this PC is off. Turn it on in Phones & agents.",
   keyLabel: "Anthropic API key",
   keyNote: "Optional. Without a key, use Claude on this PC, or add one later in Settings.",
@@ -35,6 +36,9 @@ export const WELCOME_WORDS = {
 
 /** How often the printers list is read while the screen is open. */
 export const PRINTERS_EVERY_MS = 2000;
+
+/** How often Claude on this PC's status is read while the screen is open. */
+export const CLAUDE_EVERY_MS = 2000;
 
 function Phone({ access, onChanged }: { access: PhoneAccess | undefined; onChanged: () => void }) {
   const api = useApi();
@@ -286,10 +290,17 @@ function Printers() {
 function Claude() {
   const api = useApi();
   const [status, setStatus] = useState<ClaudeStatus | null>(null);
+  // Read again while the screen is open: Refab connects the Claude apps
+  // just after its server starts, often after this screen first opened.
   useEffect(() => {
-    api.claudeOnThisPc().then(setStatus, () => {});
+    const load = () => {
+      api.claudeOnThisPc().then(setStatus, () => {});
+    };
+    load();
+    const every = setInterval(load, CLAUDE_EVERY_MS);
+    return () => clearInterval(every);
   }, [api]);
-  if (!status) return null;
+  if (!status || !status.synced) return <p className="muted">{WELCOME_WORDS.claudeChecking}</p>;
   if (!status.on) return <p className="note">{WELCOME_WORDS.claudeOff}</p>;
   return (
     <ul className="list" aria-label="Claude apps">

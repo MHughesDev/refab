@@ -118,6 +118,9 @@ pub struct ClaudeStatus {
     pub agent_id: Option<String>,
     /// Each Claude app found or not, as last registered or removed.
     pub apps: Vec<AppStatus>,
+    /// Whether this start's sync with Claude's settings files has run;
+    /// until then `on` and `apps` are not known yet.
+    pub synced: bool,
 }
 
 /// The status, kept by the host.
@@ -343,15 +346,23 @@ pub async fn after_local_revoked(host: &Host) {
 
 /// At every server start: apply the installer's pending choice, then keep
 /// the files as the setting says (merge while on and the grant exists;
-/// remove Refab's entries while off, if it ever wrote them).
+/// remove Refab's entries while off, if it ever wrote them). Then the
+/// status is `synced`: the window says "checking" until then, not the
+/// default "off" (the first run's welcome screen opened before this ran and
+/// said Claude was off while it was being connected).
 pub async fn sync(host: &Host) {
     let Some(client) = host.client() else {
         return;
     };
+    sync_with(host, &client).await;
+    host.inner.claude.set(|st| st.synced = true);
+}
+
+async fn sync_with(host: &Host, client: &TrayClient) {
     let _one = host.inner.claude.busy.lock().await;
     let settings = host.inner.settings.get();
     if let Some(on) = settings.claude_pending {
-        match apply(host, &client, on).await {
+        match apply(host, client, on).await {
             Ok(()) => save(host, |s| s.claude_pending = None),
             Err(e) => {
                 tracing::warn!(code = %e.code, "the installer's Claude on this PC choice waits for the next start");
