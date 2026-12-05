@@ -101,7 +101,7 @@ function Phone({ access, onChanged }: { access: PhoneAccess | undefined; onChang
   );
 }
 
-function AddedPrinter({ printer }: { printer: PrinterRecord }) {
+function AddedPrinter({ printer, onOpenPrinter }: { printer: PrinterRecord; onOpenPrinter?: (printerId: string, edit?: boolean) => void }) {
   const server = useServer();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(printer.name);
@@ -148,7 +148,7 @@ function AddedPrinter({ printer }: { printer: PrinterRecord }) {
           </button>
         </>
       )}
-      <LooksRight printerId={printer.printer_id} />
+      <LooksRight printerId={printer.printer_id} onOpenPrinter={onOpenPrinter} />
       <Result result={result} />
     </li>
   );
@@ -225,7 +225,7 @@ function NetworkPrinter({ found, onAdded }: { found: FoundPrinter; onAdded: () =
   );
 }
 
-function Printers() {
+function Printers({ onOpenPrinter }: { onOpenPrinter?: (printerId: string, edit?: boolean) => void }) {
   const server = useServer();
   const [printers, setPrinters] = useState<PrinterRecord[] | null>(null);
   const [found, setFound] = useState<FoundPrinter[] | null>(null);
@@ -259,7 +259,7 @@ function Printers() {
       {printers && printers.length > 0 && (
         <ul className="list" aria-label="Printers added">
           {printers.map((p) => (
-            <AddedPrinter key={p.printer_id} printer={p} />
+            <AddedPrinter key={p.printer_id} printer={p} onOpenPrinter={onOpenPrinter} />
           ))}
         </ul>
       )}
@@ -352,7 +352,7 @@ function ApiKey() {
   );
 }
 
-export function Welcome({ onDone }: { onDone: () => void }) {
+export function Welcome({ onDone, onOpenPrinter }: { onDone: () => void; onOpenPrinter?: (printerId: string, edit?: boolean) => void }) {
   const api = useApi();
   const live = useLive();
   const [error, setError] = useState<string | null>(null);
@@ -380,7 +380,7 @@ export function Welcome({ onDone }: { onDone: () => void }) {
       </section>
       <section className="card" aria-label="Printers">
         <h2>Printers</h2>
-        <Printers />
+        <Printers onOpenPrinter={onOpenPrinter} />
       </section>
       <section className="card" aria-label="Claude on this PC">
         <h2>Claude on this PC</h2>

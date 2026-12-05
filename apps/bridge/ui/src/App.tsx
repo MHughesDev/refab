@@ -209,6 +209,7 @@ export function App() {
           )}
           {welcome ? (
             <Welcome
+              onOpenPrinter={openPrinter}
               onDone={() => {
                 setWelcome(false);
                 setPlace({ page: "home" });

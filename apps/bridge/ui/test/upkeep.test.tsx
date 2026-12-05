@@ -328,4 +328,76 @@ describe("looks right", () => {
     // Only the one settings change was ever sent: nothing moved, heated or started.
     expect(sent.map((r) => `${r.method} ${r.path}`)).toEqual([`PATCH /v1/settings/printer/${PRINTER_ID}`]);
   });
+
+  /** A USB Marlin printer added by itself: its model, no maximums, no limits yet. */
+  function marlin(machineType: string | null) {
+    const p = profile();
+    p.catalog_profile = null;
+    p.values.build_volume_mm = { value: null, source: null };
+    p.values.nozzle_diameter_mm = { value: null, source: null };
+    p.values.leveling = { value: "abl", source: "detected" };
+    p.values.machine_type = machineType ? { value: machineType, source: "detected" } : { value: null, source: null };
+    p.values.firmware = { value: "Marlin V1.1.8C", source: "detected" };
+    p.values.max_nozzle_c = { value: null, source: null };
+    p.values.max_bed_c = { value: null, source: null };
+    p.temperature_caps = { nozzle_c: null, bed_c: null };
+    return p;
+  }
+
+  test("looks_right_for_a_marlin_printer_saves_the_catalog_match", async () => {
+    const w = world({ profile: marlin("Ender-3 V2 Neo") });
+    const sent: WindowRequest[] = [];
+    const opened: unknown[] = [];
+    const s = await setUp(w, {
+      api: (r) => {
+        if (r.method !== "GET") sent.push(r);
+        return Promise.resolve(answer(w, r));
+      },
+      pairingQr: () => Promise.reject({ code: "lan_off", message: "Turn phone access on first." }),
+      claudeOnThisPc: () => Promise.reject({ code: "x", message: "x" }),
+    });
+
+    // The welcome screen's row: the Ender 3 V2's limits, and a button that works.
+    s.show(<Welcome onDone={() => {}} onOpenPrinter={(...a) => opened.push(a)} />);
+    const added = await screen.findByRole("list", { name: "Printers added" });
+    await within(added).findByText(/Usual for a Creality Ender 3 V2: hottest nozzle 255°, bed 100°\./);
+    const button = within(added).getByRole("button", { name: "Looks right" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() => expect(sent.length).toBe(1));
+    expect(sent[0]!.method).toBe("PATCH");
+    expect(sent[0]!.path).toBe(`/v1/settings/printer/${PRINTER_ID}`);
+    const body = JSON.parse(sent[0]!.body!);
+    // One settings change against the version shown, its caps included.
+    expect(body.base_version).toBe(3);
+    expect(body.set["machine.max_nozzle_c"]).toBe(255);
+    expect(body.set["machine.max_bed_c"]).toBe(100);
+    expect(JSON.stringify(body)).toContain("creality_ender_3_v2");
+    expect(opened).toEqual([]);
+    // Only that change: nothing moved, heated or started.
+    expect(sent.map((r) => `${r.method} ${r.path}`)).toEqual([`PATCH /v1/settings/printer/${PRINTER_ID}`]);
+  });
+
+  test("looks_right_without_a_match_opens_the_printer", async () => {
+    // No model reported; the printer's name ("Ender 3", a person's) never picks a profile.
+    const w = world({ profile: marlin(null) });
+    const sent: WindowRequest[] = [];
+    const opened: unknown[] = [];
+    const s = await setUp(w, {
+      api: (r) => {
+        if (r.method !== "GET") sent.push(r);
+        return Promise.resolve(answer(w, r));
+      },
+      pairingQr: () => Promise.reject({ code: "lan_off", message: "Turn phone access on first." }),
+      claudeOnThisPc: () => Promise.reject({ code: "x", message: "x" }),
+    });
+    s.show(<Welcome onDone={() => {}} onOpenPrinter={(...a) => opened.push(a)} />);
+    const added = await screen.findByRole("list", { name: "Printers added" });
+    const button = (await within(added).findByRole("button", { name: "Looks right" })) as HTMLButtonElement;
+    expect(within(added).queryByText(/Usual for/)).toBeNull();
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() => expect(opened).toEqual([[PRINTER_ID, true]]));
+    expect(sent).toEqual([]);
+  });
 });
