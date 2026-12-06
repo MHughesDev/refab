@@ -8,11 +8,11 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import type { ClaudeStatus, PhoneAccess, QrView, TrayStatus, WindowAnswer, WindowRequest } from "../src/api";
+import type { ClaudeStatus, Phone, PhoneAccess, QrView, TrayStatus, WindowAnswer, WindowRequest } from "../src/api";
 import { ApiContext, ServerContext } from "../src/context";
 import { EMPTY_LIVE, LiveContext, type Live } from "../src/live";
 import { windowApi } from "../src/server";
-import { CLAUDE_EVERY_MS, WELCOME_WORDS, Welcome } from "../src/components/Welcome";
+import { CLAUDE_EVERY_MS, PHONES_EVERY_MS, WELCOME_WORDS, Welcome } from "../src/components/Welcome";
 import { Home } from "../src/pages/Home";
 import { AUTO_ADD, AutoAdd } from "../src/pages/Other";
 import { fakeApi, type FakeApi } from "./fake";
@@ -155,6 +155,26 @@ describe("welcome", () => {
     expect(tick.checked).toBe(true);
     expect(screen.getByText(WELCOME_WORDS.awayNote)).toBeTruthy();
   });
+
+  // Seen in the 0.1.0 test: the phone paired and the screen did not change.
+  test("welcome_shows_the_phone_once_it_pairs", async () => {
+    let phones: Phone[] = [];
+    const { tray, live, show } = setUp({ overrides: { phones: () => Promise.resolve(phones) } });
+    show(<Welcome onDone={() => {}} />);
+    await screenOf(tray);
+    await waitFor(() => expect(tray.phones).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
+    phones = [{ phone_id: "ph_1", name: "Pixel 8", paired_at: new Date().toISOString(), last_seen: null } as Phone];
+    const done = await screen.findByText(WELCOME_WORDS.paired("Pixel 8"), {}, { timeout: PHONES_EVERY_MS * 2 });
+    expect(done.getAttribute("role")).toBe("status");
+    expect(screen.queryByAltText(/QR code/)).toBeNull();
+    expect(live.refresh).toHaveBeenCalled();
+    // Another phone: a new code.
+    const codes = tray.pairingQr.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: WELCOME_WORDS.pairAnother }));
+    expect(await screen.findByAltText(/QR code/)).toBeTruthy();
+    await waitFor(() => expect(tray.pairingQr.mock.calls.length).toBeGreaterThan(codes));
+  }, 10_000);
 
   test("no_private_network_says_why_and_shows_no_code", async () => {
     const { tray, show } = setUp({ phone: access({ on: false, address: null, choices: [] }) });

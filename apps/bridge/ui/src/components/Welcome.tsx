@@ -5,9 +5,9 @@
 // approves, starts, heats or moves anything. Every act is a person's press
 // of its own control; the API key goes from its field straight to Rust.
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { networkConnection, type AddPrinterRequest, type FoundPrinter, type PrinterRecord } from "@refab/client";
-import { errorMessage, type ClaudeStatus, type PhoneAccess } from "../api";
+import { errorMessage, type ClaudeStatus, type Phone as PairedPhone, type PhoneAccess } from "../api";
 import { useApi, useServer } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
@@ -34,10 +34,54 @@ export const WELCOME_WORDS = {
   keyLabel: "Anthropic API key",
   keyNote: "Optional. Without a key, use Claude on this PC, or add one later in Settings.",
   done: "Done",
+  pairAnother: "Pair another phone",
+  paired: (name: string) => `Paired ${name}. It can reach Refab now.`,
 } as const;
 
 /** How often the printers list is read while the screen is open. */
 export const PRINTERS_EVERY_MS = 2000;
+
+/** How often the paired phones are read while the screen is open. */
+export const PHONES_EVERY_MS = 2000;
+
+/** A phone that paired since the screen opened (the latest), else `null`. */
+function usePairedHere(): PairedPhone | null {
+  const api = useApi();
+  const live = useLive();
+  const refresh = useRef(live.refresh);
+  refresh.current = live.refresh;
+  const [paired, setPaired] = useState<PairedPhone | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    let known: Set<string> | null = null;
+    const load = async () => {
+      let list: PairedPhone[];
+      try {
+        list = await Promise.resolve().then(() => api.phones());
+      } catch {
+        return;
+      }
+      if (stopped) return;
+      if (!known) {
+        known = new Set(list.map((p) => p.phone_id));
+        return;
+      }
+      for (const p of list) {
+        if (known.has(p.phone_id)) continue;
+        known.add(p.phone_id);
+        setPaired(p);
+        refresh.current();
+      }
+    };
+    void load();
+    const every = setInterval(() => void load(), PHONES_EVERY_MS);
+    return () => {
+      stopped = true;
+      clearInterval(every);
+    };
+  }, [api]);
+  return paired;
+}
 
 /** How often Claude on this PC's status is read while the screen is open. */
 export const CLAUDE_EVERY_MS = 2000;
@@ -48,6 +92,8 @@ function Phone({ access, onChanged }: { access: PhoneAccess | undefined; onChang
   const [choosing, setChoosing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const paired = usePairedHere();
+  const [another, setAnother] = useState<string | null>(null);
 
   const move = async (ip: string) => {
     setError(null);
@@ -68,6 +114,19 @@ function Phone({ access, onChanged }: { access: PhoneAccess | undefined; onChang
   }
   const host = access.address ? access.address.replace(/:\d+$/, "").replace(/^\[|\]$/g, "") : null;
   const others = access.choices.filter((c) => c !== host);
+  // A phone just paired with the code on screen: say so; the code is spent.
+  if (paired && another !== paired.phone_id) {
+    return (
+      <div className="stack">
+        <p className="ok" role="status">
+          {WELCOME_WORDS.paired(paired.name)}
+        </p>
+        <button type="button" className="outlined" onClick={() => setAnother(paired.phone_id)}>
+          {WELCOME_WORDS.pairAnother}
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="stack">
       <p>Scan this code with the Refab app on your phone.</p>
