@@ -14,6 +14,7 @@ mod forget;
 mod jobs;
 mod network;
 mod ordering;
+mod power;
 mod reconnect;
 mod safety;
 mod settings;

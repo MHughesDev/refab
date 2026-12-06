@@ -87,7 +87,19 @@ export function Card({ title, actions, children, label }: { title?: string; acti
   );
 }
 
-/** A panel over the page; `Esc` or × closes it. Focus moves into it. */
+/** Whether focus is in a field that can be typed in: there `Esc` belongs to
+ * Windows' autofill and pickers, whose popups it closes. */
+function typingIn(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (!(target instanceof HTMLInputElement)) return false;
+  return !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"].includes(target.type);
+}
+
+/** A panel over the page; `Esc` or × closes it. Focus moves into it. `Esc`
+ * in a text field does not close it: it would throw away what was typed when
+ * meant for an autofill popup. */
 export function Panel({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -96,7 +108,7 @@ export function Panel({ title, onClose, children }: { title: string; onClose: ()
     const previous = document.activeElement as HTMLElement | null;
     ref.current?.focus();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close.current();
+      if (e.key === "Escape" && !e.defaultPrevented && !typingIn(e.target)) close.current();
     };
     window.addEventListener("keydown", key);
     return () => {

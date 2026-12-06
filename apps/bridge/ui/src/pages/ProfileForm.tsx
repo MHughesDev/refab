@@ -119,7 +119,7 @@ export function ProfileForm({ printerId, profile, onClose, onSaved }: { printerI
     <div className="field">
       <label htmlFor={`profile-${id}`}>{label}</label>
       <span className="with-unit">
-        <input id={`profile-${id}`} inputMode="decimal" value={String(f[id])} onChange={(e) => put({ [id]: e.target.value })} />
+        <input id={`profile-${id}`} inputMode="decimal" autoComplete="off" value={String(f[id])} onChange={(e) => put({ [id]: e.target.value })} />
         <span className="muted">{unit}</span>
       </span>
     </div>

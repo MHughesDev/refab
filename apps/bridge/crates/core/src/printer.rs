@@ -1211,6 +1211,10 @@ impl Actor {
                 if self.st.usb {
                     self.st.env.keep_awake.usb_print(&self.st.id, true);
                 }
+                // Published before the driver starts it (a USB printer's power
+                // check takes seconds): a cancel or pause sent meanwhile is
+                // for this job, and runs once the start is done.
+                self.st.publish();
                 let driver_prepared = self.st.driver_prepared.clone();
                 match self
                     .call(

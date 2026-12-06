@@ -348,7 +348,7 @@ export function AddPrinter({
       {picked && (
         <form className="stack" onSubmit={onPress(add)}>
           <label htmlFor="new-printer-name">Name</label>
-          <input id="new-printer-name" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
+          <input id="new-printer-name" autoComplete="off" value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
           {network ? (
             <>
               <label htmlFor="new-printer-code">API key{picked.needs_key ? "" : " (if it has one)"}</label>

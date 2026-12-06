@@ -75,7 +75,7 @@ The first time the window opens after install it shows one screen, **Welcome to 
 - Keyboard:
   - `Ctrl+1`…`Ctrl+8` go to the pages;
   - `Ctrl+K` searches printers, jobs and projects (as built in W-03: printers and the jobs not yet final; projects come with their page);
-  - `Esc` closes a panel.
+  - `Esc` closes a panel, but not while the focus is in a field that can be typed in: there Windows' own autofill and pickers use `Esc` to close their popups, and a press meant for one of them must never throw away what was typed (test `escape_in_a_field_keeps_the_form`). Fields for numbers and names in Refab's forms ask Windows not to offer autofill (`autocomplete="off"`).
   - There is **no shortcut** for Stop, the kill switch, Approve or any physical action. Those are clicks.
 
 ## Pages

@@ -70,7 +70,7 @@ function HeaterControl({ printerId, heater, label, cap, off }: { printerId: stri
     <form className="heater" onSubmit={onPress(submit)}>
       <label htmlFor={id}>{label}</label>
       <span className="with-unit">
-        <input id={id} inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} placeholder={cap ? `up to ${cap}` : undefined} />
+        <input id={id} inputMode="numeric" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} placeholder={cap ? `up to ${cap}` : undefined} />
         <span className="muted">°</span>
       </span>
       <button type="submit" className="outlined" disabled={off || busy || value.trim() === ""}>
@@ -127,7 +127,7 @@ function RenameForm({ printerId, name, onClose }: { printerId: string; name: str
       }}
     >
       <label htmlFor={id}>Name</label>
-      <input id={id} value={draft} autoFocus spellCheck={false} onChange={(e) => setDraft(e.target.value)} />
+      <input id={id} value={draft} autoComplete="off" autoFocus spellCheck={false} onChange={(e) => setDraft(e.target.value)} />
       <button type="submit" className="primary" disabled={busy || !nameSavable(draft)}>
         Save
       </button>
