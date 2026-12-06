@@ -489,3 +489,11 @@ export function readProfileForm(form: ProfileForm): ProfileFact[] {
 export function hasDetected(profile: PrinterProfile): boolean {
   return Object.values(profile.values).some(v => v.source === 'detected');
 }
+
+/**
+ * Under the safety limits' two fields, on the phone and in the Windows app
+ * (app-ui.md, "Safety limits"): they are not the profile's hottest nozzle
+ * and bed a second time.
+ */
+export const SAFETY_LIMITS_NOTE =
+  "Refab never heats above these, or above this printer's hottest nozzle and bed, whichever is lower.";

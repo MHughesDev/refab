@@ -7,7 +7,7 @@
 // Assistant learns the outcome only from the server.
 
 import { useState, type FormEvent } from "react";
-import { isFinal, stateText, type ApprovalRequestRecord } from "@refab/client";
+import { isFinal, SAFETY_LIMITS_NOTE, stateText, type ApprovalRequestRecord } from "@refab/client";
 import type { DesignInfo, DesignVersionInfo } from "../../../../../mobile/src/a2ui/core/design.ts";
 import { errorMessage, errorOfAnswer } from "../../api";
 import { useApi, useServer } from "../../context";
@@ -315,16 +315,17 @@ function SafetyLimitsSection({ printerId }: { printerId: string }) {
   };
   return (
     <form className="stack" onSubmit={onPress(save)}>
+      <p className="muted small">{SAFETY_LIMITS_NOTE}</p>
       <div className="field-row">
         <div className="field">
-          <label htmlFor={`nozzle-${printerId}`}>Hottest nozzle allowed</label>
+          <label htmlFor={`nozzle-${printerId}`}>Refab's nozzle limit</label>
           <span className="with-unit">
             <input id={`nozzle-${printerId}`} inputMode="decimal" value={n} onChange={(e) => setNozzle(e.target.value)} />
             <span className="muted">°</span>
           </span>
         </div>
         <div className="field">
-          <label htmlFor={`bed-${printerId}`}>Hottest bed allowed</label>
+          <label htmlFor={`bed-${printerId}`}>Refab's bed limit</label>
           <span className="with-unit">
             <input id={`bed-${printerId}`} inputMode="decimal" value={b} onChange={(e) => setBed(e.target.value)} />
             <span className="muted">°</span>

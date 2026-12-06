@@ -28,6 +28,7 @@ import {
   SOURCE_WORDS,
 } from '@refab/client/status/profile';
 import type { FormField, FormValues, ProfileForm, ProfileSource } from '@refab/client/status/profile';
+import { SAFETY_LIMITS_NOTE } from '@refab/client/status/profile';
 import {
   keyWords,
   PROPOSAL_OUTCOME_WORDS,
@@ -817,8 +818,9 @@ const LimitsSettingsView: ViewComponent = ({ node, props }: ViewProps) => {
       }),
     ];
     body = [
-      field('nozzle', 'Max nozzle temperature (°C)', nozzleText, setNozzle),
-      field('bed', 'Max bed temperature (°C)', bedText, setBed),
+      h(P.Text as never, { key: 'why', style: styles.detail }, SAFETY_LIMITS_NOTE),
+      field('nozzle', "Refab's nozzle limit (°C)", nozzleText, setNozzle),
+      field('bed', "Refab's bed limit (°C)", bedText, setBed),
       h(ActionButton, {
         key: 'save',
         testID: `${base}:save`,

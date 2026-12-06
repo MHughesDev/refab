@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { loadFrame } from "@refab/client";
+import { loadFrame, SAFETY_LIMITS_NOTE } from "@refab/client";
 
 const invoke = vi.fn((..._args: unknown[]): Promise<unknown> => Promise.reject({ code: "test", message: "unexpected" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
@@ -300,7 +300,9 @@ describe("assistant", () => {
       {
         name: "SettingsCard",
         go: async () => {
-          const field = await screen.findByLabelText("Hottest nozzle allowed");
+          const field = await screen.findByLabelText("Refab's nozzle limit");
+          // safety_limits_say_how_they_differ_from_the_profile (app-ui.md, "Safety limits").
+          expect(screen.getByText(SAFETY_LIMITS_NOTE)).toBeTruthy();
           fireEvent.change(field, { target: { value: "250" } });
           submit(field.closest("form")!);
         },

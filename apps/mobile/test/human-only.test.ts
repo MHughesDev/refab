@@ -320,3 +320,18 @@ test('approval_card_content_fetched_from_api_by_id: an approval announced by the
   assert.equal(app.pc.framesFromApp.length, 0);
   await app.view.unmount();
 });
+
+// Seen in the 0.1.0 test: the safety limits read as the profile's hottest
+// nozzle and bed a second time (app-ui.md, "Safety limits").
+test('safety_limits_say_how_they_differ_from_the_profile', async () => {
+  const app = await openApp();
+  await place(app, 'limits-card', [
+    { id: 'root', component: 'SettingsCard', ...REFAB, printerId: 'prn_ender3', section: 'safety_limits' },
+  ], { sendDataModel: true });
+  await flush();
+  const text = textOf(surfaceRoot(app, 'limits-card'));
+  assert.match(text, /Refab never heats above these, or above this printer's hottest nozzle and bed, whichever is lower\./);
+  assert.match(text, /Refab's nozzle limit \(°C\)/);
+  assert.match(text, /Refab's bed limit \(°C\)/);
+  assert.doesNotMatch(text, /Max nozzle temperature/);
+});
