@@ -36,6 +36,7 @@ include!("command_list.rs");
 pub const PRESS_COMMANDS: &[&str] = &[
     "assistant_send",
     "stop_printer",
+    "reconnect_printer",
     "set_access_code",
     "add_network_printer",
     "set_allow_auto_approve",

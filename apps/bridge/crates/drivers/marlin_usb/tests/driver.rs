@@ -284,6 +284,13 @@ async fn connect_times_out_when_nothing_answers() {
     let started = Instant::now();
     let err = driver.connect().await.unwrap_err();
     assert!(matches!(err, DriverError::Timeout(_)), "{err}");
+    // A silent port says why in plain words: it may have halted, and how
+    // to reset it (printer-driver-interface.md, "Connecting").
+    assert!(
+        err.to_string().contains("nothing answered for 15 s"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("reset button"), "{err}");
     assert_eq!(Instant::now() - started, config.connect_timeout);
     assert_eq!(driver.state().await.unwrap(), PrinterState::Offline);
 }
@@ -717,6 +724,32 @@ async fn other_printer_error_is_a_fault_event() {
         })
         .await;
     assert_eq!(rig.driver.state().await.unwrap(), PrinterState::Idle);
+}
+
+/// An Ender-3 V2 Neo whose X axis never reaches its switch says why only in
+/// the `echo:` line before the halt: the halt's message carries it
+/// (printer-driver-interface.md, "Faults from the printer").
+#[tokio::test(start_paused = true)]
+async fn a_halt_says_what_the_printer_said_before_it() {
+    let mut rig = default_rig().await;
+    let from = rig.events.mark();
+    rig.device.send_line("echo:Homing Failed");
+    rig.device.send_line("Error:Printer halted. kill() called!");
+    rig.events
+        .wait(from, "firmware error", |e| {
+            is_error(e, error_code::FIRMWARE)
+        })
+        .await;
+    match rig.driver.state().await.unwrap() {
+        PrinterState::Error { code, message } => {
+            assert_eq!(code, error_code::FIRMWARE);
+            assert_eq!(
+                message,
+                "Printer halted. kill() called! The printer said: Homing Failed"
+            );
+        }
+        other => panic!("expected the firmware error, got {other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]

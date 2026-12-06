@@ -268,6 +268,10 @@ struct Task {
     /// After an emergency stop or a firmware halt: nothing more is sent
     /// until the printer is reconnected (which resets it).
     halted: bool,
+    /// The printer's last `echo:` message (or non-fatal `Error:`). Marlin
+    /// says why it halts only on its screen or in the line before the halt
+    /// (`echo:Homing Failed`), so the halt's message carries it.
+    last_said: Option<String>,
     poll_at: Option<Instant>,
     poll_pending: bool,
     positioning: Positioning,
@@ -287,6 +291,7 @@ impl Conn {
             job_seq: 0,
             deadline: None,
             halted: false,
+            last_said: None,
             poll_at,
             poll_pending: false,
             positioning: Positioning::default(),
@@ -712,6 +717,11 @@ impl Task {
                         lines.push(text);
                     }
                 } else if !text.is_empty() {
+                    if let Some(said) = text.strip_prefix("echo:").map(str::trim)
+                        && !said.is_empty()
+                    {
+                        self.last_said = Some(said.to_owned());
+                    }
                     self.shared().log(text);
                 }
             }
@@ -914,7 +924,13 @@ impl Task {
         match kind {
             // Comes with a `Resend:`, which does the work.
             PrinterErrorKind::Framing => {}
-            PrinterErrorKind::Halted => self.fatal(error_code::FIRMWARE, text),
+            PrinterErrorKind::Halted => {
+                let message = match self.last_said.take() {
+                    Some(said) => format!("{text} The printer said: {said}"),
+                    None => text,
+                };
+                self.fatal(error_code::FIRMWARE, message)
+            }
             PrinterErrorKind::Thermal(heater) => {
                 self.shared().emit(PrinterEvent::ThermalWarning {
                     heater,
@@ -922,6 +938,7 @@ impl Task {
                 });
             }
             PrinterErrorKind::Other => {
+                self.last_said = Some(text.clone());
                 self.shared().emit(PrinterEvent::PrinterError {
                     code: error_code::FIRMWARE.into(),
                     message: text,

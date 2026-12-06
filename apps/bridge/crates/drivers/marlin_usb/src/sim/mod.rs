@@ -187,6 +187,11 @@ pub struct FakeMarlinConfig {
     pub boot_time: Duration,
     /// Send `ok` after a `Resend:` request, as Marlin does.
     pub ok_after_resend: bool,
+    /// Opening the port resets the board (DTR), as on most boards: each
+    /// connection boots fresh. `false` is a board that keeps running (an
+    /// Ender-3 V2 Neo): no boot, and a halt carries over to the next
+    /// connection, silent, until [`FakeMarlinHandle::reset`].
+    pub resets_on_connect: bool,
 }
 
 impl Default for FakeMarlinConfig {
@@ -201,6 +206,7 @@ impl Default for FakeMarlinConfig {
             ambient_c: 22.0,
             boot_time: Duration::ZERO,
             ok_after_resend: true,
+            resets_on_connect: true,
         }
     }
 }

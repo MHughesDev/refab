@@ -45,12 +45,17 @@ impl Device {
                     Err(mpsc::error::TryRecvError::Disconnected) => self.handles_alive = false,
                 }
             }
-            {
+            // A board that resets on connect starts fresh; one that does not
+            // stays halted (and silent) until its reset button.
+            let halted = {
                 let mut r = self.record.lock().unwrap_or_else(|e| e.into_inner());
                 r.connections += 1;
-                r.halted = false;
-            }
-            Session::new(&mut self, conn).run().await;
+                if self.config.resets_on_connect {
+                    r.halted = false;
+                }
+                r.halted
+            };
+            Session::new(&mut self, conn, halted).run().await;
         }
     }
 }
@@ -80,6 +85,8 @@ struct Exec {
 
 /// One connection: the firmware starts fresh (a USB connect resets the
 /// board), so line numbers, heaters, halts and silence do not carry over.
+/// On a board that does not reset on connect (`resets_on_connect: false`)
+/// there is no boot, and a halt carries over.
 struct Session<'a> {
     dev: &'a mut Device,
     reader: LineReader<tokio::io::ReadHalf<DuplexStream>>,
@@ -99,7 +106,7 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn new(dev: &'a mut Device, conn: DeviceConnection) -> Self {
+    fn new(dev: &'a mut Device, conn: DeviceConnection, halted: bool) -> Self {
         let (r, w) = tokio::io::split(conn.stream);
         let now = dev.clock.now();
         let ambient = dev.config.ambient_c;
@@ -124,6 +131,7 @@ impl<'a> Session<'a> {
             },
         ));
         let boot_until = now + dev.config.boot_time;
+        let booted = !dev.config.resets_on_connect;
         Session {
             dev,
             reader: LineReader::new(r),
@@ -132,9 +140,9 @@ impl<'a> Session<'a> {
             last_line: 0,
             accepted_moves: 0,
             silent: false,
-            halted: false,
+            halted,
             boot_until,
-            booted: false,
+            booted,
             queue: VecDeque::new(),
             current: None,
             autoreport: None,

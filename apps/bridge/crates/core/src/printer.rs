@@ -58,6 +58,17 @@ use crate::sink::EventSink;
 /// How long the task waits between attempts to reach a lost printer.
 pub const RECONNECT_INTERVAL: Duration = Duration::from_secs(5);
 
+/// Whether a failed try's reason is new since the last one logged at info
+/// (and remembers it). A success or a Reconnect clears it, so the next
+/// failure is logged again.
+pub(crate) fn new_failure(last: &mut Option<String>, reason: String) -> bool {
+    if last.as_deref() == Some(reason.as_str()) {
+        return false;
+    }
+    *last = Some(reason);
+    true
+}
+
 /// After the PC wakes, how long a lost printer still counts as lost to the
 /// sleep (`interrupted`) rather than to a cable (`error`).
 pub const SLEEP_GRACE: Duration = Duration::from_secs(120);
@@ -200,6 +211,10 @@ pub(crate) enum Op {
     /// its job on the printer and turn its heaters off first, then
     /// disconnect and stop the task.
     Forget(oneshot::Sender<()>),
+    /// A person's Reconnect (the tray): drop the connection and connect
+    /// again now. Answers `false`, doing nothing, while a job runs on the
+    /// printer and is not held.
+    Reconnect(oneshot::Sender<bool>),
 }
 
 impl Op {
@@ -345,6 +360,8 @@ struct St {
     queue: VecDeque<Op>,
     reactions: VecDeque<Reaction>,
     next_connect: Option<Instant>,
+    /// Why the last connection try failed, logged once per new reason.
+    connect_failure: Option<String>,
 }
 
 impl St {
@@ -714,6 +731,7 @@ impl Actor {
                 queue: VecDeque::new(),
                 reactions: VecDeque::new(),
                 next_connect: Some(Instant::now()),
+                connect_failure: None,
             },
         };
         // A restored job is reported held from the first snapshot on.
@@ -788,6 +806,7 @@ impl Actor {
         match self.driver.connect().await {
             Ok(caps) => {
                 tracing::info!(printer = %self.st.id, firmware = %caps.firmware_name, "printer connected");
+                self.st.connect_failure = None;
                 self.st.caps = Some(caps);
                 self.st.caps_ready = false;
                 self.drain_events();
@@ -808,15 +827,25 @@ impl Actor {
                 self.st.caps_ready = true;
             }
             Err(e) => {
-                tracing::debug!(printer = %self.st.id, error = %e, "printer not reachable");
+                // Logged at info once per new reason, so the log says why a
+                // printer stays offline without a line every 5 s.
+                if new_failure(&mut self.st.connect_failure, e.to_string()) {
+                    tracing::info!(printer = %self.st.id, error = %e, "printer not reachable; trying again every 5 s");
+                } else {
+                    tracing::debug!(printer = %self.st.id, error = %e, "printer not reachable");
+                }
                 self.drain_events();
                 // A network refusal (an address outside the private ranges,
                 // a redirect, a refused key, another printer at the address)
-                // is the printer's `error` state with its code; anything
-                // else is `offline` (ADR-0045).
+                // is the printer's `error` state with its code (ADR-0045). A
+                // USB port that opened but never answered is `timeout` with
+                // the driver's words (the board may have halted), so the app
+                // can say why; anything else is `offline`. Tries go on.
                 let code = crate::network::failure_code(&e);
                 self.st.driver_state = if crate::network::is_connection_refusal(code) {
                     DriverState::error(code, e.to_string())
+                } else if self.st.usb && matches!(e, DriverError::Timeout(_)) {
+                    DriverState::error(error_code::TIMEOUT, e.to_string())
                 } else {
                     DriverState::Offline
                 };
@@ -1019,8 +1048,30 @@ impl Actor {
                 }
             }
             Op::Exec { command_id, action } => self.exec(command_id, action).await,
+            Op::Reconnect(reply) => {
+                let accepted = self.reconnect_now().await;
+                let _ = reply.send(accepted);
+            }
         }
         None
+    }
+
+    /// A person's Reconnect: drop the connection whatever its state (a
+    /// halted or emergency-stopped printer, or a port an unplug left dead)
+    /// and connect again at once. Refused while a job runs and is not held.
+    async fn reconnect_now(&mut self) -> bool {
+        if self.st.job.is_some() && self.st.held.is_none() {
+            return false;
+        }
+        tracing::info!(printer = %self.st.id, "Reconnect pressed in the tray");
+        let _ = self.driver.disconnect().await;
+        self.drain_events();
+        self.st.on_state(DriverState::Offline);
+        self.st.caps_ready = false;
+        self.st.connect_failure = None;
+        self.st.next_connect = Some(Instant::now());
+        self.st.publish();
+        true
     }
 
     /// Run a driver call that an emergency stop may cut short. Returns the

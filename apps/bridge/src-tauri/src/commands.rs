@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use refab_bridge_core::TrayError;
 use refab_bridge_core::protocol::{AckStatus, PrinterId, Secret};
 use serde::Serialize;
 use serde_json::Value;
@@ -233,6 +234,33 @@ pub async fn stop_printer(host: &Host, printer: &str) -> UiResult<StopResult> {
         (status, None) => format!("{status:?}"),
     };
     Ok(StopResult { accepted, detail })
+}
+
+/// The answer to Reconnect.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReconnectResult {
+    /// The core dropped the printer's connection and is connecting again.
+    pub accepted: bool,
+    /// What happened, in words.
+    pub detail: String,
+}
+
+/// Reconnect, from a person at the PC: straight to the core, like Stop, so
+/// it works with the server down (`desktop-app.md`). Refused
+/// `printer_active` while a job is printing on the printer.
+pub async fn reconnect_printer(host: &Host, printer: &str) -> UiResult<ReconnectResult> {
+    let printer = printer_id(printer)?;
+    match host.core().reconnect_printer(&printer).await {
+        Ok(()) => Ok(ReconnectResult {
+            accepted: true,
+            detail: "Reconnecting to the printer.".to_owned(),
+        }),
+        Err(TrayError::PrinterActive) => Err(UiError::new(
+            "printer_active",
+            "Not while it is printing: stop the print or let it finish first.",
+        )),
+        Err(e) => Err(UiError::new("not_found", e.to_string())),
+    }
 }
 
 /// The pairing QR code, as the window shows it.

@@ -267,7 +267,10 @@ function Diagnostics() {
   const tray = useApi();
   const live = useLive();
   const { busy, result, run } = useOutcome();
-  const anyBusy = live.rows.some((r) => !["idle", "offline", undefined].includes(r.state?.kind));
+  // The same rule as Rust's (`restart_server`) and Quit: only an active
+  // printer (a job, printing, paused, preparing or a heater on) waits; one
+  // that is offline or in an error never greys it out.
+  const anyActive = live.frame?.items.some((i) => i.active) ?? false;
   return (
     <div className="stack">
       <TrayStatusCard status={live.status} onChanged={live.refresh} />
@@ -275,8 +278,8 @@ function Diagnostics() {
         <button
           type="button"
           className="outlined"
-          disabled={busy || anyBusy}
-          title={anyBusy ? "Not while a printer is busy" : undefined}
+          disabled={busy || anyActive}
+          title={anyActive ? "Not while a printer is printing or heating" : undefined}
           onClick={onPress(() => void run(async () => (await tray.restartServer(), "Restarting the server.")))}
         >
           Restart server

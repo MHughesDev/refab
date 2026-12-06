@@ -154,8 +154,15 @@ impl FakeMarlinHandle {
     }
 
     /// Whether the firmware is halted (`M112` or a fatal error). A new
-    /// connection resets it.
+    /// connection resets it, unless the board does not reset on connect
+    /// (`resets_on_connect: false`).
     pub fn is_halted(&self) -> bool {
         self.lock().halted
+    }
+
+    /// The board's reset button: a halt that carried over (the board does
+    /// not reset on connect) is gone from the next connection on.
+    pub fn reset(&self) {
+        self.lock().halted = false;
     }
 }

@@ -199,3 +199,30 @@ export function activityWhat(record: ActivityRecord, printerName: (id: string) =
   const result = record.result === "refused" ? " · refused" : record.result === "error" ? " · failed" : "";
   return `${what}${printer ? ` · ${printer}` : ""}${result}`;
 }
+
+/** The bridge core's state of a printer, as the tray reports it. */
+export type CoreState = { kind?: string; code?: string; message?: string } | null | undefined;
+
+/**
+ * What to do about a printer that is offline or in an error, by the error's
+ * code (desktop-app.md, the printer page's `Connection`); `null` otherwise.
+ */
+export function reconnectHint(state: CoreState): string | null {
+  const kind = state?.kind;
+  if (kind !== "offline" && kind !== "error") return null;
+  switch (kind === "error" ? state?.code : undefined) {
+    case "firmware":
+      return "The printer stopped itself (its screen may say it halted). Press its reset button, or switch it off and unplug its USB cable for 10 seconds, then press Reconnect.";
+    case "timeout":
+      return "The printer isn't answering. If its screen says it halted, reset it: press its reset button, or switch it off and unplug its USB cable for 10 seconds. Then press Reconnect.";
+    case "emergency_stop":
+      return "Stopped with Stop. Press Reconnect when you want to use it again.";
+    default:
+      return "Check that it is switched on and its cable is plugged in. Refab tries again every few seconds; Reconnect tries now.";
+  }
+}
+
+/** Reconnect waits while a job is printing on the printer. */
+export function canReconnect(state: CoreState): boolean {
+  return !!state && !["printing", "paused", "preparing", "finishing"].includes(state.kind ?? "");
+}

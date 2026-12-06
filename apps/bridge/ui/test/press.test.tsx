@@ -22,6 +22,7 @@ afterEach(() => vi.useRealTimers());
 /** Every TrayApi method that acts, with arguments. */
 const acting: [string, () => Promise<unknown>][] = [
   ["stop_printer", () => tauriApi.stopPrinter("prn_1")],
+  ["reconnect_printer", () => tauriApi.reconnectPrinter("prn_1")],
   ["set_access_code", () => tauriApi.setAccessCode("prn_1", "code")],
   ["add_network_printer", () => tauriApi.addNetworkPrinter("{}", "key")],
   ["set_allow_auto_approve", () => tauriApi.setAllowAutoApprove("prn_1", true)],

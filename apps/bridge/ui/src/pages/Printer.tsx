@@ -1,7 +1,7 @@
 // A printer's page (desktop-app.md, "A printer"): two columns. Left: the
 // status, the temperature chart, the controls, Up next and Recent prints.
 // Right: This printer (the profile with its sources), Safety (with the
-// allowed macros, G-09), Connection
+// allowed macros, G-09), Connection (with Reconnect, the tray's own command)
 // and Remove printer. Every control is the person's own click. `Rename`
 // (G-01) is in the header, beside the name.
 
@@ -10,12 +10,12 @@ import { chipOf, isFinal, leftLabel, printerJobs, printersNeedingYou, recentPrin
 import { AllowedMacros } from "../components/AllowedMacros";
 import { ApprovalModeSection } from "../components/AutoApprove";
 import { AccessCodeField, AutoApproveBox, StopButton } from "../components/Printers";
-import { useServer } from "../context";
+import { useApi, useServer } from "../context";
 import { useLive } from "../live";
 import { onPress } from "../press";
 import type { PrinterProfile } from "../server";
 import { Card, PageHeader, Progress, Result, Status } from "../ui";
-import { clock, profileLines } from "../words";
+import { canReconnect, clock, profileLines, reconnectHint } from "../words";
 import { connectionWord } from "./Printers";
 import { ProfileForm } from "./ProfileForm";
 import { TempChart } from "./TempChart";
@@ -23,7 +23,10 @@ import { TempChart } from "./TempChart";
 type Outcome = { ok: boolean; text: string } | null;
 
 function messageOf(e: unknown): string {
-  return e instanceof Error && e.message ? e.message : "That did not go through. Try again.";
+  if (e instanceof Error && e.message) return e.message;
+  // A refused tray command answers `{code, message}` with words for a person.
+  const message = (e as { message?: unknown } | null)?.message;
+  return typeof message === "string" && message ? message : "That did not go through. Try again.";
 }
 
 /** Runs one press's call and reports it in one line. */
@@ -177,6 +180,8 @@ export function PrinterPage({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const controls = useAct();
+  const reconnect = useAct();
+  const tray = useApi();
   const remove = useAct(onRemoved);
   const cancel = useAct();
   const up = live.status?.server.state === "running";
@@ -378,6 +383,24 @@ export function PrinterPage({
               <dt>Last seen</dt>
               <dd>{item.online ? "Now" : item.lastSeenLabel}</dd>
             </dl>
+            {row && (
+              <div className="stack" data-testid="reconnect">
+                {reconnectHint(row.state) && <p className="small">{reconnectHint(row.state)}</p>}
+                {row.state?.kind === "error" && row.state.message && <p className="muted small">{row.state.message}</p>}
+                <div className="row">
+                  <button
+                    type="button"
+                    className="outlined"
+                    disabled={reconnect.busy || !canReconnect(row.state)}
+                    title={canReconnect(row.state) ? undefined : "Not while it is printing"}
+                    onClick={onPress(() => reconnect.run(() => tray.reconnectPrinter(printerId), "Reconnecting to the printer."))}
+                  >
+                    Reconnect
+                  </button>
+                  <Result result={reconnect.result} />
+                </div>
+              </div>
+            )}
             {network && <AccessCodeField printerId={printerId} />}
           </Card>
           <Card title="Remove printer">

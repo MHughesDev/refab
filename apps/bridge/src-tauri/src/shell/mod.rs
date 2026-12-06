@@ -26,8 +26,8 @@ use tauri_plugin_notification::{ActionPerformed, NotificationExt as _};
 
 use crate::channel::{Notification, NotificationKind};
 use crate::commands::{
-    self, GrantWithToken, PhoneAccessChange, PrinterRow, QrView, StopResult, TrayStatus, UiError,
-    WindowSettings,
+    self, GrantWithToken, PhoneAccessChange, PrinterRow, QrView, ReconnectResult, StopResult,
+    TrayStatus, UiError, WindowSettings,
 };
 use crate::engine_pack::{Action, EngineStatus, ScanEngine};
 use crate::host::{BridgeStatus, Host, HostConfig, Notifier};
@@ -396,6 +396,7 @@ pub fn run() {
             assistant_connect,
             assistant_send,
             stop_printer,
+            reconnect_printer,
             set_access_code,
             add_network_printer,
             set_allow_auto_approve,
@@ -571,6 +572,17 @@ async fn stop_printer(
 ) -> UiResult<StopResult> {
     pressed(&guard, "stop_printer", activation.as_ref())?;
     commands::stop_printer(&host, &printer_id).await
+}
+
+#[tauri::command]
+async fn reconnect_printer(
+    host: State<'_, Host>,
+    guard: State<'_, ActivationGuard>,
+    printer_id: String,
+    activation: Option<Activation>,
+) -> UiResult<ReconnectResult> {
+    pressed(&guard, "reconnect_printer", activation.as_ref())?;
+    commands::reconnect_printer(&host, &printer_id).await
 }
 
 #[tauri::command]

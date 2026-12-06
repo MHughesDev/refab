@@ -80,13 +80,20 @@ export interface TrayStatus {
 export interface PrinterRow {
   printer_id: string;
   name: string;
-  state: { kind?: string } | null;
+  /** The bridge core's state; an error carries its code and words. */
+  state: { kind?: string; code?: string; message?: string } | null;
   job_id: string | null;
   allow_auto_approve: boolean;
   auto_approve_available: boolean;
 }
 
 export interface StopResult {
+  accepted: boolean;
+  detail: string;
+}
+
+/** The answer to Reconnect (refused `printer_active` while a job prints). */
+export interface ReconnectResult {
   accepted: boolean;
   detail: string;
 }
@@ -314,6 +321,8 @@ export interface TrayApi {
   addNetworkPrinter(request: string, key: string): Promise<WindowAnswer>;
   setAllowAutoApprove(printerId: string, on: boolean): Promise<boolean>;
   stopPrinter(printerId: string): Promise<StopResult>;
+  /** Reconnect (a press): the bridge core drops the printer's connection and connects again now; works with the server down. */
+  reconnectPrinter(printerId: string): Promise<ReconnectResult>;
   /**
    * A new pairing code (a read). `remote` is the welcome screen's tick `Also
    * let this phone reach Refab away from home` (W-09): kept by the server
@@ -451,6 +460,7 @@ export function errorCode(e: unknown): string | null {
  */
 export const PRESS_COMMANDS = [
   "stop_printer",
+  "reconnect_printer",
   "set_access_code",
   "add_network_printer",
   "set_allow_auto_approve",
@@ -513,6 +523,7 @@ export const tauriApi: TrayApi = {
   addNetworkPrinter: (request, key) => acting("add_network_printer", { request, key }),
   setAllowAutoApprove: (printerId, on) => acting("set_allow_auto_approve", { printerId, on }),
   stopPrinter: (printerId) => acting("stop_printer", { printerId }),
+  reconnectPrinter: (printerId) => acting("reconnect_printer", { printerId }),
   pairingQr: (remote = false) => invoke("pairing_qr", { remote }),
   finishFirstRun: () => acting("finish_first_run"),
   enablePhoneAccess: (ip) => acting("enable_phone_access", { ip }),

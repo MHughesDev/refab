@@ -27,6 +27,7 @@ pub const COMMANDS: &[&str] = &[
     // Acts: each needs the press of its own control.
     "assistant_send",
     "stop_printer",
+    "reconnect_printer",
     "set_access_code",
     "add_network_printer",
     "set_allow_auto_approve",

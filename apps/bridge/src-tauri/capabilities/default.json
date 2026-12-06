@@ -22,6 +22,7 @@
     "allow-assistant-connect",
     "allow-assistant-send",
     "allow-stop-printer",
+    "allow-reconnect-printer",
     "allow-set-access-code",
     "allow-add-network-printer",
     "allow-set-allow-auto-approve",

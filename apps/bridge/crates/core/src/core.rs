@@ -121,12 +121,17 @@ pub enum TrayError {
     LocalSettings(LocalSettingsError),
     /// The secret store failed.
     Secret(String),
+    /// A job is printing on the printer (Reconnect waits until it is not).
+    PrinterActive,
 }
 
 impl std::fmt::Display for TrayError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TrayError::UnknownPrinter => f.write_str("unknown printer"),
+            TrayError::PrinterActive => {
+                f.write_str("it is printing: stop the print or let it finish first")
+            }
             TrayError::LocalSettings(e) => write!(f, "{e}"),
             TrayError::Secret(e) => write!(f, "{e}"),
         }
@@ -1234,6 +1239,22 @@ impl BridgeCore {
     }
 
     // ------------------------------------------------------------ tray
+
+    /// A person's Reconnect from the tray (`desktop-app.md`): the printer's
+    /// task drops its connection and connects again at once, whatever its
+    /// state (`printer-driver-interface.md`, "Reconnecting (the bridge
+    /// core)"). Refused while a job is printing on it.
+    pub async fn reconnect_printer(&self, printer: &PrinterId) -> Result<(), TrayError> {
+        let tx = self.sender(printer).ok_or(TrayError::UnknownPrinter)?;
+        let (reply, answer) = oneshot::channel();
+        tx.send(Op::Reconnect(reply))
+            .map_err(|_| TrayError::UnknownPrinter)?;
+        match answer.await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(TrayError::PrinterActive),
+            Err(_) => Err(TrayError::UnknownPrinter),
+        }
+    }
 
     /// Tick or untick "Allow auto-approve" for `printer`. Only the tray UI
     /// on this PC calls this (M1-06): it is the only writer of the local

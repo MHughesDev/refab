@@ -175,6 +175,15 @@ impl MarlinDriver {
 // Handshake
 // ---------------------------------------------------------------------------
 
+/// The words for a port that opened but never answered `M110`: the likely
+/// cause (a halted board, which only a reset brings back) and what to do.
+pub(crate) fn silent_port(waited: std::time::Duration) -> String {
+    format!(
+        "its USB port opened, but nothing answered for {} s. If the printer's screen says it halted, press its reset button, or switch it off and unplug its USB cable for 10 seconds, then reconnect",
+        waited.as_secs()
+    )
+}
+
 /// Why a wait in the handshake ended without an `ok`.
 enum Wait {
     Elapsed,
@@ -197,7 +206,9 @@ impl Handshake<'_> {
         let give_up = self.clock.now() + self.config.connect_timeout;
         // 1. Reset the line number. Opening the port usually resets the
         //    board, which ignores input while it boots: repeat until it
-        //    answers.
+        //    answers. Not every board resets (an Ender-3 V2 Neo does not):
+        //    one halted by `kill()` stays silent until a person resets it,
+        //    so the timeout says how.
         loop {
             let reset = self.flow.reset();
             self.write(&reset.text).await?;
@@ -206,9 +217,8 @@ impl Handshake<'_> {
                 Ok(_) => break,
                 Err(Wait::Elapsed) if self.clock.now() < give_up => continue,
                 Err(Wait::Elapsed) => {
-                    return Err(DriverError::Timeout(format!(
-                        "no answer to M110 within {:?}",
-                        self.config.connect_timeout
+                    return Err(DriverError::Timeout(silent_port(
+                        self.config.connect_timeout,
                     )));
                 }
                 Err(Wait::Failed(e)) => return Err(e),
