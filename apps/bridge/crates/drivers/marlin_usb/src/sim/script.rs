@@ -61,6 +61,9 @@ pub(crate) struct Record {
     pub(crate) executed: Vec<String>,
     pub(crate) connections: usize,
     pub(crate) halted: bool,
+    /// The printer's own power supply is off: the board runs on USB power,
+    /// so heaters do not heat and homing fails (`echo:Homing Failed`, halt).
+    pub(crate) no_power: bool,
     pub(crate) faults: Vec<(Trigger, Fault)>,
 }
 
@@ -158,6 +161,12 @@ impl FakeMarlinHandle {
     /// (`resets_on_connect: false`).
     pub fn is_halted(&self) -> bool {
         self.lock().halted
+    }
+
+    /// Switches the printer's own power supply on or off (on at first). The
+    /// board keeps running on USB power either way.
+    pub fn power_supply(&self, on: bool) {
+        self.lock().no_power = !on;
     }
 
     /// The board's reset button: a halt that carried over (the board does

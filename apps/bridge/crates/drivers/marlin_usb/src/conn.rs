@@ -21,7 +21,7 @@ use futures::future::BoxFuture;
 use refab_driver::transport::ByteStream;
 use refab_driver::{
     Capabilities, DisconnectSignal, DriverError, PrinterEvent, PrinterState, Result, SharedClock,
-    error_code,
+    Temperature, error_code,
 };
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -56,6 +56,8 @@ pub(crate) type QueryReply = oneshot::Sender<Result<Vec<String>>>;
 #[derive(Debug)]
 pub(crate) struct Shared {
     state: Mutex<PrinterState>,
+    /// The last temperature report (empty until the first one).
+    temps: Mutex<Vec<Temperature>>,
     pub(crate) events: broadcast::Sender<PrinterEvent>,
 }
 
@@ -64,8 +66,17 @@ impl Shared {
         let (events, _) = broadcast::channel(capacity);
         Shared {
             state: Mutex::new(PrinterState::Offline),
+            temps: Mutex::new(Vec::new()),
             events,
         }
+    }
+
+    pub(crate) fn temps(&self) -> Vec<Temperature> {
+        self.temps.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn set_temps(&self, temps: Vec<Temperature>) {
+        *self.temps.lock().unwrap_or_else(|e| e.into_inner()) = temps;
     }
 
     pub(crate) fn state(&self) -> PrinterState {
@@ -835,6 +846,7 @@ impl Task {
 
     fn on_temps(&mut self, readings: &[Reading]) {
         self.c.temps.update(readings);
+        self.c.shared.set_temps(self.c.temps.current());
         let (progress_pct, layer) = match &self.job {
             Some(job) => (Some(job.pct()), job.layer),
             None => (None, None),

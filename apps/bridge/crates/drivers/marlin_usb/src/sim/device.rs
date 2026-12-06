@@ -65,7 +65,15 @@ struct Heat {
     actual: f32,
     target: f32,
     pinned: Option<f32>,
+    /// Marlin's heater watch: after a target is raised, the reading must
+    /// rise 2 °C by this time (from this reading) or the firmware halts.
+    watch: Option<(Instant, f32)>,
 }
+
+/// Marlin's heater watch periods (stock Creality builds).
+const NOZZLE_WATCH: Duration = Duration::from_secs(20);
+const BED_WATCH: Duration = Duration::from_secs(60);
+const WATCH_RISE_C: f32 = 2.0;
 
 #[derive(Debug)]
 enum Work {
@@ -118,6 +126,7 @@ impl<'a> Session<'a> {
                         actual: ambient,
                         target: 0.0,
                         pinned: None,
+                        watch: None,
                     },
                 )
             })
@@ -128,6 +137,7 @@ impl<'a> Session<'a> {
                 actual: ambient,
                 target: 0.0,
                 pinned: None,
+                watch: None,
             },
         ));
         let boot_until = now + dev.config.boot_time;
@@ -210,6 +220,11 @@ impl<'a> Session<'a> {
         if let Some((_, next)) = self.autoreport {
             at(next);
         }
+        for (_, h) in &self.heaters {
+            if let Some((deadline, _)) = h.watch {
+                at(deadline);
+            }
+        }
         wake
     }
 
@@ -237,6 +252,13 @@ impl<'a> Session<'a> {
         }
         if self.silent || self.halted {
             return Ok(());
+        }
+        if let Some(id) = self.heater_watch_failed(now) {
+            return self
+                .kill(Some(format!(
+                    "Heating failed, system stopped! Heater_ID: {id}"
+                )))
+                .await;
         }
         loop {
             if self.current.is_none() {
@@ -296,19 +318,42 @@ impl<'a> Session<'a> {
         self.heat_updated = now;
         let rate = self.dev.config.heat_rate_c_per_s;
         let ambient = self.dev.config.ambient_c;
+        // Without its power supply a heater cannot heat.
+        let powered = !self.record().no_power;
         for (_, h) in &mut self.heaters {
             if let Some(p) = h.pinned {
                 h.actual = p;
-                continue;
-            }
-            let goal = h.target.max(ambient);
-            let step = rate * dt;
-            if h.actual < goal {
-                h.actual = (h.actual + step).min(goal);
             } else {
-                h.actual = (h.actual - step / 4.0).max(goal);
+                let goal = if powered {
+                    h.target.max(ambient)
+                } else {
+                    ambient
+                };
+                let step = rate * dt;
+                if h.actual < goal {
+                    h.actual = (h.actual + step).min(goal);
+                } else {
+                    h.actual = (h.actual - step / 4.0).max(goal);
+                }
+            }
+            if let Some((_, from)) = h.watch
+                && h.actual >= from + WATCH_RISE_C
+            {
+                h.watch = None;
             }
         }
+    }
+
+    /// The heater whose watch ran out without the reading rising (Marlin's
+    /// `Heater_ID`: the nozzle's number, or `bed`).
+    fn heater_watch_failed(&self, now: Instant) -> Option<String> {
+        self.heaters.iter().find_map(|(heater, h)| match h.watch {
+            Some((deadline, _)) if now >= deadline => Some(match heater {
+                Heater::Nozzle(n) => n.to_string(),
+                _ => "bed".to_owned(),
+            }),
+            _ => None,
+        })
     }
 
     fn heater_mut(&mut self, heater: Heater) -> Option<&mut Heat> {
@@ -450,6 +495,7 @@ impl<'a> Session<'a> {
         self.autoreport = None;
         for (_, h) in &mut self.heaters {
             h.target = 0.0;
+            h.watch = None;
         }
         self.record().halted = true;
         Ok(())
@@ -492,6 +538,11 @@ impl<'a> Session<'a> {
         let mut time = cfg.command_time;
         match word.as_str() {
             "G0" | "G1" | "G2" | "G3" => time = cfg.move_time,
+            "G28" if self.record().no_power => {
+                // No motor power: the axes never reach their endstops.
+                self.write("echo:Homing Failed").await?;
+                return self.kill(None).await;
+            }
             "G28" => time = cfg.home_time,
             "G29" => time = cfg.home_time * 5,
             "G4" => {
@@ -509,10 +560,17 @@ impl<'a> Session<'a> {
                 let target = param(&gcode, 'S').or_else(|| param(&gcode, 'R'));
                 let rate = cfg.heat_rate_c_per_s.max(0.001);
                 let mut wait = Duration::ZERO;
+                let watch = if heater == Heater::Bed {
+                    BED_WATCH
+                } else {
+                    NOZZLE_WATCH
+                };
                 if let Some(h) = self.heater_mut(heater)
                     && let Some(t) = target
                 {
                     h.target = t;
+                    // Marlin watches a raised target; any other clears it.
+                    h.watch = (t > h.actual + WATCH_RISE_C).then(|| (now + watch, h.actual));
                     if word == "M109" || word == "M190" {
                         let gap = (t - h.actual).max(0.0);
                         wait = Duration::from_secs_f32(gap / rate);

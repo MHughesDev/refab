@@ -15,11 +15,14 @@ use futures::stream::{self, BoxStream};
 use refab_driver::{
     Axes, Capabilities, DisconnectSignal, DriverError, Heater, JobLocation, Jpeg, LocalJob,
     PreparedJob, PrinterDriver, PrinterEvent, PrinterState, RelativeMove, Result, SharedClock,
-    StreamTransport, error_code,
+    StreamTransport, Temperature, error_code,
 };
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
+
+use refab_driver::ClockExt;
 use tokio::time::Instant;
 
 use crate::caps::M115Report;
@@ -50,6 +53,8 @@ pub struct MarlinDriver {
     caps: Option<Capabilities>,
     report: Option<M115Report>,
     conn: Option<Connection>,
+    /// When the power check last passed on this connection.
+    power_checked: Option<Instant>,
 }
 
 impl std::fmt::Debug for MarlinDriver {
@@ -77,6 +82,7 @@ impl MarlinDriver {
             caps: None,
             report: None,
             conn: None,
+            power_checked: None,
         }
     }
 
@@ -159,6 +165,104 @@ impl MarlinDriver {
         }
     }
 
+    /// The connection task refuses a home or move while a job prints; this
+    /// refuses it before the power check would heat anything.
+    fn refuse_while_printing(&self, action: &'static str) -> Result<()> {
+        let state = self.shared.state();
+        if matches!(
+            state,
+            PrinterState::Printing | PrinterState::Finishing | PrinterState::Preparing
+        ) {
+            return Err(DriverError::WrongState { action, state });
+        }
+        Ok(())
+    }
+
+    /// The nozzle's last reading, waiting up to two report intervals for
+    /// the first one on a new connection.
+    async fn nozzle_reading(&self) -> Option<Temperature> {
+        let give_up = self.clock.now() + self.config.temp_report_interval * 2;
+        loop {
+            let nozzle = self
+                .shared
+                .temps()
+                .into_iter()
+                .find(|t| t.heater == Heater::Nozzle(0));
+            if nozzle.is_some() || self.clock.now() >= give_up {
+                return nozzle;
+            }
+            self.clock.sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Whether the nozzle's reading rises `POWER_RISE_C` above `from` within
+    /// `POWER_WINDOW`.
+    async fn rises_from(&self, from: f32) -> bool {
+        let give_up = self.clock.now() + POWER_WINDOW;
+        loop {
+            let risen = self
+                .shared
+                .temps()
+                .iter()
+                .any(|t| t.heater == Heater::Nozzle(0) && t.actual_c >= from + POWER_RISE_C);
+            if risen {
+                return true;
+            }
+            if self.clock.now() >= give_up {
+                return false;
+            }
+            self.clock.sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    /// Before the first move, home, heat or print on a connection (and
+    /// again after `POWER_VALID`): do the heaters have power? A board on USB
+    /// power alone connects and reads temperatures, then halts itself on
+    /// the first home or heat; this refuses the action instead.
+    async fn ensure_power(&mut self) -> Result<()> {
+        let now = self.clock.now();
+        if self.power_checked.is_some_and(|at| now < at + POWER_VALID) {
+            return Ok(());
+        }
+        let Some(nozzle) = self.nozzle_reading().await else {
+            self.shared
+                .log("power check: no temperature reading yet; skipped");
+            return Ok(());
+        };
+        let from = nozzle.actual_c;
+        let passed = if nozzle.target_c > 0.0 {
+            // Heating or holding: never lower a target someone set.
+            from >= nozzle.target_c - POWER_HOLDING_C || self.rises_from(from).await
+        } else {
+            let pulse = (from + POWER_PULSE_ABOVE_C)
+                .min(POWER_PULSE_MAX_C)
+                .min(self.config.nozzle_max_temp_c);
+            if pulse < from + POWER_RISE_C + 1.0 {
+                // Too warm to show a rise under the cap: nothing to learn.
+                self.shared
+                    .log("power check: the nozzle is already warm; skipped");
+                return Ok(());
+            }
+            self.manual(vec![format!("M104 S{}", fmt_num(pulse))], None, false)
+                .await?;
+            let risen = self.rises_from(from).await;
+            self.manual(vec!["M104 S0".into()], None, false).await?;
+            risen
+        };
+        if passed {
+            self.power_checked = Some(self.clock.now());
+            self.shared.log("power check: the heaters have power");
+            return Ok(());
+        }
+        // Off before Marlin's heater watch halts the printer.
+        self.manual(vec!["M104 S0".into(), "M140 S0".into()], None, false)
+            .await?;
+        self.shared.log(format!(
+            "power check: the nozzle stayed at {from:.1} °C; no power"
+        ));
+        Err(no_power())
+    }
+
     async fn shut_down_connection(&mut self) {
         if let Some(conn) = self.conn.take() {
             let (tx, rx) = oneshot::channel();
@@ -182,6 +286,32 @@ pub(crate) fn silent_port(waited: std::time::Duration) -> String {
         "its USB port opened, but nothing answered for {} s. If the printer's screen says it halted, press its reset button, or switch it off and unplug its USB cable for 10 seconds, then reconnect",
         waited.as_secs()
     )
+}
+
+// ---------------------------------------------------------------------------
+// Power check (printer-driver-interface.md, "Power check (USB power only)")
+// ---------------------------------------------------------------------------
+
+/// `DriverError::Printer` code: the printer runs on USB power only.
+pub const ERROR_NO_POWER: &str = "no_power";
+/// The rise that shows the heaters have power, and how long it may take
+/// (well inside Marlin's own heater watch, 20 s in stock Creality builds).
+const POWER_RISE_C: f32 = 2.0;
+const POWER_WINDOW: Duration = Duration::from_secs(10);
+/// A passed check holds this long.
+const POWER_VALID: Duration = Duration::from_secs(600);
+/// A cold nozzle is set this far above its reading, at most to the cap.
+const POWER_PULSE_ABOVE_C: f32 = 20.0;
+const POWER_PULSE_MAX_C: f32 = 60.0;
+/// A nozzle this close to its target is holding it: it has power.
+const POWER_HOLDING_C: f32 = 5.0;
+
+/// The words when the heaters have no power.
+pub(crate) fn no_power() -> DriverError {
+    DriverError::Printer {
+        code: ERROR_NO_POWER.into(),
+        message: "The printer is running on the USB cable's power only: its motors and heaters have no power. Switch it on with the switch next to its power cord (check the cord and the outlet), then try again.".into(),
+    }
 }
 
 /// Why a wait in the handshake ended without an `ok`.
@@ -387,6 +517,8 @@ impl PrinterDriver for MarlinDriver {
         self.shut_down_connection().await;
         self.caps = None;
         self.report = None;
+        self.power_checked = None;
+        self.shared.set_temps(Vec::new());
         self.shared.set_state(PrinterState::Offline);
 
         let conn = self.transport.open().await?;
@@ -482,6 +614,7 @@ impl PrinterDriver for MarlinDriver {
     async fn disconnect(&mut self) -> Result<()> {
         self.shut_down_connection().await;
         self.caps = None;
+        self.power_checked = None;
         self.shared.set_state(PrinterState::Offline);
         Ok(())
     }
@@ -524,6 +657,7 @@ impl PrinterDriver for MarlinDriver {
         if file.size() == 0 {
             return Err(DriverError::InvalidArgument("the job file is empty".into()));
         }
+        self.ensure_power().await?;
         self.call(|reply| Cmd::Start(Box::new(file), reply)).await
     }
 
@@ -553,6 +687,9 @@ impl PrinterDriver for MarlinDriver {
         let caps = self.live()?;
         caps.check_temperature(heater, celsius)
             .map_err(DriverError::InvalidArgument)?;
+        if celsius > 0.0 {
+            self.ensure_power().await?;
+        }
         let c = fmt_num(celsius);
         let line = match heater {
             Heater::Nozzle(n) => format!("M104 T{n} S{c}"),
@@ -573,6 +710,8 @@ impl PrinterDriver for MarlinDriver {
                 line.push_str(name);
             }
         }
+        self.refuse_while_printing("home")?;
+        self.ensure_power().await?;
         self.manual(vec![line], Some("home"), false).await
     }
 
@@ -592,6 +731,8 @@ impl PrinterDriver for MarlinDriver {
             return self.manual(vec![], Some("move axes"), false).await;
         }
         g1.push_str(&format!(" F{}", fmt_num(mv.feedrate_mm_min)));
+        self.refuse_while_printing("move axes")?;
+        self.ensure_power().await?;
         // Relative jog, then the positioning modes are put back as they were
         // (the job's, when paused mid-print).
         self.manual(vec!["G91".into(), g1], Some("move axes"), true)

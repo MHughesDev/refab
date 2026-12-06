@@ -266,8 +266,13 @@ async fn auto_approve_daily_limit_needs_human() {
     // 24 hours after the first start, it no longer counts.
     t.clock.advance(24 * 3600);
     // (A fresh acknowledgment: the first is a day old, still current.)
+    // Auto-approved: queued, or already on its way to the idle printer.
     let view = agent_request(&t, &agent, &printer, PLA).await;
-    assert_eq!(view.state, JobState::Queued, "{view:?}");
+    assert!(
+        matches!(view.state, JobState::Queued | JobState::Delivering),
+        "{view:?}"
+    );
+    assert!(view.approval.is_none(), "{view:?}");
 }
 
 #[tokio::test]

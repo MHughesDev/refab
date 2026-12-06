@@ -52,26 +52,29 @@ async fn line_numbers_sequential_and_m110_reset() {
         .iter()
         .map(|l| numbered(l).unwrap_or_else(|| panic!("unnumbered line {l}")))
         .collect();
-    // Two runs of numbers, each starting at `N0 M110 N0`: the handshake and
-    // the job. Within each, every number is the previous one plus one.
+    // Two runs of numbers, each starting at `N0 M110 N0`: the handshake (and
+    // the power check before the job) and the job. Within each, every number
+    // is the previous one plus one.
     let resets: Vec<usize> = lines
         .iter()
         .enumerate()
         .filter(|(_, (_, g))| g == "M110 N0")
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(resets, vec![0, 3], "{received:?}");
+    assert_eq!(resets, vec![0, 5], "{received:?}");
     assert_eq!(received[0], "N0 M110 N0*125");
-    assert_eq!(received[3], "N0 M110 N0*125");
+    assert_eq!(received[5], "N0 M110 N0*125");
     assert_eq!(lines[1].1, "M115");
     assert_eq!(lines[2].1, "M155 S2");
-    for run in [&lines[..3], &lines[3..]] {
+    assert_eq!(lines[3].1, "M104 S42");
+    assert_eq!(lines[4].1, "M104 S0");
+    for run in [&lines[..5], &lines[5..]] {
         for (i, (n, _)) in run.iter().enumerate() {
             assert_eq!(*n as usize, i, "{run:?}");
         }
     }
     // The job: G90, G92 E0, ten moves, then M400.
-    let job: Vec<&str> = lines[4..].iter().map(|(_, g)| g.as_str()).collect();
+    let job: Vec<&str> = lines[6..].iter().map(|(_, g)| g.as_str()).collect();
     assert_eq!(job.len(), 13);
     assert_eq!(job[0], "G90");
     assert_eq!(job[2], move_line(0));
@@ -211,6 +214,8 @@ async fn silence_past_timeout_is_error() {
         ..MarlinConfig::default()
     };
     let mut rig = connected(FakeMarlinConfig::default(), config).await;
+    // The power check passes on the home, so the job starts at once.
+    rig.driver.home(Axes::ALL).await.unwrap();
     rig.device.on(Trigger::Move(4), Fault::Silence);
     let file = job_file(&moves(10));
     let from = rig.events.mark();
@@ -363,6 +368,8 @@ async fn m105_fallback_without_autoreport() {
         .filter(|l| *l == "M105")
         .count();
     assert!((5..=7).contains(&polls), "{polls} polls in ~10 s at 2 s");
+    // (A pinned reading cannot rise: the power check would refuse the job.)
+    rig.device.release_temperature(Heater::Nozzle(0));
     // Polls share the line with a job without disturbing it.
     let file = job_file(&moves(600));
     let job_from = rig.events.mark();
@@ -825,6 +832,9 @@ async fn manual_commands_become_marlin_gcode() {
     assert_eq!(
         rig.device.executed()[mark..].to_vec(),
         vec![
+            // The power check, once: the nozzle 20 °C above room, then off.
+            "M104 S42",
+            "M104 S0",
             "M104 T0 S200",
             "M140 S60.5",
             "G28 X Y",
@@ -911,4 +921,100 @@ async fn prepare_job_is_refused_before_connect() {
         driver.prepare_job(&file.job).await,
         Err(DriverError::NotConnected)
     ));
+}
+
+// ---------------------------------------------------------------------------
+// Power check (USB power only)
+// ---------------------------------------------------------------------------
+
+fn is_no_power(e: &DriverError) -> bool {
+    matches!(e, DriverError::Printer { code, message }
+        if code == "no_power" && message.contains("switch next to its power cord"))
+}
+
+fn count(rig: &Rig, line: &str) -> usize {
+    rig.device.executed().iter().filter(|l| *l == line).count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_printer_without_power_is_refused_before_it_halts() {
+    let mut rig = default_rig().await;
+    // The power supply is off; the board runs on the PC's USB power.
+    rig.device.power_supply(false);
+
+    let err = rig.driver.home(Axes::ALL).await.unwrap_err();
+    assert!(is_no_power(&err), "{err}");
+    let err = rig
+        .driver
+        .set_temperature(Heater::Nozzle(0), 200.0)
+        .await
+        .unwrap_err();
+    assert!(is_no_power(&err), "{err}");
+    // Nothing of either action was sent, and the heaters were left off.
+    let executed = rig.device.executed();
+    assert!(
+        !executed.iter().any(|l| l.starts_with("G28")),
+        "{executed:?}"
+    );
+    assert!(
+        !executed.contains(&"M104 T0 S200".to_owned()),
+        "{executed:?}"
+    );
+    assert_eq!(executed.last().map(String::as_str), Some("M140 S0"));
+
+    // Past Marlin's heater watch: the printer never halted.
+    rig.run_for(Duration::from_secs(60)).await;
+    assert!(!rig.device.is_halted());
+    assert_eq!(rig.driver.state().await.unwrap(), PrinterState::Idle);
+
+    // Switched on, the same home goes through.
+    rig.device.power_supply(true);
+    rig.driver.home(Axes::ALL).await.unwrap();
+    assert_eq!(count(&rig, "G28 X Y Z"), 1);
+
+    // Without the check (a raw G28), the unpowered printer halts itself,
+    // as a real one does.
+    rig.device.power_supply(false);
+    let from = rig.events.mark();
+    rig.driver.send_gcode("G28").await.ok();
+    rig.events
+        .wait(from, "the halt", |e| is_error(e, error_code::FIRMWARE))
+        .await;
+    assert!(rig.device.is_halted());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_powered_printer_passes_the_check_and_homes() {
+    let mut rig = default_rig().await;
+    let mark = rig.device.executed().len();
+    rig.driver.home(Axes::ALL).await.unwrap();
+    assert_eq!(
+        rig.device.executed()[mark..].to_vec(),
+        vec!["M104 S42", "M104 S0", "G28 X Y Z"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_heating_nozzle_counts_as_power() {
+    let mut rig = default_rig().await;
+    // Someone set the nozzle heating (a raw line, no check of its own).
+    rig.driver.send_gcode("M104 S200").await.unwrap();
+    rig.run_for(Duration::from_secs(3)).await;
+    rig.driver.home(Axes::ALL).await.unwrap();
+    // No pulse, and the target was never lowered.
+    assert_eq!(count(&rig, "M104 S42"), 0);
+    assert_eq!(count(&rig, "M104 S0"), 0);
+    assert_eq!(count(&rig, "G28 X Y Z"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_check_is_remembered_for_10_minutes() {
+    let mut rig = default_rig().await;
+    rig.driver.home(Axes::ALL).await.unwrap();
+    rig.driver.home(Axes::ALL).await.unwrap();
+    assert_eq!(count(&rig, "M104 S42"), 1);
+    rig.run_for(Duration::from_secs(11 * 60)).await;
+    rig.driver.home(Axes::ALL).await.unwrap();
+    assert_eq!(count(&rig, "M104 S42"), 2);
+    assert_eq!(count(&rig, "G28 X Y Z"), 3);
 }
