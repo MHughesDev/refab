@@ -394,7 +394,16 @@ fn link_accepts_at_most_16_connections_at_once() {
             tcp
         })
         .collect();
-    std::thread::sleep(Duration::from_millis(200));
+    // Each holds its slot once its bytes come back through the link (a fixed
+    // pause is not enough on a slow machine: the 17th could arrive while
+    // one of the 16 is still being accepted).
+    for mut tcp in &held {
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        tcp.write_all(b"held").unwrap();
+        let mut back = [0u8; 4];
+        tcp.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"held");
+    }
     // The 17th is closed at once, even with the token.
     assert!(round_trip(&p.link, b"one too many").is_empty());
     drop(held);
