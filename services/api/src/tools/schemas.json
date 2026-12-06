@@ -3294,6 +3294,75 @@
         "additionalProperties": false
       }
     },
+    "move_axes": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "x_mm": {
+            "type": "number",
+            "description": "Distance to move X, mm, relative: + or -. At most the printer's build volume on X either way, and never more than 500."
+          },
+          "y_mm": {
+            "type": "number",
+            "description": "Distance to move Y, mm, relative: + or -. At most the printer's build volume on Y either way, and never more than 500."
+          },
+          "z_mm": {
+            "type": "number",
+            "description": "Distance to move Z, mm, relative: + or - (+ raises the nozzle from the bed). At most the printer's build volume on Z either way, and never more than 500."
+          },
+          "feedrate_mm_min": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 12000,
+            "description": "Speed, mm/min. Left out, the bridge's default (1200)."
+          }
+        },
+        "required": [
+          "printer_id"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "sent": {
+            "type": "object",
+            "description": "The command sent to the printer's bridge, once. Axes not moved are left out.",
+            "properties": {
+              "type": {
+                "const": "printer.move"
+              },
+              "x_mm": {
+                "type": "number"
+              },
+              "y_mm": {
+                "type": "number"
+              },
+              "z_mm": {
+                "type": "number"
+              },
+              "feedrate_mm_min": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 12000
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "sent"
+        ],
+        "additionalProperties": false
+      }
+    },
     "get_settings": {
       "input": {
         "type": "object",

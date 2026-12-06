@@ -9,9 +9,10 @@
 //! The validator covers exactly the keywords the schemas use: `type`,
 //! `enum`, `const`, `properties`, `required`, `additionalProperties: false`,
 //! `items`, `minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`,
-//! `minProperties`/`maxProperties`, `$ref` to `#/$defs/…`, `not`, `oneOf`
-//! and `pattern` for entity IDs (`^xxx_` and a ULID). Any other keyword or
-//! pattern is a bug, caught by `every_schema_keyword_is_supported`.
+//! `exclusiveMinimum`, `minProperties`/`maxProperties`, `$ref` to
+//! `#/$defs/…`, `not`, `oneOf` and `pattern` for entity IDs (`^xxx_` and a
+//! ULID). Any other keyword or pattern is a bug, caught by
+//! `every_schema_keyword_is_supported`.
 
 use std::sync::OnceLock;
 
@@ -41,6 +42,7 @@ pub(crate) const SUPPORTED: &[&str] = &[
     "minLength",
     "maxLength",
     "minimum",
+    "exclusiveMinimum",
     "maximum",
     "minProperties",
     "maxProperties",
@@ -233,6 +235,12 @@ fn check(schema: &Value, value: &Value, defs: &Map<String, Value>, at: &str) -> 
             .is_some_and(|m| n < m)
         {
             return Err(format!("{at}: must be at least {}", s["minimum"]));
+        }
+        if s.get("exclusiveMinimum")
+            .and_then(Value::as_f64)
+            .is_some_and(|m| n <= m)
+        {
+            return Err(format!("{at}: must be above {}", s["exclusiveMinimum"]));
         }
         if s.get("maximum")
             .and_then(Value::as_f64)

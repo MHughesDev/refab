@@ -16,7 +16,9 @@ use refab_protocol::{AckStatus, AgentId, CommandBody};
 use serde_json::json;
 
 use super::*;
-use crate::fleet::{self, HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
+use crate::fleet::{
+    self, HomeRequest, ManualHeater, MoveRequest, SentCommand, SetTemperatureRequest,
+};
 use crate::jobs;
 
 fn heat(heater: ManualHeater, target_c: f64) -> SetTemperatureRequest {
@@ -428,6 +430,232 @@ async fn home_needs_idle_or_paused() {
     }
     assert!(client.quiet(200).await);
     assert_eq!(t.activity("printer.home").await.len(), 2);
+}
+
+// --- Move ------------------------------------------------------------------------
+
+fn jog(x_mm: Option<f64>, y_mm: Option<f64>, z_mm: Option<f64>, feed: Option<f64>) -> MoveRequest {
+    MoveRequest {
+        x_mm,
+        y_mm,
+        z_mm,
+        feedrate_mm_min: feed,
+    }
+}
+
+/// An agent with Full access jogs an idle printer: exactly one
+/// `printer.move` with the values asked, an axis of 0 left out.
+#[tokio::test]
+async fn agent_moves_axes_once() {
+    let t = T::new().await;
+    t.set_access(AgentAccess::Full).await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let agent = t.assistant().await;
+    let sent = fleet::move_axes(
+        &t.app,
+        &agent,
+        &printer,
+        jog(Some(10.0), Some(0.0), Some(-2.0), Some(3000.0)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sent,
+        SentCommand::Move {
+            x_mm: Some(10.0),
+            y_mm: None,
+            z_mm: Some(-2.0),
+            feedrate_mm_min: Some(3000.0),
+        }
+    );
+    let c = client.command_of("printer.move").await;
+    match c.body() {
+        CommandBody::PrinterMove(m) => {
+            assert_eq!(
+                (m.x_mm, m.y_mm, m.z_mm, m.feedrate_mm_min),
+                (Some(10.0), None, Some(-2.0), Some(3000.0))
+            );
+        }
+        other => panic!("not printer.move: {}", other.type_name()),
+    }
+    assert!(c.expires_at() > c.ts() && c.lifetime_secs() <= 600);
+    assert!(client.quiet(200).await, "sent once");
+
+    // Through the tool: the same, and no feed rate leaves it to the bridge.
+    let out = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "move_axes",
+        json!({"printer_id": printer, "z_mm": 5}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        out.result,
+        json!({"sent": {"type": "printer.move", "z_mm": 5.0}})
+    );
+    assert_eq!(
+        out.summary,
+        format!("Sent to printer {printer}: move Z +5 mm.")
+    );
+    let c = client.command_of("printer.move").await;
+    assert!(
+        matches!(c.body(), CommandBody::PrinterMove(m) if m.z_mm == Some(5.0) && m.x_mm.is_none() && m.feedrate_mm_min.is_none())
+    );
+    assert!(client.quiet(200).await, "sent once");
+    let log = t.activity("printer.move").await;
+    assert_eq!(log.len(), 2);
+    assert!(log.iter().all(|(kind, ..)| kind == "agent"));
+}
+
+/// A move that does not fit is a bad request, and nothing is sent.
+#[tokio::test]
+async fn move_that_does_not_fit_is_bad_request() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let agent = t.assistant().await;
+    for req in [
+        jog(None, None, None, None),
+        jog(Some(0.0), Some(0.0), Some(0.0), Some(1200.0)),
+        jog(Some(f64::NAN), None, None, None),
+        jog(None, None, Some(f64::INFINITY), None),
+        // The Ender's build volume is 220 x 220 x 250.
+        jog(Some(220.5), None, None, None),
+        jog(None, Some(-221.0), None, None),
+        jog(None, None, Some(-250.5), None),
+        jog(Some(10.0), None, None, Some(12_000.5)),
+        jog(Some(10.0), None, None, Some(0.0)),
+        jog(Some(10.0), None, None, Some(-100.0)),
+        jog(Some(10.0), None, None, Some(f64::NAN)),
+    ] {
+        for who in [t.tray(), agent.clone()] {
+            let e = fleet::move_axes(&t.app, &who, &printer, req.clone())
+                .await
+                .unwrap_err();
+            assert_eq!(code(&e), "bad_request", "{req:?}");
+        }
+    }
+    for input in [
+        json!({"printer_id": printer}),
+        json!({"printer_id": printer, "x_mm": 0}),
+        json!({"printer_id": printer, "x_mm": 300}),
+        json!({"printer_id": printer, "x_mm": 1, "feedrate_mm_min": 12001}),
+        json!({"printer_id": printer, "x_mm": 1, "feedrate_mm_min": 0}),
+    ] {
+        let e = crate::tools::call(&t.app, &agent_id(&agent), "move_axes", input.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "bad_input", "{input}");
+    }
+    assert!(client.quiet(200).await, "nothing sent");
+    assert!(t.activity("printer.move").await.is_empty());
+
+    // At the limit: allowed.
+    fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &printer,
+        jog(Some(-220.0), None, Some(250.0), Some(12_000.0)),
+    )
+    .await
+    .unwrap();
+    client.command_of("printer.move").await;
+
+    // A printer with no build volume known: 500 mm at most.
+    let mut settings = ender3();
+    settings
+        .as_object_mut()
+        .unwrap()
+        .remove("machine.build_volume_mm");
+    let (_b2, other, mut client2) = t.setup(settings).await;
+    let e = fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &other,
+        jog(Some(500.5), None, None, None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&e), "bad_request");
+    assert!(client2.quiet(200).await, "nothing sent");
+    fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &other,
+        jog(Some(500.0), None, None, None),
+    )
+    .await
+    .unwrap();
+    client2.command_of("printer.move").await;
+}
+
+/// Under Limited access an agent may not move a printer (no `control`);
+/// a person still can.
+#[tokio::test]
+async fn move_under_limited_refused() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    t.set_access(AgentAccess::Limited).await;
+    let agent = t.assistant().await;
+    let e = fleet::move_axes(&t.app, &agent, &printer, jog(Some(10.0), None, None, None))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "missing_scope");
+    let e = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "move_axes",
+        json!({"printer_id": printer, "x_mm": 10}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "scope_missing");
+    assert!(client.quiet(200).await, "nothing sent for the agent");
+
+    fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &printer,
+        jog(Some(10.0), None, None, None),
+    )
+    .await
+    .unwrap();
+    client.command_of("printer.move").await;
+}
+
+/// Moving follows `move` in the allowed remote actions and the printer's
+/// state, as homing does.
+#[tokio::test]
+async fn move_needs_move_allowed_and_idle_or_paused() {
+    let t = T::new().await;
+    let (_b, printer, mut client) = t
+        .setup(ender3_with(
+            "safety.allowed_remote_actions",
+            json!(["start", "resume", "heat"]),
+        ))
+        .await;
+    let e = fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &printer,
+        jog(None, None, Some(1.0), None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&e), "action_not_allowed");
+    assert!(client.quiet(200).await, "nothing sent");
+
+    let (printer, mut client, _job) = printing(&t, ender3()).await;
+    let e = fleet::move_axes(
+        &t.app,
+        &t.tray(),
+        &printer,
+        jog(None, None, Some(1.0), None),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&e), "printer_not_idle");
+    assert!(client.quiet(200).await, "nothing sent while printing");
 }
 
 #[tokio::test]

@@ -801,6 +801,7 @@ async fn octoprint_changed_reports_hold_printer_for_identity_check() {
             format!("/v1/printers/{printer}/home"),
             json!({"axes": ["x"]}),
         ),
+        (format!("/v1/printers/{printer}/move"), json!({"z_mm": 5})),
     ] {
         let (status, res) = s.phone(Method::POST, &path, Some(body)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{res}");

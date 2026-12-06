@@ -119,6 +119,7 @@ const ACTIONS: Record<string, string> = {
   "printer.capabilities_detected": "Read the printer's details",
   "printer.set_temperature": "Set a temperature",
   "printer.home": "Homed the printer",
+  "printer.move": "Moved the printer's axes",
   "printer.stop": "Stopped the printer",
   "printer.emergency_stop": "Stopped the printer",
   "job.created": "Added a print",

@@ -37,7 +37,7 @@ pub mod setup;
 mod setup_tests;
 
 use refab_policy::Action;
-use refab_protocol::commands::{Axis, Connection, Empty, Home, PrinterAdd, SetTemperature};
+use refab_protocol::commands::{Axis, Connection, Empty, Home, Move, PrinterAdd, SetTemperature};
 use refab_protocol::events::{
     Heater, PauseReason, PrinterState, PrinterStateChanged, StateSnapshot,
 };
@@ -757,6 +757,31 @@ pub struct HomeRequest {
     pub axes: Vec<Axis>,
 }
 
+/// The longest jog on one axis, mm, either way, whatever the printer's
+/// build volume (and the limit when its build volume is unknown).
+pub const MAX_MOVE_MM: f64 = 500.0;
+
+/// The fastest feed rate a jog may ask for, mm/min.
+pub const MAX_MOVE_FEEDRATE_MM_MIN: f64 = 12_000.0;
+
+/// `POST /v1/printers/{id}/move` and `move_axes`: a relative jog, mm.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveRequest {
+    /// X distance, mm, + or -.
+    #[serde(default)]
+    pub x_mm: Option<f64>,
+    /// Y distance, mm, + or -.
+    #[serde(default)]
+    pub y_mm: Option<f64>,
+    /// Z distance, mm, + or -.
+    #[serde(default)]
+    pub z_mm: Option<f64>,
+    /// Feed rate, mm/min; absent, the bridge's default.
+    #[serde(default)]
+    pub feedrate_mm_min: Option<f64>,
+}
+
 /// The command a manual control sent to the printer's bridge, once.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type")]
@@ -776,6 +801,22 @@ pub enum SentCommand {
     Home {
         /// The axes.
         axes: Vec<Axis>,
+    },
+    /// `printer.move`: a relative jog. Axes not moved are left out.
+    #[serde(rename = "printer.move")]
+    Move {
+        /// X distance, mm.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        x_mm: Option<f64>,
+        /// Y distance, mm.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        y_mm: Option<f64>,
+        /// Z distance, mm.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        z_mm: Option<f64>,
+        /// Feed rate, mm/min; left out for the bridge's default.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        feedrate_mm_min: Option<f64>,
     },
 }
 
@@ -857,6 +898,85 @@ pub async fn home(
     });
     let sent = SentCommand::Home { axes: req.axes };
     manual_control(app, who, printer, &Action::Home, body, sent, "printer.home").await
+}
+
+/// Jog axes by a relative distance (Heat / move class). The request must
+/// fit first: at least one axis with a distance other than 0, each finite
+/// and at most the printer's build volume on that axis either way (from its
+/// effective settings), never more than [`MAX_MOVE_MM`]; a feed rate, if
+/// given, above 0 and at most [`MAX_MOVE_FEEDRATE_MM_MIN`]. Otherwise a bad
+/// request, and nothing is sent. Then the policy decides as for [`home`]:
+/// the printer enabled and idle or paused, `move` in its allowed remote
+/// actions, and for an agent `control`, its allow-list and the kill switch.
+/// Allowed: `printer.move` goes to the bridge once, axes of 0 left out,
+/// and its gate checks it again (the bridge refuses a printer whose motors
+/// have no power).
+pub async fn move_axes(
+    app: &AppState,
+    who: &Principal,
+    printer: &PrinterId,
+    req: MoveRequest,
+) -> Result<SentCommand, ServiceError> {
+    let axes = [("x_mm", req.x_mm), ("y_mm", req.y_mm), ("z_mm", req.z_mm)];
+    for (name, v) in axes {
+        if v.is_some_and(|v| !v.is_finite()) {
+            return Err(ServiceError::BadRequest(format!(
+                "{name} must be a distance in mm"
+            )));
+        }
+    }
+    // An axis of 0 does not move: it is left out of the command.
+    let moved = |v: Option<f64>| v.filter(|v| *v != 0.0);
+    let (x_mm, y_mm, z_mm) = (moved(req.x_mm), moved(req.y_mm), moved(req.z_mm));
+    if x_mm.is_none() && y_mm.is_none() && z_mm.is_none() {
+        return Err(ServiceError::BadRequest(
+            "give a distance other than 0 for at least one of x_mm, y_mm and z_mm".into(),
+        ));
+    }
+    if let Some(f) = req.feedrate_mm_min
+        && !(f.is_finite() && f > 0.0 && f <= MAX_MOVE_FEEDRATE_MM_MIN)
+    {
+        return Err(ServiceError::BadRequest(format!(
+            "feedrate_mm_min must be above 0 and at most {MAX_MOVE_FEEDRATE_MM_MIN} mm/min"
+        )));
+    }
+    // The printer's build volume, when its settings know it; an unknown
+    // printer is the policy's refusal below.
+    let volume = jobs::ctx_of(app, printer)
+        .await?
+        .and_then(|ctx| refab_policy::printer_build_volume(&ctx.settings));
+    let limits = match volume {
+        Some(v) => [v.x, v.y, v.z].map(|l| l.min(MAX_MOVE_MM)),
+        None => [MAX_MOVE_MM; 3],
+    };
+    for ((name, v), limit) in [("x_mm", x_mm), ("y_mm", y_mm), ("z_mm", z_mm)]
+        .into_iter()
+        .zip(limits)
+    {
+        if v.is_some_and(|v| v.abs() > limit) {
+            let why = if volume.is_some() {
+                "the printer's build volume on that axis"
+            } else {
+                "the most a jog may move"
+            };
+            return Err(ServiceError::BadRequest(format!(
+                "{name} must be at most {limit} mm either way ({why})"
+            )));
+        }
+    }
+    let body = CommandBody::PrinterMove(Move {
+        x_mm,
+        y_mm,
+        z_mm,
+        feedrate_mm_min: req.feedrate_mm_min,
+    });
+    let sent = SentCommand::Move {
+        x_mm,
+        y_mm,
+        z_mm,
+        feedrate_mm_min: req.feedrate_mm_min,
+    };
+    manual_control(app, who, printer, &Action::Move, body, sent, "printer.move").await
 }
 
 /// The policy for `action` on `printer`, then `body` to its bridge once,

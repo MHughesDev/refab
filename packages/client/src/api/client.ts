@@ -77,6 +77,7 @@ import type {
   FileRecord,
   FileResponse,
   HomeRequest,
+  MoveRequest,
   MeResponse,
   PrinterRecord,
   PrinterResponse,
@@ -429,6 +430,11 @@ export class RefabApi {
   /** Home the axes. */
   homePrinter(printerId: PrinterId, body: HomeRequest): Promise<ControlSentResponse> {
     return this.call('POST', `/v1/printers/${seg(printerId)}/home`, body);
+  }
+
+  /** Jog the axes by a relative distance in mm. */
+  movePrinter(printerId: PrinterId, body: MoveRequest): Promise<ControlSentResponse> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/move`, body);
   }
 
   // --- Human-only actions: called only from a person's tap ----------------------

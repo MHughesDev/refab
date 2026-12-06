@@ -31,7 +31,7 @@ use crate::fleet::profile::PrinterProfile;
 use crate::fleet::relay::{CommandRelay, RelayError};
 use crate::fleet::setup::{SetupChange, SetupResult};
 use crate::fleet::{
-    AddPrinter, Added, HomeRequest, PrinterRecord, PrinterStatus, SentCommand,
+    AddPrinter, Added, HomeRequest, MoveRequest, PrinterRecord, PrinterStatus, SentCommand,
     SetTemperatureRequest,
 };
 use crate::grants::NewGrant;
@@ -601,6 +601,24 @@ impl Backend for Fake {
         Ok(SentCommand::Home { axes: req.axes })
     }
 
+    async fn move_axes(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: MoveRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        self.record(
+            "move_axes",
+            json!({"who": agent_of(who), "printer_id": printer, "x_mm": req.x_mm, "y_mm": req.y_mm, "z_mm": req.z_mm, "feedrate_mm_min": req.feedrate_mm_min}),
+        )?;
+        Ok(SentCommand::Move {
+            x_mm: req.x_mm,
+            y_mm: req.y_mm,
+            z_mm: req.z_mm,
+            feedrate_mm_min: req.feedrate_mm_min,
+        })
+    }
+
     async fn get_settings(
         &self,
         who: &Principal,
@@ -1141,6 +1159,7 @@ fn tool_registry_is_stable() {
         ("resume_job", json!("control")),
         ("set_temperature", json!("control")),
         ("home", json!("control")),
+        ("move_axes", json!("control")),
         ("get_settings", json!("view")),
         ("request_settings_change", json!("view")),
         ("get_activity_log", json!("view")),
@@ -1251,6 +1270,7 @@ fn registry_has_no_human_only_tool() {
         ("cancel_job", GrantScope::Control),
         ("set_temperature", GrantScope::Control),
         ("home", GrantScope::Control),
+        ("move_axes", GrantScope::Control),
         ("get_activity_log", GrantScope::View),
         ("get_settings", GrantScope::View),
         ("request_settings_change", GrantScope::View),
@@ -1639,6 +1659,13 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             args: json!({"who": agent, "printer_id": p, "axes": ["x", "y", "z"]}),
         },
         Case {
+            tool: "move_axes",
+            input: json!({"printer_id": p, "x_mm": 10, "z_mm": -2, "feedrate_mm_min": 3000}),
+            required: &["printer_id"],
+            method: "move_axes",
+            args: json!({"who": agent, "printer_id": p, "x_mm": 10.0, "y_mm": null, "z_mm": -2.0, "feedrate_mm_min": 3000.0}),
+        },
+        Case {
             tool: "get_settings",
             input: json!({"printer_id": p}),
             required: &[],
@@ -1953,6 +1980,7 @@ per_tool!(
     resume_job,
     set_temperature,
     home,
+    move_axes,
     get_settings,
     request_settings_change,
     get_activity_log,
@@ -2065,6 +2093,7 @@ async fn limited_refuses_print_and_control_tools() {
         "resume_job",
         "set_temperature",
         "home",
+        "move_axes",
     ] {
         assert!(
             !calls.contains(&m.to_owned()),
@@ -2091,7 +2120,7 @@ async fn limited_refuses_print_and_control_tools() {
         .count();
     let print_or_control = registry().iter().filter(|d| limited(d.scope)).count();
     assert_eq!(refused, print_or_control + 2);
-    assert_eq!(print_or_control, 6);
+    assert_eq!(print_or_control, 7);
 
     // Full again: the same agent's control tools work on the next call.
     w.set_access(AgentAccess::Full).await;
@@ -2139,6 +2168,7 @@ async fn kill_switch_leaves_view_under_either_level() {
                 "queue_job",
                 "request_print",
                 "home",
+                "move_axes",
                 "create_design"
             ]
             .contains(&m.as_str())),
@@ -2147,7 +2177,7 @@ async fn kill_switch_leaves_view_under_either_level() {
     }
 }
 
-/// The four control tools need `control` (mcp-tools spec, Tools): without
+/// The five control tools need `control` (mcp-tools spec, Tools): without
 /// it each is `scope_missing` and reaches no service; with it, each makes
 /// its one service call as the agent.
 #[tokio::test]
@@ -2156,7 +2186,13 @@ async fn agent_control_tools_need_control_scope() {
     let p = w.add_printer("Ender 3").await;
     let job = new_job_id();
     let file = new_file_id();
-    let control = ["pause_job", "resume_job", "set_temperature", "home"];
+    let control = [
+        "pause_job",
+        "resume_job",
+        "set_temperature",
+        "home",
+        "move_axes",
+    ];
     for tool in control {
         assert_eq!(def(tool).scope, GrantScope::Control, "{tool}");
     }
@@ -2203,12 +2239,24 @@ async fn agent_control_tools_need_control_scope() {
     .await
     .unwrap_err();
     assert_eq!(e.code(), "missing_scope");
+    let e = crate::fleet::move_axes(
+        &w.app,
+        &who,
+        &p,
+        MoveRequest {
+            z_mm: Some(5.0),
+            ..MoveRequest::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code(), "missing_scope");
     let log = w.tool_log().await;
     assert_eq!(
         log.iter()
             .filter(|e| e.detail["code"] == "scope_missing")
             .count(),
-        4
+        5
     );
 }
 
@@ -2316,6 +2364,7 @@ async fn suspended_by_kill_switch_refused_except_view() {
             "resume_job",
             "set_temperature",
             "home",
+            "move_axes",
         ] {
             assert!(!calls.contains(&m.to_owned()), "{m} ran while suspended");
         }

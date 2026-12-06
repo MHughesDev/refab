@@ -58,7 +58,9 @@ use crate::files::{FileKind, MAX_BYTES, NewFile};
 use crate::fleet::discovery::{AddFound, ScanResult};
 use crate::fleet::logbook::{Kind as LogKind, LogEvent, LogFilter, Source as LogSource};
 use crate::fleet::setup::SetupChange;
-use crate::fleet::{Added, HomeRequest, ManualHeater, SentCommand, SetTemperatureRequest};
+use crate::fleet::{
+    Added, HomeRequest, ManualHeater, MoveRequest, SentCommand, SetTemperatureRequest,
+};
 use crate::grants::GrantRecord;
 use crate::jobs::{Best, JobState, JobView, ListJobs, QueueRequest};
 use crate::principal::Principal;
@@ -208,6 +210,11 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
         "home",
         GrantScope::Control,
         "Home a printer's axes (x, y, z) on an idle or paused printer, if moving is allowed on it; a refusal says why.",
+    ),
+    (
+        "move_axes",
+        GrantScope::Control,
+        "Jog a printer's axes by a relative distance in mm (x_mm, y_mm, z_mm, + or -) on an idle or paused printer, if moving is allowed on it; refused if the printer's motors have no power, and a refusal says why.",
     ),
     (
         "get_settings",
@@ -613,6 +620,20 @@ struct HomeInput {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveInput {
+    printer_id: PrinterId,
+    #[serde(default)]
+    x_mm: Option<f64>,
+    #[serde(default)]
+    y_mm: Option<f64>,
+    #[serde(default)]
+    z_mm: Option<f64>,
+    #[serde(default)]
+    feedrate_mm_min: Option<f64>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum UploadKind {
     Mesh,
@@ -844,6 +865,24 @@ fn sent_summary(sent: &SentCommand, printer: &PrinterId) -> String {
                 .filter_map(|v| v.as_str().map(str::to_uppercase))
                 .collect();
             format!("Sent to printer {printer}: home {}.", names.join(", "))
+        }
+        SentCommand::Move {
+            x_mm,
+            y_mm,
+            z_mm,
+            feedrate_mm_min,
+        } => {
+            let moves: Vec<String> = [("X", x_mm), ("Y", y_mm), ("Z", z_mm)]
+                .into_iter()
+                .filter_map(|(axis, d)| d.map(|d| format!("{axis} {d:+} mm")))
+                .collect();
+            let speed = feedrate_mm_min
+                .map(|f| format!(" at {f} mm/min"))
+                .unwrap_or_default();
+            format!(
+                "Sent to printer {printer}: move {}{speed}.",
+                moves.join(", ")
+            )
         }
     }
 }
@@ -1247,6 +1286,23 @@ async fn run(
             let i: HomeInput = parse(input)?;
             let sent = b
                 .home(who, &i.printer_id, HomeRequest { axes: i.axes })
+                .await
+                .map_err(service_error)?;
+            output(
+                json!({ "sent": to_json(&sent)? }),
+                sent_summary(&sent, &i.printer_id),
+            )
+        }
+        "move_axes" => {
+            let i: MoveInput = parse(input)?;
+            let req = MoveRequest {
+                x_mm: i.x_mm,
+                y_mm: i.y_mm,
+                z_mm: i.z_mm,
+                feedrate_mm_min: i.feedrate_mm_min,
+            };
+            let sent = b
+                .move_axes(who, &i.printer_id, req)
                 .await
                 .map_err(service_error)?;
             output(

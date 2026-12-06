@@ -134,11 +134,25 @@ export interface HomeRequest {
   axes: HomeAxis[];
 }
 
-/** `202` answer to the temperature and home routes: the command sent to the bridge, once. */
+/**
+ * `POST /v1/printers/{printer_id}/move`: a relative jog, mm, + or -. At least
+ * one axis other than 0, each within the printer's build volume (500 mm at
+ * most); `feedrate_mm_min` above 0 and at most 12000, or left out for the
+ * bridge's default.
+ */
+export interface MoveRequest {
+  x_mm?: number;
+  y_mm?: number;
+  z_mm?: number;
+  feedrate_mm_min?: number;
+}
+
+/** `202` answer to the temperature, home and move routes: the command sent to the bridge, once. */
 export interface ControlSentResponse {
   sent:
     | { type: 'printer.set_temperature'; heater: 'nozzle' | 'bed'; index: number; target_c: number }
-    | { type: 'printer.home'; axes: HomeAxis[] };
+    | { type: 'printer.home'; axes: HomeAxis[] }
+    | { type: 'printer.move'; x_mm?: number; y_mm?: number; z_mm?: number; feedrate_mm_min?: number };
 }
 
 /**

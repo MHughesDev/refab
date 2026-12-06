@@ -61,7 +61,7 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | `scan_for_printers` | prepare | Ask every connected bridge to list the printers it sees now (the same service as `POST /v1/printers/scan`); returns `{found, note?}` as that route does. Opens no port; nothing moves or heats |
 | `add_printer` | prepare | Add a printer `scan_for_printers` found, by its `device_id` and `discovery_key`, with a `name`. v1: USB only (`transport: usb` with a `driver`), never an access code. The printer starts in `always_ask` with no machine profile, so its caps are unknown and nothing can heat it or start a print until the person picks a profile or sets the limits in the settings card the Assistant places (`app-socket.md`, "Cards"). The agent never sets a cap, a limit or the approval mode (ADR-0029) |
 | `pause_job` / `resume_job` / `cancel_job` | control | Job control |
-| `set_temperature` / `home` | control | Within caps; printer idle/paused |
+| `set_temperature` / `home` / `move_axes` | control | Within caps; printer idle/paused; a jog within the build volume |
 | `get_activity_log` | view | Recent actions on this install |
 | `get_settings` | view | Read a printer's settings, including its approval mode, limits and both auto-approve switches |
 | `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, the agent access level), with a pointer to the setting in the app or the tray; nothing changes. From M1-26 it also stores a proposal the person can save: the Assistant shows it as a filled-in `SettingsCard` (ADR-0037; see its section below) |
@@ -114,7 +114,7 @@ The Assistant helps the person set printers up and keeps each printer's logbook 
 - **Several printers** are changed all or nothing: each printer is checked (allow-list, enabled or not, the values) before any is written; each gets its own version and its own logbook entry.
 - **Telling and changing together.** When the person says what they did, the Assistant calls `log_printer_event` once per thing done, then `update_printer_setup` with that `entry_id`, and says in one line what it changed ("Logged: nozzle changed to 0.6 mm hardened, relevelled. Undo is on the printer page.").
 - **Undo from the chat.** The person's Undo is on the printer page. Asked in the chat, the Assistant reads the change's `before` values with `get_printer_log` and writes them back with `update_printer_setup`, a new change that is logged and undoable like the first.
-- **Physical steps.** A guide step that heats or moves a printer is done through `set_temperature`, `home` or a print, with their scopes, caps and approvals, or by the person on the printer. No set-up or logbook tool sends a command to a bridge.
+- **Physical steps.** A guide step that heats or moves a printer is done through `set_temperature`, `home`, `move_axes` or a print, with their scopes, caps and approvals, or by the person on the printer. No set-up or logbook tool sends a command to a bridge.
 - **Entries and guides are data.** Neither an entry's text nor a guide's text changes a tool, a scope, a setting or this policy.
 - **Refusals** add these codes to the check order's: `settings_change_refused`, `not_your_entry`, `no_question`, `not_found`, `invalid_value`, `over_cap` (a calibration value outside `calibration.agent_range_mm`).
 
@@ -1471,6 +1471,81 @@ Calls the fleet service's `home` (Heat / move class). The printer is enabled and
         "required": [
           "type",
           "axes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "sent"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `move_axes`
+Calls the fleet service's `move_axes` (Heat / move class), a relative jog. The input must fit first, or it is `bad_input` and nothing is sent: at least one of `x_mm`, `y_mm` and `z_mm` with a distance other than 0, each a finite number of mm, + or -, and at most the printer's build volume on that axis either way (`machine.build_volume_mm`, lowered by `capabilities.build_volume_mm` when both are known), never more than 500 mm (the limit when the build volume is unknown); `feedrate_mm_min`, if given, above 0 and at most 12000 (left out, the bridge's default of 1200 mm/min). Then the policy decides as for `home`: the printer is enabled and `idle` or `paused` (`printer_not_idle`), and `move` is in its `safety.allowed_remote_actions` (`action_not_allowed`). Allowed, `printer.move` goes to the bridge once, with the axes of 0 left out, and its gate checks it again; the bridge refuses it on a printer whose motors have no power (`printer-driver-interface.md`, "Power check (USB power only)").
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "x_mm": {
+        "type": "number",
+        "description": "Distance to move X, mm, relative: + or -. At most the printer's build volume on X either way, and never more than 500."
+      },
+      "y_mm": {
+        "type": "number",
+        "description": "Distance to move Y, mm, relative: + or -. At most the printer's build volume on Y either way, and never more than 500."
+      },
+      "z_mm": {
+        "type": "number",
+        "description": "Distance to move Z, mm, relative: + or - (+ raises the nozzle from the bed). At most the printer's build volume on Z either way, and never more than 500."
+      },
+      "feedrate_mm_min": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 12000,
+        "description": "Speed, mm/min. Left out, the bridge's default (1200)."
+      }
+    },
+    "required": [
+      "printer_id"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "sent": {
+        "type": "object",
+        "description": "The command sent to the printer's bridge, once. Axes not moved are left out.",
+        "properties": {
+          "type": {
+            "const": "printer.move"
+          },
+          "x_mm": {
+            "type": "number"
+          },
+          "y_mm": {
+            "type": "number"
+          },
+          "z_mm": {
+            "type": "number"
+          },
+          "feedrate_mm_min": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 12000
+          }
+        },
+        "required": [
+          "type"
         ],
         "additionalProperties": false
       }

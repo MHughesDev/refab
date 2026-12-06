@@ -243,7 +243,13 @@ async fn mcp_tools_list_follows_the_access_level() {
     m.set_access("limited").await;
     let limited = list(&m).await;
     assert_eq!(limited, listed_under(AgentAccess::Limited));
-    for name in ["request_print", "set_temperature", "home", "cancel_job"] {
+    for name in [
+        "request_print",
+        "set_temperature",
+        "home",
+        "move_axes",
+        "cancel_job",
+    ] {
         assert!(
             !limited.iter().any(|n| n == name),
             "{name} listed under Limited"

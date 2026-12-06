@@ -21,7 +21,8 @@ use crate::fleet::logbook::{self, LogEntry, LogEvent, LogFilter, LogPage};
 use crate::fleet::profile::PrinterProfile;
 use crate::fleet::setup::{self, Proposed, SetupChange, SetupResult};
 use crate::fleet::{
-    self, Added, HomeRequest, PrinterRecord, PrinterStatus, SentCommand, SetTemperatureRequest,
+    self, Added, HomeRequest, MoveRequest, PrinterRecord, PrinterStatus, SentCommand,
+    SetTemperatureRequest,
 };
 use crate::grants;
 use crate::jobs::routing::Route;
@@ -146,6 +147,13 @@ pub(crate) trait Backend: Send + Sync {
         who: &Principal,
         printer: &PrinterId,
         req: HomeRequest,
+    ) -> Result<SentCommand, ServiceError>;
+    /// `fleet::move_axes`.
+    async fn move_axes(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: MoveRequest,
     ) -> Result<SentCommand, ServiceError>;
     /// `config::get`, with `fleet::setup::marks` for a printer.
     async fn get_settings(
@@ -399,6 +407,15 @@ impl Backend for AppBackend<'_> {
         req: HomeRequest,
     ) -> Result<SentCommand, ServiceError> {
         fleet::home(self.0, who, printer, req).await
+    }
+
+    async fn move_axes(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: MoveRequest,
+    ) -> Result<SentCommand, ServiceError> {
+        fleet::move_axes(self.0, who, printer, req).await
     }
 
     async fn get_settings(
