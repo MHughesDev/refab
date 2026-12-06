@@ -42,6 +42,7 @@ import { askAbout, PrinterPage } from './PrinterPage.ts';
 import { StopSheetBody } from './Safety.ts';
 import { PrinterSettings, SettingsBody } from './Settings.ts';
 import { AWAY_FROM_HOME_CHAT_LINE, awayFromHomeLine } from '../pairing/away.ts';
+import { InsetsContext, useSystemBarInsets } from './system-bars.ts';
 
 type Connection = 'ok' | 'unreachable' | 'certificate_mismatch';
 
@@ -446,10 +447,34 @@ function Root(): ReturnType<typeof h> {
 
 /** The theme for the phone's light or dark setting, for every screen under it. */
 function Themed(): ReturnType<typeof h> {
-  const { primitives: P } = usePlatform();
+  const { primitives: P, systemBars } = usePlatform();
   const theme = themeFor(schemeOf(P.useColorScheme?.()));
   setActiveTheme(theme);
-  return h(ThemeContext.Provider, { value: theme }, h(Root, null));
+  // Every screen inside Android's status and navigation bars (app-ui.md, "Look").
+  const insets = useSystemBarInsets(systemBars);
+  return h(
+    ThemeContext.Provider,
+    { value: theme },
+    h(
+      InsetsContext.Provider,
+      { value: insets },
+      h(
+      P.View as never,
+      {
+        testID: 'system-bars',
+        style: {
+          flex: 1,
+          backgroundColor: theme.color.background,
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      },
+      h(Root, null),
+      ),
+    ),
+  );
 }
 
 export function App({ platform }: { platform: Platform }): ReturnType<typeof h> {

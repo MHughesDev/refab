@@ -2,6 +2,7 @@
 
 import { App } from '../src/ui/App.ts';
 import type { PickedFile, Platform, QrScannerProps } from '../src/ui/kit.ts';
+import type { SystemBarsNative } from '../src/ui/system-bars.ts';
 import { h } from '../src/ui/kit.ts';
 import { PairingStore } from '../src/pairing/store.ts';
 import type { PinnedTransport } from '../src/api/transport.ts';
@@ -39,6 +40,8 @@ export async function mountApp(options: {
   link?: RemoteLinkNative;
   /** In place of the fake PC as the pinned transport (a two-path network). */
   transport?: PinnedTransport;
+  /** Android's status and navigation bars (app-ui.md, "Look"); absent: no padding. */
+  systemBars?: SystemBarsNative;
 }): Promise<TestApp> {
   const pc = options.pc ?? new FakePc();
   const storage = options.storage ?? (options.paired ? await pairedStorage(pc) : new MemoryStorage());
@@ -48,6 +51,7 @@ export async function mountApp(options: {
     transport: options.transport ?? pc,
     storage,
     link: options.link,
+    systemBars: options.systemBars,
     QrScanner: FakeScanner,
     pickFile: async () => {
       if (options.file) picked.push(options.file);

@@ -9,7 +9,7 @@
 // fakes for all of it.
 
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Platform as NativePlatform, Text, View } from 'react-native';
+import { AppState, Dimensions, Linking, Platform as NativePlatform, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import * as SecureStore from 'expo-secure-store';
@@ -18,6 +18,8 @@ import { reactNativePrimitives } from '#a2ui/react-native';
 import RefabPinnedHttp from '../../modules/refab-pinned-http/index.ts';
 import RefabQrScan from '../../modules/refab-qr-scan/index.ts';
 import RefabLink from '../../modules/refab-link/index.ts';
+import RefabSystemBars from '../../modules/refab-system-bars/index.ts';
+import type { SystemBarsNative } from '../ui/system-bars.ts';
 import { createPinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedFileDownloadNative } from '../api/file-download.ts';
 import { createPinnedTransport } from '../api/native-transport.ts';
@@ -126,6 +128,22 @@ const link: RemoteLinkNative = {
   addListener: (event, listener) => RefabLink.addListener(event, listener),
 };
 
+// Android's status and navigation bars (modules/refab-system-bars; app-ui.md,
+// "Look"): read again on a rotation and when the app comes back.
+const systemBars: SystemBarsNative = {
+  read: () => RefabSystemBars.read(),
+  onChange: listener => {
+    const size = Dimensions.addEventListener('change', () => listener());
+    const state = AppState.addEventListener('change', s => {
+      if (s === 'active') listener();
+    });
+    return () => {
+      size.remove();
+      state.remove();
+    };
+  },
+};
+
 const platform: Platform = {
   primitives: reactNativePrimitives,
   transport: createPinnedTransport(RefabPinnedHttp as unknown as PinnedHttpNative),
@@ -137,6 +155,7 @@ const platform: Platform = {
   share: shareFile,
   captureDevice: expoCaptureDevice,
   link,
+  systemBars,
   // W-11: the device model (`Build.MODEL`), `Android phone` without one.
   defaultPhoneName: deviceModelName(NativePlatform.constants as { Model?: unknown }),
   now: () => Date.now(),

@@ -10,6 +10,8 @@ import type { PinnedFileDownloader } from '../api/file-download.ts';
 import type { PinnedTransport } from '../api/transport.ts';
 import type { RemoteLinkNative } from '../link/native.ts';
 import type { SecureStorage } from '../pairing/store.ts';
+import type { SystemBarsNative } from './system-bars.ts';
+import { useInsets } from './system-bars.ts';
 import type { StatusMark } from '../status/strip.ts';
 import { pressable, SPACE, themeFor, TOUCH, useTheme } from '../theme/index.ts';
 import type { Theme, ThemeStyles } from '../theme/index.ts';
@@ -57,6 +59,8 @@ export interface Platform {
   captureDevice?: CaptureDevice;
   /** The remote link's native module (remote-link.md, "The phone"). Absent: the local network only. */
   link?: RemoteLinkNative;
+  /** Where Android's status and navigation bars are (app-ui.md, "Look"). Absent: no padding. */
+  systemBars?: SystemBarsNative;
 }
 
 export const PlatformContext = createContext<Platform | null>(null);
@@ -381,6 +385,8 @@ export function BottomSheet({
 }): ReturnType<typeof h> {
   const { primitives: P } = usePlatform();
   const { styles: s, color } = useTheme();
+  // The Modal is its own window: keep the sheet above the navigation bar.
+  const insets = useInsets();
   return h(
     P.Modal as never,
     { visible: true, transparent: true, animationType: 'slide', onRequestClose: onClose, statusBarTranslucent: true },
@@ -390,7 +396,7 @@ export function BottomSheet({
       h(P.Pressable as never, { testID: `${testID}:scrim`, accessibilityLabel: 'Close', style: { flex: 1, minHeight: TOUCH.min, minWidth: TOUCH.min }, onPress: onClose }),
       h(
         P.View as never,
-        { style: s.sheet, accessibilityViewIsModal: true },
+        { style: { ...s.sheet, paddingBottom: SPACE.xxl + insets.bottom }, accessibilityViewIsModal: true },
         h(P.View as never, { style: s.handle, accessible: false }),
         h(
           P.View as never,
