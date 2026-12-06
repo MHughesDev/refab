@@ -48,6 +48,7 @@ fn status(phones: RuleState, workers: RuleState) -> FirewallStatus {
                 phones,
             ),
         ],
+        public_network: false,
     }
 }
 
@@ -117,6 +118,22 @@ async fn firewall_view_shows_each_group() {
     assert_eq!(json["phones"], "missing");
     assert_eq!(json["workers"], "in_place");
     assert!(!json.to_string().contains(":\\\\"), "{json}");
+    assert_eq!(json["public_network"], false);
+}
+
+/// A Public network reaches the window (desktop-app.md, Home › This PC):
+/// every rule in place, and still phones can't connect.
+#[tokio::test]
+async fn a_public_network_reaches_the_window() {
+    let mut now = status(RuleState::InPlace, RuleState::InPlace);
+    now.public_network = true;
+    let fw = Firewall::new(FakeTool::new(now, Elevated::Exited(0)));
+    assert!(!fw.view().public_network, "not read yet");
+    fw.refresh().await;
+    let v = fw.view();
+    assert!(v.public_network);
+    assert_eq!(v.phones, RuleState::InPlace);
+    assert_eq!(serde_json::to_value(&v).unwrap()["public_network"], true);
 }
 
 /// `Fix` (ADR-0048): the elevated `add` once, then the rules read again;

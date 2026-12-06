@@ -60,6 +60,8 @@ export interface FirewallView {
   fixing: boolean;
   /** What the last `Fix` did, in words. */
   message: string | null;
+  /** Windows has this PC on a Public network (and no Private one): phones can't connect whatever the rules. Absent from an older tray. */
+  public_network?: boolean;
   rules: { name: string; group: "workers" | "phones" | "remote"; state: FirewallRuleState; problem: string | null }[];
 }
 

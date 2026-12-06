@@ -15,10 +15,18 @@ function broken(state: FirewallView["phones"]): boolean {
   return state === "missing" || state === "wrong";
 }
 
+/** What to do about a Public network: only the person can change it, in Windows. */
+export const PUBLIC_NETWORK_HINT = "In Windows Settings › Network & internet, open this network and choose Private.";
+
 /** The firewall in words, for Home › This PC. Never a rule name or a state code. */
 export function firewallLine(view: FirewallView | undefined): string {
   if (!view || !view.checked) return "Checking…";
   if (view.fixing) return "Waiting for Windows' administrator prompt…";
+  // The rule for phones is for Private networks only: on a Public one,
+  // "Rules in place" would be true and useless (desktop-app.md).
+  if (view.public_network) {
+    return broken(view.workers) ? "Network is Public: phones can't connect, and designs and scans are off" : "Network is Public: phones can't connect";
+  }
   if (view.phones === "in_place" && view.workers === "in_place") return "Rules in place";
   const phones = broken(view.phones);
   const workers = broken(view.workers);
@@ -57,6 +65,7 @@ export function FirewallFix({ view }: { view: FirewallView }) {
   const shown = message ?? view.message;
   return (
     <>
+      {view.checked && view.public_network && <p className="muted small">{PUBLIC_NETWORK_HINT}</p>}
       {needsFix(view) && (
         <button type="button" className="small" disabled={busy || view.fixing} onClick={onPress(() => void fix())}>
           Fix
@@ -70,7 +79,16 @@ export function FirewallFix({ view }: { view: FirewallView }) {
 
 /** The pairing panel's note when Windows Firewall keeps phones out. */
 export function PhonesFirewallNote({ view }: { view: FirewallView | undefined }) {
-  if (!view || !view.checked || !broken(view.phones)) return null;
+  if (!view || !view.checked) return null;
+  if (view.public_network) {
+    return (
+      <div className="note" role="note" aria-label="Phones can't connect">
+        <p>Phones can't connect to this PC yet: Windows calls this network Public, and Refab lets phones in on Private networks only.</p>
+        <p>{PUBLIC_NETWORK_HINT}</p>
+      </div>
+    );
+  }
+  if (!broken(view.phones)) return null;
   return (
     <div className="note" role="note" aria-label="Phones can't connect">
       <p>

@@ -87,6 +87,11 @@ pub struct RuleStatus {
 pub struct FirewallStatus {
     /// Each rule.
     pub rules: Vec<RuleStatus>,
+    /// Windows has this PC on a Public network and on no Private one: the
+    /// rule for phones (Private only) can't let them in. `false` from an
+    /// older server program that does not print it.
+    #[serde(default)]
+    pub public_network: bool,
 }
 
 /// Read `refab-api firewall status`'s one line.
@@ -137,6 +142,9 @@ pub struct FirewallView {
     pub fixing: bool,
     /// What the last `Fix` did, in words.
     pub message: Option<String>,
+    /// Windows has this PC on a Public network: phones can't connect,
+    /// whatever the rules (`desktop-app.md`, Home › This PC).
+    pub public_network: bool,
     /// Each rule (Settings › Diagnostics).
     pub rules: Vec<RuleStatus>,
 }
@@ -298,6 +306,7 @@ impl Firewall {
                 status.rules.clone(),
             ),
         };
+        let public_network = matches!(&s.status, Some(Ok(status)) if status.public_network);
         FirewallView {
             checked,
             phones,
@@ -306,6 +315,7 @@ impl Firewall {
             can_fix: self.tool.can_fix(),
             fixing: s.fixing,
             message: s.message.clone(),
+            public_network,
             rules,
         }
     }
@@ -635,6 +645,10 @@ mod tests {
         assert_eq!(group_state(&status, RuleGroup::Workers), RuleState::InPlace);
         assert!(parse_status("").is_err());
         assert!(parse_status("not json").is_err());
+        // An older server program's line has no public_network: false.
+        assert!(!status.public_network);
+        let public = parse_status(r#"{"rules":[],"public_network":true}"#).unwrap();
+        assert!(public.public_network);
     }
 
     #[test]
@@ -644,6 +658,7 @@ mod tests {
                 .iter()
                 .map(|s| rule(RuleGroup::Workers, *s))
                 .collect(),
+            public_network: false,
         };
         use RuleState::*;
         for (states, want) in [

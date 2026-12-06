@@ -111,4 +111,29 @@ describe("firewall", () => {
     await screen.findByLabelText("Phones");
     expect(screen.queryByRole("note", { name: "Phones can't connect" })).toBeNull();
   });
+
+  test("a_public_network_says_phones_cant_connect", async () => {
+    // Every rule in place, but Windows calls the network Public.
+    const s = await home(view({ public_network: true }));
+    expect(s.line.textContent).toContain("Network is Public: phones can't connect");
+    expect(s.line.textContent).not.toContain("Rules in place");
+    expect(s.line.textContent).toContain("choose Private");
+    // Fix can't change it.
+    expect(within(s.pc).queryByRole("button", { name: "Fix" })).toBeNull();
+    cleanup();
+    expect(firewallLine(view({ public_network: true, workers: "missing" }))).toBe(
+      "Network is Public: phones can't connect, and designs and scans are off",
+    );
+    // An older tray without the field: as before.
+    expect(firewallLine(view())).toBe("Rules in place");
+
+    // The pairing panel says the same.
+    const c = await setUp();
+    c.live.status = { ...c.live.status!, firewall: view({ public_network: true }) };
+    c.show(<ConnectionsPage />);
+    const note = await screen.findByRole("note", { name: "Phones can't connect" });
+    expect(note.textContent).toContain("Public");
+    expect(note.textContent).toContain("choose Private");
+    expect(within(note).queryByRole("button", { name: "Fix" })).toBeNull();
+  });
 });

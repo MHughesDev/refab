@@ -154,6 +154,17 @@ impl FirewallRules for WindowsFirewall {
             Err(e) => Err(format!("rule {name}: {e}")),
         }
     }
+
+    fn active_profiles(&self) -> Option<Profiles> {
+        let _com = Com::init().ok()?;
+        // SAFETY: COM is initialised on this thread; the class is Windows
+        // Firewall's own policy object, created in this process.
+        let policy: INetFwPolicy2 =
+            unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }.ok()?;
+        // SAFETY: a live interface pointer. No administrator needed.
+        let mask = unsafe { policy.CurrentProfileTypes() }.ok()?;
+        Some(profiles_of(mask))
+    }
 }
 
 /// `netsh.exe` in the system folder (never one found on `PATH`).

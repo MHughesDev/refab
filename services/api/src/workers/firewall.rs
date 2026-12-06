@@ -323,6 +323,20 @@ fn port_of(rule: &FenceRule) -> u16 {
 pub trait FirewallRules: Send + Sync {
     /// The rule named `name`, if there is one.
     fn rule(&self, name: &str) -> Result<Option<FirewallRule>, String>;
+
+    /// The profiles of the networks this PC is on now; `None` when they
+    /// can't be read.
+    fn active_profiles(&self) -> Option<Profiles> {
+        None
+    }
+}
+
+/// Whether Windows has this PC on a Public network and on no Private or
+/// domain one: the rule for phones is for the Private profile only, so
+/// phones can't connect even with every rule in place
+/// (`worker-protocol.md`, "The firewall rules").
+pub fn public_only(active: Option<Profiles>) -> bool {
+    active.is_some_and(|p| p.public && !p.private && !p.domain)
 }
 
 /// Rules held in memory (tests).
@@ -588,6 +602,9 @@ pub struct RuleStatus {
 pub struct FirewallStatus {
     /// Each rule of the list, in its order.
     pub rules: Vec<RuleStatus>,
+    /// Windows has this PC on a Public network only ([`public_only`]).
+    #[serde(default)]
+    pub public_network: bool,
 }
 
 /// The state of each rule of `list`, read through `rules`; with `Err` (no
@@ -617,7 +634,11 @@ pub fn firewall_status(
             },
         }
     };
+    let public_network = rules
+        .as_ref()
+        .is_ok_and(|r| public_only(r.active_profiles()));
     FirewallStatus {
+        public_network,
         rules: list
             .iter()
             .map(|r| {

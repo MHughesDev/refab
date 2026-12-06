@@ -138,6 +138,7 @@ function Today({ printerName }: { printerName: (id: string) => string | undefine
  * server's compute status read (`firewall`). Never a rule name or a code.
  */
 export function thisPcFirewallLine(view: FirewallView | undefined, server: ComputeFirewall | undefined): string {
+  if (view?.checked && view.public_network) return firewallLine(view);
   const trayKnows = !!view && view.checked && view.phones !== "unchecked";
   if (!trayKnows && server === "ok") return "Rule for phones in place";
   if (!trayKnows && server === "missing") return "Rule for phones missing: phones can't connect";

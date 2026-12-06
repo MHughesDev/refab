@@ -794,3 +794,45 @@ fn check_needs_only_the_phones_and_workers_rules() {
         "{err}"
     );
 }
+
+/// `refab-api firewall status`'s `public_network` (worker-protocol.md, "The
+/// firewall rules"): a Public network only, with no Private or domain one,
+/// keeps phones out whatever the rules.
+#[test]
+fn a_public_network_is_reported() {
+    struct On(FixedRules, Option<Profiles>);
+    impl FirewallRules for On {
+        fn rule(&self, name: &str) -> Result<Option<FirewallRule>, String> {
+            self.0.rule(name)
+        }
+        fn active_profiles(&self) -> Option<Profiles> {
+            self.1
+        }
+    }
+    let list = install_rules(&install());
+    let on = |domain, private, public| {
+        On(
+            in_place(&list),
+            Some(Profiles {
+                domain,
+                private,
+                public,
+            }),
+        )
+    };
+    let status = firewall_status(&list, Ok(&on(false, false, true)));
+    assert!(status.public_network);
+    assert!(status.rules.iter().all(|r| r.state == RuleState::InPlace));
+    let json: serde_json::Value = serde_json::from_str(&status_line(&status).unwrap()).unwrap();
+    assert_eq!(json["public_network"], true);
+    // A Private or domain network too: phones there can connect.
+    assert!(!firewall_status(&list, Ok(&on(false, true, true))).public_network);
+    assert!(!firewall_status(&list, Ok(&on(true, false, true))).public_network);
+    assert!(!firewall_status(&list, Ok(&on(false, true, false))).public_network);
+    // Not readable, or no firewall: false.
+    assert!(!firewall_status(&list, Ok(&On(in_place(&list), None))).public_network);
+    assert!(!firewall_status(&list, Err("no firewall".into())).public_network);
+    // An older line without it reads as false.
+    let old: FirewallStatus = serde_json::from_str(r#"{"rules":[]}"#).unwrap();
+    assert!(!old.public_network);
+}

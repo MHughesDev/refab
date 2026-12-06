@@ -49,7 +49,10 @@ struct FakeFirewall {
 
 impl FirewallTool for FakeFirewall {
     fn status(&self) -> Result<FirewallStatus, String> {
-        Ok(FirewallStatus { rules: vec![] })
+        Ok(FirewallStatus {
+            rules: vec![],
+            public_network: false,
+        })
     }
     fn add_elevated(&self) -> Elevated {
         self.log.lock().unwrap().push("firewall add".into());
@@ -247,7 +250,10 @@ async fn one_prompt_at_a_time() {
     struct Slow(Arc<tokio::sync::Notify>, AtomicUsize);
     impl FirewallTool for Slow {
         fn status(&self) -> Result<FirewallStatus, String> {
-            Ok(FirewallStatus { rules: vec![] })
+            Ok(FirewallStatus {
+                rules: vec![],
+                public_network: false,
+            })
         }
         fn add_elevated(&self) -> Elevated {
             Elevated::Exited(0)
@@ -575,6 +581,7 @@ async fn switch_on_skips_the_prompt_when_the_install_rule_is_in_place() {
                     state: RuleState::InPlace,
                     problem: None,
                 }],
+                public_network: false,
             })
         }
         fn add_elevated(&self) -> Elevated {

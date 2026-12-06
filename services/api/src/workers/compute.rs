@@ -302,7 +302,10 @@ mod tests {
             FirewallState::Unknown
         );
         assert_eq!(
-            phones_state(&FirewallStatus { rules: Vec::new() }),
+            phones_state(&FirewallStatus {
+                rules: Vec::new(),
+                public_network: false,
+            }),
             FirewallState::Unknown
         );
 
