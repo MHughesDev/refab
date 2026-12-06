@@ -78,9 +78,18 @@ mod tests {
 
     #[test]
     fn dht_socket_timeouts_never_flood_the_log() {
-        for level in [Level::TRACE, Level::DEBUG, Level::INFO, Level::WARN, Level::ERROR] {
+        for level in [
+            Level::TRACE,
+            Level::DEBUG,
+            Level::INFO,
+            Level::WARN,
+            Level::ERROR,
+        ] {
             let directives = filter_directives(level);
-            assert!(directives.ends_with(",mainline::rpc::socket=error"), "{directives}");
+            assert!(
+                directives.ends_with(",mainline::rpc::socket=error"),
+                "{directives}"
+            );
             assert_eq!(directives.matches("mainline").count(), 1, "{directives}");
         }
     }
