@@ -141,6 +141,27 @@ test('status_words_never_show_state_names', () => {
   }
 });
 
+test('an_offline_printer_shows_its_own_last_seen_and_old_readings', () => {
+  // The PC answers now, but the printer itself last answered an hour ago.
+  const t: Telemetry = { temps: [{ heater: 'nozzle', actual_c: 21.2, target_c: 0 }, { heater: 'bed', actual_c: 20.6, target_c: 0 }] };
+  const offline = { ...printer({ kind: 'offline' }, t), seen_at: NOW_S - 3600 };
+  const it = stripItem(offline, DEVICE, undefined, NOW_S);
+  assert.equal(it.online, false);
+  assert.equal(it.lastSeenAt, NOW_S - 3600);
+  assert.equal(it.lastSeenLabel, 'Last seen 1 h ago');
+  assert.equal(printerLine(it, new Set(), NOW_S), 'Offline · 1 h ago');
+  assert.equal(it.temps, 'Last reading Nozzle 21 °C · Bed 21 °C, 1 h ago');
+  assert.equal(it.nozzle, undefined);
+  assert.equal(it.bed, undefined);
+  // Online, the same readings are current.
+  const on = stripItem({ ...printer({ kind: 'idle' }, t), seen_at: NOW_S }, DEVICE, undefined, NOW_S);
+  assert.equal(on.temps, 'Nozzle 21 °C · Bed 21 °C');
+  assert.deepEqual(on.nozzle, { actual: 21, target: undefined });
+  // A server without seen_at: the PC's time.
+  const old = stripItem(printer({ kind: 'offline' }, t), { ...DEVICE, last_seen_at: NOW_S - 120 }, undefined, NOW_S);
+  assert.equal(old.lastSeenAt, NOW_S - 120);
+});
+
 test('status: labels (moved from apps/mobile)', () => {
   assert.equal(approvalLabel('auto_approve', true), 'Auto-approve');
   assert.equal(approvalLabel('auto_approve', false), 'Auto-approve, but off on the PC');

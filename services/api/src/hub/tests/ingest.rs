@@ -309,3 +309,78 @@ async fn state_reports_detect_runout_and_firmware_stop() {
     assert!(detail.contains("E_THERMAL_RUNAWAY"), "{detail}");
     assert!(!detail.contains("HALTED"), "never the driver's message");
 }
+
+/// The printer's own `seen_at` (printers-api.md): moved by a state the
+/// printer answered with and by telemetry, kept through `offline` and `error`.
+#[tokio::test]
+async fn seen_at_is_the_printers_own_last_answer() {
+    use refab_protocol::events::Telemetry;
+    let h = H::new().await;
+    let a = h.pair().await;
+    let p = h.add_printer(&a.device_id).await;
+    let mut client = h.online(&a, std::slice::from_ref(&p)).await;
+    let seen_at = async || -> Option<i64> {
+        sqlx::query_as::<_, (Option<i64>,)>(
+            "SELECT seen_at FROM printer_shadow WHERE printer_id = ?",
+        )
+        .bind(p.as_str())
+        .fetch_optional(h.db.pool())
+        .await
+        .unwrap()
+        .and_then(|(s,)| s)
+    };
+    let set_seen_at = async |v: i64| {
+        sqlx::query("UPDATE printer_shadow SET seen_at = ? WHERE printer_id = ?")
+            .bind(v)
+            .bind(p.as_str())
+            .execute(h.db.pool())
+            .await
+            .unwrap();
+    };
+
+    // Unplugged: offline and error keep the time it last answered. Each
+    // step waits for a change only that message makes.
+    client
+        .send(Some(p.clone()), state(PrinterState::Offline))
+        .await;
+    h.until(async || h.shadow_kind(&p).await.as_deref() == Some("offline"))
+        .await;
+    set_seen_at(100).await;
+    client
+        .send(
+            Some(p.clone()),
+            state(PrinterState::Error {
+                code: "halted".into(),
+                message: "The printer stopped itself.".into(),
+            }),
+        )
+        .await;
+    h.until(async || h.shadow_kind(&p).await.as_deref() == Some("error"))
+        .await;
+    assert_eq!(seen_at().await, Some(100));
+
+    // Back: a state it answered with.
+    client
+        .send(Some(p.clone()), state(PrinterState::Idle))
+        .await;
+    h.until(async || seen_at().await.is_some_and(|s| s > 100))
+        .await;
+    assert_eq!(h.shadow_kind(&p).await.as_deref(), Some("idle"));
+
+    // A reading is an answer.
+    set_seen_at(100).await;
+    client
+        .send(
+            Some(p.clone()),
+            BridgeBody::PrinterTelemetry(Telemetry {
+                temps: vec![],
+                progress_pct: None,
+                layer: None,
+                eta_s: None,
+                job_id: None,
+            }),
+        )
+        .await;
+    h.until(async || seen_at().await.is_some_and(|s| s > 100))
+        .await;
+}

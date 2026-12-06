@@ -30,6 +30,7 @@ Every route is under `/v1/…`, needs a credential (`safety-policy.md`, "Phone p
 | `state` | printer state? | Last reported by the bridge; `null` until it reports. |
 | `local_settings` | `{allow_auto_approve}`? | Last reported bridge-local settings (read-only). |
 | `telemetry` | telemetry? | Last telemetry. |
+| `seen_at` | int? | When the printer itself last answered, Unix seconds: the bridge's last telemetry for it, or its last state report that was neither `offline` nor `error`. `null` until then. The device's `last_seen_at` is the PC's bridge; this one stops when the printer is switched off or unplugged while the PC stays online, so "last seen" and old readings are the printer's own. |
 | `identity_check` | bool | M2: the server holds this network printer until a person confirms it is the same machine (see "Network printers (M2)"). `false` for USB printers. |
 | `address_changed_to` | string? | M2: a scan found this printer's identity at another address (`host:port`); the app offers it to the person. `null` otherwise. |
 

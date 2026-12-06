@@ -206,6 +206,13 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
           ],
           "description": "Last telemetry (temperatures, progress)."
         },
+        "seen_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "When the printer itself last answered (Unix seconds); null if it never has."
+        },
         "identity_check": {
           "type": "boolean",
           "description": "Held until the person confirms in the app that it is the same machine: no start, heating, moving or raw G-code until then."
@@ -228,6 +235,7 @@ A failed call answers `{code, message, detail?}`. Every call, allowed or refused
         "state",
         "local_settings",
         "telemetry",
+        "seen_at",
         "identity_check",
         "address_changed_to"
       ],

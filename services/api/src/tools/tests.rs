@@ -241,6 +241,7 @@ fn printer_record(printer: &PrinterId) -> PrinterRecord {
         state: Some(json!({"status": "idle"})),
         local_settings: Some(json!({"allow_auto_approve": false})),
         telemetry: None,
+        seen_at: None,
         identity_check: false,
         address_changed_to: None,
     }

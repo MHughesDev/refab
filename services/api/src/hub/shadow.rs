@@ -55,7 +55,8 @@ pub(super) async fn set_telemetry(
     telemetry: &Telemetry,
 ) -> Result<(), ServiceError> {
     sqlx::query(
-        "UPDATE printer_shadow SET telemetry = ?, updated_at = unixepoch() WHERE printer_id = ?",
+        "UPDATE printer_shadow SET telemetry = ?, updated_at = unixepoch(), seen_at = unixepoch()
+         WHERE printer_id = ?",
     )
     .bind(json_text(telemetry)?)
     .bind(printer.as_str())

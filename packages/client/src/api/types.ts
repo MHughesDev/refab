@@ -79,6 +79,8 @@ export interface PrinterRecord {
   /** Last reported bridge-local settings (the tray's "Allow auto-approve" tick). */
   local_settings: LocalSettings | null;
   telemetry: Telemetry | null;
+  /** Unix seconds: when the printer itself last answered; `null` if never. Older servers leave it out. */
+  seen_at?: number | null;
   /** M2: held until a person confirms it is the same machine ("Is this still <name>?"). Sent by an M2 server. */
   identity_check?: boolean;
   /** M2: a scan found this printer at this `host:port`; the app offers "Use new address". Sent by an M2 server. */

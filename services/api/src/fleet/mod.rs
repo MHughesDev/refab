@@ -169,6 +169,8 @@ pub struct PrinterRecord {
     pub local_settings: Option<Value>,
     /// Last telemetry.
     pub telemetry: Option<Value>,
+    /// When the printer itself last answered (Unix seconds).
+    pub seen_at: Option<i64>,
     /// M2: held until a person confirms it is the same machine.
     pub identity_check: bool,
     /// M2: a scan found this printer's identity at this `host:port`.
@@ -185,6 +187,7 @@ type PrinterRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<i64>,
     i64,
 );
 
@@ -209,7 +212,7 @@ macro_rules! printer_select {
             "SELECT p.printer_id, p.device_id, ",
             display_name_sql!(),
             ", p.driver, p.connection, p.discovery_key,
-                    s.state, s.local_settings, s.telemetry, ",
+                    s.state, s.local_settings, s.telemetry, s.seen_at, ",
             identity_check_sql!(),
             "
              FROM printers p LEFT JOIN printer_shadow s ON s.printer_id = p.printer_id
@@ -230,6 +233,7 @@ fn printer_from_row(r: PrinterRow) -> PrinterRecord {
         state,
         local_settings,
         telemetry,
+        seen_at,
         identity_check,
     ) = r;
     let address_changed_to = network::address_changed_to(&printer_id);
@@ -243,6 +247,7 @@ fn printer_from_row(r: PrinterRow) -> PrinterRecord {
         state: parse_json(state),
         local_settings: parse_json(local_settings),
         telemetry: parse_json(telemetry),
+        seen_at,
         identity_check: identity_check != 0,
         address_changed_to,
     }
@@ -924,6 +929,12 @@ async fn manual_control(
     Ok(sent)
 }
 
+/// Whether a reported state means the printer itself answered (its
+/// `seen_at`): any state but `offline` and `error`.
+fn answered(state: &PrinterState) -> bool {
+    !matches!(state, PrinterState::Offline | PrinterState::Error { .. })
+}
+
 /// Replace the shadow of a bridge's printers from a `state.snapshot`
 /// (ADR-0004). Printers of other bridges are ignored.
 pub async fn apply_snapshot(
@@ -943,17 +954,20 @@ pub async fn apply_snapshot(
             continue;
         }
         sqlx::query(
-            "INSERT INTO printer_shadow (printer_id, state, local_settings, telemetry, job_id, updated_at)
-             VALUES (?, ?, ?, ?, ?, unixepoch())
+            "INSERT INTO printer_shadow
+                 (printer_id, state, local_settings, telemetry, job_id, updated_at, seen_at)
+             VALUES (?, ?, ?, ?, ?, unixepoch(), CASE WHEN ? THEN unixepoch() END)
              ON CONFLICT (printer_id) DO UPDATE SET state = excluded.state,
                  local_settings = excluded.local_settings, telemetry = excluded.telemetry,
-                 job_id = excluded.job_id, updated_at = excluded.updated_at",
+                 job_id = excluded.job_id, updated_at = excluded.updated_at,
+                 seen_at = coalesce(excluded.seen_at, printer_shadow.seen_at)",
         )
         .bind(p.printer_id.as_str())
         .bind(json_text(&p.state)?)
         .bind(json_text(&p.local_settings)?)
         .bind(p.telemetry.as_ref().map(json_text).transpose()?)
         .bind(p.job_id.as_ref().map(|j| j.as_str()))
+        .bind(answered(&p.state))
         .execute(&mut **tx)
         .await?;
     }
@@ -1022,14 +1036,17 @@ pub async fn apply_state(
         logbook::detected(tx, printer, event, detail, crate::db::ts(now)).await?;
     }
     sqlx::query(
-        "INSERT INTO printer_shadow (printer_id, state, local_settings, job_id, updated_at)
-         VALUES (?, ?, '{\"allow_auto_approve\": false}', ?, unixepoch())
+        "INSERT INTO printer_shadow (printer_id, state, local_settings, job_id, updated_at, seen_at)
+         VALUES (?, ?, '{\"allow_auto_approve\": false}', ?, unixepoch(),
+                 CASE WHEN ? THEN unixepoch() END)
          ON CONFLICT (printer_id) DO UPDATE SET state = excluded.state, job_id = excluded.job_id,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at,
+             seen_at = coalesce(excluded.seen_at, printer_shadow.seen_at)",
     )
     .bind(printer.as_str())
     .bind(json_text(&change.state)?)
     .bind(change.job_id.as_ref().map(|j| j.as_str()))
+    .bind(answered(&change.state))
     .execute(&mut **tx)
     .await?;
     Ok(())

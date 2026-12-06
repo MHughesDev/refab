@@ -32,11 +32,12 @@ export interface StripItem {
   etaS?: number;
   /** Current layer, while printing or paused. */
   layer?: number;
-  /** `Nozzle 200/200 °C · Bed 60/60 °C`. */
+  /** `Nozzle 200/200 °C · Bed 60/60 °C`; when not online, `Last reading Nozzle 21 °C · Bed 21 °C, 1 h ago`. */
   temps?: string;
+  /** Only while online: an offline printer's last reading is not current. */
   nozzle?: HeaterReading;
   bed?: HeaterReading;
-  /** Unix seconds: the last traffic from the printer's bridge on the PC. */
+  /** Unix seconds: when the printer itself last answered (`seen_at`), else the last traffic from its bridge on the PC. */
   lastSeenAt: number | null;
   /** `Last seen 2 min ago`. */
   lastSeenLabel: string;
@@ -97,6 +98,15 @@ function tempsOf(t: Telemetry | null): string | undefined {
   return t.temps
     .map(r => `${name[r.heater]} ${Math.round(r.actual_c)}${typeof r.target_c === 'number' && r.target_c > 0 ? `/${Math.round(r.target_c)}` : ''} °C`)
     .join(' · ');
+}
+
+/** An offline printer's last temperatures, never as current: `Last reading Nozzle 21 °C · Bed 21 °C, 1 h ago`. */
+function lastReadingOf(t: Telemetry | null, at: number | null, nowS: number): string | undefined {
+  if (!t || t.temps.length === 0) return undefined;
+  const name = { nozzle: 'Nozzle', bed: 'Bed', chamber: 'Chamber' } as const;
+  const temps = t.temps.filter(r => Number.isFinite(r.actual_c)).map(r => `${name[r.heater]} ${Math.round(r.actual_c)} °C`).join(' · ');
+  if (!temps) return undefined;
+  return at === null ? `Last reading ${temps}` : `Last reading ${temps}, ${agoLabel(at, nowS)}`;
 }
 
 function readingOf(t: Telemetry | null, heater: 'nozzle' | 'bed'): HeaterReading | undefined {
@@ -184,7 +194,10 @@ export function stripItem(
 ): StripItem {
   const online = device?.online ?? false;
   const { label, tone } = stateOf(printer.state, online);
-  const lastSeenAt = device?.last_seen_at ?? null;
+  // The printer's own time: with the PC online and the printer unplugged,
+  // the PC's time would say "just now" (app-ui.md, "Printers").
+  const lastSeenAt = printer.seen_at ?? device?.last_seen_at ?? null;
+  const printerOnline = online && !!printer.state && printer.state.kind !== 'offline';
   const approvalMode = settings?.resolved.approval_mode ?? null;
   const pc = settings?.local?.allow_auto_approve ?? printer.local_settings?.allow_auto_approve ?? null;
   const t = printer.telemetry;
@@ -199,12 +212,12 @@ export function stripItem(
     progressPct: typeof progress === 'number' ? Math.max(0, Math.min(100, progress)) : undefined,
     etaS: running && typeof t?.eta_s === 'number' ? t.eta_s : undefined,
     layer: running && typeof t?.layer === 'number' ? t.layer : undefined,
-    temps: tempsOf(t),
-    nozzle: readingOf(t, 'nozzle'),
-    bed: readingOf(t, 'bed'),
+    temps: printerOnline ? tempsOf(t) : lastReadingOf(t, lastSeenAt, nowS),
+    nozzle: printerOnline ? readingOf(t, 'nozzle') : undefined,
+    bed: printerOnline ? readingOf(t, 'bed') : undefined,
     lastSeenAt,
-    lastSeenLabel: lastSeenLabel(lastSeenAt, online, nowS),
-    online: online && !!printer.state && printer.state.kind !== 'offline',
+    lastSeenLabel: lastSeenLabel(lastSeenAt, printerOnline, nowS),
+    online: printerOnline,
     approvalMode,
     pcAllowsAutoApprove: pc,
     approvalLabel: approvalLabel(approvalMode, pc),
