@@ -147,6 +147,31 @@ export interface MoveRequest {
   feedrate_mm_min?: number;
 }
 
+/** A printer query's name (`POST /v1/printers/{printer_id}/query`). */
+export type PrinterQueryName =
+  | 'firmware_info'
+  | 'position'
+  | 'endstops'
+  | 'temperatures'
+  | 'settings'
+  | 'bed_mesh';
+
+/** `POST /v1/printers/{printer_id}/query`: one named read-only question. */
+export interface PrinterQueryRequest {
+  query: PrinterQueryName;
+}
+
+/**
+ * `200` answer to a printer query: the fields read from the answer (a field
+ * the printer did not report is left out) and what it said, line by line.
+ */
+export interface PrinterQueryAnswer {
+  query: PrinterQueryName;
+  data: Record<string, unknown>;
+  lines: string[];
+  truncated?: boolean;
+}
+
 /** `202` answer to the temperature, home and move routes: the command sent to the bridge, once. */
 export interface ControlSentResponse {
   sent:

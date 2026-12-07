@@ -15,6 +15,7 @@ mod jobs;
 mod network;
 mod ordering;
 mod power;
+mod query;
 mod reconnect;
 mod safety;
 mod settings;

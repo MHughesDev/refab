@@ -609,6 +609,23 @@
           "type": "object"
         },
         {
+          "description": "One named, read-only question.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterQuery"
+            },
+            "type": {
+              "const": "printer.query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
           "description": "One raw G-code line (off by default).",
           "properties": {
             "payload": {
@@ -1265,6 +1282,23 @@
       "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
     },
+    "PrinterQuery": {
+      "description": "`printer.query`: one named, read-only question.",
+      "properties": {
+        "query": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryName"
+            }
+          ],
+          "description": "The question."
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
     "PrinterSettings": {
       "description": "Resolved settings for one printer.",
       "properties": {
@@ -1325,6 +1359,41 @@
         }
       },
       "type": "object"
+    },
+    "QueryName": {
+      "description": "A named, read-only question to a printer (`printer.query`; spec\n`bridge-hub-protocol.md`, \"Printer queries\"). Never G-code text: the\nbridge picks the one request its driver sends for each name.",
+      "oneOf": [
+        {
+          "const": "firmware_info",
+          "description": "Firmware name, version and capabilities (Marlin `M115`).",
+          "type": "string"
+        },
+        {
+          "const": "position",
+          "description": "Where the firmware believes the head is (Marlin `M114`).",
+          "type": "string"
+        },
+        {
+          "const": "endstops",
+          "description": "Each endstop open or triggered (Marlin `M119`).",
+          "type": "string"
+        },
+        {
+          "const": "temperatures",
+          "description": "Heater readings and targets (Marlin `M105`).",
+          "type": "string"
+        },
+        {
+          "const": "settings",
+          "description": "The settings in memory (Marlin `M503`).",
+          "type": "string"
+        },
+        {
+          "const": "bed_mesh",
+          "description": "The levelling state and mesh (Marlin `M420 V`).",
+          "type": "string"
+        }
+      ]
     },
     "RawGcode": {
       "description": "`printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).",

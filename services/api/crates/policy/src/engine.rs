@@ -162,8 +162,8 @@ fn check_allow_list<'a>(req: &Request<'a>) -> Result<Option<PrinterFacts<'a>>, R
 
 // ---------------------------------------------------------------- 4. enabled, state, schedule
 
-/// Check 4: A physical action needs the printer enabled; heat, move and raw G-code
-/// need it idle or paused; a resume needs it paused; a start needs the
+/// Check 4: A physical action needs the printer enabled; heat, move, raw
+/// G-code and a printer query need it idle or paused; a resume needs it paused; a start needs the
 /// schedule and quiet hours to allow it now. Turning a heater off is
 /// stop-direction (not physical): allowed in any state.
 fn check_schedule(req: &Request<'_>, p: PrinterFacts<'_>) -> Result<(), Reason> {
@@ -173,7 +173,11 @@ fn check_schedule(req: &Request<'_>, p: PrinterFacts<'_>) -> Result<(), Reason> 
     }
     match req.action {
         Action::SetTemperature { .. } if req.action.is_heater_off() => {}
-        Action::SetTemperature { .. } | Action::Home | Action::Move | Action::RawGcode => {
+        Action::SetTemperature { .. }
+        | Action::Home
+        | Action::Move
+        | Action::RawGcode
+        | Action::Query => {
             if !matches!(p.state, PrinterState::Idle | PrinterState::Paused { .. }) {
                 return Err(Reason::PrinterNotIdleOrPaused {
                     state: state_name(p.state),

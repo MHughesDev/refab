@@ -27,6 +27,7 @@ mod driver;
 pub mod fixtures;
 pub mod gcode;
 mod identify;
+pub mod query;
 pub mod rpc;
 pub mod sim;
 pub mod state;
@@ -39,6 +40,7 @@ pub use driver::{
     QUERY_CONFIG, QUERY_SYSTEM_INFO,
 };
 pub use identify::{IDENTIFY_REQUESTS, IDENTIFY_TIMEOUT, Identification, identify, identify_at};
+pub use query::QUERY_REQUESTS;
 pub use refab_driver::transport::address::check_printer_ip;
 pub use refab_driver::transport::net::{Endpoint, NetConfig};
 pub use state::{ERROR_KLIPPY_DISCONNECTED, ERROR_PRINTER_PAUSED};

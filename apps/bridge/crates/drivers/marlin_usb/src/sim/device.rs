@@ -641,6 +641,16 @@ impl<'a> Session<'a> {
                 self.write("X:0.00 Y:0.00 Z:0.00 E:0.00 Count X:0 Y:0 Z:0")
                     .await?;
             }
+            "M119" => {
+                for line in [
+                    "Reporting endstop status",
+                    "x_min: open",
+                    "y_min: open",
+                    "z_min: TRIGGERED",
+                ] {
+                    self.write(line).await?;
+                }
+            }
             w if !is_known(w)
                 || (w == "M155" && !self.dev.config.firmware.report.auto_temp_report()) =>
             {
@@ -717,6 +727,7 @@ fn is_known(word: &str) -> bool {
             | "M114"
             | "M115"
             | "M117"
+            | "M119"
             | "M118"
             | "M140"
             | "M155"

@@ -103,6 +103,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | B → S | `printer.discovered` | New printer found on USB or the network |
 | B → S | `printer.local_settings` | Read-only report of `local`-owned settings, e.g. `allow_auto_approve` per printer (also part of `state.snapshot`) |
 | B → S | `printer.capabilities` | What the printer reported about itself through read-only queries (ADR-0033): firmware, build volume, levelling, probe offset, speed and acceleration limits |
+| B → S | `printer.query_answer` | The answer to a `printer.query`: the printer's lines and the fields read from them |
 | B → S | `job.progress` / `job.finished` / `job.failed` | Job events |
 | B → S | `camera.snapshot` | JPEG reference (uploaded to a one-time URL on the server) |
 | B → S | `ack` / `result` | Command responses |
@@ -113,6 +114,7 @@ Unknown fields are ignored everywhere (see Versioning). Unknown values of an enu
 | S → B | `job.pause` / `job.resume` / `job.cancel` | Job control. `job.resume` after a fault pause carries a human approval token (safety policy, gate rule 8) |
 | S → B | `printer.emergency_stop` | Halt the printer at once (driver `emergency_stop`). Never refused for clock skew or missing config |
 | S → B | `printer.set_temperature` / `printer.home` / `printer.move` | Manual control (scope-gated) |
+| S → B | `printer.query` | One read-only question to a printer, by name (`firmware_info`, `position`, `endstops`, `temperatures`, `settings`, `bed_mesh`); never G-code text |
 | S → B | `printer.gcode` | Raw G-code (off by default) |
 | S → B | `camera.request_snapshot` / `camera.stream_start` | Camera |
 | S → B | `config.sync` | Resolved settings for this device and its printers. Never contains `local`-owned fields; the bridge ignores them if present |
@@ -148,6 +150,7 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 | `printer.discovered` | D | `discovery_key` string (stable per physical printer on this bridge) · `transport` `usb` \| `network` · `driver`? string · `name`? · `model`? · `address`? (COM port or host:port) · USB only: `printer_board`? boolean (the port's USB vendor and product ID are on the USB driver's list of 3D-printer boards and USB-serial chips; absent from an older bridge) · M2, network only: `source` `mdns` \| `typed` · `needs_key` boolean · `checked` boolean · `command_id`? (the `discovery.probe` it answers) |
 | `printer.local_settings` | P | local settings: `allow_auto_approve` boolean (owner `local`, default `false`) · M2: `interrupted_at`? timestamp, the bridge's own record of the last interruption on this printer ("Auto-approve at the bridge (M2)"); not a setting |
 | `printer.capabilities` | P | capabilities report (see "Printer capabilities") |
+| `printer.query_answer` | P | `command_id` (the `printer.query` it answers) · `query` query name · `data` object (fields per query, see "Printer queries") · `lines` [string], at most 400, each at most 256 characters · `truncated`? boolean (`true` when more was said and left out) |
 | `job.progress` | P | `job_id` · `progress_pct` number 0–100 · `layer`? · `eta_s`? |
 | `job.finished` | P | `job_id` |
 | `job.failed` | P | `job_id` · `code` string · `message` string |
@@ -176,6 +179,27 @@ Scope: **P** = printer-scoped (`printer_id` required), **D** = device-scoped (`p
 
 The bridge detects a printer only through read-only queries, only while it is idle, and its gate lets through exactly the queries `printer-driver-interface.md` ("Detection") lists. The server stores the report as the printer's detected settings (`capabilities.*`, owner `detected`, written by `detection`; `configuration.md`, `printers-api.md` "Printer profile"); a value outside its field's range is left out. When anything changed, the hub then sends the bridge a fresh `config.sync`.
 
+**Printer queries** (`printer.query`, the `query_printer` tool; `mcp-tools.md`). The server asks one named question; the bridge, never the server or an agent, picks the request its driver sends, and nothing else can be asked. The gate lets the command through on rules 1, 2, 5 (nothing to check: it is not a remote action; a printer the bridge does not know is refused by the core, `not_allowed`) and 8 (`idle` or `paused`, else `printer_not_idle`); it is Observe class, so rules 3, 4, 6, 7, 9 and 10 do not apply. The bridge core then checks again each request the driver would send, as for detection: the request must be the one for that name on the driver's list, with the printer still idle or paused. It answers with one `printer.query_answer` (with `command_id`), then `result: ok`; or `result: error` with `code`:
+
+| `code` | When |
+|---|---|
+| `unsupported` | The driver answers no queries, or not this one (OctoPrint in v1) |
+| `no_power` | The driver knows the printer runs on USB power only (`marlin_usb`: its last power check failed on this connection; `printer-driver-interface.md`, "Power check") |
+| `wrong_state` | The printer is in error, halted, offline or busy on the printer itself |
+| `not_connected`, `disconnected` | No connection to the printer |
+| `timeout` | No answer within 10 s |
+
+| `query` | `marlin_usb` sends | `moonraker` asks | `data` |
+|---|---|---|---|
+| `firmware_info` | `M115` | `GET /printer/info` | `firmware_name` · `firmware_version`? · `machine_type`? · `protocol_version`? · `extruder_count`? · `capabilities`? (`Cap:` flags, name → boolean) |
+| `position` | `M114` | `GET /printer/objects/query?gcode_move&toolhead` | `x_mm`, `y_mm`, `z_mm` · `e_mm`? · `homed_axes`? (Moonraker) |
+| `endstops` | `M119` | `GET /printer/query_endstops/status` | `endstops`: name → `open` \| `triggered` |
+| `temperatures` | `M105` | `GET /printer/objects/query?extruder&heater_bed` | `temps` [`{heater, index?, actual_c, target_c?}`] |
+| `settings` | `M503` | `GET /printer/objects/query?configfile=settings` | where reported: `steps_per_mm`, `max_feedrate_mm_s`, `max_accel_mm_s2` (each `{x, y, z, e?}`), `acceleration_mm_s2` `{print?, retract?, travel?}`, `home_offset_mm` `{x, y, z}`, `probe_offset_mm` `{x?, y?, z}`, `hotend_pid` and `bed_pid` `{p, i, d}`, `leveling_on`, `fade_height_mm` |
+| `bed_mesh` | `M420 V` | `GET /printer/objects/query?bed_mesh` | `leveling_on`? · `mesh`? (rows of Z offsets, mm) · `profile`? (Moonraker) |
+
+`lines` is what the printer said, without the final `ok` (`marlin_usb`; the `ok` itself when it carries the answer, as `M105`'s does), or Moonraker's answer as indented JSON, one line of it per line (for `settings`, only the `printer`, `extruder`, `heater_bed`, `probe`, `bltouch` and `bed_mesh` sections). A field the driver cannot read is left out, never guessed. The answer changes nothing on the bridge: not the capabilities report, not the printer's state. A query never interrupts a job line or the driver's own temperature polling: it waits its turn in the driver's queue like any other line.
+
 **Printer state** is an object tagged by `kind`: `offline`, `idle`, `preparing`, `printing`, `finishing`, `busy`, `paused` with `reason`, or `error` with `code` and `message`. Pause `reason` is `command` (a `job.pause`), or a fault: `runout`, `thermal`, `error`, `failed_print`, `interrupted` (a USB print interrupted by a bridge restart or sleep), or `panel` (paused on the printer itself, from its screen or button; treated like a fault because someone may be working at the printer). After a fault pause, `job.resume` needs a `human` token (safety policy, gate rule 8).
 
 ### Server → bridge
@@ -194,6 +218,7 @@ The bridge detects a printer only through read-only queries, only while it is id
 | `printer.set_temperature` | P | `heater` · `index`? · `target_c` °C |
 | `printer.home` | P | `axes` [`x` \| `y` \| `z`], at least one |
 | `printer.move` | P | relative move: `x_mm`? · `y_mm`? · `z_mm`? · `feedrate_mm_min`? |
+| `printer.query` | P | `query`: `firmware_info` \| `position` \| `endstops` \| `temperatures` \| `settings` \| `bed_mesh` (any other value fails to parse) |
 | `printer.gcode` | P | `line` string: one line, no CR or LF (a line break fails to parse) |
 | `camera.request_snapshot` | P | `upload_url` secret (one-time URL on the server's loopback address for the JPEG) |
 | `camera.stream_start` | P | `ingest_url` secret (on the server's loopback address) · `max_duration_s` integer |

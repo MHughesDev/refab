@@ -1,6 +1,7 @@
 //! A spy driver: records every call that could act on a printer, and lets
 //! the test push driver events (a pause with no reason, for instance).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
@@ -24,6 +25,8 @@ pub(crate) struct Spy {
     events: broadcast::Sender<PrinterEvent>,
     /// While `true`, `prepare_job` waits.
     hold_prepare: Arc<watch::Sender<bool>>,
+    /// While `true`, a query never answers.
+    hold_query: Arc<AtomicBool>,
 }
 
 impl Default for Spy {
@@ -33,6 +36,7 @@ impl Default for Spy {
             state: Arc::new(Mutex::new(PrinterState::Offline)),
             events: broadcast::channel(256).0,
             hold_prepare: Arc::new(watch::channel(false).0),
+            hold_query: Arc::default(),
         }
     }
 }
@@ -61,6 +65,11 @@ impl Spy {
     /// Make `prepare_job` wait (`true`) or let it finish (`false`).
     pub(crate) fn hold_prepare(&self, hold: bool) {
         self.hold_prepare.send_replace(hold);
+    }
+
+    /// Make a query never answer (`true`), or answer `unsupported`.
+    pub(crate) fn hold_query(&self, hold: bool) {
+        self.hold_query.store(hold, Ordering::SeqCst);
     }
 
     /// The printer reports an event.
@@ -200,6 +209,20 @@ impl PrinterDriver for SpyDriver {
     async fn send_gcode(&mut self, line: &str) -> refab_driver::Result<()> {
         self.0.record(format!("send_gcode {line}"));
         Ok(())
+    }
+
+    async fn query(
+        &mut self,
+        query: refab_driver::PrinterQuery,
+        _allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> refab_driver::Result<refab_driver::QueryAnswer> {
+        self.0.record(format!("query {query}"));
+        if self.0.hold_query.load(Ordering::SeqCst) {
+            futures::future::pending::<()>().await;
+        }
+        Err(refab_driver::DriverError::Unsupported(format!(
+            "the {query} query: the spy answers none"
+        )))
     }
 
     async fn snapshot(&self) -> refab_driver::Result<Option<Jpeg>> {

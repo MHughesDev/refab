@@ -429,7 +429,7 @@ pub async fn hold_for_identity(
 }
 
 /// Commands a printer held for an identity check never gets: start,
-/// resume, heating, moving and raw G-code. Turning a heater off (a target
+/// resume, heating, moving, raw G-code and printer queries. Turning a heater off (a target
 /// of 0) is stop-direction and never held back.
 pub fn held_back(body: &CommandBody) -> bool {
     matches!(
@@ -439,6 +439,7 @@ pub fn held_back(body: &CommandBody) -> bool {
             | CommandBody::PrinterHome(_)
             | CommandBody::PrinterMove(_)
             | CommandBody::PrinterGcode(_)
+            | CommandBody::PrinterQuery(_)
     ) || matches!(body, CommandBody::PrinterSetTemperature(t) if t.target_c != 0.0)
 }
 

@@ -38,6 +38,9 @@ loopback-for-tests = ["net"]
 async-trait = "0.1.92"
 futures = { version = "0.3.34", default-features = false, features = ["std", "async-await"] }
 tokio = { version = "1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
+# `QueryAnswer::data` (printer queries): MIT OR Apache-2.0, the version the
+# workspace already locks.
+serde_json = "1.0.154"
 bytes = { version = "1.12.2", optional = true }
 http-body-util = { version = "0.1.5", optional = true }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"], optional = true }

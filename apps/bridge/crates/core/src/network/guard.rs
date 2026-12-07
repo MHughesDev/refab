@@ -12,7 +12,7 @@
 use futures::stream::BoxStream;
 use refab_driver::{
     Axes, Capabilities, DriverError, Heater, Jpeg, LocalJob, PreparedJob, PrinterDriver,
-    PrinterEvent, PrinterState, RelativeMove, Result, async_trait,
+    PrinterEvent, PrinterQuery, PrinterState, QueryAnswer, RelativeMove, Result, async_trait,
 };
 
 use super::{code, identity_hash};
@@ -154,6 +154,15 @@ impl<D: PrinterDriver> PrinterDriver for IdentityGuard<D> {
     async fn send_gcode(&mut self, line: &str) -> Result<()> {
         self.refuse_if_different()?;
         self.inner.send_gcode(line).await
+    }
+
+    async fn query(
+        &mut self,
+        query: PrinterQuery,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<QueryAnswer> {
+        self.refuse_if_different()?;
+        self.inner.query(query, allow).await
     }
 
     async fn snapshot(&self) -> Result<Option<Jpeg>> {

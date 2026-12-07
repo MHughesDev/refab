@@ -456,6 +456,9 @@ impl FakeMoonraker {
             "idle_timeout" => json!({"state": st.idle_state, "printing_time": 0.0}),
             "pause_resume" => json!({"is_paused": st.is_paused}),
             "toolhead" => json!({"homed_axes": "xyz", "position": [0.0, 0.0, 0.0, 0.0]}),
+            "gcode_move" => {
+                json!({"gcode_position": [0.0, 0.0, 0.0, 0.0], "homing_origin": [0.0, 0.0, 0.0, 0.0]})
+            }
             "filament_switch_sensor runout" if st.cfg.model == SimModel::Voron => {
                 json!({"filament_detected": st.filament_detected, "enabled": true})
             }
@@ -573,6 +576,10 @@ impl FakeMoonraker {
                     SimModel::Voron => fixtures::OBJECTS_LIST_VORON,
                     SimModel::Ender3 => fixtures::OBJECTS_LIST_ENDER3,
                 }),
+            ),
+            ("GET", "/printer/query_endstops/status") if ready => json_response(
+                200,
+                &json!({"result": {"x": "open", "y": "open", "z": "TRIGGERED"}}),
             ),
             ("GET", "/printer/objects/query") if st.klippy_connected => {
                 let mut status = Map::new();

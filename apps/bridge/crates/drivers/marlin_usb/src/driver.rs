@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use futures::stream::{self, BoxStream};
 use refab_driver::{
     Axes, Capabilities, DisconnectSignal, DriverError, Heater, JobLocation, Jpeg, LocalJob,
-    PreparedJob, PrinterDriver, PrinterEvent, PrinterState, RelativeMove, Result, SharedClock,
-    StreamTransport, Temperature, error_code,
+    PreparedJob, PrinterDriver, PrinterEvent, PrinterQuery, PrinterState, QueryAnswer,
+    RelativeMove, Result, SharedClock, StreamTransport, Temperature, error_code,
 };
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -55,6 +55,9 @@ pub struct MarlinDriver {
     conn: Option<Connection>,
     /// When the power check last passed on this connection.
     power_checked: Option<Instant>,
+    /// The last power check on this connection failed: the motors and
+    /// heaters have no power, so a printer query is refused.
+    power_failed: bool,
 }
 
 impl std::fmt::Debug for MarlinDriver {
@@ -83,6 +86,7 @@ impl MarlinDriver {
             report: None,
             conn: None,
             power_checked: None,
+            power_failed: false,
         }
     }
 
@@ -131,11 +135,19 @@ impl MarlinDriver {
     /// Sends one read-only query (one of [`detect::QUERIES`]) and returns
     /// the lines the printer answered before its `ok`.
     pub(crate) async fn query(&self, line: &str) -> Result<Vec<String>> {
+        self.read_only(line, false).await
+    }
+
+    /// Sends one read-only line: a detection query, or with `paused_ok` a
+    /// printer query (`crate::query::QUERY_LINES`), which may also run
+    /// while paused.
+    async fn read_only(&self, line: &str, paused_ok: bool) -> Result<Vec<String>> {
         let conn = self.conn.as_ref().ok_or(DriverError::NotConnected)?;
         let (tx, rx) = oneshot::channel();
         conn.cmds
             .send(Cmd::Query {
                 line: line.to_owned(),
+                paused_ok,
                 reply: tx,
             })
             .await
@@ -249,6 +261,7 @@ impl MarlinDriver {
             self.manual(vec!["M104 S0".into()], None, false).await?;
             risen
         };
+        self.power_failed = !passed;
         if passed {
             self.power_checked = Some(self.clock.now());
             self.shared.log("power check: the heaters have power");
@@ -518,6 +531,7 @@ impl PrinterDriver for MarlinDriver {
         self.caps = None;
         self.report = None;
         self.power_checked = None;
+        self.power_failed = false;
         self.shared.set_temps(Vec::new());
         self.shared.set_state(PrinterState::Offline);
 
@@ -615,6 +629,7 @@ impl PrinterDriver for MarlinDriver {
         self.shut_down_connection().await;
         self.caps = None;
         self.power_checked = None;
+        self.power_failed = false;
         self.shared.set_state(PrinterState::Offline);
         Ok(())
     }
@@ -767,6 +782,30 @@ impl PrinterDriver for MarlinDriver {
             _ => {}
         }
         self.manual(vec![code.to_owned()], None, false).await
+    }
+
+    async fn query(
+        &mut self,
+        query: PrinterQuery,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<QueryAnswer> {
+        self.live()?;
+        // A board on USB power alone answers, but what it says about its
+        // motors means nothing: refused in plain words.
+        if self.power_failed {
+            return Err(no_power());
+        }
+        let line = crate::query::line(query);
+        if !allow(line) {
+            self.shared
+                .log(format!("query: {line} not allowed by the gate; not sent"));
+            return Err(DriverError::WrongState {
+                action: "ask the printer",
+                state: self.shared.state(),
+            });
+        }
+        let lines = self.read_only(line, true).await?;
+        Ok(crate::query::answer(query, lines))
     }
 
     async fn snapshot(&self) -> Result<Option<Jpeg>> {

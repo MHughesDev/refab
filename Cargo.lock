@@ -4543,6 +4543,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "log",
+ "serde_json",
  "tokio",
  "tokio-tungstenite",
 ]

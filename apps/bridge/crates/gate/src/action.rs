@@ -22,6 +22,9 @@ pub enum ActionClass {
     RawGcode,
     /// Snapshots and streams.
     Camera,
+    /// `printer.query`: one named, read-only question (Observe class).
+    /// Needs the printer idle or paused (rule 8), nothing else.
+    Query,
     /// Configuration and housekeeping that moves nothing: `printer.add`,
     /// `printer.update`, `printer.remove`, `job.prepare`, `config.sync`,
     /// `discovery.scan`, `discovery.probe` (M2), `bridge.update_available`.
@@ -41,6 +44,7 @@ impl ActionClass {
             CommandBody::PrinterSetTemperature(_) => ActionClass::Heat,
             CommandBody::PrinterHome(_) | CommandBody::PrinterMove(_) => ActionClass::Move,
             CommandBody::PrinterGcode(_) => ActionClass::RawGcode,
+            CommandBody::PrinterQuery(_) => ActionClass::Query,
             CommandBody::CameraRequestSnapshot(_) | CommandBody::CameraStreamStart(_) => {
                 ActionClass::Camera
             }
@@ -77,7 +81,10 @@ impl ActionClass {
             ActionClass::Heat => Some(RemoteAction::Heat),
             ActionClass::Move => Some(RemoteAction::Move),
             ActionClass::Camera => Some(RemoteAction::Camera),
-            ActionClass::Stop | ActionClass::RawGcode | ActionClass::Manage => None,
+            ActionClass::Stop
+            | ActionClass::RawGcode
+            | ActionClass::Manage
+            | ActionClass::Query => None,
         }
     }
 }

@@ -31,6 +31,9 @@ pub trait PrinterDriver: Send + Sync {
     async fn home(&mut self, axes: Axes) -> Result<()>;
     async fn move_axes(&mut self, mv: RelativeMove) -> Result<()>;
     async fn send_gcode(&mut self, line: &str) -> Result<()>;   // only if allowed
+    /// One read-only question by name (`printer.query`), each request
+    /// passed to `allow` (the bridge's gate) first. Default: `Unsupported`.
+    async fn query(&mut self, query: PrinterQuery, allow: &(dyn Fn(&str) -> bool + Send + Sync)) -> Result<QueryAnswer>;
 
     /// Camera, if any.
     async fn snapshot(&self) -> Result<Option<Jpeg>>;
@@ -65,6 +68,15 @@ All of these are in `refab_driver` and are plain data (`Clone + Debug + PartialE
 |---|---|---|
 | `marlin_usb` | `M115`, `M503`, `M420 V` | `M500`, `M501`, `M502` (EEPROM), `G29`, `M420 S…`, `M851 …` with values, `M503` with parameters, anything that moves or heats |
 | `moonraker` | `GET /printer/objects/query?configfile=settings`, `GET /printer/objects/query?bed_mesh`, `GET /machine/system_info` | any `POST`, `/printer/gcode/script`, `/printer/restart`, `/printer/firmware_restart`, `/machine/reboot`, `/machine/shutdown`, `/machine/services/…`, file changes |
+
+## Queries
+`query` answers one named question (`PrinterQuery`: `FirmwareInfo`, `Position`, `Endstops`, `Temperatures`, `Settings`, `BedMesh`; `bridge-hub-protocol.md`, "Printer queries") with a `QueryAnswer { data: serde_json::Map, lines: Vec<String>, truncated: bool }`: the fields read from the answer (left out when unreadable, never guessed) and the printer's own lines, at most 400 of at most 256 characters each. Like detection, it only reads: each request it would send goes to `allow` first, and a refused one is not sent (`WrongState`). It runs while the printer is `Idle` or `Paused` (`WrongState` otherwise), and changes nothing the driver reports (capabilities, state). A driver that answers no query keeps the default, `Unsupported`.
+
+| Driver | Name → request | Refused |
+|---|---|---|
+| `marlin_usb` | `FirmwareInfo` `M115`, `Position` `M114`, `Endstops` `M119`, `Temperatures` `M105`, `Settings` `M503`, `BedMesh` `M420 V`, exactly these bytes, queued like any manual line (behind the line in flight, never ahead of a job line or instead of a temperature poll) | `no_power` after a failed power check on this connection (the motors read nothing real); `WrongState` while halted |
+| `moonraker` | `FirmwareInfo` `GET /printer/info`, `Position` `GET /printer/objects/query?gcode_move&toolhead`, `Endstops` `GET /printer/query_endstops/status`, `Temperatures` `GET /printer/objects/query?extruder&heater_bed`, `Settings` `GET /printer/objects/query?configfile=settings`, `BedMesh` `GET /printer/objects/query?bed_mesh` | after an emergency stop (`WrongState`) |
+| `octoprint` | none in v1 (`Unsupported`: OctoPrint would need raw G-code through its terminal, which Refab does not send) | every query |
 
 ## Behaviour every driver guarantees
 The conformance suite (see Testing) checks each of these against the driver's simulator.

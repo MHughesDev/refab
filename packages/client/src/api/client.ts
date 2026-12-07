@@ -79,6 +79,8 @@ import type {
   HomeRequest,
   MoveRequest,
   MeResponse,
+  PrinterQueryAnswer,
+  PrinterQueryRequest,
   PrinterRecord,
   PrinterResponse,
   PrintersResponse,
@@ -435,6 +437,11 @@ export class RefabApi {
   /** Jog the axes by a relative distance in mm. */
   movePrinter(printerId: PrinterId, body: MoveRequest): Promise<ControlSentResponse> {
     return this.call('POST', `/v1/printers/${seg(printerId)}/move`, body);
+  }
+
+  /** Ask the printer one named read-only question; waits up to 15 s for its answer. */
+  queryPrinter(printerId: PrinterId, body: PrinterQueryRequest): Promise<PrinterQueryAnswer> {
+    return this.call('POST', `/v1/printers/${seg(printerId)}/query`, body);
   }
 
   // --- Human-only actions: called only from a person's tap ----------------------

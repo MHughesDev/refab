@@ -57,6 +57,7 @@ use crate::error::ServiceError;
 use crate::files::{FileKind, MAX_BYTES, NewFile};
 use crate::fleet::discovery::{AddFound, ScanResult};
 use crate::fleet::logbook::{Kind as LogKind, LogEvent, LogFilter, Source as LogSource};
+use crate::fleet::query::{QueryAnswerView, QueryRequest};
 use crate::fleet::setup::SetupChange;
 use crate::fleet::{
     Added, HomeRequest, ManualHeater, MoveRequest, SentCommand, SetTemperatureRequest,
@@ -215,6 +216,11 @@ const TOOLS: &[(&str, GrantScope, &str)] = &[
         "move_axes",
         GrantScope::Control,
         "Jog a printer's axes by a relative distance in mm (x_mm, y_mm, z_mm, + or -) on an idle or paused printer, if moving is allowed on it; refused if the printer's motors have no power, and a refusal says why.",
+    ),
+    (
+        "query_printer",
+        GrantScope::View,
+        "Ask an idle or paused printer one read-only question by name (firmware_info, position, endstops, temperatures, settings or bed_mesh) and get the firmware's answer as fields and the lines it sent. Never G-code; changes nothing; a refusal says why.",
     ),
     (
         "get_settings",
@@ -520,6 +526,7 @@ fn outcome_of(result: &Result<ToolOutput, ToolError>) -> Outcome {
             | "not_found"
             | "unavailable"
             | "internal"
+            | "query_failed"
             | "routing_needs_a_model" => Outcome::Error,
             _ => Outcome::Refused,
         },
@@ -631,6 +638,13 @@ struct MoveInput {
     z_mm: Option<f64>,
     #[serde(default)]
     feedrate_mm_min: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueryInput {
+    printer_id: PrinterId,
+    query: refab_protocol::commands::QueryName,
 }
 
 #[derive(Deserialize)]
@@ -793,6 +807,22 @@ fn output(result: Value, summary: String) -> Result<ToolOutput, ToolError> {
 
 fn to_json<T: Serialize>(v: &T) -> Result<Value, ToolError> {
     serde_json::to_value(v).map_err(internal)
+}
+
+fn query_summary(answer: &QueryAnswerView, printer: &PrinterId) -> String {
+    let lines = match answer.lines.len() {
+        1 => "1 line".to_owned(),
+        n => format!("{n} lines"),
+    };
+    let cut = if answer.truncated {
+        ", the rest left out"
+    } else {
+        ""
+    };
+    format!(
+        "Printer {printer} answered the {} query ({lines}{cut}).",
+        answer.query
+    )
 }
 
 fn state_name(state: JobState) -> String {
@@ -1292,6 +1322,14 @@ async fn run(
                 json!({ "sent": to_json(&sent)? }),
                 sent_summary(&sent, &i.printer_id),
             )
+        }
+        "query_printer" => {
+            let i: QueryInput = parse(input)?;
+            let answer = b
+                .query_printer(who, &i.printer_id, QueryRequest { query: i.query })
+                .await
+                .map_err(service_error)?;
+            output(to_json(&answer)?, query_summary(&answer, &i.printer_id))
         }
         "move_axes" => {
             let i: MoveInput = parse(input)?;

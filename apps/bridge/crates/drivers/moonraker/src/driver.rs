@@ -15,8 +15,8 @@ use refab_driver::transport::net::{Endpoint, HttpTransport, NetConfig, WsTranspo
 use refab_driver::transport::{Body, Request, RequestTransport};
 use refab_driver::{
     Axes, Capabilities, ClockExt, DriverError, Heater, JobLocation, Jpeg, LocalJob, Message,
-    MessageTransport, PreparedJob, PrinterDriver, PrinterEvent, PrinterState, RelativeMove, Result,
-    SharedClock,
+    MessageTransport, PreparedJob, PrinterDriver, PrinterEvent, PrinterQuery, PrinterState,
+    QueryAnswer, RelativeMove, Result, SharedClock,
 };
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -676,6 +676,30 @@ impl PrinterDriver for MoonrakerDriver {
             .map_err(DriverError::InvalidArgument)?;
         self.not_stopped("send G-code")?;
         self.script(&code).await
+    }
+
+    async fn query(
+        &mut self,
+        query: PrinterQuery,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<QueryAnswer> {
+        self.live()?;
+        self.not_stopped("ask the printer")?;
+        self.require_state("ask the printer", |s| {
+            matches!(s, PrinterState::Idle | PrinterState::Paused)
+        })?;
+        let request = crate::query::request(query);
+        if !allow(request) {
+            self.shared.log(format!(
+                "query: {request} not allowed by the gate; not sent"
+            ));
+            return Err(DriverError::WrongState {
+                action: "ask the printer",
+                state: self.shared.state(),
+            });
+        }
+        let result = self.get(&request["GET ".len()..]).await?;
+        Ok(crate::query::answer(query, &result))
     }
 
     async fn snapshot(&self) -> Result<Option<Jpeg>> {

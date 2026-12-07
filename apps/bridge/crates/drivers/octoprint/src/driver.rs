@@ -9,8 +9,9 @@ use futures::stream::{self, BoxStream};
 use refab_driver::transport::{Body, Request};
 use refab_driver::{
     Axes, Capabilities, ClockExt, DriverError, Heater, JobLocation, Jpeg, LocalJob,
-    MessageConnection, MessageTransport, PreparedJob, PrinterDriver, PrinterEvent, PrinterState,
-    RelativeMove, RequestTransport, Result, SharedClock, async_trait, error_code,
+    MessageConnection, MessageTransport, PreparedJob, PrinterDriver, PrinterEvent, PrinterQuery,
+    PrinterState, QueryAnswer, RelativeMove, RequestTransport, Result, SharedClock, async_trait,
+    error_code,
 };
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -715,6 +716,19 @@ impl PrinterDriver for OctoPrintDriver {
         Err(DriverError::Unsupported(
             "raw G-code (OctoPrint printers use typed controls only)".into(),
         ))
+    }
+
+    async fn query(
+        &mut self,
+        query: PrinterQuery,
+        _allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<QueryAnswer> {
+        self.live()?;
+        // OctoPrint has no typed route for these: they would need raw G-code
+        // through its terminal, which Refab never sends (spec: Queries).
+        Err(DriverError::Unsupported(format!(
+            "the {query} query: Refab cannot ask a printer behind OctoPrint yet (it would need raw G-code through OctoPrint's terminal); its temperatures and state are in the printer's status"
+        )))
     }
 
     async fn snapshot(&self) -> Result<Option<Jpeg>> {

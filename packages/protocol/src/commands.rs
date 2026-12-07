@@ -223,6 +223,65 @@ pub struct Move {
     pub feedrate_mm_min: Option<f64>,
 }
 
+/// A named, read-only question to a printer (`printer.query`; spec
+/// `bridge-hub-protocol.md`, "Printer queries"). Never G-code text: the
+/// bridge picks the one request its driver sends for each name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+#[serde(rename_all = "snake_case")]
+pub enum QueryName {
+    /// Firmware name, version and capabilities (Marlin `M115`).
+    FirmwareInfo,
+    /// Where the firmware believes the head is (Marlin `M114`).
+    Position,
+    /// Each endstop open or triggered (Marlin `M119`).
+    Endstops,
+    /// Heater readings and targets (Marlin `M105`).
+    Temperatures,
+    /// The settings in memory (Marlin `M503`).
+    Settings,
+    /// The levelling state and mesh (Marlin `M420 V`).
+    BedMesh,
+}
+
+impl QueryName {
+    /// Every query, in the spec's order.
+    pub const ALL: [QueryName; 6] = [
+        QueryName::FirmwareInfo,
+        QueryName::Position,
+        QueryName::Endstops,
+        QueryName::Temperatures,
+        QueryName::Settings,
+        QueryName::BedMesh,
+    ];
+
+    /// The name on the wire, e.g. `bed_mesh`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QueryName::FirmwareInfo => "firmware_info",
+            QueryName::Position => "position",
+            QueryName::Endstops => "endstops",
+            QueryName::Temperatures => "temperatures",
+            QueryName::Settings => "settings",
+            QueryName::BedMesh => "bed_mesh",
+        }
+    }
+}
+
+impl std::fmt::Display for QueryName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// `printer.query`: one named, read-only question.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct PrinterQuery {
+    /// The question.
+    pub query: QueryName,
+}
+
 /// `printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(Arbitrary))]

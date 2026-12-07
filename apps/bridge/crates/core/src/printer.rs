@@ -38,12 +38,15 @@ use futures::{FutureExt, StreamExt};
 use refab_config::{FaultResponse, ResolvedPrinter};
 use refab_driver::{
     Axes, BoxStream, Capabilities, DriverError, Heater as DriverHeater, LocalJob, PreparedJob,
-    PrinterDriver, PrinterEvent, PrinterState as DriverState, RelativeMove, error_code,
+    PrinterDriver, PrinterEvent, PrinterQuery, PrinterState as DriverState, QueryAnswer,
+    RelativeMove, error_code,
 };
 use refab_gate::{PrinterSettings, SyncedConfig};
+use refab_protocol::commands::QueryName;
 use refab_protocol::events::{
     CapabilitiesReport, Heater, JobFailed, JobFinished, JobProgress, Log, LogLevel, PauseReason,
-    PrinterState, PrinterStateChanged, Telemetry, TempReading,
+    PrinterState, PrinterStateChanged, QueryAnswer as ProtocolQueryAnswer, QueryData, Telemetry,
+    TempReading,
 };
 use refab_protocol::{BridgeBody, CommandResult, JobId, MessageId, Outcome, PrinterId, Sha256Hex};
 use tokio::sync::{mpsc, oneshot};
@@ -182,6 +185,8 @@ pub(crate) enum Action {
     Home(Axes),
     Move(RelativeMove),
     Gcode(String),
+    /// A named read-only question (`printer.query`).
+    Query(QueryName),
 }
 
 /// What the task is told.
@@ -240,16 +245,33 @@ enum Call {
     Home(Axes),
     Move(RelativeMove),
     Gcode(String),
+    /// A printer query, and the gate's check of the one line or request
+    /// the driver would send for it.
+    Query(PrinterQuery, Box<dyn Fn(&str) -> bool + Send + Sync>),
 }
+
+/// What a driver call gave back.
+enum Done {
+    Nothing,
+    Prepared(PreparedJob),
+    Answer(QueryAnswer),
+}
+
+/// A printer query may take this long (spec `bridge-hub-protocol.md`,
+/// "Printer queries"); the server waits 15 s for the answer.
+pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn call<'a>(
     driver: &'a mut dyn PrinterDriver,
     call: &'a Call,
-) -> BoxFuture<'a, refab_driver::Result<Option<PreparedJob>>> {
+) -> BoxFuture<'a, refab_driver::Result<Done>> {
     Box::pin(async move {
+        let nothing = |()| Done::Nothing;
         match call {
             // The Marlin driver reads the file here: blocking I/O.
-            Call::Prepare(job) => blocking_async(driver.prepare_job(job)).await.map(Some),
+            Call::Prepare(job) => blocking_async(driver.prepare_job(job))
+                .await
+                .map(Done::Prepared),
             Call::Start(local, prepared) => {
                 let prepared = match (prepared, local) {
                     (Some(p), _) => p.clone(),
@@ -259,17 +281,50 @@ fn call<'a>(
                     }
                 };
                 blocking_async(driver.start_job(&prepared)).await?;
-                Ok(Some(prepared))
+                Ok(Done::Prepared(prepared))
             }
-            Call::Pause => driver.pause().await.map(|()| None),
-            Call::Resume => driver.resume().await.map(|()| None),
-            Call::Cancel => driver.cancel().await.map(|()| None),
-            Call::SetTemperature(h, c) => driver.set_temperature(*h, *c).await.map(|()| None),
-            Call::Home(axes) => driver.home(*axes).await.map(|()| None),
-            Call::Move(mv) => driver.move_axes(*mv).await.map(|()| None),
-            Call::Gcode(line) => driver.send_gcode(line).await.map(|()| None),
+            Call::Pause => driver.pause().await.map(nothing),
+            Call::Resume => driver.resume().await.map(nothing),
+            Call::Cancel => driver.cancel().await.map(nothing),
+            Call::SetTemperature(h, c) => driver.set_temperature(*h, *c).await.map(nothing),
+            Call::Home(axes) => driver.home(*axes).await.map(nothing),
+            Call::Move(mv) => driver.move_axes(*mv).await.map(nothing),
+            Call::Gcode(line) => driver.send_gcode(line).await.map(nothing),
+            Call::Query(query, allow) => {
+                match tokio::time::timeout(QUERY_TIMEOUT, driver.query(*query, allow.as_ref()))
+                    .await
+                {
+                    Ok(answer) => answer.map(Done::Answer),
+                    Err(_) => Err(DriverError::Timeout(format!("the {query} query"))),
+                }
+            }
         }
     })
+}
+
+/// The `result` error of a failed printer query: as [`error_outcome`], but
+/// a printer without power answers `no_power` (spec
+/// `bridge-hub-protocol.md`, "Printer queries").
+pub(crate) fn query_error_outcome(e: &DriverError) -> Outcome {
+    match e {
+        DriverError::Printer { code, .. } if code == "no_power" => Outcome::Error {
+            code: "no_power".into(),
+            message: e.to_string(),
+        },
+        _ => error_outcome(e),
+    }
+}
+
+/// The driver's name for a protocol query.
+pub(crate) fn printer_query(query: QueryName) -> PrinterQuery {
+    match query {
+        QueryName::FirmwareInfo => PrinterQuery::FirmwareInfo,
+        QueryName::Position => PrinterQuery::Position,
+        QueryName::Endstops => PrinterQuery::Endstops,
+        QueryName::Temperatures => PrinterQuery::Temperatures,
+        QueryName::Settings => PrinterQuery::Settings,
+        QueryName::BedMesh => PrinterQuery::BedMesh,
+    }
 }
 
 /// The `result` error code of a driver error.
@@ -1077,8 +1132,18 @@ impl Actor {
     /// Run a driver call that an emergency stop may cut short. Returns the
     /// call's value on success; on failure the error `result` has been sent.
     async fn call(&mut self, command_id: MessageId, the_call: Call) -> Option<Option<PreparedJob>> {
+        self.call_for(command_id, the_call)
+            .await
+            .map(|done| match done {
+                Done::Prepared(prepared) => Some(prepared),
+                Done::Nothing | Done::Answer(_) => None,
+            })
+    }
+
+    /// [`Actor::call`], giving back what the call gave.
+    async fn call_for(&mut self, command_id: MessageId, the_call: Call) -> Option<Done> {
         enum End {
-            Done(refab_driver::Result<Option<PreparedJob>>),
+            Done(refab_driver::Result<Done>),
             Stopped(MessageId),
         }
         let Actor {
@@ -1114,7 +1179,12 @@ impl Actor {
             End::Done(Ok(value)) => Some(value),
             End::Done(Err(e)) => {
                 tracing::info!(printer = %self.st.id, error = %e, "printer command failed");
-                self.st.result(command_id, error_outcome(&e));
+                let outcome = if matches!(the_call, Call::Query(..)) {
+                    query_error_outcome(&e)
+                } else {
+                    error_outcome(&e)
+                };
+                self.st.result(command_id, outcome);
                 None
             }
             End::Stopped(stop_id) => {
@@ -1129,6 +1199,50 @@ impl Actor {
                 None
             }
         }
+    }
+
+    /// Ask the printer a named read-only question (`printer.query`): the
+    /// driver sends its one line or request only if the gate's list has it
+    /// and the printer is idle or paused when it goes; the answer goes back
+    /// as `printer.query_answer`, then the `result`.
+    async fn query(&mut self, command_id: MessageId, query: QueryName) {
+        // The gate reads the view: make it current.
+        self.st.publish();
+        let view = self.st.view.clone();
+        let id = self.st.id.clone();
+        let allow = move |line: &str| {
+            let view = view.lock().unwrap_or_else(|e| e.into_inner());
+            match refab_gate::check_printer_query(line, Some(&view.state)) {
+                Ok(()) => true,
+                // A network driver's read-only request, under the same rule.
+                Err(refab_gate::QueryRefusal::NotAQuery(_))
+                    if crate::drivers::is_network_printer_query(line) =>
+                {
+                    let ok = matches!(view.state, PrinterState::Idle | PrinterState::Paused { .. });
+                    if !ok {
+                        tracing::warn!(printer = %id, line, "printer query refused: not idle or paused");
+                    }
+                    ok
+                }
+                Err(refusal) => {
+                    tracing::warn!(printer = %id, line, %refusal, "printer query refused by the gate");
+                    false
+                }
+            }
+        };
+        let the_call = Call::Query(printer_query(query), Box::new(allow));
+        let Some(Done::Answer(answer)) = self.call_for(command_id.clone(), the_call).await else {
+            return;
+        };
+        self.st
+            .send(BridgeBody::PrinterQueryAnswer(ProtocolQueryAnswer {
+                command_id: command_id.clone(),
+                query,
+                data: QueryData(answer.data),
+                lines: answer.lines,
+                truncated: answer.truncated,
+            }));
+        self.st.result(command_id, Outcome::Ok);
     }
 
     async fn emergency_stop(&mut self, command_id: MessageId) {
@@ -1336,6 +1450,7 @@ impl Actor {
                     ok(&self.st, command_id);
                 }
             }
+            Action::Query(query) => self.query(command_id, query).await,
         }
     }
 }

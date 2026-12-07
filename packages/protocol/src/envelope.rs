@@ -18,12 +18,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::ack::{Ack, CommandResult};
 use crate::commands::{
     CameraRequestSnapshot, CameraStreamStart, ConfigSync, DiscoveryProbe, Empty, Home, JobPrepare,
-    JobRef, JobResume, JobStart, Move, Pong, PrinterAdd, PrinterUpdate, RawGcode, SetTemperature,
-    UpdateAvailable,
+    JobRef, JobResume, JobStart, Move, Pong, PrinterAdd, PrinterQuery, PrinterUpdate, RawGcode,
+    SetTemperature, UpdateAvailable,
 };
 use crate::events::{
     CameraSnapshot, CapabilitiesReport, Hello, JobFailed, JobFinished, JobProgress, LocalSettings,
-    Log, Ping, PrinterDiscovered, PrinterStateChanged, StateSnapshot, Telemetry,
+    Log, Ping, PrinterDiscovered, PrinterStateChanged, QueryAnswer, StateSnapshot, Telemetry,
 };
 use crate::ids::{MessageId, PrinterId};
 use crate::time::Timestamp;
@@ -176,6 +176,8 @@ body_enum! {
         "printer.local_settings", Printer => PrinterLocalSettings(LocalSettings),
         /// What the printer reported about itself (ADR-0033).
         "printer.capabilities", Printer => PrinterCapabilities(Box<CapabilitiesReport>),
+        /// The answer to a `printer.query`.
+        "printer.query_answer", Printer => PrinterQueryAnswer(QueryAnswer),
         /// Job progress.
         "job.progress", Printer => JobProgress(JobProgress),
         /// Job finished.
@@ -220,6 +222,8 @@ body_enum! {
         "printer.home", Printer => PrinterHome(Home),
         /// Relative move.
         "printer.move", Printer => PrinterMove(Move),
+        /// One named, read-only question.
+        "printer.query", Printer => PrinterQuery(PrinterQuery),
         /// One raw G-code line (off by default).
         "printer.gcode", Printer => PrinterGcode(RawGcode),
         /// Take a snapshot and upload it.

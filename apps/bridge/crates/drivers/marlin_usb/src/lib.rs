@@ -31,6 +31,7 @@ pub mod flow;
 pub mod framing;
 pub mod job;
 mod lines;
+pub mod query;
 pub mod response;
 pub mod serial;
 pub mod sim;

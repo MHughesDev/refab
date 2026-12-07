@@ -3363,6 +3363,71 @@
         "additionalProperties": false
       }
     },
+    "query_printer": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "printer_id": {
+            "type": "string",
+            "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "query": {
+            "enum": [
+              "firmware_info",
+              "position",
+              "endstops",
+              "temperatures",
+              "settings",
+              "bed_mesh"
+            ],
+            "description": "The question: firmware_info (firmware and capabilities), position (where the firmware believes the head is), endstops (each switch open or triggered), temperatures, settings (steps/mm, feed rates, accelerations, offsets, PID) or bed_mesh (levelling state and mesh)."
+          }
+        },
+        "required": [
+          "printer_id",
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "enum": [
+              "firmware_info",
+              "position",
+              "endstops",
+              "temperatures",
+              "settings",
+              "bed_mesh"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "description": "The answer read into fields (see the query's row in the spec); a field the printer did not report is left out."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "maxItems": 400,
+            "description": "What the printer said, line by line, without its final ok (Moonraker: its API's answer)."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "true when the printer said more than 400 lines, or a line longer than 256 characters, and the rest was left out."
+          }
+        },
+        "required": [
+          "query",
+          "data",
+          "lines"
+        ],
+        "additionalProperties": false
+      }
+    },
     "get_settings": {
       "input": {
         "type": "object",

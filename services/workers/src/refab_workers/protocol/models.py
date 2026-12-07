@@ -1116,6 +1116,49 @@ class PublicKeyHex(RootModel[str]):
     """
 
 
+class QueryData(BaseModel):
+    """
+    The fields read from the printer's answer; which ones depends on the query (bridge-hub-protocol.md, "Printer queries"). A field the printer did not report is absent.
+    """
+
+    model_config = ConfigDict(
+        extra='allow',
+    )
+
+
+class QueryName(StrEnum):
+    """
+    A named, read-only question to a printer (`printer.query`; spec
+    `bridge-hub-protocol.md`, "Printer queries"). Never G-code text: the
+    bridge picks the one request its driver sends for each name.
+    """
+
+    firmware_info = 'firmware_info'
+    """
+    Firmware name, version and capabilities (Marlin `M115`).
+    """
+    position = 'position'
+    """
+    Where the firmware believes the head is (Marlin `M114`).
+    """
+    endstops = 'endstops'
+    """
+    Each endstop open or triggered (Marlin `M119`).
+    """
+    temperatures = 'temperatures'
+    """
+    Heater readings and targets (Marlin `M105`).
+    """
+    settings = 'settings'
+    """
+    The settings in memory (Marlin `M503`).
+    """
+    bed_mesh = 'bed_mesh'
+    """
+    The levelling state and mesh (Marlin `M420 V`).
+    """
+
+
 class RawGcode(BaseModel):
     """
     `printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).
@@ -3365,6 +3408,17 @@ class PrinterDiscovered(BaseModel):
     """
 
 
+class PrinterQuery(BaseModel):
+    """
+    `printer.query`: one named, read-only question.
+    """
+
+    query: QueryName
+    """
+    The question.
+    """
+
+
 class PrinterSettings(BaseModel):
     """
     Resolved settings for one printer.
@@ -3397,6 +3451,35 @@ class PrinterUpdate(BaseModel):
     name: str | None = None
     """
     New display name.
+    """
+
+
+class QueryAnswer(BaseModel):
+    """
+    `printer.query_answer`: the answer to one `printer.query`, sent before
+    its `result: ok`.
+    """
+
+    command_id: MessageId
+    """
+    The `printer.query` this answers.
+    """
+    data: QueryData
+    """
+    The fields read from the answer.
+    """
+    lines: Annotated[list[str], Field(max_length=400)]
+    """
+    What the printer said, line by line (at most 400, each at most 256
+    characters).
+    """
+    query: QueryName
+    """
+    The question.
+    """
+    truncated: bool | None = None
+    """
+    More was said than fits, and was left out.
     """
 
 
@@ -4155,6 +4238,31 @@ class BridgeMessagePrinterCapabilities(BaseModel):
     type: Literal['printer.capabilities']
 
 
+class BridgeMessagePrinterQueryAnswer(BaseModel):
+    """
+    The answer to a `printer.query`.
+    """
+
+    id: MessageId
+    """
+    Message ID (`evt_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones, optional on `ack`, `result`, `log`.
+    """
+    ts: Timestamp
+    """
+    When the bridge created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: QueryAnswer
+    type: Literal['printer.query_answer']
+
+
 class BridgeMessageJobFinished(BaseModel):
     """
     Job finished.
@@ -4365,6 +4473,35 @@ class CommandJobPrepare(BaseModel):
     """
     payload: JobPrepare
     type: Literal['job.prepare']
+
+
+class CommandPrinterQuery(BaseModel):
+    """
+    One named, read-only question.
+    """
+
+    expires_at: Timestamp
+    """
+    When it expires; `expires_at − ts` is at most 600 s (default 60 s).
+    """
+    id: MessageId
+    """
+    Message ID (`cmd_…`).
+    """
+    printer_id: PrinterId | None = None
+    """
+    Required on printer-scoped types, absent on device-scoped ones.
+    """
+    ts: Timestamp
+    """
+    When the cloud created it.
+    """
+    v: Literal[0]
+    """
+    Protocol major version, `0`.
+    """
+    payload: PrinterQuery
+    type: Literal['printer.query']
 
 
 class CommandDiscoveryProbe(BaseModel):
@@ -4665,6 +4802,7 @@ class BridgeMessage(
         | BridgeMessagePrinterDiscovered
         | BridgeMessagePrinterLocalSettings
         | BridgeMessagePrinterCapabilities
+        | BridgeMessagePrinterQueryAnswer
         | BridgeMessageJobProgress
         | BridgeMessageJobFinished
         | BridgeMessageJobFailed
@@ -4683,6 +4821,7 @@ class BridgeMessage(
         | BridgeMessagePrinterDiscovered
         | BridgeMessagePrinterLocalSettings
         | BridgeMessagePrinterCapabilities
+        | BridgeMessagePrinterQueryAnswer
         | BridgeMessageJobProgress
         | BridgeMessageJobFinished
         | BridgeMessageJobFailed
@@ -4797,6 +4936,7 @@ class Command(
         | CommandPrinterSetTemperature
         | CommandPrinterHome
         | CommandPrinterMove
+        | CommandPrinterQuery
         | CommandPrinterGcode
         | CommandCameraRequestSnapshot
         | CommandCameraStreamStart
@@ -4819,6 +4959,7 @@ class Command(
         | CommandPrinterSetTemperature
         | CommandPrinterHome
         | CommandPrinterMove
+        | CommandPrinterQuery
         | CommandPrinterGcode
         | CommandCameraRequestSnapshot
         | CommandCameraStreamStart

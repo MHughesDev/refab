@@ -26,6 +26,39 @@ use refab_protocol::events::PrinterState;
 ///   levelling on or off, unlike `S`).
 pub const DETECTION_QUERIES: &[&str] = &["M115", "M503", "M420 V"];
 
+/// Every line a printer query (`printer.query`) may make the serial
+/// driver send, exactly as sent, one per query name: `M115` (firmware),
+/// `M114` (position), `M119` (endstops), `M105` (temperatures), `M503`
+/// (settings), `M420 V` (levelling and mesh). Each one only reads.
+pub const PRINTER_QUERY_LINES: &[&str] = &["M115", "M114", "M119", "M105", "M503", "M420 V"];
+
+/// May a printer query send `line` to a printer in `state`? Only a line of
+/// [`PRINTER_QUERY_LINES`], byte for byte, and only while the printer is
+/// idle or paused (a paused job may be on it).
+pub fn check_printer_query(line: &str, state: Option<&PrinterState>) -> Result<(), QueryRefusal> {
+    if !PRINTER_QUERY_LINES.contains(&line) {
+        return Err(QueryRefusal::NotAQuery(line.to_owned()));
+    }
+    match state {
+        Some(PrinterState::Idle | PrinterState::Paused { .. }) => Ok(()),
+        _ => Err(QueryRefusal::PrinterNotIdle),
+    }
+}
+
+/// A printer state's name for people: `idle`, `printing`, `in error (code)` …
+pub(crate) fn state_name(state: &PrinterState) -> String {
+    match state {
+        PrinterState::Offline => "offline".into(),
+        PrinterState::Idle => "idle".into(),
+        PrinterState::Preparing => "preparing".into(),
+        PrinterState::Printing => "printing".into(),
+        PrinterState::Paused { .. } => "paused".into(),
+        PrinterState::Finishing => "finishing".into(),
+        PrinterState::Error { code, .. } => format!("in error ({code})"),
+        PrinterState::Busy => "busy".into(),
+    }
+}
+
 /// Why a detection query was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueryRefusal {

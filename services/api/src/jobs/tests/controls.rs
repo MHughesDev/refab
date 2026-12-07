@@ -1099,3 +1099,225 @@ async fn manual_commands_use_the_printers_command_lifetime() {
         .unwrap();
     assert_eq!(client2.command_of("printer.home").await.lifetime_secs(), 60);
 }
+
+// --- Printer queries --------------------------------------------------------------
+
+fn ask(query: refab_protocol::commands::QueryName) -> fleet::query::QueryRequest {
+    fleet::query::QueryRequest { query }
+}
+
+/// The bridge's side of one `printer.query`: accept it, send `answer` (if
+/// any) with its lines, then end it with `outcome`.
+async fn answer_query(
+    client: &mut Client,
+    want: refab_protocol::commands::QueryName,
+    data: Value,
+    outcome: refab_protocol::Outcome,
+) {
+    let c = client.command_of("printer.query").await;
+    match c.body() {
+        CommandBody::PrinterQuery(q) => assert_eq!(q.query, want),
+        other => panic!("not printer.query: {}", other.type_name()),
+    }
+    assert!(c.expires_at() > c.ts() && c.lifetime_secs() <= 600);
+    client.ack(&c, AckStatus::Accepted).await;
+    if outcome == refab_protocol::Outcome::Ok {
+        client
+            .send(
+                c.printer_id().cloned(),
+                refab_protocol::BridgeBody::PrinterQueryAnswer(
+                    refab_protocol::events::QueryAnswer {
+                        command_id: c.id().clone(),
+                        query: want,
+                        data: refab_protocol::events::QueryData(data.as_object().cloned().unwrap()),
+                        lines: vec![
+                            "X:10.00 Y:20.00 Z:0.30 E:0.00 Count X:800 Y:1600 Z:120".into(),
+                        ],
+                        truncated: false,
+                    },
+                ),
+            )
+            .await;
+    }
+    client.result(&c, outcome).await;
+}
+
+/// An agent with only `view` (Limited) asks a named question and gets the
+/// printer's answer: `printer.query` goes once, and the call is logged.
+#[tokio::test]
+async fn agent_queries_printer_with_view_only() {
+    use refab_protocol::commands::QueryName;
+    let t = T::new().await;
+    t.set_access(AgentAccess::Limited).await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let agent = t.assistant().await;
+    let data = json!({"x_mm": 10.0, "y_mm": 20.0, "z_mm": 0.3, "e_mm": 0.0});
+    let (answer, ()) = tokio::join!(
+        fleet::query::query_printer(&t.app, &agent, &printer, ask(QueryName::Position)),
+        answer_query(
+            &mut client,
+            QueryName::Position,
+            data.clone(),
+            refab_protocol::Outcome::Ok
+        ),
+    );
+    let answer = answer.unwrap();
+    assert_eq!(answer.query, QueryName::Position);
+    assert_eq!(Value::Object(answer.data), data);
+    assert_eq!(answer.lines.len(), 1);
+    assert!(!answer.truncated);
+    assert!(client.quiet(200).await, "sent once");
+
+    // Through the tool.
+    let id = agent_id(&agent);
+    let (out, ()) = tokio::join!(
+        crate::tools::call(
+            &t.app,
+            &id,
+            "query_printer",
+            json!({"printer_id": printer, "query": "endstops"}),
+        ),
+        answer_query(
+            &mut client,
+            QueryName::Endstops,
+            json!({"endstops": {"x_min": "open", "z_min": "triggered"}}),
+            refab_protocol::Outcome::Ok
+        ),
+    );
+    let out = out.unwrap();
+    assert_eq!(out.result["query"], "endstops");
+    assert_eq!(out.result["data"]["endstops"]["z_min"], "triggered");
+    assert!(out.result.get("truncated").is_none(), "{}", out.result);
+    assert_eq!(
+        out.summary,
+        format!("Printer {printer} answered the endstops query (1 line).")
+    );
+    // G-code text is not a question.
+    let e = crate::tools::call(
+        &t.app,
+        &agent_id(&agent),
+        "query_printer",
+        json!({"printer_id": printer, "query": "M114"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e.code, "bad_input");
+    assert!(client.quiet(200).await, "nothing sent for G-code text");
+    let log = t.activity("printer.query").await;
+    assert_eq!(log.len(), 2);
+    assert!(log.iter().all(|(kind, ..)| kind == "agent"));
+}
+
+/// The bridge's gate refusing it is `query_refused` with the gate's reason;
+/// a driver that cannot answer is `query_failed` with the bridge's code; no
+/// answer in time is `query_failed` `timeout`.
+#[tokio::test]
+async fn query_refused_or_failed_says_why() {
+    use refab_protocol::commands::QueryName;
+    let t = T::new().await;
+    let (_b, printer, mut client) = t.setup(ender3()).await;
+    let who = t.tray();
+
+    let bridge = async {
+        let c = client.command_of("printer.query").await;
+        client
+            .ack(
+                &c,
+                AckStatus::Rejected {
+                    reason: refab_protocol::RejectReason::PrinterNotIdle,
+                },
+            )
+            .await;
+    };
+    let (e, ()) = tokio::join!(
+        fleet::query::query_printer(&t.app, &who, &printer, ask(QueryName::Settings)),
+        bridge
+    );
+    let e = e.unwrap_err();
+    assert_eq!(code(&e), "query_refused");
+    match &e {
+        crate::error::ServiceError::Detailed { detail, .. } => {
+            assert_eq!(detail.as_ref().unwrap()["reason"], "printer_not_idle");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    for reason in ["unsupported", "no_power", "wrong_state"] {
+        let (e, ()) = tokio::join!(
+            fleet::query::query_printer(&t.app, &who, &printer, ask(QueryName::Endstops)),
+            answer_query(
+                &mut client,
+                QueryName::Endstops,
+                json!({}),
+                refab_protocol::Outcome::Error {
+                    code: reason.into(),
+                    message: format!("{reason} for the test"),
+                },
+            ),
+        );
+        let e = e.unwrap_err();
+        assert_eq!(code(&e), "query_failed", "{reason}");
+        match &e {
+            crate::error::ServiceError::Detailed { detail, .. } => {
+                assert_eq!(detail.as_ref().unwrap()["reason"], reason);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // Accepted, then nothing.
+    let bridge = async {
+        let c = client.command_of("printer.query").await;
+        client.ack(&c, AckStatus::Accepted).await;
+    };
+    let (e, ()) = tokio::join!(
+        fleet::query::query_within(
+            &t.app,
+            &who,
+            &printer,
+            ask(QueryName::BedMesh),
+            Duration::from_millis(300),
+        ),
+        bridge
+    );
+    let e = e.unwrap_err();
+    assert_eq!(code(&e), "query_failed");
+    let log = t.activity("printer.query").await;
+    assert_eq!(log.len(), 5);
+    assert!(log[0].3.contains("query_refused"), "{:?}", log[0]);
+    assert!(log[4].3.contains("timeout"), "{:?}", log[4]);
+}
+
+/// A query needs the printer idle or paused, not enabled and not any
+/// allowed remote action; nothing is sent when the policy refuses.
+#[tokio::test]
+async fn query_needs_idle_or_paused_not_enabled() {
+    use refab_protocol::commands::QueryName;
+    let t = T::new().await;
+    let (_b, printer, mut client) = t
+        .setup(json!({
+            "identity.enabled": false,
+            "safety.allowed_remote_actions": [],
+            "machine.build_volume_mm": {"x": 220.0, "y": 220.0, "z": 250.0},
+        }))
+        .await;
+    let tray = t.tray();
+    let (answer, ()) = tokio::join!(
+        fleet::query::query_printer(&t.app, &tray, &printer, ask(QueryName::FirmwareInfo)),
+        answer_query(
+            &mut client,
+            QueryName::FirmwareInfo,
+            json!({"firmware_name": "Marlin"}),
+            refab_protocol::Outcome::Ok
+        ),
+    );
+    assert_eq!(answer.unwrap().data["firmware_name"], "Marlin");
+
+    let (printer, mut client, _job) = printing(&t, ender3()).await;
+    let agent = t.assistant().await;
+    let e = fleet::query::query_printer(&t.app, &agent, &printer, ask(QueryName::Position))
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "printer_not_idle");
+    assert!(client.quiet(200).await, "nothing sent while printing");
+}

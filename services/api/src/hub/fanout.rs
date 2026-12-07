@@ -21,8 +21,8 @@ pub enum LiveEvent {
     },
     /// A report from a bridge, after dedupe and the snapshot rule: a
     /// `state.snapshot`, `printer.state`, `printer.telemetry`,
-    /// `printer.local_settings`, `printer.discovered`, `job.*` or
-    /// `camera.snapshot`.
+    /// `printer.local_settings`, `printer.discovered`,
+    /// `printer.query_answer`, `job.*` or `camera.snapshot`.
     Bridge {
         /// The bridge.
         device_id: DeviceId,

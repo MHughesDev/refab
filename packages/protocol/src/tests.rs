@@ -64,7 +64,7 @@ fn bridge_bodies() -> Vec<BoxedStrategy<BridgeBody>> {
         PrinterLocalSettings(LocalSettings), PrinterCapabilities(Box<CapabilitiesReport>),
         JobProgress(JobProgress), JobFinished(JobFinished),
         JobFailed(JobFailed), CameraSnapshot(CameraSnapshot), Ack(Ack), Result(CommandResult),
-        Log(Log),
+        Log(Log), PrinterQueryAnswer(QueryAnswer),
     )
 }
 
@@ -73,7 +73,7 @@ fn command_bodies() -> Vec<BoxedStrategy<CommandBody>> {
         PrinterAdd(PrinterAdd), PrinterUpdate(PrinterUpdate), PrinterRemove(Empty),
         JobPrepare(JobPrepare), JobStart(JobStart), JobPause(JobRef), JobResume(JobResume),
         JobCancel(JobRef), PrinterEmergencyStop(Empty), PrinterSetTemperature(SetTemperature),
-        PrinterHome(Home), PrinterMove(Move), PrinterGcode(RawGcode),
+        PrinterHome(Home), PrinterMove(Move), PrinterGcode(RawGcode), PrinterQuery(PrinterQuery),
         CameraRequestSnapshot(CameraRequestSnapshot), CameraStreamStart(CameraStreamStart),
         ConfigSync(ConfigSync), DiscoveryScan(Empty), DiscoveryProbe(DiscoveryProbe),
         BridgeUpdateAvailable(UpdateAvailable),
@@ -394,6 +394,15 @@ fn samples() -> Vec<Sample> {
         s(
             "printer_events",
             B2C,
+            "printer.query_answer",
+            json!({"command_id": id("cmd"), "query": "endstops",
+                 "data": {"endstops": {"x_min": "open", "z_min": "triggered"}},
+                 "lines": ["Reporting endstop status", "x_min: open", "z_min: TRIGGERED"]}),
+            &["command_id", "query", "data", "lines"],
+        ),
+        s(
+            "printer_events",
+            B2C,
             "printer.local_settings",
             json!({"allow_auto_approve": true}),
             &["allow_auto_approve"],
@@ -562,6 +571,13 @@ fn samples() -> Vec<Sample> {
             json!({"line": "M105"}),
             &["line"],
         ),
+        s(
+            "manual_control",
+            C2B,
+            "printer.query",
+            json!({"query": "bed_mesh"}),
+            &["query"],
+        ),
         // Device commands.
         s(
             "device_commands",
@@ -643,12 +659,13 @@ fn parse(dir: Dir, msg: &Value) -> Result<Value, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Add an unknown field to every object, except inside opaque settings maps.
+/// Add an unknown field to every object, except inside opaque maps (settings,
+/// a query answer's `data`).
 fn inject_unknown(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
-                if key != "settings" && key != "bridge" {
+                if key != "settings" && key != "bridge" && key != "data" {
                     inject_unknown(child);
                 }
             }

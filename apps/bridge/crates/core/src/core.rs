@@ -766,6 +766,7 @@ impl BridgeCore {
                     .map_or(DEFAULT_FEEDRATE_MM_MIN, |f| f as f32),
             }),
             CommandBody::PrinterGcode(raw) => Action::Gcode(raw.line.as_str().to_owned()),
+            CommandBody::PrinterQuery(q) => Action::Query(q.query),
             CommandBody::CameraRequestSnapshot(_) | CommandBody::CameraStreamStart(_) => {
                 self.result(
                     Some(printer),

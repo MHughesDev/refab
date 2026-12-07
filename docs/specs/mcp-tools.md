@@ -62,6 +62,7 @@ The local MCP server is one rmcp server (ADR-0024) over the tool layer, reached 
 | `add_printer` | prepare | Add a printer `scan_for_printers` found, by its `device_id` and `discovery_key`, with a `name`. v1: USB only (`transport: usb` with a `driver`), never an access code. The printer starts in `always_ask` with no machine profile, so its caps are unknown and nothing can heat it or start a print until the person picks a profile or sets the limits in the settings card the Assistant places (`app-socket.md`, "Cards"). The agent never sets a cap, a limit or the approval mode (ADR-0029) |
 | `pause_job` / `resume_job` / `cancel_job` | control | Job control |
 | `set_temperature` / `home` / `move_axes` | control | Within caps; printer idle/paused; a jog within the build volume |
+| `query_printer` | view | Ask a printer one fixed, named question (`firmware_info`, `position`, `endstops`, `temperatures`, `settings`, `bed_mesh`) and get its answer read into fields, with the lines it sent. Read-only; never G-code text; printer idle/paused |
 | `get_activity_log` | view | Recent actions on this install |
 | `get_settings` | view | Read a printer's settings, including its approval mode, limits and both auto-approve switches |
 | `request_settings_change` | view | Always answers `settings_change_refused` for user-owned fields (safety, approval mode and limits, grants, the agent access level), with a pointer to the setting in the app or the tray; nothing changes. From M1-26 it also stores a proposal the person can save: the Assistant shows it as a filled-in `SettingsCard` (ADR-0037; see its section below) |
@@ -1552,6 +1553,90 @@ Calls the fleet service's `move_axes` (Heat / move class), a relative jog. The i
     },
     "required": [
       "sent"
+    ],
+    "additionalProperties": false
+  }
+}
+```
+
+#### `query_printer`
+Calls the fleet service's `query_printer` (Observe class, `view` scope): one read-only question to the printer, named, never G-code text (ADR-0059: no tool sends raw G-code). The question is one of the names below; the bridge turns it into the one request its driver sends (`bridge-hub-protocol.md`, "Printer queries"), and nothing else can be asked. A network printer held for an identity check is not asked (`identity_check`, `403`). Then the policy decides: the printer exists on this install (`printer_not_on_install`) and is `idle` or `paused` (`printer_not_idle`); an agent needs `view`, which the kill switch leaves. A printer that is not enabled can still be asked: nothing moves or heats. Allowed, `printer.query` goes to the printer's bridge once (the printer's command lifetime), and the tool waits up to 15 s for the answer. The bridge's gate checks it again (a known printer, idle or paused, the name on its list).
+
+| `query` | Marlin (USB) sends | `data` |
+|---|---|---|
+| `firmware_info` | `M115` | `firmware_name` string · `firmware_version`? · `machine_type`? · `protocol_version`? · `extruder_count`? integer · `capabilities`? object of `Cap:` flags, name → boolean |
+| `position` | `M114` | `x_mm`, `y_mm`, `z_mm` numbers · `e_mm`? · Moonraker: `homed_axes`? string. Where the firmware believes the head is, not a measurement; meaningless before a home |
+| `endstops` | `M119` | `endstops` object, each switch as the printer names it (`x_min`, `z_probe`, `filament`…) → `open` or `triggered` |
+| `temperatures` | `M105` | `temps` [`{heater, index?, actual_c, target_c?}`], as in telemetry |
+| `settings` | `M503` | Each where reported: `steps_per_mm` `{x, y, z, e?}` · `max_feedrate_mm_s` `{x, y, z, e?}` · `max_accel_mm_s2` `{x, y, z, e?}` · `acceleration_mm_s2` `{print?, retract?, travel?}` · `home_offset_mm` `{x, y, z}` · `probe_offset_mm` `{x?, y?, z}` · `hotend_pid` / `bed_pid` `{p, i, d}` · `leveling_on`? boolean · `fade_height_mm`? |
+| `bed_mesh` | `M420 V` | `leveling_on`? boolean · `mesh`? rows of Z offsets, mm, in the order the printer listed them (Moonraker: `probed_matrix`, front row first) · `profile`? string (Moonraker) |
+
+A field the printer did not report is left out; `lines` always holds what it said, so nothing is lost when a field cannot be read. The answer is the printer's own word: the tool never checks it against the person's settings, and it changes nothing (no setting, no capability report, no logbook entry).
+
+The policy's refusals are its codes above, logged as its decisions. Otherwise each call is logged as `printer.query` with the query name (an `identity_check` refusal too), and fails with: `bridge_offline` (`409`, nothing sent); `query_refused` when the bridge's gate refused it, with the gate's `reason` (`printer_not_idle`, `not_allowed`…) in `detail`; `query_failed` with the bridge's `reason` in `detail`: `unsupported` (the driver cannot answer it: OctoPrint answers no query in v1), `no_power` (the printer runs on USB power only, so nothing it reports about its motors means anything), `wrong_state` (in error, halted, or not idle or paused on the printer itself), `not_connected` or `disconnected`, `timeout` (the printer did not answer within the bridge's 10 s, or the bridge within 15 s), `not_delivered`.
+
+```json
+{
+  "input": {
+    "type": "object",
+    "properties": {
+      "printer_id": {
+        "type": "string",
+        "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      },
+      "query": {
+        "enum": [
+          "firmware_info",
+          "position",
+          "endstops",
+          "temperatures",
+          "settings",
+          "bed_mesh"
+        ],
+        "description": "The question: firmware_info (firmware and capabilities), position (where the firmware believes the head is), endstops (each switch open or triggered), temperatures, settings (steps/mm, feed rates, accelerations, offsets, PID) or bed_mesh (levelling state and mesh)."
+      }
+    },
+    "required": [
+      "printer_id",
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "enum": [
+          "firmware_info",
+          "position",
+          "endstops",
+          "temperatures",
+          "settings",
+          "bed_mesh"
+        ]
+      },
+      "data": {
+        "type": "object",
+        "description": "The answer read into fields (see the query's row in the spec); a field the printer did not report is left out."
+      },
+      "lines": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "maxItems": 400,
+        "description": "What the printer said, line by line, without its final ok (Moonraker: its API's answer)."
+      },
+      "truncated": {
+        "type": "boolean",
+        "description": "true when the printer said more than 400 lines, or a line longer than 256 characters, and the rest was left out."
+      }
+    },
+    "required": [
+      "query",
+      "data",
+      "lines"
     ],
     "additionalProperties": false
   }

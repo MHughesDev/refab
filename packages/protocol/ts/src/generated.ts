@@ -98,6 +98,10 @@ export type BridgeMessage1 =
       type: "printer.capabilities";
     }
   | {
+      payload: QueryAnswer;
+      type: "printer.query_answer";
+    }
+  | {
       payload: JobProgress;
       type: "job.progress";
     }
@@ -195,6 +199,12 @@ export type TransportKind = "usb" | "network";
  * unlevelled one, so `manual` is the person's to set.
  */
 export type DetectedLeveling = "none" | "abl" | "mesh";
+/**
+ * A named, read-only question to a printer (`printer.query`; spec
+ * `bridge-hub-protocol.md`, "Printer queries"). Never G-code text: the
+ * bridge picks the one request its driver sends for each name.
+ */
+export type QueryName = "firmware_info" | "position" | "endstops" | "temperatures" | "settings" | "bed_mesh";
 /**
  * SHA-256 digest, 64 lower-case hex characters.
  */
@@ -371,6 +381,10 @@ export type Command1 =
   | {
       payload: Move;
       type: "printer.move";
+    }
+  | {
+      payload: PrinterQuery;
+      type: "printer.query";
     }
   | {
       payload: RawGcode;
@@ -1492,6 +1506,41 @@ export interface ProbeOffset {
   z: number;
 }
 /**
+ * `printer.query_answer`: the answer to one `printer.query`, sent before
+ * its `result: ok`.
+ */
+export interface QueryAnswer {
+  /**
+   * The `printer.query` this answers.
+   */
+  command_id: MessageId;
+  /**
+   * The fields read from the answer.
+   */
+  data: QueryData;
+  /**
+   * What the printer said, line by line (at most 400, each at most 256
+   * characters).
+   *
+   * @maxItems 400
+   */
+  lines: string[];
+  /**
+   * The question.
+   */
+  query: QueryName;
+  /**
+   * More was said than fits, and was left out.
+   */
+  truncated?: boolean;
+}
+/**
+ * The fields read from the printer's answer; which ones depends on the query (bridge-hub-protocol.md, "Printer queries"). A field the printer did not report is absent.
+ */
+export interface QueryData {
+  [k: string]: unknown;
+}
+/**
  * `job.progress`.
  */
 export interface JobProgress {
@@ -1823,6 +1872,15 @@ export interface Move {
    * Z distance, mm.
    */
   z_mm?: number | null;
+}
+/**
+ * `printer.query`: one named, read-only question.
+ */
+export interface PrinterQuery {
+  /**
+   * The question.
+   */
+  query: QueryName;
 }
 /**
  * `printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).

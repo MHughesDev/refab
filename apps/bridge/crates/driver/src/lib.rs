@@ -19,14 +19,17 @@ pub use futures::stream::BoxStream;
 pub use clock::{Clock, ClockExt, Elapsed, SharedClock, TokioClock};
 pub use driver::PrinterDriver;
 pub use error::{DriverError, Result, TransportError};
+/// For drivers building a [`QueryAnswer`]'s fields.
+pub use serde_json;
 pub use transport::{
     ByteStream, DisconnectSignal, DisconnectTrigger, Message, MessageConnection, MessageTransport,
     RequestTransport, StreamConnection, StreamTransport, disconnect_signal,
 };
 pub use types::{
     Axes, AxisLimits, BuildVolume, CameraKind, Capabilities, DetectedProfile, Heater, HeaterInfo,
-    JobLocation, Jpeg, Leveling, LocalJob, PreparedJob, PrinterEvent, PrinterState, ProbeOffset,
-    RelativeMove, Temperature, error_code,
+    JobLocation, Jpeg, Leveling, LocalJob, MAX_QUERY_LINE_CHARS, MAX_QUERY_LINES, PreparedJob,
+    PrinterEvent, PrinterQuery, PrinterState, ProbeOffset, QueryAnswer, RelativeMove, Temperature,
+    error_code,
 };
 
 #[cfg(test)]

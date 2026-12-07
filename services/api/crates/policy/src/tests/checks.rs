@@ -123,6 +123,7 @@ fn check_2_scopes_each_action_needs_its_scope() {
         (Action::Pause, GrantScope::Control),
         (Action::Cancel, GrantScope::Control),
         (Action::Home, GrantScope::Control),
+        (Action::Query, GrantScope::View),
     ];
     for (action, scope) in cases {
         assert_eq!(action.scope(), Some(scope), "{action:?}");
@@ -403,6 +404,42 @@ fn check_4_heat_and_move_need_idle_or_paused() {
             assert!(w.decide(&agent(claude_grant()), a).is_allow(), "{a:?}");
         }
     }
+}
+
+#[test]
+fn check_4_printer_query_needs_idle_or_paused_not_enabled() {
+    let mut w = World::always_ask();
+    // Observe class, `view` scope: a Limited agent may ask.
+    w.install.agent_access = AgentAccess::Limited;
+    assert_eq!(Action::Query.class(), ActionClass::Observe);
+    assert!(!Action::Query.is_physical());
+    assert_eq!(Action::Query.remote_action(), None);
+    for state in [
+        PrinterState::Printing,
+        PrinterState::Busy,
+        PrinterState::Offline,
+        PrinterState::Preparing,
+        PrinterState::Finishing,
+    ] {
+        w.state = state;
+        let d = w.decide(&agent(claude_grant()), &Action::Query);
+        assert_eq!((d.check, code(&d)), (Check::Schedule, "printer_not_idle"));
+    }
+    for state in [
+        PrinterState::Idle,
+        PrinterState::Paused {
+            reason: PauseReason::Runout,
+        },
+    ] {
+        w.state = state;
+        assert!(w.decide(&agent(claude_grant()), &Action::Query).is_allow());
+    }
+    // A disabled printer can still be asked; no allowed remote action is
+    // needed.
+    w.state = PrinterState::Idle;
+    w.settings.identity.enabled = false;
+    w.settings.safety.allowed_remote_actions = vec![];
+    assert!(w.decide(&agent(claude_grant()), &Action::Query).is_allow());
 }
 
 fn heater_off(heater: Heater) -> Action {

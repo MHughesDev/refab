@@ -545,7 +545,10 @@ impl Hub {
                 }
                 effects
             }
+            // A printer query's answer: for the request waiting on it
+            // (`fleet::query_printer`), never stored.
             body @ (BridgeBody::PrinterDiscovered(_)
+            | BridgeBody::PrinterQueryAnswer(_)
             | BridgeBody::JobProgress(_)
             | BridgeBody::JobFinished(_)
             | BridgeBody::JobFailed(_)

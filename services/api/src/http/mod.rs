@@ -132,6 +132,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/printers/{printer_id}/home", post(printer_home))
         .route("/v1/printers/{printer_id}/move", post(printer_move))
+        .route("/v1/printers/{printer_id}/query", post(printer_query))
         .merge(uploads)
         // Phone pairing and agent grant tokens (M1-16).
         .merge(crate::pairing::http::routes())
@@ -1026,6 +1027,19 @@ async fn printer_move(
     let Json(req) = body?;
     let sent = fleet::move_axes(&app, &Principal::Person(person), &printer, req).await?;
     Ok((StatusCode::ACCEPTED, Json(json!({ "sent": sent }))))
+}
+
+async fn printer_query(
+    State(app): State<AppState>,
+    person: Person,
+    Path(printer_id): Path<String>,
+    body: JsonBody<fleet::query::QueryRequest>,
+) -> ApiResult<Json<fleet::query::QueryAnswerView>> {
+    let printer = parse_printer(&printer_id)?;
+    let Json(req) = body?;
+    let answer =
+        fleet::query::query_printer(&app, &Principal::Person(person), &printer, req).await?;
+    Ok(Json(answer))
 }
 
 async fn get_approval(

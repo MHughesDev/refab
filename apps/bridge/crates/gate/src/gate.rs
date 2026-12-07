@@ -394,7 +394,12 @@ fn synced<'a>(settings: Option<PrinterSettings<'a>>) -> Option<&'a ResolvedPrint
 /// housekeeping commands are always allowed.
 fn rule5_allowed(class: ActionClass, settings: Option<PrinterSettings<'_>>) -> RuleResult {
     let not_allowed = |detail: &str| reject(Rule::AllowedSet, RejectReason::NotAllowed, detail);
-    if matches!(class, ActionClass::Stop | ActionClass::Manage) {
+    // A query only reads: it is no remote action (a printer the bridge does
+    // not know is the core's refusal, `not_allowed`).
+    if matches!(
+        class,
+        ActionClass::Stop | ActionClass::Manage | ActionClass::Query
+    ) {
         return Ok(());
     }
     let printer = synced(settings).ok_or_else(|| not_allowed("unknown printer"))?;
@@ -535,6 +540,13 @@ fn rule8_state(
         ActionClass::Heat | ActionClass::Move | ActionClass::RawGcode => match state {
             PrinterState::Idle | PrinterState::Paused { .. } => Ok(()),
             _ => Err(not_idle("needs the printer idle or paused")),
+        },
+        ActionClass::Query => match state {
+            PrinterState::Idle | PrinterState::Paused { .. } => Ok(()),
+            other => Err(not_idle(&format!(
+                "a printer query needs the printer idle or paused; it is {}",
+                crate::detection::state_name(other)
+            ))),
         },
         ActionClass::Resume => match state {
             PrinterState::Paused { reason } if reason.is_fault() => match token {

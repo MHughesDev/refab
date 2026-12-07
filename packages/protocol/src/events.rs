@@ -5,6 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::commands::QueryName;
 use crate::ids::{DriverName, JobId, MessageId, PrinterId, Sha256Hex};
 use crate::time::Timestamp;
 
@@ -199,6 +200,78 @@ pub struct PrinterDiscovered {
     /// M2: the `discovery.probe` this answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command_id: Option<MessageId>,
+}
+
+/// The most lines a `printer.query_answer` carries.
+pub const MAX_QUERY_LINES: usize = 400;
+/// The most characters one line of a `printer.query_answer` carries.
+pub const MAX_QUERY_LINE_CHARS: usize = 256;
+
+/// The fields a driver read from a printer's answer (`printer.query_answer`;
+/// spec `bridge-hub-protocol.md`, "Printer queries", for each query's).
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct QueryData(pub serde_json::Map<String, serde_json::Value>);
+
+impl JsonSchema for QueryData {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "QueryData".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "The fields read from the printer's answer; which ones depends on the query (bridge-hub-protocol.md, \"Printer queries\"). A field the printer did not report is absent.",
+            "type": "object",
+            "additionalProperties": true,
+        })
+    }
+}
+
+fn bounded_lines<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let lines = Vec::<String>::deserialize(d)?;
+    if lines.len() > MAX_QUERY_LINES {
+        return Err(serde::de::Error::custom(format!(
+            "at most {MAX_QUERY_LINES} lines"
+        )));
+    }
+    if lines
+        .iter()
+        .any(|l| l.chars().count() > MAX_QUERY_LINE_CHARS)
+    {
+        return Err(serde::de::Error::custom(format!(
+            "each line at most {MAX_QUERY_LINE_CHARS} characters"
+        )));
+    }
+    Ok(lines)
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// `printer.query_answer`: the answer to one `printer.query`, sent before
+/// its `result: ok`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(test, derive(Arbitrary))]
+pub struct QueryAnswer {
+    /// The `printer.query` this answers.
+    pub command_id: MessageId,
+    /// The question.
+    pub query: QueryName,
+    /// The fields read from the answer.
+    #[cfg_attr(test, proptest(value = "QueryData::default()"))]
+    pub data: QueryData,
+    /// What the printer said, line by line (at most 400, each at most 256
+    /// characters).
+    #[serde(deserialize_with = "bounded_lines")]
+    #[schemars(length(max = 400))]
+    #[cfg_attr(
+        test,
+        proptest(strategy = "proptest::collection::vec(\"[ -~]{0,40}\", 0..5)")
+    )]
+    pub lines: Vec<String>,
+    /// More was said than fits, and was left out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
 }
 
 /// How the bridge found a network printer (M2).

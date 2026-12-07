@@ -19,6 +19,7 @@ use crate::files::{self, NewFile, UploadUrl};
 use crate::fleet::discovery::{self, AddFound, ScanResult};
 use crate::fleet::logbook::{self, LogEntry, LogEvent, LogFilter, LogPage};
 use crate::fleet::profile::PrinterProfile;
+use crate::fleet::query::{QueryAnswerView, QueryRequest};
 use crate::fleet::setup::{self, Proposed, SetupChange, SetupResult};
 use crate::fleet::{
     self, Added, HomeRequest, MoveRequest, PrinterRecord, PrinterStatus, SentCommand,
@@ -155,6 +156,13 @@ pub(crate) trait Backend: Send + Sync {
         printer: &PrinterId,
         req: MoveRequest,
     ) -> Result<SentCommand, ServiceError>;
+    /// `fleet::query::query_printer`.
+    async fn query_printer(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: QueryRequest,
+    ) -> Result<QueryAnswerView, ServiceError>;
     /// `config::get`, with `fleet::setup::marks` for a printer.
     async fn get_settings(
         &self,
@@ -416,6 +424,15 @@ impl Backend for AppBackend<'_> {
         req: MoveRequest,
     ) -> Result<SentCommand, ServiceError> {
         fleet::move_axes(self.0, who, printer, req).await
+    }
+
+    async fn query_printer(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: QueryRequest,
+    ) -> Result<QueryAnswerView, ServiceError> {
+        fleet::query::query_printer(self.0, who, printer, req).await
     }
 
     async fn get_settings(

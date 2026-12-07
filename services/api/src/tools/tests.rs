@@ -28,6 +28,7 @@ use crate::fleet::logbook::{
     Source as LogSource,
 };
 use crate::fleet::profile::PrinterProfile;
+use crate::fleet::query::{QueryAnswerView, QueryRequest};
 use crate::fleet::relay::{CommandRelay, RelayError};
 use crate::fleet::setup::{SetupChange, SetupResult};
 use crate::fleet::{
@@ -619,6 +620,25 @@ impl Backend for Fake {
         })
     }
 
+    async fn query_printer(
+        &self,
+        who: &Principal,
+        printer: &PrinterId,
+        req: QueryRequest,
+    ) -> Result<QueryAnswerView, ServiceError> {
+        self.record(
+            "query_printer",
+            json!({"who": agent_of(who), "printer_id": printer, "query": req.query}),
+        )?;
+        let data = json!({"x_mm": 0.0, "y_mm": 0.0, "z_mm": 0.0});
+        Ok(QueryAnswerView {
+            query: req.query,
+            data: data.as_object().cloned().unwrap(),
+            lines: vec!["X:0.00 Y:0.00 Z:0.00 E:0.00 Count X:0 Y:0 Z:0".into()],
+            truncated: false,
+        })
+    }
+
     async fn get_settings(
         &self,
         who: &Principal,
@@ -1160,6 +1180,7 @@ fn tool_registry_is_stable() {
         ("set_temperature", json!("control")),
         ("home", json!("control")),
         ("move_axes", json!("control")),
+        ("query_printer", json!("view")),
         ("get_settings", json!("view")),
         ("request_settings_change", json!("view")),
         ("get_activity_log", json!("view")),
@@ -1271,6 +1292,7 @@ fn registry_has_no_human_only_tool() {
         ("set_temperature", GrantScope::Control),
         ("home", GrantScope::Control),
         ("move_axes", GrantScope::Control),
+        ("query_printer", GrantScope::View),
         ("get_activity_log", GrantScope::View),
         ("get_settings", GrantScope::View),
         ("request_settings_change", GrantScope::View),
@@ -1666,6 +1688,13 @@ fn cases(p: &PrinterId, job: &JobId, file: &str, agent: &AgentId) -> Vec<Case> {
             args: json!({"who": agent, "printer_id": p, "x_mm": 10.0, "y_mm": null, "z_mm": -2.0, "feedrate_mm_min": 3000.0}),
         },
         Case {
+            tool: "query_printer",
+            input: json!({"printer_id": p, "query": "position"}),
+            required: &["printer_id", "query"],
+            method: "query_printer",
+            args: json!({"who": agent, "printer_id": p, "query": "position"}),
+        },
+        Case {
             tool: "get_settings",
             input: json!({"printer_id": p}),
             required: &[],
@@ -1981,6 +2010,7 @@ per_tool!(
     set_temperature,
     home,
     move_axes,
+    query_printer,
     get_settings,
     request_settings_change,
     get_activity_log,

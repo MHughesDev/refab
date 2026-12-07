@@ -143,6 +143,14 @@ pub fn is_network_query(line: &str) -> bool {
     refab_driver_moonraker::DETECTION_QUERIES.contains(&line)
 }
 
+/// A network driver's printer-query request (`printer.query`): the gate's
+/// list (`refab_gate::PRINTER_QUERY_LINES`) holds the serial lines; the
+/// bridge core lets these read-only requests through under the same rule
+/// (idle or paused).
+pub fn is_network_printer_query(line: &str) -> bool {
+    refab_driver_moonraker::QUERY_REQUESTS.contains(&line)
+}
+
 /// Each identification request may take this long.
 pub const IDENTIFY_TIMEOUT: Duration = Duration::from_secs(2);
 

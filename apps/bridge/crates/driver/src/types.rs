@@ -328,6 +328,103 @@ impl RelativeMove {
     }
 }
 
+/// A named, read-only question to the printer (`printer.query`; spec
+/// `printer-driver-interface.md`, "Queries"). Never G-code text: each
+/// driver picks the one request it sends for each name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrinterQuery {
+    /// Firmware name, version and capabilities.
+    FirmwareInfo,
+    /// Where the firmware believes the head is.
+    Position,
+    /// Each endstop open or triggered.
+    Endstops,
+    /// Heater readings and targets.
+    Temperatures,
+    /// The settings in memory.
+    Settings,
+    /// The levelling state and mesh.
+    BedMesh,
+}
+
+impl PrinterQuery {
+    /// Every query.
+    pub const ALL: [PrinterQuery; 6] = [
+        PrinterQuery::FirmwareInfo,
+        PrinterQuery::Position,
+        PrinterQuery::Endstops,
+        PrinterQuery::Temperatures,
+        PrinterQuery::Settings,
+        PrinterQuery::BedMesh,
+    ];
+
+    /// Its name on the wire, e.g. `bed_mesh`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PrinterQuery::FirmwareInfo => "firmware_info",
+            PrinterQuery::Position => "position",
+            PrinterQuery::Endstops => "endstops",
+            PrinterQuery::Temperatures => "temperatures",
+            PrinterQuery::Settings => "settings",
+            PrinterQuery::BedMesh => "bed_mesh",
+        }
+    }
+}
+
+impl fmt::Display for PrinterQuery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The most lines a [`QueryAnswer`] keeps.
+pub const MAX_QUERY_LINES: usize = 400;
+/// The most characters of one line a [`QueryAnswer`] keeps.
+pub const MAX_QUERY_LINE_CHARS: usize = 256;
+
+/// A printer's answer to a [`PrinterQuery`]: the fields the driver read
+/// from it (left out when unreadable, never guessed) and what the printer
+/// said, line by line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QueryAnswer {
+    /// The fields read, as the spec names them for the query.
+    pub data: serde_json::Map<String, serde_json::Value>,
+    /// The printer's lines, at most [`MAX_QUERY_LINES`] of at most
+    /// [`MAX_QUERY_LINE_CHARS`] characters.
+    pub lines: Vec<String>,
+    /// More was said than fits, and was left out.
+    pub truncated: bool,
+}
+
+impl QueryAnswer {
+    /// An answer of `data` and the printer's `lines`, cut to the limits.
+    pub fn new(
+        data: serde_json::Map<String, serde_json::Value>,
+        lines: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut truncated = false;
+        let mut kept = Vec::new();
+        for line in lines {
+            if kept.len() == MAX_QUERY_LINES {
+                truncated = true;
+                break;
+            }
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.chars().count() > MAX_QUERY_LINE_CHARS {
+                truncated = true;
+                kept.push(line.chars().take(MAX_QUERY_LINE_CHARS).collect());
+            } else {
+                kept.push(line.to_owned());
+            }
+        }
+        QueryAnswer {
+            data,
+            lines: kept,
+            truncated,
+        }
+    }
+}
+
 /// A JPEG image from the printer's camera.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Jpeg(pub Vec<u8>);

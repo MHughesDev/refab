@@ -178,6 +178,10 @@ pub enum Action {
     Home,
     /// Move axes (`control`).
     Move,
+    /// Ask the printer a named read-only question (`view`): firmware,
+    /// position, endstops, temperatures, settings or the bed mesh. Never
+    /// G-code text; needs the printer idle or paused.
+    Query,
     /// One line of raw G-code: a person's only (no agent scope covers it,
     /// ADR-0059), and only with `safety.raw_gcode_allowed`.
     RawGcode,
@@ -189,7 +193,7 @@ impl Action {
     /// The action's class.
     pub fn class(&self) -> ActionClass {
         match self {
-            Action::View | Action::Camera => ActionClass::Observe,
+            Action::View | Action::Camera | Action::Query => ActionClass::Observe,
             Action::Design | Action::Prepare => ActionClass::Prepare,
             Action::Start(_) => ActionClass::Start,
             Action::Pause | Action::Cancel => ActionClass::Control,
@@ -212,7 +216,7 @@ impl Action {
     /// covers.
     pub fn required_scope(&self) -> Result<GrantScope, HumanOnlyAction> {
         Ok(match self {
-            Action::View | Action::Camera => GrantScope::View,
+            Action::View | Action::Camera | Action::Query => GrantScope::View,
             Action::Design => GrantScope::Design,
             Action::Prepare => GrantScope::Prepare,
             Action::Start(_) => GrantScope::Print,
@@ -288,6 +292,7 @@ impl Action {
             Action::SetTemperature { .. } => "set_temperature",
             Action::Home => "home",
             Action::Move => "move",
+            Action::Query => "query",
             Action::RawGcode => "raw_gcode",
             Action::HumanOnly(a) => match a {
                 HumanOnlyAction::Approve => "approve",

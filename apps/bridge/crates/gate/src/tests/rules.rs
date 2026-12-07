@@ -1551,3 +1551,127 @@ mod stop_direction {
         assert_status(&w.check(&mut gate, &off), AckStatus::Duplicate);
     }
 }
+
+mod printer_query {
+    use super::*;
+    use refab_protocol::commands::{PrinterQuery, QueryName};
+
+    use crate::detection::{PRINTER_QUERY_LINES, QueryRefusal, check_printer_query};
+
+    fn query(w: &mut World, query: QueryName) -> Command {
+        w.cmd(CommandBody::PrinterQuery(PrinterQuery { query }))
+    }
+
+    #[test]
+    fn query_needs_the_printer_idle_or_paused() {
+        let mut w = World::new();
+        let mut gate = World::gate();
+        for state in [
+            PrinterState::Idle,
+            PrinterState::Paused {
+                reason: PauseReason::Command,
+            },
+            PrinterState::Paused {
+                reason: PauseReason::Panel,
+            },
+        ] {
+            w.state = Some(state);
+            for q in QueryName::ALL {
+                let cmd = query(&mut w, q);
+                assert_accepted(&w.check(&mut gate, &cmd));
+            }
+        }
+        for state in rule8_state_not_idle() {
+            w.state = Some(state);
+            let cmd = query(&mut w, QueryName::Position);
+            let v = w.check(&mut gate, &cmd);
+            assert_rejected(&v, Rule::PrinterState, RejectReason::PrinterNotIdle);
+            assert!(v.detail().unwrap().contains("printer query"), "{v}");
+        }
+        w.state = Some(PrinterState::Error {
+            code: "firmware".into(),
+            message: "halted".into(),
+        });
+        let cmd = query(&mut w, QueryName::Endstops);
+        let v = w.check(&mut gate, &cmd);
+        assert!(v.detail().unwrap().contains("in error (firmware)"), "{v}");
+        // An unknown state is not idle.
+        w.state = None;
+        let cmd = query(&mut w, QueryName::Endstops);
+        assert_rejected(
+            &w.check(&mut gate, &cmd),
+            Rule::PrinterState,
+            RejectReason::PrinterNotIdle,
+        );
+    }
+
+    fn rule8_state_not_idle() -> Vec<PrinterState> {
+        vec![
+            PrinterState::Offline,
+            PrinterState::Preparing,
+            PrinterState::Printing,
+            PrinterState::Finishing,
+            PrinterState::Busy,
+        ]
+    }
+
+    #[test]
+    fn query_needs_no_sync_clock_or_remote_action() {
+        // It only reads: no `config.sync`, no clock offset and an empty
+        // allowed set still let it through.
+        let mut w = World::new();
+        let mut gate = World::gate();
+        w.set_printer(|p| p.safety.allowed_remote_actions = vec![]);
+        w.offset = None;
+        let cmd = query(&mut w, QueryName::Settings);
+        assert_accepted(&w.check(&mut gate, &cmd));
+        w.sync = None;
+        let cmd = query(&mut w, QueryName::BedMesh);
+        assert_accepted(&w.check(&mut gate, &cmd));
+        // Expiry and dedupe still apply.
+        assert_status(&w.check(&mut gate, &cmd), AckStatus::Duplicate);
+    }
+
+    #[test]
+    fn printer_query_lines_are_exact_and_read_only() {
+        let idle = Some(&PrinterState::Idle);
+        let paused = PrinterState::Paused {
+            reason: PauseReason::Command,
+        };
+        for line in PRINTER_QUERY_LINES {
+            assert_eq!(check_printer_query(line, idle), Ok(()));
+            assert_eq!(check_printer_query(line, Some(&paused)), Ok(()));
+            assert_eq!(
+                check_printer_query(line, Some(&PrinterState::Printing)),
+                Err(QueryRefusal::PrinterNotIdle)
+            );
+            assert_eq!(
+                check_printer_query(line, None),
+                Err(QueryRefusal::PrinterNotIdle)
+            );
+        }
+        for line in [
+            "M114 ",
+            "m114",
+            "N1 M114*3",
+            "M114 ; x",
+            "M500",
+            "M502",
+            "G28",
+            "M420 S1",
+            "M851 Z-1",
+            "M503 S0",
+            "M112",
+            "M104 S200",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    check_printer_query(line, idle),
+                    Err(QueryRefusal::NotAQuery(_))
+                ),
+                "{line:?}"
+            );
+        }
+    }
+}

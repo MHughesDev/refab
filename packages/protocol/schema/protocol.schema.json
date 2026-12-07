@@ -745,6 +745,23 @@
           "type": "object"
         },
         {
+          "description": "The answer to a `printer.query`.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/QueryAnswer"
+            },
+            "type": {
+              "const": "printer.query_answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Job progress.",
           "properties": {
             "payload": {
@@ -1374,6 +1391,23 @@
             },
             "type": {
               "const": "printer.move",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "payload"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One named, read-only question.",
+          "properties": {
+            "payload": {
+              "$ref": "#/definitions/PrinterQuery"
+            },
+            "type": {
+              "const": "printer.query",
               "type": "string"
             }
           },
@@ -4882,6 +4916,23 @@
       "pattern": "^prn_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
     },
+    "PrinterQuery": {
+      "description": "`printer.query`: one named, read-only question.",
+      "properties": {
+        "query": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryName"
+            }
+          ],
+          "description": "The question."
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
     "PrinterSettings": {
       "description": "Resolved settings for one printer.",
       "properties": {
@@ -5190,6 +5241,94 @@
       "description": "Ed25519 public key, 64 lower-case hex characters.",
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
+    },
+    "QueryAnswer": {
+      "description": "`printer.query_answer`: the answer to one `printer.query`, sent before\nits `result: ok`.",
+      "properties": {
+        "command_id": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/MessageId"
+            }
+          ],
+          "description": "The `printer.query` this answers."
+        },
+        "data": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryData"
+            }
+          ],
+          "description": "The fields read from the answer."
+        },
+        "lines": {
+          "description": "What the printer said, line by line (at most 400, each at most 256\ncharacters).",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 400,
+          "type": "array"
+        },
+        "query": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/QueryName"
+            }
+          ],
+          "description": "The question."
+        },
+        "truncated": {
+          "description": "More was said than fits, and was left out.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command_id",
+        "query",
+        "data",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "QueryData": {
+      "additionalProperties": true,
+      "description": "The fields read from the printer's answer; which ones depends on the query (bridge-hub-protocol.md, \"Printer queries\"). A field the printer did not report is absent.",
+      "type": "object"
+    },
+    "QueryName": {
+      "description": "A named, read-only question to a printer (`printer.query`; spec\n`bridge-hub-protocol.md`, \"Printer queries\"). Never G-code text: the\nbridge picks the one request its driver sends for each name.",
+      "oneOf": [
+        {
+          "const": "firmware_info",
+          "description": "Firmware name, version and capabilities (Marlin `M115`).",
+          "type": "string"
+        },
+        {
+          "const": "position",
+          "description": "Where the firmware believes the head is (Marlin `M114`).",
+          "type": "string"
+        },
+        {
+          "const": "endstops",
+          "description": "Each endstop open or triggered (Marlin `M119`).",
+          "type": "string"
+        },
+        {
+          "const": "temperatures",
+          "description": "Heater readings and targets (Marlin `M105`).",
+          "type": "string"
+        },
+        {
+          "const": "settings",
+          "description": "The settings in memory (Marlin `M503`).",
+          "type": "string"
+        },
+        {
+          "const": "bed_mesh",
+          "description": "The levelling state and mesh (Marlin `M420 V`).",
+          "type": "string"
+        }
+      ]
     },
     "RawGcode": {
       "description": "`printer.gcode`: one line of raw G-code (off by default; user opt-in per printer).",

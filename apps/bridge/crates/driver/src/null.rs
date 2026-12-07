@@ -1013,6 +1013,13 @@ mod tests {
         async fn send_gcode(&mut self, line: &str) -> Result<()> {
             self.0.send_gcode(line).await
         }
+        async fn query(
+            &mut self,
+            query: crate::PrinterQuery,
+            allow: &(dyn Fn(&str) -> bool + Send + Sync),
+        ) -> Result<crate::QueryAnswer> {
+            self.0.query(query, allow).await
+        }
         async fn snapshot(&self) -> Result<Option<Jpeg>> {
             self.0.snapshot().await
         }

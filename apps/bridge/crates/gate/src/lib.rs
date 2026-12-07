@@ -32,7 +32,9 @@ mod tests;
 pub use action::ActionClass;
 pub use config::{PrinterSettings, SyncedConfig};
 pub use dedupe::{DedupeKey, DedupeStore, FileStore, MemoryStore, StoreError, StoreStart};
-pub use detection::{DETECTION_QUERIES, QueryRefusal, check_query};
+pub use detection::{
+    DETECTION_QUERIES, PRINTER_QUERY_LINES, QueryRefusal, check_printer_query, check_query,
+};
 pub use gate::{
     Context, Gate, MAX_CLOCK_OFFSET_SECS, MAX_LIFETIME_SECS, PreScan, PreparedJob, StandingRecords,
     start_scan_policy,

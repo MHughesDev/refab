@@ -123,10 +123,14 @@ pub(crate) enum Cmd {
         restore_positioning: bool,
         reply: Reply,
     },
-    /// One read-only detection query (`crate::detect::QUERIES`), only while
-    /// idle with no job; the reply carries the lines before its `ok`.
+    /// One read-only query: a detection query (`crate::detect::QUERIES`),
+    /// only while idle with no job, or with `paused_ok` a printer query
+    /// (`crate::query::QUERY_LINES`), also while paused. The reply carries
+    /// the lines before its `ok` (and the `ok` when it carries the answer,
+    /// as `M105`'s does).
     Query {
         line: String,
+        paused_ok: bool,
         reply: QueryReply,
     },
     Shutdown(oneshot::Sender<()>),
@@ -562,17 +566,29 @@ impl Task {
         }
         match cmd {
             Cmd::Shutdown(_) => unreachable!("handled by serve"),
-            Cmd::Query { line, reply } => {
+            Cmd::Query {
+                line,
+                paused_ok,
+                reply,
+            } => {
                 // Defence in depth: the bridge's gate allowed this line
                 // already; the driver sends nothing but a read-only query,
-                // and only while idle with no job.
-                if !crate::detect::QUERIES.contains(&line.as_str()) {
+                // and only while idle with no job (a printer query: or
+                // paused).
+                let listed = if paused_ok {
+                    crate::query::QUERY_LINES.contains(&line.as_str())
+                } else {
+                    crate::detect::QUERIES.contains(&line.as_str())
+                };
+                if !listed {
                     let _ = reply.send(Err(DriverError::InvalidArgument(format!(
                         "{line:?} is not a read-only query"
                     ))));
                     return;
                 }
-                if state != PrinterState::Idle || self.job.is_some() {
+                let idle = state == PrinterState::Idle && self.job.is_none();
+                let paused = paused_ok && state == PrinterState::Paused;
+                if !(idle || paused) {
                     let _ = reply.send(Err(DriverError::WrongState {
                         action: "read the printer's settings",
                         state: state.clone(),
@@ -689,6 +705,15 @@ impl Task {
             Incoming::Ok(rest) => {
                 if let Some(readings) = parse_report(&rest) {
                     self.on_temps(&readings);
+                    // `M105` answers on its `ok` line: keep it for the query.
+                    if self.swallow_ok == 0
+                        && let Some(InFlight {
+                            kind: Kind::Query { lines, .. },
+                            ..
+                        }) = &mut self.in_flight
+                    {
+                        lines.push(line.trim().to_owned());
+                    }
                 }
                 self.on_ok();
             }

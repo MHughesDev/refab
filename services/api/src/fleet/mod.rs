@@ -29,6 +29,7 @@ pub mod network;
 #[cfg(test)]
 mod network_tests;
 pub mod profile;
+pub mod query;
 pub mod relay;
 #[cfg(test)]
 mod rename_tests;

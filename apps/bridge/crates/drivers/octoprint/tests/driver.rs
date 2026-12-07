@@ -593,3 +593,18 @@ async fn octoprint_identification_is_read_only_and_keyless() {
     assert!(reqs.iter().all(|r| r.method == Method::Get && !r.key_ok));
     assert_eq!(t.fake.phase(), Phase::Operational);
 }
+
+/// No printer query goes through OctoPrint in v1 (it would need raw G-code
+/// through its terminal): each is `Unsupported`, and nothing is sent.
+#[tokio::test(start_paused = true)]
+async fn octoprint_answers_no_printer_query() {
+    let mut t = T::default();
+    t.driver.connect().await.unwrap();
+    t.fake.clear_requests();
+    for q in refab_driver::PrinterQuery::ALL {
+        let err = t.driver.query(q, &|_: &str| true).await.unwrap_err();
+        assert!(matches!(err, DriverError::Unsupported(_)), "{q}: {err}");
+        assert!(err.to_string().contains("OctoPrint"), "{err}");
+    }
+    assert!(t.posts().is_empty(), "nothing posted");
+}

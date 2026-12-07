@@ -8,8 +8,8 @@ use futures::stream::BoxStream;
 
 use crate::error::{DriverError, Result};
 use crate::types::{
-    Axes, Capabilities, Heater, Jpeg, LocalJob, PreparedJob, PrinterEvent, PrinterState,
-    RelativeMove,
+    Axes, Capabilities, Heater, Jpeg, LocalJob, PreparedJob, PrinterEvent, PrinterQuery,
+    PrinterState, QueryAnswer, RelativeMove,
 };
 
 /// One printer brand's driver. Behaviour every implementation guarantees is
@@ -50,6 +50,21 @@ pub trait PrinterDriver: Send + Sync {
     async fn home(&mut self, axes: Axes) -> Result<()>;
     async fn move_axes(&mut self, mv: RelativeMove) -> Result<()>;
     async fn send_gcode(&mut self, line: &str) -> Result<()>; // only if allowed
+
+    /// One named, read-only question (`printer.query`). Each request the
+    /// driver would send goes to `allow` (the bridge's gate) first; a
+    /// refused one is not sent (`WrongState`). Only while `Idle` or
+    /// `Paused`. Changes nothing the driver reports. Default: `Unsupported`.
+    async fn query(
+        &mut self,
+        query: PrinterQuery,
+        allow: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<QueryAnswer> {
+        let _ = allow;
+        Err(DriverError::Unsupported(format!(
+            "the {query} query: this printer's driver answers no printer queries"
+        )))
+    }
 
     /// Camera, if any.
     async fn snapshot(&self) -> Result<Option<Jpeg>>;
